@@ -3146,6 +3146,8 @@ export const BrickScene = ({
       <ThirdPersonCharacterController
         entity={controlledWorldEntityId ? worldEntities.find((entity) => entity.id === controlledWorldEntityId) : undefined}
         bricks={visibleBricks}
+        selectedId={selectedId}
+        onDeleteSelected={sceneCallbacks.onDeleteSelected}
         onExit={onExitThirdPersonControl}
       />
       <CameraFrame

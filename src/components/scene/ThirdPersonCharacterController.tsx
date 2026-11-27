@@ -21,10 +21,14 @@ const isEditableElement = (target: EventTarget | null) =>
 export const ThirdPersonCharacterController = ({
   entity,
   bricks,
+  selectedId,
+  onDeleteSelected,
   onExit,
 }: {
   entity?: WorldEntity
   bricks: PlacedBrick[]
+  selectedId?: string
+  onDeleteSelected?: () => void
   onExit?: (entityId: string, finalTransform: { x: number; y: number; z: number; rotationRadians: number }) => void
 }) => {
   const { camera, controls, invalidate } = useThree()
@@ -41,7 +45,11 @@ export const ThirdPersonCharacterController = ({
   const stateRef = useRef<ThirdPersonState>()
   const entityRef = useRef<WorldEntity | undefined>(entity)
   const onExitRef = useRef(onExit)
+  const selectedIdRef = useRef(selectedId)
+  const onDeleteSelectedRef = useRef(onDeleteSelected)
   onExitRef.current = onExit
+  selectedIdRef.current = selectedId
+  onDeleteSelectedRef.current = onDeleteSelected
   entityRef.current = entity
   const forwardVec = useMemo(() => new Vector3(), [])
   const cameraOffsetRef = useRef(new Vector3())
@@ -103,6 +111,11 @@ export const ThirdPersonCharacterController = ({
         event.preventDefault()
         const latest = stateRef.current
         if (latest) onExitRef.current?.(entityId, { x: latest.x, y: latest.y, z: latest.z, rotationRadians: latest.rotationRadians })
+        return
+      }
+      if ((event.key === 'Backspace' || event.key === 'Delete') && selectedIdRef.current) {
+        event.preventDefault()
+        onDeleteSelectedRef.current?.()
         return
       }
       if (updateKey(event.code, true)) {
