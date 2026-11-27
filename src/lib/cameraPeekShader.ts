@@ -3,7 +3,7 @@ import { Box3, Color, Matrix4, Vector3, type Material, type WebGLProgramParamete
 export const CAMERA_PEEK_CUT_DEPTH = 7.5
 export const CAMERA_PEEK_INNER_TAN = 0.27
 export const CAMERA_PEEK_OUTER_TAN = 0.48
-export const CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD = 0.45
+export const CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD = 0.999
 
 export type CameraPeekUniforms = {
   uPeekCameraPos: { value: Vector3 }
@@ -175,31 +175,23 @@ varying float vPeekAlpha;
 `
 
 /**
- * Inside the clear circle: vPeekAlpha == 0 -> immediately discarded (100% hidden).
- * Outside the clear circle in the mist ring: 0 < vPeekAlpha < 1 -> whole-brick grainy mist fade.
+ * Inside the clear circle or outer wireframe ring: solid brick body is hidden (discard)
+ * so the inner circle is completely open and the outer ring shows crisp CAD wireframe only.
  */
 const PEEK_BODY_FRAGMENT_DISSOLVE = /* glsl */ `
 if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
-  if (vPeekAlpha <= 0.001) discard;
-  vec2 peekPx = gl_FragCoord.xy;
-  float peekIgn = fract(52.9829189 * fract(dot(peekPx, vec2(0.06711056, 0.00583715))));
-  float peekWorldGrain = fract(sin(dot(floor(vPeekWorldPos * 24.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-  float peekGrain = mix(peekIgn, peekWorldGrain, 0.35);
-  if (vPeekAlpha <= peekGrain) discard;
-  float peekMist = pow(1.0 - vPeekAlpha, 1.35) * (0.72 + 0.28 * peekWorldGrain);
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, uPeekFogColor, clamp(peekMist, 0.0, 0.88));
+  discard;
 }
 `
 
-/** Edge lines vanish cleanly inside the circle and fade ahead of the body in the outer mist ring. */
+/**
+ * Edge lines vanish inside the central clear circle (vPeekAlpha == 0),
+ * and stay crisp as architectural wireframe in the outer ring (0 < vPeekAlpha < 1).
+ */
 const PEEK_LINE_FRAGMENT_DISSOLVE = /* glsl */ `
 if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
-  float peekLineDensity = smoothstep(0.35, 0.94, vPeekAlpha);
-  if (peekLineDensity <= 0.001) discard;
-  vec2 peekPx = gl_FragCoord.xy;
-  float peekIgn = fract(52.9829189 * fract(dot(peekPx, vec2(0.06711056, 0.00583715))));
-  if (peekLineDensity <= peekIgn) discard;
-  gl_FragColor.rgb = mix(gl_FragColor.rgb, uPeekFogColor, clamp(1.0 - peekLineDensity, 0.0, 0.85));
+  if (vPeekAlpha <= 0.001) discard;
+  gl_FragColor.rgb = mix(vec3(0.08, 0.14, 0.24), gl_FragColor.rgb, vPeekAlpha);
 }
 `
 
@@ -215,9 +207,9 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uPeekFogColor = cameraPeekUniforms.uPeekFogColor
 }
 
-export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-circle-standard-v3'
-export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-circle-merged-v3'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-circle-line-v3'
+export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v4'
+export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v4'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v4'
 
 /** Injects circular inner-hide + outer-ring grainy-mist cutaway into MeshStandardMaterial. */
 export const createCameraPeekStandardCompile = (localBox?: Box3) => {

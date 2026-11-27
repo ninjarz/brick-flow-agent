@@ -75,7 +75,7 @@ describe('cameraPeekShader', () => {
     createCameraPeekStandardCompile(new Box3(new Vector3(-2, 0, -1), new Vector3(2, 6, 1)))(standardShader)
     expect(standardShader.uniforms.uPeekCameraPos).toBeDefined()
     expect(standardShader.vertexShader).toContain('computePeekAlpha')
-    expect(standardShader.fragmentShader).toContain('vPeekAlpha <= 0.001')
+    expect(standardShader.fragmentShader).toContain('vPeekAlpha < 0.999')
 
     const mergedShader = {
       uniforms: {},
@@ -94,6 +94,6 @@ describe('cameraPeekShader', () => {
     applyCameraPeekToLineShader(lineShader)
     expect(lineShader.uniforms.uPeekCameraPos).toBeDefined()
     expect(lineShader.vertexShader).toContain('computePeekAlpha')
-    expect(lineShader.fragmentShader).toContain('peekLineDensity')
+    expect(lineShader.fragmentShader).toContain('vPeekAlpha <= 0.001')
   })
 })
