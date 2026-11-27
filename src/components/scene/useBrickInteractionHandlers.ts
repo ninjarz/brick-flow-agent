@@ -28,6 +28,7 @@ export const useBrickInteractionHandlers = ({
   const isPointerDownRef = useRef(false)
   const releaseListenerCleanupRef = useRef<() => void>()
   const suppressNextClickRef = useRef(false)
+  const draggedOnSelectedRef = useRef(false)
 
   const clearLongPress = () => {
     if (longPressTimerRef.current !== undefined) window.clearTimeout(longPressTimerRef.current)
@@ -48,19 +49,22 @@ export const useBrickInteractionHandlers = ({
     if (placementActive || event.button !== 0) return
     const brickId = resolveBrickId(event as unknown as ThreeEvent<MouseEvent>)
     if (!brickId || !canBeginDrag(brickId) || !onBeginDragSelected) return
-    // A press on an already-selected brick belongs to the placement gesture.
-    // Keep OrbitControls from consuming the same pointer-down before the
-    // long-press timer switches placement mode on.
+    // Let the native pointerdown reach OrbitControls so left-dragging on a
+    // selected brick rotates the camera immediately; holding still for the
+    // long-press delay switches into brick placement mode instead.
     event.stopPropagation()
-    event.nativeEvent.stopImmediatePropagation()
     clearLongPress()
+    draggedOnSelectedRef.current = false
     const point = { x: event.point.x, z: event.point.z }
     pointerDownRef.current = { x: event.clientX, y: event.clientY }
     isPointerDownRef.current = true
     const handleGlobalRelease = () => clearLongPress()
     const handleGlobalMove = (move: PointerEvent) => {
       const start = pointerDownRef.current
-      if (start && Math.hypot(move.clientX - start.x, move.clientY - start.y) > 6) clearLongPress()
+      if (start && Math.hypot(move.clientX - start.x, move.clientY - start.y) > 6) {
+        draggedOnSelectedRef.current = true
+        clearLongPress()
+      }
     }
     window.addEventListener('pointermove', handleGlobalMove, true)
     window.addEventListener('pointerup', handleGlobalRelease, true)
@@ -86,6 +90,10 @@ export const useBrickInteractionHandlers = ({
   const onClick = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation()
     clearLongPress()
+    if (draggedOnSelectedRef.current) {
+      draggedOnSelectedRef.current = false
+      return
+    }
     if (suppressNextClickRef.current) {
       suppressNextClickRef.current = false
       return

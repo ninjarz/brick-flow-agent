@@ -52,7 +52,9 @@ export const LDrawPrints = ({ batch, mesh, selectedId, highlightedIdSet, placeme
 export const LDrawBatchLines = ({ batch, geometry }: { batch: LDrawLineBatch; geometry: LineSegmentsGeometry }) => {
   const size = useThree(state => state.size)
   const line = useMemo(() => {
-    const material = attachCameraPeekToLineMaterial(new LineMaterial({ color: new Color(batch.color).getHex(), linewidth: 1 }))
+    const rawMaterial = new LineMaterial({ color: new Color(batch.color).getHex(), linewidth: 1 })
+    const isSelectionOutline = batch.key.startsWith('highlight:') || batch.key.startsWith('floating:')
+    const material = isSelectionOutline ? rawMaterial : attachCameraPeekToLineMaterial(rawMaterial)
     const object = new LineSegments2(geometry, material)
     if (batch.transform) {
       object.matrix.copy(batch.transform)

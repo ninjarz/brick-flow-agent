@@ -9,6 +9,7 @@ import {
   createCameraPeekStandardCompile,
   getBrickObbCameraPeekAlpha,
   isBrickObbInsideCameraPeek,
+  updateCameraPeekExemptBounds,
   updateCameraPeekSphere,
   type CameraPeekUniforms,
 } from './cameraPeekShader'
@@ -22,6 +23,9 @@ const createTestUniforms = (): CameraPeekUniforms => ({
   uPeekInnerTan: { value: CAMERA_PEEK_INNER_TAN },
   uPeekOuterTan: { value: CAMERA_PEEK_OUTER_TAN },
   uPeekEnabled: { value: 1 },
+  uPeekHasExempt: { value: 0 },
+  uPeekExemptMin: { value: new Vector3() },
+  uPeekExemptMax: { value: new Vector3() },
   uPeekFogColor: { value: new Color('#eef2f5') },
 })
 
@@ -57,6 +61,16 @@ describe('cameraPeekShader', () => {
     // A brick far outside the outer ring at x = 5 -> 100% solid
     const farSideBrick = new Matrix4().makeTranslation(5, 0, 5)
     expect(getBrickObbCameraPeekAlpha(farSideBrick, brickBox, uniforms)).toBe(1)
+  })
+
+  it('never cuts away bricks inside the selected exempt bounds', () => {
+    const uniforms = createTestUniforms()
+    updateCameraPeekSphere(new Vector3(0, 0, 10), new Vector3(0, 0, -1), true, uniforms)
+    updateCameraPeekExemptBounds(new Box3(new Vector3(-1, -1, 4), new Vector3(1, 1, 6)), uniforms)
+    const brickBox = new Box3(new Vector3(-0.5, -0.5, -0.5), new Vector3(0.5, 0.5, 0.5))
+    const selectedForeground = new Matrix4().makeTranslation(0, 0, 5)
+    expect(getBrickObbCameraPeekAlpha(selectedForeground, brickBox, uniforms)).toBe(1)
+    expect(isBrickObbInsideCameraPeek(selectedForeground, brickBox, uniforms)).toBe(false)
   })
 
   it('disables cutaway when turned off', () => {

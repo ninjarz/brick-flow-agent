@@ -14,6 +14,9 @@ export type CameraPeekUniforms = {
   uPeekInnerTan: { value: number }
   uPeekOuterTan: { value: number }
   uPeekEnabled: { value: number }
+  uPeekHasExempt: { value: number }
+  uPeekExemptMin: { value: Vector3 }
+  uPeekExemptMax: { value: Vector3 }
   uPeekFogColor: { value: Color }
 }
 
@@ -27,6 +30,9 @@ export const cameraPeekUniforms: CameraPeekUniforms = {
   uPeekInnerTan: { value: CAMERA_PEEK_INNER_TAN },
   uPeekOuterTan: { value: CAMERA_PEEK_OUTER_TAN },
   uPeekEnabled: { value: 0 },
+  uPeekHasExempt: { value: 0 },
+  uPeekExemptMin: { value: new Vector3(0, 0, 0) },
+  uPeekExemptMax: { value: new Vector3(0, 0, 0) },
   uPeekFogColor: { value: new Color('#eef2f5') },
 }
 
@@ -69,6 +75,19 @@ export const updateCameraPeekSphere = (
   target.uPeekCameraUp.value.copy(tempUp)
 }
 
+export const updateCameraPeekExemptBounds = (
+  exemptBounds?: Box3,
+  target: CameraPeekUniforms = cameraPeekUniforms,
+) => {
+  if (!exemptBounds || exemptBounds.isEmpty()) {
+    target.uPeekHasExempt.value = 0
+    return
+  }
+  target.uPeekHasExempt.value = 1
+  target.uPeekExemptMin.value.copy(exemptBounds.min)
+  target.uPeekExemptMax.value.copy(exemptBounds.max)
+}
+
 const smoothstep = (edge0: number, edge1: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)))
   return t * t * (3 - 2 * t)
@@ -99,6 +118,15 @@ export const getBrickObbCameraPeekAlpha = (
     e[1] * lcx + e[5] * lcy + e[9] * lcz + e[13],
     e[2] * lcx + e[6] * lcy + e[10] * lcz + e[14],
   )
+  if (uniforms.uPeekHasExempt.value > 0.5) {
+    const exMin = uniforms.uPeekExemptMin.value
+    const exMax = uniforms.uPeekExemptMax.value
+    if (
+      tempCenter.x >= exMin.x && tempCenter.x <= exMax.x
+      && tempCenter.y >= exMin.y && tempCenter.y <= exMax.y
+      && tempCenter.z >= exMin.z && tempCenter.z <= exMax.z
+    ) return 1
+  }
   tempHalfX.set(e[0] * lhx, e[1] * lhx, e[2] * lhx)
   tempHalfY.set(e[4] * lhy, e[5] * lhy, e[6] * lhy)
   tempHalfZ.set(e[8] * lhz, e[9] * lhz, e[10] * lhz)
@@ -145,11 +173,15 @@ uniform float uPeekCutDepth;
 uniform float uPeekInnerTan;
 uniform float uPeekOuterTan;
 uniform float uPeekEnabled;
+uniform float uPeekHasExempt;
+uniform vec3 uPeekExemptMin;
+uniform vec3 uPeekExemptMax;
 varying vec3 vPeekWorldPos;
 varying float vPeekAlpha;
 
 float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
   if (uPeekEnabled <= 0.5) return 1.0;
+  if (uPeekHasExempt > 0.5 && all(greaterThanEqual(center, uPeekExemptMin)) && all(lessThanEqual(center, uPeekExemptMax))) return 1.0;
   vec3 toCenter = center - uPeekCameraPos;
   float cz = dot(toCenter, uPeekCameraForward);
   float ez = abs(dot(halfX, uPeekCameraForward)) + abs(dot(halfY, uPeekCameraForward)) + abs(dot(halfZ, uPeekCameraForward));
@@ -204,12 +236,15 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uPeekInnerTan = cameraPeekUniforms.uPeekInnerTan
   shader.uniforms.uPeekOuterTan = cameraPeekUniforms.uPeekOuterTan
   shader.uniforms.uPeekEnabled = cameraPeekUniforms.uPeekEnabled
+  shader.uniforms.uPeekHasExempt = cameraPeekUniforms.uPeekHasExempt
+  shader.uniforms.uPeekExemptMin = cameraPeekUniforms.uPeekExemptMin
+  shader.uniforms.uPeekExemptMax = cameraPeekUniforms.uPeekExemptMax
   shader.uniforms.uPeekFogColor = cameraPeekUniforms.uPeekFogColor
 }
 
-export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v4'
-export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v4'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v4'
+export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v5'
+export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v5'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v5'
 
 /** Injects circular inner-hide + outer-ring grainy-mist cutaway into MeshStandardMaterial. */
 export const createCameraPeekStandardCompile = (localBox?: Box3) => {

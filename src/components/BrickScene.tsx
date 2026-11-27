@@ -231,6 +231,7 @@ const BrickBodyMaterial = ({
   flatShading = isSlope,
   showEdges = true,
   edgeGeometry,
+  disableCameraPeek = false,
 }: {
   color: string
   opacity?: number
@@ -238,16 +239,18 @@ const BrickBodyMaterial = ({
   flatShading?: boolean
   showEdges?: boolean
   edgeGeometry?: BufferGeometry
+  disableCameraPeek?: boolean
 }) => {
   const onBeforeCompile = useMemo(() => {
+    if (disableCameraPeek) return undefined
     if (!edgeGeometry) return applyCameraPeekToStandardShader
     if (!edgeGeometry.boundingBox) edgeGeometry.computeBoundingBox()
     return createCameraPeekStandardCompile(edgeGeometry.boundingBox ?? undefined)
-  }, [edgeGeometry])
+  }, [disableCameraPeek, edgeGeometry])
   return (
   <>
     <meshStandardMaterial
-      key={`${color}:${opacity}:${isSlope ? 'slope' : 'body'}:${flatShading ? 'flat' : 'smooth'}:${edgeGeometry?.uuid ?? 'default'}`}
+      key={`${color}:${opacity}:${isSlope ? 'slope' : 'body'}:${flatShading ? 'flat' : 'smooth'}:${disableCameraPeek ? 'solid' : edgeGeometry?.uuid ?? 'default'}`}
       color={color}
       roughness={0.48}
       metalness={0.02}
@@ -257,7 +260,7 @@ const BrickBodyMaterial = ({
       opacity={opacity}
       depthWrite={opacity >= 1}
       onBeforeCompile={onBeforeCompile}
-      customProgramCacheKey={cameraPeekStandardProgramCacheKey}
+      customProgramCacheKey={disableCameraPeek ? undefined : cameraPeekStandardProgramCacheKey}
     />
     {showEdges && (edgeGeometry
       ? <Line segments points={getLDrawEdgePoints(edgeGeometry)} color={edgeColor} side={DoubleSide} raycast={() => null} />
@@ -1113,12 +1116,13 @@ const BrickMeshBody = ({ brick, definition, selected, highlighted, floating, pre
                 flatShading={false}
                 edgeGeometry={ldrawGeometry}
                 showEdges={showEdges || selected || highlighted || floating}
+                disableCameraPeek={selected || highlighted}
               />
             </mesh>
             {isEyeTile && <RoundEyeTilePrints variant={brick.brickId} height={baseHeight} />}
             {!batchedPrints && createLDrawPrintGeometries(definition.partNumber, definition.footprint).map((layer) => (
               <mesh key={layer.color} geometry={layer.geometry} renderOrder={1}>
-                <meshStandardMaterial color={layer.color} roughness={0.4} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} transparent={ghost || Boolean(displayColor) || layer.opacity < 1} opacity={ghost ? 0.32 : displayColor ? 0.92 : layer.opacity} depthWrite={!ghost && !displayColor && layer.opacity >= 1} onBeforeCompile={applyCameraPeekToStandardShader} customProgramCacheKey={cameraPeekStandardProgramCacheKey} />
+                <meshStandardMaterial color={layer.color} roughness={0.4} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} transparent={ghost || Boolean(displayColor) || layer.opacity < 1} opacity={ghost ? 0.32 : displayColor ? 0.92 : layer.opacity} depthWrite={!ghost && !displayColor && layer.opacity >= 1} onBeforeCompile={selected || highlighted ? undefined : applyCameraPeekToStandardShader} customProgramCacheKey={selected || highlighted ? undefined : cameraPeekStandardProgramCacheKey} />
               </mesh>
             ))}
           </>,
@@ -2970,6 +2974,20 @@ export const BrickScene = ({
     return next
   }, [supportedByBrickId, blockedCollisionIds])
 
+  const selectionExemptBounds = useMemo(() => {
+    void ldrawBoundsVersion
+    if (!selectedId && highlightedIdSet.size === 0) return undefined
+    const bounds = new Box3()
+    for (const brick of visibleBricks) {
+      if (brick.id !== selectedId && !highlightedIdSet.has(brick.id)) continue
+      const box = getBrickBounds(brick)
+      if (!box) continue
+      bounds.expandByPoint(new Vector3(box.minX, box.minY, box.minZ))
+      bounds.expandByPoint(new Vector3(box.maxX, box.maxY, box.maxZ))
+    }
+    return bounds.isEmpty() ? undefined : bounds
+  }, [visibleBricks, selectedId, highlightedIdSet, ldrawBoundsVersion])
+
   if (orbitTargetKeyRef.current !== cameraFrameRequestKey) {
     orbitTargetKeyRef.current = cameraFrameRequestKey
     orbitTargetRef.current = [gridFrame.modelCenterX, gridFrame.centerY, gridFrame.modelCenterZ]
@@ -3126,7 +3144,7 @@ export const BrickScene = ({
       />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive} />
-      <CameraPeekUpdater enabled={cameraPeekEnabled} />
+      <CameraPeekUpdater enabled={cameraPeekEnabled} exemptBounds={selectionExemptBounds} />
       <CameraAzimuthObserver onChange={sceneCallbacks.onCameraAzimuthChange} />
       <SceneAnimationDriver
         active={worldEntities.length > 0 && !worldPaused}
