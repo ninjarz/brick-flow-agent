@@ -108,10 +108,22 @@ const canPlaceDroppedGroup = (
   bricks: PlacedBrick[],
   stationaryBricks: PlacedBrick[],
   stationaryCollisionIndex: ReturnType<typeof createBrickCollisionIndex>,
-) => bricks.every((brick) => (
-  isBrickAboveGround(brick) &&
-  getBrickRawOverlapScore(brick, stationaryBricks, stationaryCollisionIndex) <= boundsTolerance
-))
+  checkIndices?: number[],
+  groupMinY?: number,
+) => {
+  if (groupMinY !== undefined && groupMinY < -boundsTolerance) return false
+  if (checkIndices) {
+    for (let i = 0; i < checkIndices.length; i++) {
+      const brick = bricks[checkIndices[i]]
+      if (getBrickRawOverlapScore(brick, stationaryBricks, stationaryCollisionIndex) > boundsTolerance) return false
+    }
+    return true
+  }
+  return bricks.every((brick) => (
+    isBrickAboveGround(brick) &&
+    getBrickRawOverlapScore(brick, stationaryBricks, stationaryCollisionIndex) <= boundsTolerance
+  ))
+}
 
 /**
  * Aligns the anchor brick's horizontal centre to the pointer. A ray hit lets
@@ -140,46 +152,83 @@ const dropBrickGroupAtPointUncached = (
   const groupBounds = horizontallyAligned.map(getBrickBounds).filter((bounds) => Boolean(bounds))
   if (groupBounds.length !== horizontallyAligned.length) return undefined
 
-  const groupMinY = Math.min(...groupBounds.map((bounds) => bounds!.minY))
-  const groupMinX = Math.min(...groupBounds.map((bounds) => bounds!.minX))
-  const groupMaxX = Math.max(...groupBounds.map((bounds) => bounds!.maxX))
-  const groupMinZ = Math.min(...groupBounds.map((bounds) => bounds!.minZ))
-  const groupMaxZ = Math.max(...groupBounds.map((bounds) => bounds!.maxZ))
+  let groupMinY = Infinity, groupMinX = Infinity, groupMaxX = -Infinity, groupMinZ = Infinity, groupMaxZ = -Infinity
+  for (let i = 0; i < groupBounds.length; i++) {
+    const bounds = groupBounds[i]!
+    if (bounds.minY < groupMinY) groupMinY = bounds.minY
+    if (bounds.minX < groupMinX) groupMinX = bounds.minX
+    if (bounds.maxX > groupMaxX) groupMaxX = bounds.maxX
+    if (bounds.minZ < groupMinZ) groupMinZ = bounds.minZ
+    if (bounds.maxZ > groupMaxZ) groupMaxZ = bounds.maxZ
+  }
   const { stationaryBricks, spatialState: { collisionIndex } } = stationaryData
-  const placeAtHeight = (y: number) => translateBrickGroup(horizontallyAligned, {
-    yStud: Math.ceil((y - groupMinY - boundsTolerance) / WORLD_SNAP_STEP_STUDS) * WORLD_SNAP_STEP_STUDS,
-  })
+  const getHeightShift = (y: number) => Math.ceil((y - groupMinY - boundsTolerance) / WORLD_SNAP_STEP_STUDS) * WORLD_SNAP_STEP_STUDS
+  const placeAtHeight = (y: number) => translateBrickGroup(horizontallyAligned, { yStud: getHeightShift(y) })
+
+  const supportHeights: number[] = []
+  let stationaryMinX = Infinity, stationaryMaxX = -Infinity, stationaryMinZ = Infinity, stationaryMaxZ = -Infinity
+  for (let i = 0; i < stationaryBricks.length; i++) {
+    const bounds = getBrickBounds(stationaryBricks[i])
+    if (!bounds) continue
+    if (bounds.minX < groupMaxX - boundsTolerance && bounds.maxX > groupMinX + boundsTolerance
+      && bounds.minZ < groupMaxZ - boundsTolerance && bounds.maxZ > groupMinZ + boundsTolerance) {
+      supportHeights.push(bounds.maxY)
+      if (bounds.minX < stationaryMinX) stationaryMinX = bounds.minX
+      if (bounds.maxX > stationaryMaxX) stationaryMaxX = bounds.maxX
+      if (bounds.minZ < stationaryMinZ) stationaryMinZ = bounds.minZ
+      if (bounds.maxZ > stationaryMaxZ) stationaryMaxZ = bounds.maxZ
+    }
+  }
+
+  // Only bricks whose XZ footprint overlaps the stationary bricks in this region
+  // can possibly collide or rest on them. Sort lowest-first so collisions reject immediately.
+  const overlapIndices: number[] = []
+  if (supportHeights.length > 0) {
+    for (let i = 0; i < groupBounds.length; i++) {
+      const bounds = groupBounds[i]!
+      if (bounds.minX < stationaryMaxX - boundsTolerance && bounds.maxX > stationaryMinX + boundsTolerance
+        && bounds.minZ < stationaryMaxZ - boundsTolerance && bounds.maxZ > stationaryMinZ + boundsTolerance) {
+        overlapIndices.push(i)
+      }
+    }
+    overlapIndices.sort((a, b) => groupBounds[a]!.minY - groupBounds[b]!.minY)
+  }
+
+  // Fast path: dragging a large structure onto open ground with no stationary overlap.
+  if (overlapIndices.length === 0) return placeAtHeight(0)
+
   const surfaceY = point.surfaceY
   if (surfaceY === 0) {
-    const ground = placeAtHeight(0)
-    if (canPlaceDroppedGroup(ground, stationaryBricks, collisionIndex)) return ground
+    const groundShift = getHeightShift(0)
+    const ground = translateBrickGroup(horizontallyAligned, { yStud: groundShift })
+    if (canPlaceDroppedGroup(ground, stationaryBricks, collisionIndex, overlapIndices, groupMinY + groundShift)) return ground
   }
-  const supportHeights = stationaryBricks.flatMap(brick => {
-    const bounds = getBrickBounds(brick)
-    return bounds && bounds.minX < groupMaxX - boundsTolerance && bounds.maxX > groupMinX + boundsTolerance &&
-      bounds.minZ < groupMaxZ - boundsTolerance && bounds.maxZ > groupMinZ + boundsTolerance ? [bounds.maxY] : []
-  })
   if (surfaceY !== undefined) {
     // Rendered studs extend above their bearing plane. Include that plane
     // when the pointer hits the top of a stud.
     const lowest = surfaceY - 0.2 - boundsTolerance
     const heights = [...new Set(supportHeights)].filter(y => y >= lowest).sort((a, b) => a - b)
     for (const y of heights) {
-      const atHeight = placeAtHeight(y)
-      if (canPlaceDroppedGroup(atHeight, stationaryBricks, collisionIndex) &&
-          atHeight.some(brick => isBrickSupported(brick, stationaryBricks, collisionIndex))) return atHeight
+      const shift = getHeightShift(y)
+      const atHeight = translateBrickGroup(horizontallyAligned, { yStud: shift })
+      if (canPlaceDroppedGroup(atHeight, stationaryBricks, collisionIndex, overlapIndices, groupMinY + shift) &&
+          overlapIndices.some(index => isBrickSupported(atHeight[index], stationaryBricks, collisionIndex))) return atHeight
     }
   }
   const stationaryMaxY = Math.max(0, ...supportHeights)
   const startShift = stationaryMaxY + WORLD_SNAP_STEP_STUDS - groupMinY
   let candidate = translateBrickGroup(horizontallyAligned, { yStud: startShift })
+  let candidateMinY = groupMinY + startShift
 
-  const candidateGroundDistance = Math.min(...candidate.map(brick => getBrickBounds(brick)!.minY))
-  const clearDistance = getGuaranteedClearDropDistance(candidate, candidateGroundDistance, stationaryData)
+  const clearDistance = getGuaranteedClearDropDistance(candidate, candidateMinY, stationaryData)
   const clearSteps = Math.max(0, Math.floor((clearDistance - boundsTolerance) / WORLD_SNAP_STEP_STUDS))
-  if (clearSteps > 0) candidate = translateBrickGroup(candidate, { yStud: -clearSteps * WORLD_SNAP_STEP_STUDS })
+  if (clearSteps > 0) {
+    const dropDelta = -clearSteps * WORLD_SNAP_STEP_STUDS
+    candidate = translateBrickGroup(candidate, { yStud: dropDelta })
+    candidateMinY += dropDelta
+  }
 
-  if (!canPlaceDroppedGroup(candidate, stationaryData.stationaryBricks, collisionIndex)) return undefined
+  if (!canPlaceDroppedGroup(candidate, stationaryData.stationaryBricks, collisionIndex, overlapIndices, candidateMinY)) return undefined
 
   // The fallback descends from above and stops at the first obstacle.
   const maxDropSteps = Math.ceil((stationaryMaxY + 1) / WORLD_SNAP_STEP_STUDS) + 2
@@ -189,8 +238,10 @@ const dropBrickGroupAtPointUncached = (
     // descend by the same delta, the rigid group has landed; continuing would
     // compress upper layers into the grounded brick.
     if (lowered.some((brick, index) => brick.pose.yStud === candidate[index].pose.yStud)) break
-    if (!canPlaceDroppedGroup(lowered, stationaryData.stationaryBricks, collisionIndex)) break
+    const nextMinY = candidateMinY - WORLD_SNAP_STEP_STUDS
+    if (!canPlaceDroppedGroup(lowered, stationaryData.stationaryBricks, collisionIndex, overlapIndices, nextMinY)) break
     candidate = lowered
+    candidateMinY = nextMinY
   }
 
   return candidate

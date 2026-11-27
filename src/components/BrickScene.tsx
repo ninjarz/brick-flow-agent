@@ -98,6 +98,7 @@ export type BrickSceneProps = {
   worldEntityPlacementPreview?: WorldEntity
   selectedWorldEntityId?: string
   placementPreviewBricks?: PlacedBrick[]
+  placementGhostOffset?: { x: number; y: number; z: number }
   placementSourceBrickIds?: string[]
   placementActive?: boolean
   keyboardEnabled?: boolean
@@ -2605,12 +2606,13 @@ const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, s
 }
 
 
-const PlacementGhosts = ({ bricks, onConfirmPlacement, onCancelPlacement }: {
+const PlacementGhosts = ({ bricks, offset, onConfirmPlacement, onCancelPlacement }: {
   bricks: PlacedBrick[]
+  offset?: { x: number; y: number; z: number }
   onConfirmPlacement?: () => void
   onCancelPlacement?: () => void
 }) => {
-  if (bricks.length > 48) return <LargePlacementGhosts bricks={bricks} />
+  if (bricks.length > 48) return <LargePlacementGhosts bricks={bricks} offset={offset} />
 
   return (
     <group renderOrder={30} userData={{ placementGhost: true }}>
@@ -2710,6 +2712,7 @@ export const BrickScene = ({
   worldEntityPlacementPreview,
   selectedWorldEntityId,
   placementPreviewBricks = emptySceneBricks,
+  placementGhostOffset,
   placementSourceBrickIds = emptySceneIds,
   placementActive = false,
   keyboardEnabled = true,
@@ -3099,6 +3102,7 @@ export const BrickScene = ({
         {placementActive && (
           <PlacementGhosts
             bricks={placementPreviewBricks}
+            offset={placementGhostOffset}
             onConfirmPlacement={confirmScenePlacement}
             onCancelPlacement={sceneCallbacks.onCancelPlacement}
           />

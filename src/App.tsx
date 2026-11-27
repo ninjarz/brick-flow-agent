@@ -1778,6 +1778,17 @@ function App() {
   const backgroundDropSource = placementSession?.sourceBricks
   const backgroundDropAnchor = placementSession?.anchorBrickId
   const backgroundDropPoint = placementSession?.backgroundDropPoint
+  const placementGhostOffset = useMemo(() => {
+    if (!placementSession?.backgroundDropPoint) return undefined
+    const anchor = placementSession.previewBricks.find(brick => brick.id === placementSession.anchorBrickId) ?? placementSession.previewBricks[0]
+    const definition = anchor ? brickById.get(anchor.brickId) : undefined
+    if (!anchor || !definition) return undefined
+    const frame = getBrickWorldFrame(definition, anchor.pose)
+    const dx = roundToGrid(placementSession.backgroundDropPoint.x - frame.x, STUD_PITCH_WORLD)
+    const dz = roundToGrid(placementSession.backgroundDropPoint.z - frame.z, STUD_PITCH_WORLD)
+    if (Math.abs(dx) < 1e-4 && Math.abs(dz) < 1e-4) return undefined
+    return { x: dx, y: 0, z: dz }
+  }, [placementSession])
   useEffect(() => {
     if (!backgroundDropPoint || !backgroundDropSource || !backgroundDropAnchor || placementSessionRef.current?.backgroundDropPoint !== backgroundDropPoint) return
     let canceled = false
@@ -3440,6 +3451,7 @@ function App() {
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
               placementPreviewBricks={placementSession?.previewBricks}
+              placementGhostOffset={placementGhostOffset}
               placementSourceBrickIds={placementSourceBrickIds}
               placementActive={Boolean(placementSession || worldEntityPlacement)}
               onSelect={generationPreview ? () => undefined : selectBrick}
