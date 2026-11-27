@@ -357,6 +357,19 @@ function App() {
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [isCameraPeekEnabled, setIsCameraPeekEnabled] = useState(true)
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
+  const controlledWorldEntity = useMemo(
+    () => (controlledWorldEntityId
+      ? world.entities.find((entity) => entity.id === controlledWorldEntityId && entity.health > 0)
+      : undefined),
+    [controlledWorldEntityId, world.entities],
+  )
+  const activeControlledWorldEntityId = controlledWorldEntity?.id ?? ''
+
+  useEffect(() => {
+    if (controlledWorldEntityId && !controlledWorldEntity) {
+      setControlledWorldEntityId('')
+    }
+  }, [controlledWorldEntity, controlledWorldEntityId])
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -835,7 +848,7 @@ function App() {
   }, [isContinuousAiDirectorEnabled, setWorld, worldRef, workspaceStorage.hydrated])
 
   useWorldSimulationLoop({
-    active: workspaceStorage.hydrated && !workspaceStorage.busy && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement && !controlledWorldEntityId,
+    active: workspaceStorage.hydrated && !workspaceStorage.busy && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement && !activeControlledWorldEntityId,
     enableAi: llmConfigComplete,
     readPlan: () => planRef.current,
     readWorld: () => worldRef.current,
@@ -1155,6 +1168,7 @@ function App() {
 
   const resetWorkspace = () => {
     if (!window.confirm(t('error.resetConfirm'))) return
+    setControlledWorldEntityId('')
     pendingImportRef.current = undefined
 
     generationAbortRef.current?.abort()
@@ -1779,11 +1793,6 @@ function App() {
   const backgroundDropSource = placementSession?.sourceBricks
   const backgroundDropAnchor = placementSession?.anchorBrickId
   const backgroundDropPoint = placementSession?.backgroundDropPoint
-  const controlledWorldEntity = useMemo(
-    () => (controlledWorldEntityId ? world.entities.find((entity) => entity.id === controlledWorldEntityId) : undefined),
-    [controlledWorldEntityId, world.entities],
-  )
-
   const enterThirdPersonControl = useCallback((entityId: string) => {
     setWorld((current) => ({
       ...current,
@@ -2009,6 +2018,7 @@ function App() {
       }
     })
     setSelectedWorldEntityId((current) => current === entityId ? '' : current)
+    setControlledWorldEntityId((current) => current === entityId ? '' : current)
   }, [editWorld])
 
   const issuePlayerWorldCommand = useCallback((entityId: string, command: WorldEntityCommand) => {
@@ -3495,7 +3505,7 @@ function App() {
               showHiddenObjects={showHiddenScenarioObjects}
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
-              controlledWorldEntityId={controlledWorldEntityId || undefined}
+              controlledWorldEntityId={activeControlledWorldEntityId || undefined}
               onExitThirdPersonControl={exitThirdPersonControl}
               placementPreviewBricks={placementSession?.previewBricks}
               placementGhostOffset={placementGhostOffset}
@@ -3588,7 +3598,7 @@ function App() {
               </button>
             </div>
           )}
-          {selectedWorldEntity && !controlledWorldEntityId && (
+          {selectedWorldEntity && !activeControlledWorldEntityId && (
             <Suspense fallback={null}>
               <WorldEntityEditorPanel
                 entity={selectedWorldEntity}
