@@ -8,8 +8,9 @@ export const CameraPeekUpdater = ({ enabled }: { enabled: boolean }) => {
   const forward = useMemo(() => new Vector3(), [])
 
   useEffect(() => {
+    camera.updateMatrixWorld()
     camera.getWorldDirection(forward)
-    updateCameraPeekSphere(camera.position, forward, enabled)
+    updateCameraPeekSphere(camera.position, forward, enabled, cameraPeekUniforms, camera.matrixWorld)
     invalidate()
   }, [camera, enabled, forward, invalidate])
 
@@ -23,7 +24,7 @@ export const CameraPeekUpdater = ({ enabled }: { enabled: boolean }) => {
       return
     }
     activeCamera.getWorldDirection(forward)
-    updateCameraPeekSphere(activeCamera.position, forward, true)
+    updateCameraPeekSphere(activeCamera.position, forward, true, cameraPeekUniforms, activeCamera.matrixWorld)
   })
 
   return null

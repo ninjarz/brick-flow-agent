@@ -1,136 +1,200 @@
 import { Box3, Color, Matrix4, Vector3, type Material, type WebGLProgramParametersWithUniforms } from 'three'
 
-export const CAMERA_PEEK_FORWARD_OFFSET = 2.0
-export const CAMERA_PEEK_INNER_RADIUS = 3.2
-export const CAMERA_PEEK_OUTER_RADIUS = 6.2
-export const CAMERA_PEEK_RAYCAST_THRESHOLD = 0.45
+export const CAMERA_PEEK_CUT_DEPTH = 7.5
+export const CAMERA_PEEK_INNER_TAN = 0.27
+export const CAMERA_PEEK_OUTER_TAN = 0.48
+export const CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD = 0.45
 
 export type CameraPeekUniforms = {
-  uPeekCenter: { value: Vector3 }
-  uPeekInnerRadius: { value: number }
-  uPeekOuterRadius: { value: number }
+  uPeekCameraPos: { value: Vector3 }
+  uPeekCameraForward: { value: Vector3 }
+  uPeekCameraRight: { value: Vector3 }
+  uPeekCameraUp: { value: Vector3 }
+  uPeekCutDepth: { value: number }
+  uPeekInnerTan: { value: number }
+  uPeekOuterTan: { value: number }
   uPeekEnabled: { value: number }
   uPeekFogColor: { value: Color }
 }
 
 /** Shared GPU uniform objects updated once per rendered frame from the active camera. */
 export const cameraPeekUniforms: CameraPeekUniforms = {
-  uPeekCenter: { value: new Vector3(0, 0, 0) },
-  uPeekInnerRadius: { value: CAMERA_PEEK_INNER_RADIUS },
-  uPeekOuterRadius: { value: CAMERA_PEEK_OUTER_RADIUS },
+  uPeekCameraPos: { value: new Vector3(0, 0, 0) },
+  uPeekCameraForward: { value: new Vector3(0, 0, -1) },
+  uPeekCameraRight: { value: new Vector3(1, 0, 0) },
+  uPeekCameraUp: { value: new Vector3(0, 1, 0) },
+  uPeekCutDepth: { value: CAMERA_PEEK_CUT_DEPTH },
+  uPeekInnerTan: { value: CAMERA_PEEK_INNER_TAN },
+  uPeekOuterTan: { value: CAMERA_PEEK_OUTER_TAN },
   uPeekEnabled: { value: 0 },
   uPeekFogColor: { value: new Color('#eef2f5') },
 }
 
 const tempForward = new Vector3()
-const tempDelta = new Vector3()
-const tempAxisX = new Vector3()
-const tempAxisY = new Vector3()
-const tempAxisZ = new Vector3()
-const tempLocalPeek = new Vector3()
-const tempClamped = new Vector3()
+const tempRight = new Vector3()
+const tempUp = new Vector3()
+const tempWorldUp = new Vector3(0, 1, 0)
+const tempFallbackUp = new Vector3(0, 0, 1)
+const tempCenter = new Vector3()
+const tempToCenter = new Vector3()
+const tempHalfX = new Vector3()
+const tempHalfY = new Vector3()
+const tempHalfZ = new Vector3()
 const defaultLocalMin = new Vector3(-0.5, -0.5, -0.5)
 const defaultLocalMax = new Vector3(0.5, 0.5, 0.5)
 
-/** Position the cutaway sphere directly in front of the camera lens. */
+/** Update the camera basis vectors driving the circular near-field cutaway. */
 export const updateCameraPeekSphere = (
   cameraPosition: Vector3,
   cameraForward: Vector3,
   enabled: boolean,
   target: CameraPeekUniforms = cameraPeekUniforms,
+  cameraMatrixWorld?: Matrix4,
 ) => {
   target.uPeekEnabled.value = enabled ? 1 : 0
   if (!enabled) return
+  target.uPeekCameraPos.value.copy(cameraPosition)
   tempForward.copy(cameraForward).normalize()
-  target.uPeekCenter.value.copy(cameraPosition).addScaledVector(tempForward, CAMERA_PEEK_FORWARD_OFFSET)
+  target.uPeekCameraForward.value.copy(tempForward)
+  if (cameraMatrixWorld) {
+    const e = cameraMatrixWorld.elements
+    tempRight.set(e[0], e[1], e[2]).normalize()
+    tempUp.set(e[4], e[5], e[6]).normalize()
+  } else {
+    const refUp = Math.abs(tempForward.y) > 0.99 ? tempFallbackUp : tempWorldUp
+    tempRight.crossVectors(tempForward, refUp).normalize()
+    tempUp.crossVectors(tempRight, tempForward).normalize()
+  }
+  target.uPeekCameraRight.value.copy(tempRight)
+  target.uPeekCameraUp.value.copy(tempUp)
 }
 
-const getCutRadius = (uniforms: CameraPeekUniforms) => {
-  const inner = uniforms.uPeekInnerRadius.value
-  const outer = uniforms.uPeekOuterRadius.value
-  return inner + (outer - inner) * CAMERA_PEEK_RAYCAST_THRESHOLD
+const smoothstep = (edge0: number, edge1: number, x: number) => {
+  const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-6, edge1 - edge0)))
+  return t * t * (3 - 2 * t)
 }
 
-/** Exact distance from the peek sphere center to a brick's oriented bounding box. */
-export const getBrickObbCameraPeekDistance = (
+/**
+ * Computes whole-brick visibility alpha in [0, 1]:
+ * - 0.0: foreground brick touches the central clear circle -> completely hidden.
+ * - (0, 1): foreground brick sits outside the central circle in the mist ring -> grainy mist fade.
+ * - 1.0: brick is beyond cut depth or outside the mist ring -> 100% solid.
+ */
+export const getBrickObbCameraPeekAlpha = (
   worldMatrix: Matrix4,
   localBox: Box3,
   uniforms: CameraPeekUniforms = cameraPeekUniforms,
 ) => {
+  if (uniforms.uPeekEnabled.value <= 0.5) return 1
   const e = worldMatrix.elements
-  tempDelta.set(
-    uniforms.uPeekCenter.value.x - e[12],
-    uniforms.uPeekCenter.value.y - e[13],
-    uniforms.uPeekCenter.value.z - e[14],
+  const lcx = (localBox.min.x + localBox.max.x) * 0.5
+  const lcy = (localBox.min.y + localBox.max.y) * 0.5
+  const lcz = (localBox.min.z + localBox.max.z) * 0.5
+  const lhx = (localBox.max.x - localBox.min.x) * 0.5
+  const lhy = (localBox.max.y - localBox.min.y) * 0.5
+  const lhz = (localBox.max.z - localBox.min.z) * 0.5
+
+  tempCenter.set(
+    e[0] * lcx + e[4] * lcy + e[8] * lcz + e[12],
+    e[1] * lcx + e[5] * lcy + e[9] * lcz + e[13],
+    e[2] * lcx + e[6] * lcy + e[10] * lcz + e[14],
   )
-  tempAxisX.set(e[0], e[1], e[2])
-  tempAxisY.set(e[4], e[5], e[6])
-  tempAxisZ.set(e[8], e[9], e[10])
-  const lenSqX = Math.max(1e-8, tempAxisX.lengthSq())
-  const lenSqY = Math.max(1e-8, tempAxisY.lengthSq())
-  const lenSqZ = Math.max(1e-8, tempAxisZ.lengthSq())
-  tempLocalPeek.set(
-    tempDelta.dot(tempAxisX) / lenSqX,
-    tempDelta.dot(tempAxisY) / lenSqY,
-    tempDelta.dot(tempAxisZ) / lenSqZ,
-  )
-  tempClamped.copy(tempLocalPeek).clamp(localBox.min, localBox.max)
-  const dx = (tempLocalPeek.x - tempClamped.x) * Math.sqrt(lenSqX)
-  const dy = (tempLocalPeek.y - tempClamped.y) * Math.sqrt(lenSqY)
-  const dz = (tempLocalPeek.z - tempClamped.z) * Math.sqrt(lenSqZ)
-  return Math.hypot(dx, dy, dz)
+  tempHalfX.set(e[0] * lhx, e[1] * lhx, e[2] * lhx)
+  tempHalfY.set(e[4] * lhy, e[5] * lhy, e[6] * lhy)
+  tempHalfZ.set(e[8] * lhz, e[9] * lhz, e[10] * lhz)
+
+  tempToCenter.subVectors(tempCenter, uniforms.uPeekCameraPos.value)
+  const fwd = uniforms.uPeekCameraForward.value
+  const right = uniforms.uPeekCameraRight.value
+  const up = uniforms.uPeekCameraUp.value
+
+  const cz = tempToCenter.dot(fwd)
+  const ez = Math.abs(tempHalfX.dot(fwd)) + Math.abs(tempHalfY.dot(fwd)) + Math.abs(tempHalfZ.dot(fwd))
+  const nearestDepth = cz - ez
+  if (nearestDepth >= uniforms.uPeekCutDepth.value) return 1
+
+  const cx = tempToCenter.dot(right)
+  const cy = tempToCenter.dot(up)
+  const ex = Math.abs(tempHalfX.dot(right)) + Math.abs(tempHalfY.dot(right)) + Math.abs(tempHalfZ.dot(right))
+  const ey = Math.abs(tempHalfX.dot(up)) + Math.abs(tempHalfY.dot(up)) + Math.abs(tempHalfZ.dot(up))
+  const nearestX = Math.max(0, Math.abs(cx) - ex)
+  const nearestY = Math.max(0, Math.abs(cy) - ey)
+  const minAngTan = Math.hypot(nearestX, nearestY) / Math.max(0.5, cz)
+
+  if (minAngTan < uniforms.uPeekInnerTan.value) return 0
+  if (minAngTan >= uniforms.uPeekOuterTan.value) return 1
+  return smoothstep(uniforms.uPeekInnerTan.value, uniforms.uPeekOuterTan.value, minAngTan)
 }
 
-/** Returns true when a brick's OBB is dissolved enough to allow clicking through it. */
+/** Returns true when a brick's OBB is hidden/dissolved enough to allow clicking through it. */
 export const isBrickObbInsideCameraPeek = (
   worldMatrix: Matrix4,
   localBox: Box3,
   uniforms: CameraPeekUniforms = cameraPeekUniforms,
 ) => {
   if (uniforms.uPeekEnabled.value <= 0.5) return false
-  return getBrickObbCameraPeekDistance(worldMatrix, localBox, uniforms) < getCutRadius(uniforms)
+  return getBrickObbCameraPeekAlpha(worldMatrix, localBox, uniforms) < CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD
 }
 
-/** Returns true when a world-space point lies inside the dissolved portion of the peek sphere. */
-export const isPointInsideCameraPeek = (
-  point: Vector3,
-  uniforms: CameraPeekUniforms = cameraPeekUniforms,
-) => {
-  if (uniforms.uPeekEnabled.value <= 0.5) return false
-  const cutRadius = getCutRadius(uniforms)
-  return point.distanceToSquared(uniforms.uPeekCenter.value) < cutRadius * cutRadius
+const PEEK_VERTEX_PARS = /* glsl */ `
+uniform vec3 uPeekCameraPos;
+uniform vec3 uPeekCameraForward;
+uniform vec3 uPeekCameraRight;
+uniform vec3 uPeekCameraUp;
+uniform float uPeekCutDepth;
+uniform float uPeekInnerTan;
+uniform float uPeekOuterTan;
+uniform float uPeekEnabled;
+varying vec3 vPeekWorldPos;
+varying float vPeekAlpha;
+
+float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
+  if (uPeekEnabled <= 0.5) return 1.0;
+  vec3 toCenter = center - uPeekCameraPos;
+  float cz = dot(toCenter, uPeekCameraForward);
+  float ez = abs(dot(halfX, uPeekCameraForward)) + abs(dot(halfY, uPeekCameraForward)) + abs(dot(halfZ, uPeekCameraForward));
+  if (cz - ez >= uPeekCutDepth) return 1.0;
+  float cx = dot(toCenter, uPeekCameraRight);
+  float cy = dot(toCenter, uPeekCameraUp);
+  float ex = abs(dot(halfX, uPeekCameraRight)) + abs(dot(halfY, uPeekCameraRight)) + abs(dot(halfZ, uPeekCameraRight));
+  float ey = abs(dot(halfX, uPeekCameraUp)) + abs(dot(halfY, uPeekCameraUp)) + abs(dot(halfZ, uPeekCameraUp));
+  float nearestX = max(0.0, abs(cx) - ex);
+  float nearestY = max(0.0, abs(cy) - ey);
+  float minAngTan = length(vec2(nearestX, nearestY)) / max(0.5, cz);
+  if (minAngTan < uPeekInnerTan) return 0.0;
+  if (minAngTan >= uPeekOuterTan) return 1.0;
+  return smoothstep(uPeekInnerTan, uPeekOuterTan, minAngTan);
 }
+`
 
 const PEEK_FRAGMENT_PARS = /* glsl */ `
-uniform float uPeekInnerRadius;
-uniform float uPeekOuterRadius;
 uniform float uPeekEnabled;
 uniform vec3 uPeekFogColor;
 varying vec3 vPeekWorldPos;
-varying float vPeekBrickDist;
+varying float vPeekAlpha;
 `
 
-/** Whole-brick grainy mist dissolve: every pixel of a touched brick shares vPeekBrickDist. */
+/**
+ * Inside the clear circle: vPeekAlpha == 0 -> immediately discarded (100% hidden).
+ * Outside the clear circle in the mist ring: 0 < vPeekAlpha < 1 -> whole-brick grainy mist fade.
+ */
 const PEEK_BODY_FRAGMENT_DISSOLVE = /* glsl */ `
-if (uPeekEnabled > 0.5 && vPeekBrickDist < uPeekOuterRadius) {
-  float peekT = clamp((vPeekBrickDist - uPeekInnerRadius) / max(0.001, uPeekOuterRadius - uPeekInnerRadius), 0.0, 1.0);
-  if (peekT <= 0.001) discard;
+if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
+  if (vPeekAlpha <= 0.001) discard;
   vec2 peekPx = gl_FragCoord.xy;
   float peekIgn = fract(52.9829189 * fract(dot(peekPx, vec2(0.06711056, 0.00583715))));
   float peekWorldGrain = fract(sin(dot(floor(vPeekWorldPos * 24.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
   float peekGrain = mix(peekIgn, peekWorldGrain, 0.35);
-  float peekDensity = smoothstep(0.0, 1.0, peekT);
-  if (peekDensity <= peekGrain) discard;
-  float peekMist = pow(1.0 - peekDensity, 1.35) * (0.72 + 0.28 * peekWorldGrain);
+  if (vPeekAlpha <= peekGrain) discard;
+  float peekMist = pow(1.0 - vPeekAlpha, 1.35) * (0.72 + 0.28 * peekWorldGrain);
   gl_FragColor.rgb = mix(gl_FragColor.rgb, uPeekFogColor, clamp(peekMist, 0.0, 0.88));
 }
 `
 
-/** Edge lines fade out ahead of the brick body so fading bricks never leave hollow wireframe cages. */
+/** Edge lines vanish cleanly inside the circle and fade ahead of the body in the outer mist ring. */
 const PEEK_LINE_FRAGMENT_DISSOLVE = /* glsl */ `
-if (uPeekEnabled > 0.5 && vPeekBrickDist < uPeekOuterRadius) {
-  float peekT = clamp((vPeekBrickDist - uPeekInnerRadius) / max(0.001, uPeekOuterRadius - uPeekInnerRadius), 0.0, 1.0);
-  float peekLineDensity = smoothstep(0.35, 0.94, peekT);
+if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
+  float peekLineDensity = smoothstep(0.35, 0.94, vPeekAlpha);
   if (peekLineDensity <= 0.001) discard;
   vec2 peekPx = gl_FragCoord.xy;
   float peekIgn = fract(52.9829189 * fract(dot(peekPx, vec2(0.06711056, 0.00583715))));
@@ -140,18 +204,22 @@ if (uPeekEnabled > 0.5 && vPeekBrickDist < uPeekOuterRadius) {
 `
 
 const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
-  shader.uniforms.uPeekCenter = cameraPeekUniforms.uPeekCenter
-  shader.uniforms.uPeekInnerRadius = cameraPeekUniforms.uPeekInnerRadius
-  shader.uniforms.uPeekOuterRadius = cameraPeekUniforms.uPeekOuterRadius
+  shader.uniforms.uPeekCameraPos = cameraPeekUniforms.uPeekCameraPos
+  shader.uniforms.uPeekCameraForward = cameraPeekUniforms.uPeekCameraForward
+  shader.uniforms.uPeekCameraRight = cameraPeekUniforms.uPeekCameraRight
+  shader.uniforms.uPeekCameraUp = cameraPeekUniforms.uPeekCameraUp
+  shader.uniforms.uPeekCutDepth = cameraPeekUniforms.uPeekCutDepth
+  shader.uniforms.uPeekInnerTan = cameraPeekUniforms.uPeekInnerTan
+  shader.uniforms.uPeekOuterTan = cameraPeekUniforms.uPeekOuterTan
   shader.uniforms.uPeekEnabled = cameraPeekUniforms.uPeekEnabled
   shader.uniforms.uPeekFogColor = cameraPeekUniforms.uPeekFogColor
 }
 
-export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-obb-standard-v2'
-export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-merged-standard-v2'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-aabb-line-v2'
+export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-circle-standard-v3'
+export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-circle-merged-v3'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-circle-line-v3'
 
-/** Injects whole-brick OBB grainy-mist cutaway into MeshStandardMaterial (instanced or single). */
+/** Injects circular inner-hide + outer-ring grainy-mist cutaway into MeshStandardMaterial. */
 export const createCameraPeekStandardCompile = (localBox?: Box3) => {
   const minVec = localBox ? localBox.min.clone() : defaultLocalMin.clone()
   const maxVec = localBox ? localBox.max.clone() : defaultLocalMax.clone()
@@ -163,11 +231,9 @@ export const createCameraPeekStandardCompile = (localBox?: Box3) => {
       .replace(
         '#include <common>',
         `#include <common>
-        uniform vec3 uPeekCenter;
         uniform vec3 uPeekLocalMin;
         uniform vec3 uPeekLocalMax;
-        varying vec3 vPeekWorldPos;
-        varying float vPeekBrickDist;`,
+        ${PEEK_VERTEX_PARS}`,
       )
       .replace(
         '#include <project_vertex>',
@@ -177,14 +243,15 @@ export const createCameraPeekStandardCompile = (localBox?: Box3) => {
           peekBrickMat = modelMatrix * instanceMatrix;
         #endif
         vPeekWorldPos = (peekBrickMat * vec4(transformed, 1.0)).xyz;
-        vec3 peekDelta = uPeekCenter - peekBrickMat[3].xyz;
-        vec3 peekAx = peekBrickMat[0].xyz;
-        vec3 peekAy = peekBrickMat[1].xyz;
-        vec3 peekAz = peekBrickMat[2].xyz;
-        vec3 peekLenSq = max(vec3(1e-8), vec3(dot(peekAx, peekAx), dot(peekAy, peekAy), dot(peekAz, peekAz)));
-        vec3 peekLocal = vec3(dot(peekDelta, peekAx), dot(peekDelta, peekAy), dot(peekDelta, peekAz)) / peekLenSq;
-        vec3 peekClamped = clamp(peekLocal, uPeekLocalMin, uPeekLocalMax);
-        vPeekBrickDist = length((peekLocal - peekClamped) * sqrt(peekLenSq));`,
+        vec3 peekLocalCenter = (uPeekLocalMin + uPeekLocalMax) * 0.5;
+        vec3 peekLocalHalf = (uPeekLocalMax - uPeekLocalMin) * 0.5;
+        vec3 peekWorldCenter = (peekBrickMat * vec4(peekLocalCenter, 1.0)).xyz;
+        vPeekAlpha = computePeekAlpha(
+          peekWorldCenter,
+          peekBrickMat[0].xyz * peekLocalHalf.x,
+          peekBrickMat[1].xyz * peekLocalHalf.y,
+          peekBrickMat[2].xyz * peekLocalHalf.z
+        );`,
       )
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -201,18 +268,16 @@ export const createCameraPeekStandardCompile = (localBox?: Box3) => {
 /** Default OBB compiler for single bricks without an explicit boundingBox. */
 export const applyCameraPeekToStandardShader = createCameraPeekStandardCompile()
 
-/** Injects whole-brick AABB grainy-mist cutaway into merged print meshes using aPeekBoxMin/Max attributes. */
+/** Injects circular inner-hide + outer-ring grainy-mist cutaway into merged print meshes. */
 export const applyCameraPeekToMergedStandardShader = (shader: WebGLProgramParametersWithUniforms) => {
   attachSharedUniforms(shader)
   shader.vertexShader = shader.vertexShader
     .replace(
       '#include <common>',
       `#include <common>
-      uniform vec3 uPeekCenter;
       attribute vec3 aPeekBoxMin;
       attribute vec3 aPeekBoxMax;
-      varying vec3 vPeekWorldPos;
-      varying float vPeekBrickDist;`,
+      ${PEEK_VERTEX_PARS}`,
     )
     .replace(
       '#include <project_vertex>',
@@ -222,7 +287,9 @@ export const applyCameraPeekToMergedStandardShader = (shader: WebGLProgramParame
       vec3 peekWorldMax = (modelMatrix * vec4(aPeekBoxMax, 1.0)).xyz;
       vec3 peekLo = min(peekWorldMin, peekWorldMax);
       vec3 peekHi = max(peekWorldMin, peekWorldMax);
-      vPeekBrickDist = distance(uPeekCenter, clamp(uPeekCenter, peekLo, peekHi));`,
+      vec3 peekCenter = (peekLo + peekHi) * 0.5;
+      vec3 peekHalf = (peekHi - peekLo) * 0.5;
+      vPeekAlpha = computePeekAlpha(peekCenter, vec3(peekHalf.x, 0.0, 0.0), vec3(0.0, peekHalf.y, 0.0), vec3(0.0, 0.0, peekHalf.z));`,
     )
   shader.fragmentShader = shader.fragmentShader
     .replace(
@@ -235,18 +302,16 @@ export const applyCameraPeekToMergedStandardShader = (shader: WebGLProgramParame
     )
 }
 
-/** Injects whole-brick AABB dissolve into three-stdlib LineMaterial (LineSegments2). */
+/** Injects circular inner-hide + outer-ring dissolve into three-stdlib LineMaterial (LineSegments2). */
 export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => {
   attachSharedUniforms(shader)
   shader.vertexShader = shader.vertexShader
     .replace(
       '#include <common>',
       `#include <common>
-      uniform vec3 uPeekCenter;
       attribute vec3 aPeekBoxMin;
       attribute vec3 aPeekBoxMax;
-      varying vec3 vPeekWorldPos;
-      varying float vPeekBrickDist;`,
+      ${PEEK_VERTEX_PARS}`,
     )
     .replace(
       'vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );',
@@ -257,7 +322,9 @@ export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUn
       vec3 peekWorldMax = ( modelMatrix * vec4( aPeekBoxMax, 1.0 ) ).xyz;
       vec3 peekLo = min( peekWorldMin, peekWorldMax );
       vec3 peekHi = max( peekWorldMin, peekWorldMax );
-      vPeekBrickDist = distance( uPeekCenter, clamp( uPeekCenter, peekLo, peekHi ) );`,
+      vec3 peekCenter = ( peekLo + peekHi ) * 0.5;
+      vec3 peekHalf = ( peekHi - peekLo ) * 0.5;
+      vPeekAlpha = computePeekAlpha( peekCenter, vec3( peekHalf.x, 0.0, 0.0 ), vec3( 0.0, peekHalf.y, 0.0 ), vec3( 0.0, 0.0, peekHalf.z ) );`,
     )
   shader.fragmentShader = shader.fragmentShader
     .replace(
