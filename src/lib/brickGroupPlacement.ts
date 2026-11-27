@@ -162,7 +162,10 @@ const dropBrickGroupAtPointUncached = (
     if (bounds.maxZ > groupMaxZ) groupMaxZ = bounds.maxZ
   }
   const { stationaryBricks, spatialState: { collisionIndex } } = stationaryData
-  const getHeightShift = (y: number) => Math.ceil((y - groupMinY - boundsTolerance) / WORLD_SNAP_STEP_STUDS) * WORLD_SNAP_STEP_STUDS
+  const getHeightShift = (y: number) => {
+    if (y === 0 && groupMinY > boundsTolerance && groupMinY < WORLD_SNAP_STEP_STUDS) return -groupMinY
+    return Math.ceil((y - groupMinY - boundsTolerance) / WORLD_SNAP_STEP_STUDS) * WORLD_SNAP_STEP_STUDS
+  }
   const placeAtHeight = (y: number) => translateBrickGroup(horizontallyAligned, { yStud: getHeightShift(y) })
 
   const supportHeights: number[] = []

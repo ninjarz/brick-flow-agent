@@ -44,6 +44,9 @@ import type { StructuralCollisionIndex } from './structuralGrid'
 
 const connectionTolerance = 0.001
 const boundsTolerance = 0.000001
+// Sub-millimeter LDraw MPD import precision (e.g. Hogwarts baseplates at 0.001257 studs)
+// is still flush on the floor; genuinely floating bricks sit at >= 0.1 studs (1 snap step).
+const groundContactTolerance = 0.005
 const connectorConnectionTolerance = 0.12
 const mechanicalConnectorConnectionTolerance = 0.12
 const connectorSnapSearchTolerance = 0.6
@@ -976,7 +979,7 @@ const computeGroundedIds = (
   for (const brick of bricks) {
     // Share the exact mould contact surface used by isBrickSupported.
     const bounds = getBrickBounds(brick)
-    if (!bounds || bounds.minY < -boundsTolerance || bounds.minY > boundsTolerance) continue
+    if (!bounds || bounds.minY < -boundsTolerance || bounds.minY > groundContactTolerance) continue
     groundedIds.add(brick.id)
     queue.push(brick)
   }
@@ -1186,7 +1189,7 @@ export const isBrickSupported = (
   const bounds = getBrickBounds(brick)
   if (!bounds) return true
   if (bounds.minY < -boundsTolerance) return false
-  if (bounds.minY <= boundsTolerance) return true
+  if (bounds.minY <= groundContactTolerance) return true
 
   if (isBuildGraph(collisionIndexOrGraph)) {
     return collisionIndexOrGraph.groundedIds.has(brick.id)
