@@ -12,13 +12,28 @@ type BrickCountItem = {
   quantity: number
 }
 
-export const BrickCountList = memo(({ items }: { items: BrickCountItem[] }) => {
+export const BrickCountList = memo(({ items, onSelectBrick }: {
+  items: BrickCountItem[]
+  onSelectBrick?: (brickId: string, color: BrickColor) => void
+}) => {
   const { t } = useI18n()
   const sortedItems = useMemo(() => [...items].sort((a, b) => b.quantity - a.quantity), [items])
   return <div className="brick-count-list">
     {sortedItems.map(item => {
       const definition = brickById.get(item.brickId)
-      return <article key={item.key}>
+      return <article
+        key={item.key}
+        className={onSelectBrick ? 'clickable' : undefined}
+        role={onSelectBrick ? 'button' : undefined}
+        tabIndex={onSelectBrick ? 0 : undefined}
+        onClick={onSelectBrick ? () => onSelectBrick(item.brickId, item.color) : undefined}
+        onKeyDown={onSelectBrick ? (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            onSelectBrick(item.brickId, item.color)
+          }
+        } : undefined}
+      >
         {definition ? <LazyBrickGlyph brickId={definition.id} kind={definition.kind} footprint={definition.footprint} color={item.color} className="count-glyph" /> : <span className="count-glyph" aria-hidden="true" />}
         <div>
           <h3 title={item.name}>{item.name}</h3>

@@ -85,6 +85,20 @@
   background: #f8fafc;
 }
 
+.brick-count-list article.clickable {
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.brick-count-list article.clickable:hover,
+.brick-count-list article.clickable:focus-visible {
+  border-color: #38bdf8;
+  background: #f0f9ff;
+  box-shadow: 0 3px 10px rgba(14, 165, 233, 0.14);
+  transform: translateY(-1px);
+  outline: none;
+}
+
 .count-glyph {
   width: 44px;
   height: 34px;

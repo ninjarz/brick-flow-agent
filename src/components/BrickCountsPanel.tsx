@@ -1,15 +1,16 @@
 import { memo, useMemo } from 'react'
 import { brickDefinitions, getDefaultBrickColor } from '../data/basicBricks'
 import { useI18n } from '../lib/i18n'
-import type { BuildPlan } from '../types/bricks'
+import type { BrickColor, BuildPlan } from '../types/bricks'
 import { BrickCountList } from './BrickCountList'
 
 type BrickCountsPanelProps = {
   plan: BuildPlan
   brickCounts: Record<string, number>
+  onAddBrick?: (brickId: string, color?: BrickColor) => void
 }
 
-export const BrickCountsPanel = memo(({ plan, brickCounts }: BrickCountsPanelProps) => {
+export const BrickCountsPanel = memo(({ plan, brickCounts, onAddBrick }: BrickCountsPanelProps) => {
   const { t } = useI18n()
   const usedBricks = useMemo(
     () => brickDefinitions.filter((brick) => brickCounts[brick.id]),
@@ -29,13 +30,16 @@ export const BrickCountsPanel = memo(({ plan, brickCounts }: BrickCountsPanelPro
         <h2>{t('counts.title')}</h2>
         <p>{t('common.parts', { count: plan.bricks.length })}</p>
       </header>
-      <BrickCountList items={usedBricks.map(brick => ({
-        key: brick.id,
-        brickId: brick.id,
-        name: brick.name,
-        color: firstColorByDefinitionId.get(brick.id) ?? getDefaultBrickColor(brick),
-        quantity: brickCounts[brick.id],
-      }))} />
+      <BrickCountList
+        items={usedBricks.map(brick => ({
+          key: brick.id,
+          brickId: brick.id,
+          name: brick.name,
+          color: firstColorByDefinitionId.get(brick.id) ?? getDefaultBrickColor(brick),
+          quantity: brickCounts[brick.id],
+        }))}
+        onSelectBrick={onAddBrick}
+      />
       {usedBricks.length === 0 && <p className="muted">{t('counts.empty')}</p>}
     </section>
   )

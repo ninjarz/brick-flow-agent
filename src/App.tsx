@@ -75,7 +75,7 @@ import { createFeedbackUrl } from './lib/appDiagnostics'
 import { clearStabilityHistory } from './lib/stabilityHistory'
 import { isDebugModeEnabled } from './lib/debugMode'
 import { loadImportDiagnostics, saveImportDiagnostic, type ImportDiagnostic } from './lib/importDiagnostics'
-import type { BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
+import type { BrickColor, BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
 import type { AssemblyIssue, AssemblyModuleProgress } from './lib/llmAssembly'
 import type { AgenticStatus } from './lib/agenticBuild/loop'
 import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from './types/world'
@@ -1649,7 +1649,7 @@ function App() {
     })
   }
 
-  const beginNewBrickPlacement = (brickId: string) => {
+  const beginNewBrickPlacement = (brickId: string, preferredColor?: BrickColor) => {
     const definition = brickById.get(brickId)
     if (!definition) return
     const inventory = getEffectiveInventory(brickId, definition.inventory, inventoryOverrides)
@@ -1658,7 +1658,7 @@ function App() {
       return
     }
     const nextBrick = synchronizeVoxelBlockStates([
-      makeBrick(brickId, getDefaultBrickColor(definition), 0, 0, 0),
+      makeBrick(brickId, preferredColor ?? getDefaultBrickColor(definition), 0, 0, 0),
     ])[0]
     const stationaryData = getStationarySpatialState(planRef.current.bricks, new Set())
     const previewBricks = dropBrickGroupAtPoint(
@@ -3613,7 +3613,7 @@ function App() {
           )}
         </div>
 
-        <BrickCountsPanel plan={plan} brickCounts={brickCounts} />
+        <BrickCountsPanel plan={plan} brickCounts={brickCounts} onAddBrick={beginNewBrickPlacement} />
       </section>
 
       <ControlPanel
