@@ -99,6 +99,7 @@ export type BrickSceneProps = {
   worldEntityPlacementPreview?: WorldEntity
   selectedWorldEntityId?: string
   controlledWorldEntityId?: string
+  onCatapultImpact?: (impact: { x: number; y: number; z: number }, blastRadius: number) => void
   onExitThirdPersonControl?: (entityId: string, finalTransform: { x: number; y: number; z: number; rotationRadians: number }) => void
   placementPreviewBricks?: PlacedBrick[]
   placementGhostOffset?: { x: number; y: number; z: number }
@@ -2715,6 +2716,7 @@ export const BrickScene = ({
   worldEntityPlacementPreview,
   selectedWorldEntityId,
   controlledWorldEntityId,
+  onCatapultImpact,
   onExitThirdPersonControl,
   placementPreviewBricks = emptySceneBricks,
   placementGhostOffset,
@@ -3148,6 +3150,7 @@ export const BrickScene = ({
         bricks={visibleBricks}
         selectedId={selectedId}
         onDeleteSelected={sceneCallbacks.onDeleteSelected}
+        onCatapultImpact={onCatapultImpact}
         onExit={onExitThirdPersonControl}
       />
       <CameraFrame

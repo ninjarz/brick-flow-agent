@@ -46,6 +46,7 @@ import type { ObjImportResult } from './lib/objImport'
 import { parseImportedProject, type ImportText } from './lib/planFileIO'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
+import { getBrickIdsInBlastRadius } from './lib/catapultBallistics'
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
 import { isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
@@ -1832,6 +1833,23 @@ function App() {
     setControlledWorldEntityId('')
   }, [controlledWorldEntityId, setWorld])
 
+  const handleCatapultImpact = useCallback((impact: { x: number; y: number; z: number }, blastRadius: number) => {
+    const destroyedIds = getBrickIdsInBlastRadius(planRef.current.bricks, impact, blastRadius)
+    if (destroyedIds.size === 0) return
+    setPlan((current) => {
+      const remaining = current.bricks.filter((brick) => !destroyedIds.has(brick.id))
+      if (remaining.length === current.bricks.length) return current
+      const remainingIds = new Set(remaining.map((brick) => brick.id))
+      return pruneBrickStructures({
+        ...current,
+        bricks: remaining,
+        steps: current.steps
+          .map((step) => ({ ...step, brickIds: step.brickIds.filter((id) => remainingIds.has(id)) }))
+          .filter((step) => step.brickIds.length > 0),
+      })
+    })
+  }, [planRef, setPlan])
+
   const placementGhostOffset = useMemo(() => {
     if (!placementSession?.backgroundDropPoint) return undefined
     const anchor = placementSession.previewBricks.find(brick => brick.id === placementSession.anchorBrickId) ?? placementSession.previewBricks[0]
@@ -3512,6 +3530,7 @@ function App() {
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
+              onCatapultImpact={handleCatapultImpact}
               onExitThirdPersonControl={exitThirdPersonControl}
               placementPreviewBricks={placementSession?.previewBricks}
               placementGhostOffset={placementGhostOffset}
@@ -3594,7 +3613,16 @@ function App() {
             <div className="third-person-hud" role="status">
               <Gamepad2 size={16} />
               <strong>{controlledWorldEntity.name}</strong>
-              <span>{t('worldEntity.thirdPersonHudHint')}</span>
+              <span>{controlledWorldEntity.definitionId === 'catapult' ? t('worldEntity.catapultHudHint') : t('worldEntity.thirdPersonHudHint')}</span>
+              {controlledWorldEntity.definitionId === 'catapult' && (
+                <button
+                  type="button"
+                  className="third-person-fire-button"
+                  onClick={() => window.dispatchEvent(new Event('brick-flow-catapult-fire'))}
+                >
+                  {t('worldEntity.catapultFire')}
+                </button>
+              )}
               <button
                 type="button"
                 className="third-person-exit-button"

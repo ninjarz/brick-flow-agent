@@ -1728,6 +1728,21 @@ button:disabled {
   background: rgba(255, 255, 255, 0.24);
 }
 
+.third-person-fire-button {
+  padding: 4px 12px;
+  border: 1px solid #f59e0b;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.third-person-fire-button:hover {
+  filter: brightness(1.08);
+}
+
 .world-entity-stats {
   display: flex;
   flex-wrap: wrap;
