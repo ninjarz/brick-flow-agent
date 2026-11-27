@@ -44,13 +44,15 @@ export const ThirdPersonCharacterController = ({
   onExitRef.current = onExit
   entityRef.current = entity
   const forwardVec = useMemo(() => new Vector3(), [])
+  const cameraOffsetRef = useRef(new Vector3())
+  const lastTargetRef = useRef(new Vector3())
 
   const entityId = entity?.id
   const definition = entity ? worldEntityDefinitionById.get(entity.definitionId) : undefined
   const characterHeight = definition?.visual.heightStuds ?? 2.0
   const shoulderOffsetY = characterHeight * 0.78
 
-  // Initialize state and snap camera into close-up 3rd-person view behind the character
+  // Initialize state and snap camera into close-up 3rd-person view centered on the character
   useEffect(() => {
     const activeEntity = entityRef.current
     if (!entityId || !activeEntity) {
@@ -67,16 +69,20 @@ export const ThirdPersonCharacterController = ({
       grounded: true,
       moving: false,
     }
+    const prevEnablePan = orbit?.enablePan ?? true
     if (orbit) {
+      orbit.enablePan = false
       const targetY = y + shoulderOffsetY
       orbit.target.set(x, targetY, z)
+      lastTargetRef.current.set(x, targetY, z)
       const backX = -Math.sin(rotationRadians)
       const backZ = -Math.cos(rotationRadians)
-      camera.position.set(
-        x + backX * THIRD_PERSON_CAMERA_DISTANCE,
-        targetY + THIRD_PERSON_CAMERA_HEIGHT,
-        z + backZ * THIRD_PERSON_CAMERA_DISTANCE,
+      cameraOffsetRef.current.set(
+        backX * THIRD_PERSON_CAMERA_DISTANCE,
+        THIRD_PERSON_CAMERA_HEIGHT,
+        backZ * THIRD_PERSON_CAMERA_DISTANCE,
       )
+      camera.position.copy(orbit.target).add(cameraOffsetRef.current)
       orbit.update()
       invalidate()
     }
@@ -123,6 +129,7 @@ export const ThirdPersonCharacterController = ({
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
       onBlur()
+      if (orbit) orbit.enablePan = prevEnablePan
       const currentEntity = entityRef.current
       if (currentEntity) currentEntity.behaviorState = 'idle'
     }
@@ -132,6 +139,12 @@ export const ThirdPersonCharacterController = ({
     const activeEntity = entityRef.current
     const current = stateRef.current
     if (!activeEntity || !current || !collider) return
+
+    // Always capture the current orbit offset relative to the character's last locked center
+    // so any OrbitControls rotation/zoom pivots strictly around the character.
+    if (orbit) {
+      cameraOffsetRef.current.subVectors(camera.position, lastTargetRef.current)
+    }
 
     camera.getWorldDirection(forwardVec)
     const keys = keysRef.current
@@ -163,13 +176,12 @@ export const ThirdPersonCharacterController = ({
     activeEntity.transform.rotationRadians = next.rotationRadians
     activeEntity.behaviorState = next.moving ? 'moving' : 'idle'
 
-    if (orbit && (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6 || Math.abs(dz) > 1e-6)) {
-      orbit.target.x += dx
-      orbit.target.y += dy
-      orbit.target.z += dz
-      camera.position.x += dx
-      camera.position.y += dy
-      camera.position.z += dz
+    if (orbit) {
+      orbit.enablePan = false
+      const targetY = next.y + shoulderOffsetY
+      orbit.target.set(next.x, targetY, next.z)
+      lastTargetRef.current.set(next.x, targetY, next.z)
+      camera.position.copy(orbit.target).add(cameraOffsetRef.current)
       orbit.update()
     }
 

@@ -3164,7 +3164,12 @@ export const BrickScene = ({
         active={Boolean(controlledWorldEntityId) || (worldEntities.length > 0 && !worldPaused)}
         targetFps={controlledWorldEntityId ? 60 : worldAnimationFps}
       />
-      <OrbitControls target={orbitTargetRef.current} makeDefault enabled={!placementActive} />
+      <OrbitControls
+        target={controlledWorldEntityId ? undefined : orbitTargetRef.current}
+        makeDefault
+        enabled={!placementActive}
+        enablePan={!controlledWorldEntityId}
+      />
     </Canvas>
   )
 }
