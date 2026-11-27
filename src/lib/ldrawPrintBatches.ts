@@ -4,6 +4,7 @@ import { yieldToBrowser } from './yieldToBrowser'
 import { BufferAttribute, BufferGeometry, Color, Matrix3, Matrix4, Mesh, MeshStandardMaterial, Vector3, type Box3, type Intersection, type Raycaster } from 'three'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import type { LDrawMeshBatch } from './ldrawSceneBatches'
+import { attachCameraPeekToStandardMaterial, isPointInsideCameraPeek } from './cameraPeekShader'
 
 export type LDrawPrintBatch = { key: string; geometry: BufferGeometry; transform?: Matrix4; brickIds: string[]; triangleBrickIndices: Uint32Array; sources: { batch: LDrawMeshBatch; index: number }[] }
 
@@ -145,7 +146,7 @@ export const updateLDrawPrintBatchTransform = (mesh: Mesh, batch: LDrawPrintBatc
 }
 
 export const createLDrawPrintBatchMesh = (batch: LDrawPrintBatch) => {
-  const material = new MeshStandardMaterial({ vertexColors: true, roughness: .4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+  const material = attachCameraPeekToStandardMaterial(new MeshStandardMaterial({ vertexColors: true, roughness: .4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
   const mesh = new Mesh(batch.geometry, material)
   mesh.renderOrder = 1
   updateLDrawPrintBatchTransform(mesh, batch)
@@ -163,6 +164,7 @@ export const createLDrawPrintBatchMesh = (batch: LDrawPrintBatch) => {
         proxy.matrixWorld.multiplyMatrices(mesh.matrixWorld, source.matrix)
         acceleratedRaycast.call(proxy, raycaster, localHits)
         for (const hit of localHits) {
+          if (isPointInsideCameraPeek(hit.point)) continue
           if (nearest && nearest.distance <= hit.distance) continue
           const faceIndex = source.offset + hit.faceIndex!
           nearest = { ...hit, object: mesh, faceIndex,

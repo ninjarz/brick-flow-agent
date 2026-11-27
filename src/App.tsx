@@ -17,7 +17,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
+import { Aperture, BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
@@ -355,6 +355,7 @@ function App() {
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
+  const [isCameraPeekEnabled, setIsCameraPeekEnabled] = useState(true)
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -3090,6 +3091,15 @@ function App() {
                         : <Boxes size={18} />}
                 </button>
                 <button
+                  className={`icon-button ${isCameraPeekEnabled ? 'active' : ''}`}
+                  type="button"
+                  aria-label={isCameraPeekEnabled ? t('top.disableCameraPeek') : t('top.enableCameraPeek')}
+                  title={isCameraPeekEnabled ? t('top.cameraPeekOn') : t('top.cameraPeekOff')}
+                  onClick={() => setIsCameraPeekEnabled((enabled) => !enabled)}
+                >
+                  <Aperture size={18} />
+                </button>
+                <button
                   className={`icon-button ${isAutoSnapEnabled ? 'active' : ''}`}
                   type="button"
                   aria-label={isAutoSnapEnabled ? t('top.disableAutoSnap') : t('top.enableAutoSnap')}
@@ -3416,6 +3426,7 @@ function App() {
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}
+              cameraPeekEnabled={isCameraPeekEnabled}
               stabilityAnalysis={generationPreview ? undefined : sceneStabilityAnalysis}
               highlightedIds={highlightedSceneIds}
               blockedCollisionIds={blockedCollisionIds}

@@ -4,6 +4,7 @@ import { Color } from 'three'
 import { LineMaterial, LineSegments2, LineSegmentsGeometry } from 'three-stdlib'
 import { createLDrawBatchMesh, type LDrawMeshBatch, type LDrawLineBatch } from '../../lib/ldrawSceneBatches'
 import { createLDrawPrintBatchMesh, type LDrawPrintBatch } from '../../lib/ldrawPrintBatches'
+import { attachCameraPeekToLineMaterial } from '../../lib/cameraPeekShader'
 import { useBrickInteractionHandlers } from './useBrickInteractionHandlers'
 
 type BrickInteractionCallbacks = Parameters<typeof useBrickInteractionHandlers>[0]
@@ -51,7 +52,7 @@ export const LDrawPrints = ({ batch, mesh, selectedId, highlightedIdSet, placeme
 export const LDrawBatchLines = ({ batch, geometry }: { batch: LDrawLineBatch; geometry: LineSegmentsGeometry }) => {
   const size = useThree(state => state.size)
   const line = useMemo(() => {
-    const material = new LineMaterial({ color: new Color(batch.color).getHex(), linewidth: 1 })
+    const material = attachCameraPeekToLineMaterial(new LineMaterial({ color: new Color(batch.color).getHex(), linewidth: 1 }))
     const object = new LineSegments2(geometry, material)
     if (batch.transform) {
       object.matrix.copy(batch.transform)

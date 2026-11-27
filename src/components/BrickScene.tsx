@@ -1,6 +1,8 @@
 import { WorldEntityModel } from './scene/WorldEntityModel'
 import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
+import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
+import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey } from '../lib/cameraPeekShader'
 import { ManualCameraFollow } from './scene/ManualCameraFollow'
 import { getSceneGridFade } from '../lib/sceneGridFade'
 import { useLDrawBatchResources } from './scene/useLDrawBatchResources'
@@ -81,6 +83,7 @@ export type BrickSceneProps = {
   preserveDrawingBuffer?: boolean
   initialCameraAzimuthDegrees?: number
   viewMode?: BrickSceneViewMode
+  cameraPeekEnabled?: boolean
   stabilityAnalysis?: StabilityAnalysis
   showSupportWarnings?: boolean
   displayColorByBrickId?: Map<string, string>
@@ -247,6 +250,8 @@ const BrickBodyMaterial = ({
       transparent={opacity < 1}
       opacity={opacity}
       depthWrite={opacity >= 1}
+      onBeforeCompile={applyCameraPeekToStandardShader}
+      customProgramCacheKey={cameraPeekStandardProgramCacheKey}
     />
     {showEdges && (edgeGeometry
       ? <Line segments points={getLDrawEdgePoints(edgeGeometry)} color={edgeColor} side={DoubleSide} raycast={() => null} />
@@ -1106,7 +1111,7 @@ const BrickMeshBody = ({ brick, definition, selected, highlighted, floating, pre
             {isEyeTile && <RoundEyeTilePrints variant={brick.brickId} height={baseHeight} />}
             {!batchedPrints && createLDrawPrintGeometries(definition.partNumber, definition.footprint).map((layer) => (
               <mesh key={layer.color} geometry={layer.geometry} renderOrder={1}>
-                <meshStandardMaterial color={layer.color} roughness={0.4} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} transparent={ghost || Boolean(displayColor) || layer.opacity < 1} opacity={ghost ? 0.32 : displayColor ? 0.92 : layer.opacity} depthWrite={!ghost && !displayColor && layer.opacity >= 1} />
+                <meshStandardMaterial color={layer.color} roughness={0.4} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} transparent={ghost || Boolean(displayColor) || layer.opacity < 1} opacity={ghost ? 0.32 : displayColor ? 0.92 : layer.opacity} depthWrite={!ghost && !displayColor && layer.opacity >= 1} onBeforeCompile={applyCameraPeekToStandardShader} customProgramCacheKey={cameraPeekStandardProgramCacheKey} />
               </mesh>
             ))}
           </>,
@@ -2679,6 +2684,7 @@ export const BrickScene = ({
   preserveDrawingBuffer = false,
   initialCameraAzimuthDegrees,
   viewMode = 'border',
+  cameraPeekEnabled = true,
   stabilityAnalysis,
   showSupportWarnings = true,
   displayColorByBrickId,
@@ -3113,6 +3119,7 @@ export const BrickScene = ({
       />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive} />
+      <CameraPeekUpdater enabled={cameraPeekEnabled} />
       <CameraAzimuthObserver onChange={sceneCallbacks.onCameraAzimuthChange} />
       <SceneAnimationDriver
         active={worldEntities.length > 0 && !worldPaused}
