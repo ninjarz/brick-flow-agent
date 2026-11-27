@@ -41,12 +41,15 @@ import {
 } from './structuralGrid'
 import type { BrickColor, BrickPose, BuildPlan, BuildStep, PlacedBrick } from '../types/bricks'
 import type { StructuralCollisionIndex } from './structuralGrid'
+import {
+  GROUND_CONTACT_TOLERANCE,
+  MATH_EPSILON,
+  SURFACE_CONNECTION_TOLERANCE,
+} from './precision'
 
-const connectionTolerance = 0.001
-const boundsTolerance = 0.000001
-// Sub-millimeter LDraw MPD import precision (e.g. Hogwarts baseplates at 0.001257 studs)
-// is still flush on the floor; genuinely floating bricks sit at >= 0.1 studs (1 snap step).
-const groundContactTolerance = 0.005
+const connectionTolerance = SURFACE_CONNECTION_TOLERANCE
+const boundsTolerance = MATH_EPSILON
+const groundContactTolerance = GROUND_CONTACT_TOLERANCE
 const connectorConnectionTolerance = 0.12
 const mechanicalConnectorConnectionTolerance = 0.12
 const connectorSnapSearchTolerance = 0.6

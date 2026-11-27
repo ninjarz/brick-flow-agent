@@ -3,6 +3,7 @@ import { brickById } from '../data/basicBricks'
 import type { BrickPose, BrickRotationQuarterTurns, BrickVerticalQuarterTurns, PlacedBrick } from '../types/bricks'
 import { getBrickAssemblyPosition } from './brickEditorCoordinates'
 import { footprintToWorld, getBrickWorldFrame, normalizeQuarterTurns, normalizeVerticalQuarterTurns } from './brickUnits'
+import { orthonormalizeOrientationTuple } from './precision'
 
 export type BrickEulerAngles = {
   yaw: number
@@ -67,9 +68,7 @@ const nearestQuarterTurns = (degrees: number): BrickRotationQuarterTurns | undef
 
 const matrix4ToOrientationTuple = (matrix: Matrix4): NonNullable<BrickPose['orientationMatrix']> => {
   const e = matrix.elements
-  return [e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]].map(
-    (value) => (Math.abs(value) < 1e-12 ? 0 : value),
-  ) as NonNullable<BrickPose['orientationMatrix']>
+  return orthonormalizeOrientationTuple([e[0], e[4], e[8], e[1], e[5], e[9], e[2], e[6], e[10]])
 }
 
 export const poseOrientationFromMatrix = (

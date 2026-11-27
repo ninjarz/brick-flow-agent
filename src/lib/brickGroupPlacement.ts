@@ -14,6 +14,7 @@ import { getGuaranteedClearDropDistance } from './brickDropBroadPhase'
 import { getStructuralCacheVersion } from './structuralGrid'
 import { brickById } from '../data/basicBricks'
 import { STUD_PITCH_WORLD, WORLD_SNAP_STEP_STUDS, getBrickWorldFrame, roundToGrid, translateBrickPose } from './brickUnits'
+import { MATH_EPSILON } from './precision'
 import type { PlacedBrick } from '../types/bricks'
 
 export type StationaryPlanSpatialData = {
@@ -23,7 +24,7 @@ export type StationaryPlanSpatialData = {
 }
 
 export const rotationRepositionSearchRadiusStuds = 5
-const boundsTolerance = 0.000001
+const boundsTolerance = MATH_EPSILON
 
 const liftBrickGroupAboveGround = (bricks: PlacedBrick[]) => {
   const minY = bricks.reduce((lowest, brick) => {

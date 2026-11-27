@@ -11,6 +11,7 @@ import { minecraftSceneAssets } from '../data/minecraftSceneAssets'
 import { indexedDbStorageMarker, isIndexedDbStorageMarker, localStorageComfortLimit, readLargeStoredValue, removeLargeStoredValue, writeLargeStoredValue } from './browserStorage'
 import { generateBuildPlan } from './localGenerator'
 import { tryNormalizeImportedPlan } from './planImport'
+import { normalizePlanPrecision } from './precision'
 import { getBlockingBuildPlanIssues, validateBuildPlan } from './planUtils'
 
 const storageKey = 'brick-flow-agent:finished-assets:v18'
@@ -86,7 +87,7 @@ export const resolveFinishedAssetPlan = async (asset: FinishedAsset): Promise<Fi
     // A failed chunk request (offline, redeploy) may be retried later.
     pending.catch(() => deferredPlanPromises.delete(asset.id))
   }
-  const resolved: FinishedAsset = { ...asset, plan: await pending }
+  const resolved: FinishedAsset = { ...asset, plan: normalizePlanPrecision(await pending) }
   delete resolved.deferredPlan
   return resolved
 }
