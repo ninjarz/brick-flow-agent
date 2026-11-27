@@ -51,6 +51,7 @@ export default defineConfig({
           // often than app code. Isolating it keeps the shell small and gives
           // the plan its own long-lived browser cache entry.
           if (id.includes('/src/data/legoHogwartsPlan.json')) return 'hogwarts-plan'
+          if (id.includes('/src/lib/manualSerializer.ts')) return 'manual-serializer'
           if (
             id.includes('/src/data/lddCollisionBoxes.json')
             || id.includes('/src/data/lddInterfacePoints.json')
