@@ -56,7 +56,7 @@ export const useLDrawBatchResources = (
     }
     for (const batch of current.printBatches) if (!artworks.current.has(batch)) artworks.current.set(batch, createLDrawPrintBatchMesh(batch))
     for (const batch of current.lineBatches) {
-      if (!lines.current.has(batch.points)) lines.current.set(batch.points, new LDrawLineGeometry().setPositions(batch.points))
+      if (!lines.current.has(batch.points)) lines.current.set(batch.points, new LDrawLineGeometry().setPositions(batch.points).setBrickBounds(batch.boxMins, batch.boxMaxs))
     }
     return lines.current
   }, [current, prepared])

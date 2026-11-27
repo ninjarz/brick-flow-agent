@@ -14,7 +14,7 @@ import { getBrickLocalBounds } from './ldrawBounds'
 import { getLDrawEdgePoints } from './ldrawEdgePoints'
 import { onLDrawGeneratedVisualLoaded } from './ldrawGeneratedVisualLoader'
 import { createLoadedLDrawBodyGeometry, createLDrawPrintGeometries } from './ldrawVisualGeometry'
-import { attachCameraPeekToStandardMaterial, isPointInsideCameraPeek } from './cameraPeekShader'
+import { attachCameraPeekToStandardMaterial, isBrickObbInsideCameraPeek } from './cameraPeekShader'
 
 const mirrorX = new Matrix4().makeScale(-1, 1, 1)
 const reflected = new WeakMap<BufferGeometry, BufferGeometry>()
@@ -279,9 +279,11 @@ export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => {
   const geometry = batch.geometry
   const opacity = batch.opacity ?? 1
   if (!geometry.boundsTree) geometry.boundsTree = new MeshBVH(geometry)
+  if (!geometry.boundingBox) geometry.computeBoundingBox()
+  const localBox = geometry.boundingBox!
   const material = attachCameraPeekToStandardMaterial(new MeshStandardMaterial({ color: 'white', roughness: batch.print ? .4 : .48, metalness: batch.print ? 0 : .02,
     side: batch.doubleSide ? DoubleSide : FrontSide, polygonOffset: batch.print, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-    transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }))
+    transparent: opacity < 1, opacity, depthWrite: opacity >= 1 }), localBox)
   const mesh = new InstancedMesh(geometry, material, batch.instances.length)
   mesh.instanceMatrix.setUsage(DynamicDrawUsage)
   mesh.castShadow = !batch.print; mesh.receiveShadow = !batch.print; mesh.renderOrder = batch.print ? 1 : 0
@@ -297,10 +299,9 @@ export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => {
     try {
       for (const instanceId of state.query(raycaster.ray, mesh.matrixWorld)) {
         proxy.matrixWorld.multiplyMatrices(mesh.matrixWorld, state.localMatrices[instanceId])
+        if (isBrickObbInsideCameraPeek(proxy.matrixWorld, localBox)) continue
         acceleratedRaycast.call(proxy, raycaster, hits)
-        for (const hit of hits) {
-          if (!isPointInsideCameraPeek(hit.point)) intersects.push({ ...hit, object: mesh, instanceId })
-        }
+        for (const hit of hits) intersects.push({ ...hit, object: mesh, instanceId })
         hits.length = 0
       }
     } finally { raycaster.firstHitOnly = previous }

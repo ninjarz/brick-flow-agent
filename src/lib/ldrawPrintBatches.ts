@@ -4,7 +4,7 @@ import { yieldToBrowser } from './yieldToBrowser'
 import { BufferAttribute, BufferGeometry, Color, Matrix3, Matrix4, Mesh, MeshStandardMaterial, Vector3, type Box3, type Intersection, type Raycaster } from 'three'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import type { LDrawMeshBatch } from './ldrawSceneBatches'
-import { attachCameraPeekToStandardMaterial, isPointInsideCameraPeek } from './cameraPeekShader'
+import { attachCameraPeekToMergedStandardMaterial, isBrickObbInsideCameraPeek } from './cameraPeekShader'
 
 export type LDrawPrintBatch = { key: string; geometry: BufferGeometry; transform?: Matrix4; brickIds: string[]; triangleBrickIndices: Uint32Array; sources: { batch: LDrawMeshBatch; index: number }[] }
 
@@ -56,6 +56,7 @@ function* generatePrintBatches(batches: LDrawMeshBatch[], previous: LDrawPrintBa
     }
     const count = items.reduce((n, item) => n + (item.batch.geometry.index?.count ?? item.batch.geometry.getAttribute('position').count), 0)
     const positions = new Float32Array(count * 3), normals = new Float32Array(count * 3), colors = new Float32Array(count * 3)
+    const boxMins = new Float32Array(count * 3), boxMaxs = new Float32Array(count * 3)
     const triangleBrickIndices = new Uint32Array(count / 3), brickIds: string[] = [], ids = new Map<string, number>()
     let offset = 0
     for (const { batch, index } of items) {
@@ -65,6 +66,9 @@ function* generatePrintBatches(batches: LDrawMeshBatch[], previous: LDrawPrintBa
       if (brickIndex === undefined) { brickIndex = brickIds.length; ids.set(instance.brick.id, brickIndex); brickIds.push(instance.brick.id) }
       normalMatrix.getNormalMatrix(instance.matrix); color.set(instance.color)
       const vertexCount = source.index?.count ?? position.count
+      const itemStart = offset
+      let minX = Infinity, minY = Infinity, minZ = Infinity
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
       for (let i = 0; i < vertexCount; i++) {
         const vertex = source.index?.getX(i) ?? i
         const component = offset * 3
@@ -73,6 +77,12 @@ function* generatePrintBatches(batches: LDrawMeshBatch[], previous: LDrawPrintBa
         positions[component] = point.x
         positions[component + 1] = point.y
         positions[component + 2] = point.z
+        if (point.x < minX) minX = point.x
+        if (point.y < minY) minY = point.y
+        if (point.z < minZ) minZ = point.z
+        if (point.x > maxX) maxX = point.x
+        if (point.y > maxY) maxY = point.y
+        if (point.z > maxZ) maxZ = point.z
         normals[component] = normal.x
         normals[component + 1] = normal.y
         normals[component + 2] = normal.z
@@ -86,11 +96,22 @@ function* generatePrintBatches(batches: LDrawMeshBatch[], previous: LDrawPrintBa
           sliceStart = performance.now()
         }
       }
+      for (let v = itemStart; v < offset; v++) {
+        const component = v * 3
+        boxMins[component] = minX
+        boxMins[component + 1] = minY
+        boxMins[component + 2] = minZ
+        boxMaxs[component] = maxX
+        boxMaxs[component + 1] = maxY
+        boxMaxs[component + 2] = maxZ
+      }
     }
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new BufferAttribute(positions, 3))
     geometry.setAttribute('normal', new BufferAttribute(normals, 3))
     geometry.setAttribute('color', new BufferAttribute(colors, 3))
+    geometry.setAttribute('aPeekBoxMin', new BufferAttribute(boxMins, 3))
+    geometry.setAttribute('aPeekBoxMax', new BufferAttribute(boxMaxs, 3))
     geometry.computeBoundingSphere()
     yield { key, geometry, brickIds, triangleBrickIndices, sources: items }
   }
@@ -146,7 +167,7 @@ export const updateLDrawPrintBatchTransform = (mesh: Mesh, batch: LDrawPrintBatc
 }
 
 export const createLDrawPrintBatchMesh = (batch: LDrawPrintBatch) => {
-  const material = attachCameraPeekToStandardMaterial(new MeshStandardMaterial({ vertexColors: true, roughness: .4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
+  const material = attachCameraPeekToMergedStandardMaterial(new MeshStandardMaterial({ vertexColors: true, roughness: .4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
   const mesh = new Mesh(batch.geometry, material)
   mesh.renderOrder = 1
   updateLDrawPrintBatchTransform(mesh, batch)
@@ -162,9 +183,9 @@ export const createLDrawPrintBatchMesh = (batch: LDrawPrintBatch) => {
         const source = sources[index]
         proxy.geometry = source.geometry
         proxy.matrixWorld.multiplyMatrices(mesh.matrixWorld, source.matrix)
+        if (source.geometry.boundingBox && isBrickObbInsideCameraPeek(proxy.matrixWorld, source.geometry.boundingBox)) continue
         acceleratedRaycast.call(proxy, raycaster, localHits)
         for (const hit of localHits) {
-          if (isPointInsideCameraPeek(hit.point)) continue
           if (nearest && nearest.distance <= hit.distance) continue
           const faceIndex = source.offset + hit.faceIndex!
           nearest = { ...hit, object: mesh, faceIndex,

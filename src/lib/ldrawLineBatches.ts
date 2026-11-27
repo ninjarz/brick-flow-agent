@@ -5,7 +5,7 @@ import { yieldToBrowser } from './yieldToBrowser'
 
 export type LDrawLineSource = { brick: PlacedBrick; points: number[]; matrix: Matrix4 }
 export type LDrawLineGroup = { color: string; items: LDrawLineSource[]; length: number; rigid?: boolean }
-export type LDrawLineBatch = { key: string; color: string; points: Float32Array; transform?: Matrix4; sources: LDrawLineSource[]; rigid?: boolean }
+export type LDrawLineBatch = { key: string; color: string; points: Float32Array; boxMins?: Float32Array; boxMaxs?: Float32Array; transform?: Matrix4; sources: LDrawLineSource[]; rigid?: boolean }
 
 function* generateLines(lines: Map<string, LDrawLineGroup>, previous: LDrawLineBatch[]): Generator<LDrawLineBatch | undefined> {
   const previousLines = new Map(previous.map(batch => [batch.key, batch]))
@@ -44,16 +44,41 @@ function* generateLines(lines: Map<string, LDrawLineGroup>, previous: LDrawLineB
       if (delta) { yield { ...cached, key, rigid: group.rigid, sources: group.items, transform: delta.multiply(cached.transform ?? new Matrix4()) }; continue }
     }
     const points = new Float32Array(group.length)
+    const segmentCount = Math.floor(group.length / 6)
+    const boxMins = new Float32Array(segmentCount * 3)
+    const boxMaxs = new Float32Array(segmentCount * 3)
     let offset = 0
-    for (const item of group.items) for (let i = 0; i < item.points.length; i += 3) {
-      point.fromArray(item.points, i).applyMatrix4(item.matrix)
-      points[offset] = point.x
-      points[offset + 1] = point.y
-      points[offset + 2] = point.z
-      offset += 3
-      if (i % 12288 === 0 && performance.now() - sliceStart >= 8) { yield undefined; sliceStart = performance.now() }
+    let segmentOffset = 0
+    for (const item of group.items) {
+      let minX = Infinity, minY = Infinity, minZ = Infinity
+      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
+      for (let i = 0; i < item.points.length; i += 3) {
+        point.fromArray(item.points, i).applyMatrix4(item.matrix)
+        points[offset] = point.x
+        points[offset + 1] = point.y
+        points[offset + 2] = point.z
+        if (point.x < minX) minX = point.x
+        if (point.y < minY) minY = point.y
+        if (point.z < minZ) minZ = point.z
+        if (point.x > maxX) maxX = point.x
+        if (point.y > maxY) maxY = point.y
+        if (point.z > maxZ) maxZ = point.z
+        offset += 3
+        if (i % 12288 === 0 && performance.now() - sliceStart >= 8) { yield undefined; sliceStart = performance.now() }
+      }
+      const itemSegments = Math.floor(item.points.length / 6)
+      for (let s = 0; s < itemSegments; s++) {
+        const base = (segmentOffset + s) * 3
+        boxMins[base] = minX
+        boxMins[base + 1] = minY
+        boxMins[base + 2] = minZ
+        boxMaxs[base] = maxX
+        boxMaxs[base + 1] = maxY
+        boxMaxs[base + 2] = maxZ
+      }
+      segmentOffset += itemSegments
     }
-    yield { key, color: group.color, points, sources: group.items, rigid: group.rigid }
+    yield { key, color: group.color, points, boxMins, boxMaxs, sources: group.items, rigid: group.rigid }
   }
 }
 

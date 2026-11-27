@@ -32,7 +32,7 @@ export const prepareLDrawResources = async (scene: LDrawSceneBatches, canceled: 
   function* tasks() {
     for (const batch of scene.meshBatches) yield () => resources.bodies.set(batch, createLDrawBatchMesh(batch))
     for (const batch of scene.printBatches) yield () => resources.prints.set(batch, createLDrawPrintBatchMesh(batch))
-    for (const batch of scene.lineBatches) yield () => resources.lines.set(batch.points, new LDrawLineGeometry().setPositions(batch.points))
+    for (const batch of scene.lineBatches) yield () => resources.lines.set(batch.points, new LDrawLineGeometry().setPositions(batch.points).setBrickBounds(batch.boxMins, batch.boxMaxs))
   }
   try {
     for (const prepare of tasks()) {

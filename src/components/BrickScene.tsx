@@ -2,7 +2,7 @@ import { WorldEntityModel } from './scene/WorldEntityModel'
 import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
-import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey } from '../lib/cameraPeekShader'
+import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey, createCameraPeekStandardCompile } from '../lib/cameraPeekShader'
 import { ManualCameraFollow } from './scene/ManualCameraFollow'
 import { getSceneGridFade } from '../lib/sceneGridFade'
 import { useLDrawBatchResources } from './scene/useLDrawBatchResources'
@@ -238,10 +238,16 @@ const BrickBodyMaterial = ({
   flatShading?: boolean
   showEdges?: boolean
   edgeGeometry?: BufferGeometry
-}) => (
+}) => {
+  const onBeforeCompile = useMemo(() => {
+    if (!edgeGeometry) return applyCameraPeekToStandardShader
+    if (!edgeGeometry.boundingBox) edgeGeometry.computeBoundingBox()
+    return createCameraPeekStandardCompile(edgeGeometry.boundingBox ?? undefined)
+  }, [edgeGeometry])
+  return (
   <>
     <meshStandardMaterial
-      key={`${color}:${opacity}:${isSlope ? 'slope' : 'body'}:${flatShading ? 'flat' : 'smooth'}`}
+      key={`${color}:${opacity}:${isSlope ? 'slope' : 'body'}:${flatShading ? 'flat' : 'smooth'}:${edgeGeometry?.uuid ?? 'default'}`}
       color={color}
       roughness={0.48}
       metalness={0.02}
@@ -250,14 +256,15 @@ const BrickBodyMaterial = ({
       transparent={opacity < 1}
       opacity={opacity}
       depthWrite={opacity >= 1}
-      onBeforeCompile={applyCameraPeekToStandardShader}
+      onBeforeCompile={onBeforeCompile}
       customProgramCacheKey={cameraPeekStandardProgramCacheKey}
     />
     {showEdges && (edgeGeometry
       ? <Line segments points={getLDrawEdgePoints(edgeGeometry)} color={edgeColor} side={DoubleSide} raycast={() => null} />
       : <Edges color={edgeColor} threshold={15} side={DoubleSide} />)}
   </>
-)
+  )
+}
 
 const VoxelBlockMesh = ({
   definition,
