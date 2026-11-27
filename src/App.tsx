@@ -1952,6 +1952,12 @@ function App() {
     confirmPlacement()
   }, [confirmPlacement, planRef, editWorld, worldEntityPlacement, worldRef])
 
+  const confirmActivePlacementRef = useRef(confirmActivePlacement)
+  confirmActivePlacementRef.current = confirmActivePlacement
+  const confirmDraggedPlacement = useCallback(() => {
+    confirmActivePlacementRef.current()
+  }, [])
+
   const updateWorldEntity = useCallback((updated: WorldEntity) => {
     editWorld((current) => ({
       ...current,
@@ -3613,7 +3619,13 @@ function App() {
           )}
         </div>
 
-        <BrickCountsPanel plan={plan} brickCounts={brickCounts} onAddBrick={beginNewBrickPlacement} />
+        <BrickCountsPanel
+          plan={plan}
+          brickCounts={brickCounts}
+          onAddBrick={beginNewBrickPlacement}
+          onConfirmPlacement={confirmDraggedPlacement}
+          onCancelPlacement={cancelPlacement}
+        />
       </section>
 
       <ControlPanel
@@ -3633,6 +3645,8 @@ function App() {
         brickCounts={brickCounts}
         onAddBrick={beginNewBrickPlacement}
         onAddWorldEntity={beginWorldEntityPlacement}
+        onConfirmPlacement={confirmDraggedPlacement}
+        onCancelPlacement={cancelPlacement}
         worldEntityCounts={worldEntityCounts}
         inventoryOverrides={inventoryOverrides}
         onInventoryChange={(brickId, inventory) => {

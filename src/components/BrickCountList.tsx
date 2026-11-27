@@ -1,5 +1,6 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, useRef } from 'react'
 import { brickById } from '../data/basicBricks'
+import { beginCatalogCardPointerDrag } from '../lib/catalogDragPlacement'
 import { useI18n } from '../lib/i18n'
 import type { BrickColor } from '../types/bricks'
 import { LazyBrickGlyph } from './LazyBrickGlyph'
@@ -12,11 +13,14 @@ type BrickCountItem = {
   quantity: number
 }
 
-export const BrickCountList = memo(({ items, onSelectBrick }: {
+export const BrickCountList = memo(({ items, onSelectBrick, onDropBrick, onCancelDrag }: {
   items: BrickCountItem[]
   onSelectBrick?: (brickId: string, color: BrickColor) => void
+  onDropBrick?: () => void
+  onCancelDrag?: () => void
 }) => {
   const { t } = useI18n()
+  const suppressNextClickRef = useRef(false)
   const sortedItems = useMemo(() => [...items].sort((a, b) => b.quantity - a.quantity), [items])
   return <div className="brick-count-list">
     {sortedItems.map(item => {
@@ -26,7 +30,18 @@ export const BrickCountList = memo(({ items, onSelectBrick }: {
         className={onSelectBrick ? 'clickable' : undefined}
         role={onSelectBrick ? 'button' : undefined}
         tabIndex={onSelectBrick ? 0 : undefined}
-        onClick={onSelectBrick ? () => onSelectBrick(item.brickId, item.color) : undefined}
+        onDragStart={(event) => event.preventDefault()}
+        onPointerDown={onSelectBrick && onDropBrick && onCancelDrag ? (event) => {
+          beginCatalogCardPointerDrag(event, {
+            onBegin: () => onSelectBrick(item.brickId, item.color),
+            onDropOnCanvas: onDropBrick,
+            onCancel: onCancelDrag,
+          }, suppressNextClickRef)
+        } : undefined}
+        onClick={onSelectBrick ? () => {
+          if (suppressNextClickRef.current) return
+          onSelectBrick(item.brickId, item.color)
+        } : undefined}
         onKeyDown={onSelectBrick ? (event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()

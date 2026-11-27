@@ -6,6 +6,7 @@ import { worldEntityDefinitions } from '../data/worldEntityDefinitions'
 import { PLATE_HEIGHT_WORLD } from '../lib/brickUnits'
 import { getBrickCatalogName, getBrickCatalogSearchTerms } from '../lib/brickCatalog'
 import { loadCatalogPreferences, saveCatalogPreferences, type CatalogPackPreference } from '../lib/catalogPreferences'
+import { beginCatalogCardPointerDrag } from '../lib/catalogDragPlacement'
 import { useI18n } from '../lib/i18n'
 import { LazyBrickGlyph } from './LazyBrickGlyph'
 
@@ -26,6 +27,8 @@ type ControlPanelProps = {
   brickCounts: Record<string, number>
   onAddBrick: (brickId: string) => void
   onAddWorldEntity: (definitionId: string) => void
+  onConfirmPlacement?: () => void
+  onCancelPlacement?: () => void
   worldEntityCounts: Record<string, number>
   inventoryOverrides: Record<string, number>
   onInventoryChange: (brickId: string, inventory?: number) => void
@@ -63,6 +66,8 @@ export const ControlPanel = ({
   brickCounts,
   onAddBrick,
   onAddWorldEntity,
+  onConfirmPlacement,
+  onCancelPlacement,
   worldEntityCounts,
   inventoryOverrides,
   onInventoryChange,
@@ -82,6 +87,7 @@ export const ControlPanel = ({
   const catalogRef = useRef<HTMLElement>(null)
   const catalogHeaderRef = useRef<HTMLDivElement>(null)
   const partsListRef = useRef<HTMLDivElement>(null)
+  const suppressNextClickRef = useRef(false)
   const packBrickDefinitions = useMemo(
     () => partPackFilter === 'npc' ? [] : brickDefinitions.filter((brick) => brick.pack === partPackFilter),
     [partPackFilter],
@@ -342,7 +348,18 @@ export const ControlPanel = ({
                 className="npc-add-button"
                 type="button"
                 title={t('control.addNpc', { name: definition.displayName })}
-                onClick={() => onAddWorldEntity(definition.id)}
+                onDragStart={(event) => event.preventDefault()}
+                onPointerDown={onConfirmPlacement && onCancelPlacement ? (event) => {
+                  beginCatalogCardPointerDrag(event, {
+                    onBegin: () => onAddWorldEntity(definition.id),
+                    onDropOnCanvas: onConfirmPlacement,
+                    onCancel: onCancelPlacement,
+                  }, suppressNextClickRef)
+                } : undefined}
+                onClick={() => {
+                  if (suppressNextClickRef.current) return
+                  onAddWorldEntity(definition.id)
+                }}
               >
                 <WorldEntityGlyph definitionId={definition.id} />
                 <span className="part-copy">
@@ -379,7 +396,18 @@ export const ControlPanel = ({
                   type="button"
                   title={isOutOfStock ? t('control.partOut', { name: displayName }) : t('control.addPart', { name: displayName })}
                   disabled={isOutOfStock}
-                  onClick={() => onAddBrick(brick.id)}
+                  onDragStart={(event) => event.preventDefault()}
+                  onPointerDown={!isOutOfStock && onConfirmPlacement && onCancelPlacement ? (event) => {
+                    beginCatalogCardPointerDrag(event, {
+                      onBegin: () => onAddBrick(brick.id),
+                      onDropOnCanvas: onConfirmPlacement,
+                      onCancel: onCancelPlacement,
+                    }, suppressNextClickRef)
+                  } : undefined}
+                  onClick={() => {
+                    if (suppressNextClickRef.current) return
+                    onAddBrick(brick.id)
+                  }}
                 >
                   <LazyBrickGlyph brickId={brick.id} kind={brick.kind} footprint={brick.footprint} color={getDefaultBrickColor(brick)} className="part-glyph" />
                   <span className="part-copy">

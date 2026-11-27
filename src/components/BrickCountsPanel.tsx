@@ -8,9 +8,11 @@ type BrickCountsPanelProps = {
   plan: BuildPlan
   brickCounts: Record<string, number>
   onAddBrick?: (brickId: string, color?: BrickColor) => void
+  onConfirmPlacement?: () => void
+  onCancelPlacement?: () => void
 }
 
-export const BrickCountsPanel = memo(({ plan, brickCounts, onAddBrick }: BrickCountsPanelProps) => {
+export const BrickCountsPanel = memo(({ plan, brickCounts, onAddBrick, onConfirmPlacement, onCancelPlacement }: BrickCountsPanelProps) => {
   const { t } = useI18n()
   const usedBricks = useMemo(
     () => brickDefinitions.filter((brick) => brickCounts[brick.id]),
@@ -39,6 +41,8 @@ export const BrickCountsPanel = memo(({ plan, brickCounts, onAddBrick }: BrickCo
           quantity: brickCounts[brick.id],
         }))}
         onSelectBrick={onAddBrick}
+        onDropBrick={onConfirmPlacement}
+        onCancelDrag={onCancelPlacement}
       />
       {usedBricks.length === 0 && <p className="muted">{t('counts.empty')}</p>}
     </section>
