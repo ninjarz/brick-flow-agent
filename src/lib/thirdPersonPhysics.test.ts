@@ -87,4 +87,26 @@ describe('thirdPersonPhysics', () => {
     // Blocked before penetrating the wall at z = -1
     expect(wallState.z).toBeGreaterThan(-1.5)
   })
+
+  it('uses tight OBBs for angled walls so empty AABB corners do not create invisible walls', () => {
+    // 1x8 brick rotated 45 degrees around Y: its AABB corner sticks out ~2.8 studs into empty space
+    const c = Math.SQRT1_2
+    const angledWall = {
+      ...makeBrick('brick-1x8', 'gray', 0, 0, 0),
+      pose: {
+        xStud: 0,
+        yStud: 0,
+        zStud: 0,
+        rotationQuarterTurns: 0 as const,
+        orientationMatrix: [c, 0, c, 0, 1, 0, -c, 0, c] as [number, number, number, number, number, number, number, number, number],
+      },
+    }
+    const collider = createThirdPersonCollider([angledWall])
+    // Start in the empty AABB corner at (3.2, 0, 3.2) and walk toward (3.2, 0, 1.5) — should move freely!
+    let state = createGroundedState(3.2, 0, 3.2)
+    for (let i = 0; i < 6; i++) {
+      state = stepThirdPersonPhysics(state, { ...idleInput, forward: true }, collider, 0.03)
+    }
+    expect(state.z).toBeLessThan(2.2)
+  })
 })

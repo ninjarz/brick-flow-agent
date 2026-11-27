@@ -1,5 +1,18 @@
+import { brickById } from '../data/basicBricks'
 import type { PlacedBrick } from '../types/bricks'
+import { getBrickLocalBounds } from './ldrawBounds'
+import { getLDrawSceneMatrix } from './ldrawSceneBatches'
 import { getBrickBounds } from './planUtils'
+
+export type ThirdPersonObb = {
+  ox: number; oy: number; oz: number
+  ax0: number; ax1: number; ax2: number
+  ay0: number; ay1: number; ay2: number
+  az0: number; az1: number; az2: number
+  minX: number; maxX: number
+  minY: number; maxY: number
+  minZ: number; maxZ: number
+}
 
 export type ThirdPersonBox = {
   minX: number
@@ -8,6 +21,7 @@ export type ThirdPersonBox = {
   maxY: number
   minZ: number
   maxZ: number
+  obb?: ThirdPersonObb
 }
 
 export type ThirdPersonCollider = {
@@ -46,12 +60,66 @@ export const THIRD_PERSON_RADIUS = 0.42
 const COLLIDER_CELL_SIZE = 4
 const EPS = 1e-4
 
-/** Builds a fast 2D spatial hash of brick world bounds for 60 FPS character collision. */
+const buildBrickObb = (brick: PlacedBrick): ThirdPersonObb | undefined => {
+  if (!brick.pose.orientationMatrix) return undefined
+  const definition = brickById.get(brick.brickId)
+  if (!definition) return undefined
+  const local = getBrickLocalBounds(definition)
+  const matrix = getLDrawSceneMatrix(definition, brick)
+  const e = matrix.elements
+  const halfW = definition.footprint.widthStuds / 2
+  const halfH = definition.footprint.heightStuds / 2
+  const halfD = definition.footprint.depthStuds / 2
+  return {
+    ox: e[12], oy: e[13], oz: e[14],
+    ax0: e[0], ax1: e[1], ax2: e[2],
+    ay0: e[4], ay1: e[5], ay2: e[6],
+    az0: e[8], az1: e[9], az2: e[10],
+    minX: local.minX - halfW, maxX: local.maxX - halfW,
+    minY: local.minY - halfH, maxY: local.maxY - halfH,
+    minZ: local.minZ - halfD, maxZ: local.maxZ - halfD,
+  }
+}
+
+const doesCircleOverlapBox = (box: ThirdPersonBox, x: number, z: number, radius: number) => {
+  if (box.maxX <= x - radius + EPS || box.minX >= x + radius - EPS
+    || box.maxZ <= z - radius + EPS || box.minZ >= z + radius - EPS) {
+    return false
+  }
+  const obb = box.obb
+  if (!obb) {
+    const cx = Math.max(box.minX, Math.min(x, box.maxX))
+    const cz = Math.max(box.minZ, Math.min(z, box.maxZ))
+    const dx = x - cx
+    const dz = z - cz
+    return dx * dx + dz * dz < (radius - EPS) * (radius - EPS)
+  }
+  // Project character XZ center (at brick mid-height) into brick's tight local OBB frame
+  const midY = (box.minY + box.maxY) * 0.5
+  const dx = x - obb.ox
+  const dy = midY - obb.oy
+  const dz = z - obb.oz
+  const lx = dx * obb.ax0 + dy * obb.ax1 + dz * obb.ax2
+  const ly = dx * obb.ay0 + dy * obb.ay1 + dz * obb.ay2
+  const lz = dx * obb.az0 + dy * obb.az1 + dz * obb.az2
+  const cx = Math.max(obb.minX, Math.min(lx, obb.maxX))
+  const cy = Math.max(obb.minY, Math.min(ly, obb.maxY))
+  const cz = Math.max(obb.minZ, Math.min(lz, obb.maxZ))
+  const ex = lx - cx
+  const ey = ly - cy
+  const ez = lz - cz
+  return ex * ex + ey * ey + ez * ez < (radius - EPS) * (radius - EPS)
+}
+
+/** Builds a fast 2D spatial hash of brick bounds (with exact OBBs for angled bricks) for 60 FPS collision. */
 export const createThirdPersonCollider = (bricks: PlacedBrick[]): ThirdPersonCollider => {
   const cells = new Map<string, ThirdPersonBox[]>()
   for (let i = 0; i < bricks.length; i++) {
-    const b = getBrickBounds(bricks[i])
+    const brick = bricks[i]
+    const b = getBrickBounds(brick)
     if (!b) continue
+    const obb = buildBrickObb(brick)
+    const entry: ThirdPersonBox = obb ? { ...b, obb } : b
     const x0 = Math.floor(b.minX / COLLIDER_CELL_SIZE)
     const x1 = Math.floor(b.maxX / COLLIDER_CELL_SIZE)
     const z0 = Math.floor(b.minZ / COLLIDER_CELL_SIZE)
@@ -61,7 +129,7 @@ export const createThirdPersonCollider = (bricks: PlacedBrick[]): ThirdPersonCol
         const key = `${cx}:${cz}`
         let bucket = cells.get(key)
         if (!bucket) { bucket = []; cells.set(key, bucket) }
-        bucket.push(b)
+        bucket.push(entry)
       }
     }
   }
@@ -88,8 +156,7 @@ const queryNearbyBoxes = (
       for (let i = 0; i < bucket.length; i++) {
         const box = bucket[i]
         if (seen.has(box)) continue
-        if (box.maxX > x - radius + EPS && box.minX < x + radius - EPS
-          && box.maxZ > z - radius + EPS && box.minZ < z + radius - EPS) {
+        if (doesCircleOverlapBox(box, x, z, radius)) {
           seen.add(box)
           out.push(box)
         }
