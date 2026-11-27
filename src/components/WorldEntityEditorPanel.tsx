@@ -1,4 +1,4 @@
-import { Bot, CircleStop, Send, Sparkles, Trash2, X } from 'lucide-react'
+import { Bot, CircleStop, Gamepad2, Send, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { worldCharacterSparkPresets } from '../data/worldCharacterSparkPresets'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -14,11 +14,12 @@ type WorldEntityEditorPanelProps = {
   commandTargets: WorldCommandTargetOption[]
   onUpdate: (entity: WorldEntity) => void
   onIssueCommand: (entityId: string, command: WorldEntityCommand) => boolean
+  onEnterThirdPerson?: (entityId: string) => void
   onDelete: (id: string) => void
   onClose: () => void
 }
 
-export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIssueCommand, onDelete, onClose }: WorldEntityEditorPanelProps) => {
+export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIssueCommand, onEnterThirdPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
   const { t, locale } = useI18n()
   const [draftName, setDraftName] = useState(entity?.name ?? '')
   const [commandType, setCommandType] = useState<'wander' | 'move' | 'attack' | 'revive' | 'guard' | 'follow' | 'interact'>('move')
@@ -95,6 +96,16 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
         <p>{entity.description}</p>
         <small>{t('worldEntity.id', { id: entity.id })}</small>
       </div>
+      {onEnterThirdPerson && entity.health > 0 && (
+        <button
+          type="button"
+          className="third-person-launch-button"
+          onClick={() => onEnterThirdPerson(entity.id)}
+        >
+          <Gamepad2 size={16} />
+          <span>{t('worldEntity.enterThirdPerson')}</span>
+        </button>
+      )}
       <div className="field-grid">
         <label>
           {t('worldEntity.name')}

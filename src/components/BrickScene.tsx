@@ -2,6 +2,7 @@ import { WorldEntityModel } from './scene/WorldEntityModel'
 import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
+import { ThirdPersonCharacterController } from './scene/ThirdPersonCharacterController'
 import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey, createCameraPeekStandardCompile } from '../lib/cameraPeekShader'
 import { ManualCameraFollow } from './scene/ManualCameraFollow'
 import { getSceneGridFade } from '../lib/sceneGridFade'
@@ -97,6 +98,8 @@ export type BrickSceneProps = {
   showHiddenObjects?: boolean
   worldEntityPlacementPreview?: WorldEntity
   selectedWorldEntityId?: string
+  controlledWorldEntityId?: string
+  onExitThirdPersonControl?: (entityId: string, finalTransform: { x: number; y: number; z: number; rotationRadians: number }) => void
   placementPreviewBricks?: PlacedBrick[]
   placementGhostOffset?: { x: number; y: number; z: number }
   placementSourceBrickIds?: string[]
@@ -2711,6 +2714,8 @@ export const BrickScene = ({
   showHiddenObjects = false,
   worldEntityPlacementPreview,
   selectedWorldEntityId,
+  controlledWorldEntityId,
+  onExitThirdPersonControl,
   placementPreviewBricks = emptySceneBricks,
   placementGhostOffset,
   placementSourceBrickIds = emptySceneIds,
@@ -3128,7 +3133,7 @@ export const BrickScene = ({
           </Suspense>
         )}
       </group>
-      {!placementActive && keyboardEnabled && (
+      {!placementActive && !controlledWorldEntityId && keyboardEnabled && (
         <KeyboardShortcuts
           selectedId={selectedId}
           onEndNudge={sceneCallbacks.onEndNudge}
@@ -3137,7 +3142,12 @@ export const BrickScene = ({
           onDeleteSelected={sceneCallbacks.onDeleteSelected}
         />
       )}
-      {keyboardEnabled && !placementActive && <CameraKeyboardNavigation enabled={!selectedId && !selectedWorldEntityId} />}
+      {keyboardEnabled && !placementActive && !controlledWorldEntityId && <CameraKeyboardNavigation enabled={!selectedId && !selectedWorldEntityId} />}
+      <ThirdPersonCharacterController
+        entity={controlledWorldEntityId ? worldEntities.find((entity) => entity.id === controlledWorldEntityId) : undefined}
+        bricks={visibleBricks}
+        onExit={onExitThirdPersonControl}
+      />
       <CameraFrame
         centerX={gridFrame.modelCenterX}
         centerY={gridFrame.centerY}
@@ -3147,12 +3157,12 @@ export const BrickScene = ({
         azimuthDegrees={initialCameraAzimuthDegrees}
       />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
-      <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive} />
+      <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled} exemptBounds={selectionExemptBounds} />
       <CameraAzimuthObserver onChange={sceneCallbacks.onCameraAzimuthChange} />
       <SceneAnimationDriver
-        active={worldEntities.length > 0 && !worldPaused}
-        targetFps={worldAnimationFps}
+        active={Boolean(controlledWorldEntityId) || (worldEntities.length > 0 && !worldPaused)}
+        targetFps={controlledWorldEntityId ? 60 : worldAnimationFps}
       />
       <OrbitControls target={orbitTargetRef.current} makeDefault enabled={!placementActive} />
     </Canvas>

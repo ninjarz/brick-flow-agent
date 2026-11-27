@@ -17,7 +17,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Aperture, BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
+import { Aperture, BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
@@ -356,6 +356,7 @@ function App() {
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [isCameraPeekEnabled, setIsCameraPeekEnabled] = useState(true)
+  const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -834,7 +835,7 @@ function App() {
   }, [isContinuousAiDirectorEnabled, setWorld, worldRef, workspaceStorage.hydrated])
 
   useWorldSimulationLoop({
-    active: workspaceStorage.hydrated && !workspaceStorage.busy && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement,
+    active: workspaceStorage.hydrated && !workspaceStorage.busy && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement && !controlledWorldEntityId,
     enableAi: llmConfigComplete,
     readPlan: () => planRef.current,
     readWorld: () => worldRef.current,
@@ -1778,6 +1779,50 @@ function App() {
   const backgroundDropSource = placementSession?.sourceBricks
   const backgroundDropAnchor = placementSession?.anchorBrickId
   const backgroundDropPoint = placementSession?.backgroundDropPoint
+  const controlledWorldEntity = useMemo(
+    () => (controlledWorldEntityId ? world.entities.find((entity) => entity.id === controlledWorldEntityId) : undefined),
+    [controlledWorldEntityId, world.entities],
+  )
+
+  const enterThirdPersonControl = useCallback((entityId: string) => {
+    setWorld((current) => ({
+      ...current,
+      entities: current.entities.map((entity) => (
+        entity.id === entityId
+          ? { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
+          : entity
+      )),
+    }))
+    setControlledWorldEntityId(entityId)
+    setSelectedWorldEntityId('')
+    selectBrick('')
+  }, [selectBrick, setWorld])
+
+  const exitThirdPersonControl = useCallback((entityId?: string, finalTransform?: { x: number; y: number; z: number; rotationRadians: number }) => {
+    const targetId = entityId || controlledWorldEntityId
+    if (targetId && finalTransform) {
+      setWorld((current) => ({
+        ...current,
+        entities: current.entities.map((entity) => (
+          entity.id === targetId
+            ? {
+                ...entity,
+                behaviorState: 'idle',
+                transform: {
+                  ...entity.transform,
+                  x: finalTransform.x,
+                  y: finalTransform.y,
+                  z: finalTransform.z,
+                  rotationRadians: finalTransform.rotationRadians,
+                },
+              }
+            : entity
+        )),
+      }))
+    }
+    setControlledWorldEntityId('')
+  }, [controlledWorldEntityId, setWorld])
+
   const placementGhostOffset = useMemo(() => {
     if (!placementSession?.backgroundDropPoint) return undefined
     const anchor = placementSession.previewBricks.find(brick => brick.id === placementSession.anchorBrickId) ?? placementSession.previewBricks[0]
@@ -3450,6 +3495,8 @@ function App() {
               showHiddenObjects={showHiddenScenarioObjects}
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
+              controlledWorldEntityId={controlledWorldEntityId || undefined}
+              onExitThirdPersonControl={exitThirdPersonControl}
               placementPreviewBricks={placementSession?.previewBricks}
               placementGhostOffset={placementGhostOffset}
               placementSourceBrickIds={placementSourceBrickIds}
@@ -3527,13 +3574,28 @@ function App() {
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
           />
-          {selectedWorldEntity && (
+          {controlledWorldEntity && (
+            <div className="third-person-hud" role="status">
+              <Gamepad2 size={16} />
+              <strong>{controlledWorldEntity.name}</strong>
+              <span>{t('worldEntity.thirdPersonHudHint')}</span>
+              <button
+                type="button"
+                className="third-person-exit-button"
+                onClick={() => exitThirdPersonControl(controlledWorldEntity.id, controlledWorldEntity.transform)}
+              >
+                {t('worldEntity.exitThirdPerson')}
+              </button>
+            </div>
+          )}
+          {selectedWorldEntity && !controlledWorldEntityId && (
             <Suspense fallback={null}>
               <WorldEntityEditorPanel
                 entity={selectedWorldEntity}
                 commandTargets={worldCommandTargets}
                 onUpdate={updateWorldEntity}
                 onIssueCommand={issuePlayerWorldCommand}
+                onEnterThirdPerson={enterThirdPersonControl}
                 onDelete={deleteWorldEntity}
                 onClose={() => setSelectedWorldEntityId('')}
               />
