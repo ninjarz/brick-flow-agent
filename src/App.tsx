@@ -359,6 +359,7 @@ function App() {
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
+  const [isThirdPersonPointerLocked, setIsThirdPersonPointerLocked] = useState(false)
   const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
@@ -3592,6 +3593,13 @@ function App() {
               onThirdPersonSelectHotbarSlot={(index) => {
                 if (index >= 0 && index < thirdPersonHotbar.length) setThirdPersonHotbarIndex(index)
               }}
+              onThirdPersonCycleHotbarSlot={(delta) => {
+                setThirdPersonHotbarIndex((current) => {
+                  const len = Math.max(1, thirdPersonHotbar.length)
+                  return (current + delta + len) % len
+                })
+              }}
+              onThirdPersonPointerLockChange={setIsThirdPersonPointerLocked}
               onExitThirdPersonControl={exitThirdPersonControl}
               placementPreviewBricks={placementSession?.previewBricks}
               placementGhostOffset={placementGhostOffset}
@@ -3670,6 +3678,18 @@ function App() {
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
           />
+          {controlledWorldEntity && isThirdPersonPointerLocked && (
+            <div className="third-person-crosshair" aria-hidden="true" />
+          )}
+          {controlledWorldEntity && !isThirdPersonPointerLocked && (
+            <button
+              type="button"
+              className="third-person-relock-banner"
+              onClick={() => window.dispatchEvent(new Event('brick-flow-third-person-relock'))}
+            >
+              {t('worldEntity.clickToLockMouse')}
+            </button>
+          )}
           {controlledWorldEntity && (
             <div className="third-person-hud-stack">
               <div className="third-person-hud" role="status">

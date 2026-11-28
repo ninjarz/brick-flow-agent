@@ -103,6 +103,8 @@ export type BrickSceneProps = {
   onThirdPersonRepair?: () => boolean
   onThirdPersonPlaceBrickAt?: (point: { x: number; y: number; z: number }) => void
   onThirdPersonSelectHotbarSlot?: (index: number) => void
+  onThirdPersonCycleHotbarSlot?: (delta: -1 | 1) => void
+  onThirdPersonPointerLockChange?: (locked: boolean) => void
   onExitThirdPersonControl?: (entityId: string, finalTransform: { x: number; y: number; z: number; rotationRadians: number }) => void
   placementPreviewBricks?: PlacedBrick[]
   placementGhostOffset?: { x: number; y: number; z: number }
@@ -2723,6 +2725,8 @@ export const BrickScene = ({
   onThirdPersonRepair,
   onThirdPersonPlaceBrickAt,
   onThirdPersonSelectHotbarSlot,
+  onThirdPersonCycleHotbarSlot,
+  onThirdPersonPointerLockChange,
   onExitThirdPersonControl,
   placementPreviewBricks = emptySceneBricks,
   placementGhostOffset,
@@ -3165,6 +3169,8 @@ export const BrickScene = ({
         onRepairBricks={onThirdPersonRepair}
         onPlaceBrickAt={onThirdPersonPlaceBrickAt}
         onSelectHotbarSlot={onThirdPersonSelectHotbarSlot}
+        onCycleHotbarSlot={onThirdPersonCycleHotbarSlot}
+        onPointerLockChange={onThirdPersonPointerLockChange}
         onExit={onExitThirdPersonControl}
       />
       <CameraFrame
@@ -3186,7 +3192,7 @@ export const BrickScene = ({
       <OrbitControls
         target={controlledWorldEntityId ? undefined : orbitTargetRef.current}
         makeDefault
-        enabled={!placementActive}
+        enabled={!placementActive && !controlledWorldEntityId}
         enablePan={!controlledWorldEntityId}
       />
     </Canvas>

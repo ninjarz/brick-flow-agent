@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Vector3, type Mesh } from 'three'
+import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Mesh } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import {
@@ -36,24 +36,37 @@ import {
 } from '../../lib/thirdPersonPhysics'
 import type { PlacedBrick } from '../../types/bricks'
 import type { WorldEntity } from '../../types/world'
+import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
 const THIRD_PERSON_CAMERA_DISTANCE = 6.8
-const THIRD_PERSON_CAMERA_HEIGHT = 2.6
 const MAX_TRAJECTORY_POINTS = 46
+const MOUSE_LOOK_SENSITIVITY = 0.0024
+const MIN_PITCH_RAD = -0.42
+const MAX_PITCH_RAD = 1.18
+const BUILD_REACH_STUDS = 18
 
-type ImpactBurst = {
-  id: number
-  kind: 'blast' | 'cleave' | 'heal'
-  x: number
-  y: number
-  z: number
-  radius: number
-  age: number
-}
+const CENTER_NDC = new Vector2(0, 0)
+const GROUND_PLANE = new Plane(new Vector3(0, 1, 0), 0)
 
 const isEditableElement = (target: EventTarget | null) =>
   target instanceof HTMLElement
   && (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+
+const requestCanvasPointerLock = (canvas: HTMLCanvasElement) => {
+  try {
+    const maybePromise = canvas.requestPointerLock?.() as unknown as Promise<void> | undefined
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      void maybePromise.catch(() => undefined)
+    }
+  } catch { /* Pointer lock may be declined outside a direct user gesture. */ }
+}
+
+const getEffectDuration = (kind: SkillVfxEvent['kind']) => {
+  if (kind === 'cleave') return 0.34
+  if (kind === 'arrow-hit') return 0.36
+  if (kind === 'heal') return 0.85
+  return 0.68
+}
 
 export const ThirdPersonCharacterController = ({
   entity,
@@ -64,6 +77,8 @@ export const ThirdPersonCharacterController = ({
   onRepairBricks,
   onPlaceBrickAt,
   onSelectHotbarSlot,
+  onCycleHotbarSlot,
+  onPointerLockChange,
   onExit,
 }: {
   entity?: WorldEntity
@@ -74,9 +89,11 @@ export const ThirdPersonCharacterController = ({
   onRepairBricks?: () => boolean
   onPlaceBrickAt?: (point: { x: number; y: number; z: number }) => void
   onSelectHotbarSlot?: (index: number) => void
+  onCycleHotbarSlot?: (delta: -1 | 1) => void
+  onPointerLockChange?: (locked: boolean) => void
   onExit?: (entityId: string, finalTransform: { x: number; y: number; z: number; rotationRadians: number }) => void
 }) => {
-  const { camera, controls, invalidate } = useThree()
+  const { camera, controls, gl, scene, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
   const collider = useMemo(() => (entity ? createThirdPersonCollider(bricks) : undefined), [bricks, entity])
   const keysRef = useRef({
@@ -97,6 +114,8 @@ export const ThirdPersonCharacterController = ({
   const onRepairBricksRef = useRef(onRepairBricks)
   const onPlaceBrickAtRef = useRef(onPlaceBrickAt)
   const onSelectHotbarSlotRef = useRef(onSelectHotbarSlot)
+  const onCycleHotbarSlotRef = useRef(onCycleHotbarSlot)
+  const onPointerLockChangeRef = useRef(onPointerLockChange)
   onExitRef.current = onExit
   selectedIdRef.current = selectedId
   onDeleteSelectedRef.current = onDeleteSelected
@@ -104,23 +123,34 @@ export const ThirdPersonCharacterController = ({
   onRepairBricksRef.current = onRepairBricks
   onPlaceBrickAtRef.current = onPlaceBrickAt
   onSelectHotbarSlotRef.current = onSelectHotbarSlot
+  onCycleHotbarSlotRef.current = onCycleHotbarSlot
+  onPointerLockChangeRef.current = onPointerLockChange
   entityRef.current = entity
   bricksRef.current = bricks
-  const forwardVec = useMemo(() => new Vector3(), [])
-  const cameraOffsetRef = useRef(new Vector3())
-  const lastTargetRef = useRef(new Vector3())
 
-  // Combat, debris & burst state
+  const forwardVec = useMemo(() => new Vector3(), [])
+  const raycaster = useMemo(() => new Raycaster(), [])
+  const tempHitNormal = useMemo(() => new Vector3(), [])
+  const tempGroundPoint = useMemo(() => new Vector3(), [])
+
+  // Spherical camera orientation around character shoulder
+  const yawRef = useRef(0)
+  const pitchRef = useRef(0.32)
+  const distanceRef = useRef(THIRD_PERSON_CAMERA_DISTANCE)
+  const isPointerLockedRef = useRef(false)
+
+  // Combat, debris & VFX state
   const bouldersRef = useRef<ActiveBoulder[]>([])
-  const burstsRef = useRef<ImpactBurst[]>([])
+  const effectsRef = useRef<SkillVfxEvent[]>([])
   const debrisRef = useRef<DebrisFragment[]>([])
   const [renderBoulders, setRenderBoulders] = useState<ActiveBoulder[]>([])
-  const [renderBursts, setRenderBursts] = useState<ImpactBurst[]>([])
+  const [renderEffects, setRenderEffects] = useState<SkillVfxEvent[]>([])
   const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
   const nextProjectileIdRef = useRef(1)
   const lastSkillTimeRef = useRef(0)
   const skillRequestedRef = useRef(false)
-  const placeRequestedRef = useRef(false)
+  const placeAtCrosshairRef = useRef(false)
+  const placeInFrontRef = useRef(false)
   const reticleRef = useRef<Mesh>(null)
 
   const entityId = entity?.id
@@ -131,15 +161,14 @@ export const ThirdPersonCharacterController = ({
   const characterRadius = isCatapult ? 1.55 : THIRD_PERSON_RADIUS
   const shoulderOffsetY = characterHeight * 0.78
   const initialCameraDistance = isCatapult ? Math.max(THIRD_PERSON_CAMERA_DISTANCE, characterHeight * 2.6) : THIRD_PERSON_CAMERA_DISTANCE
-  const initialCameraHeight = isCatapult ? THIRD_PERSON_CAMERA_HEIGHT + 1.4 : THIRD_PERSON_CAMERA_HEIGHT
 
-  // Pre-allocated aiming arc line object updated in-place each frame for catapults
+  // Pre-allocated aiming arc line updated in-place each frame for catapults
   const aimingLine = useMemo(() => {
     const geometry = new BufferGeometry()
     const positions = new Float32Array(MAX_TRAJECTORY_POINTS * 3)
     geometry.setAttribute('position', new BufferAttribute(positions, 3))
     geometry.setDrawRange(0, 0)
-    const material = new LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.75 })
+    const material = new LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.78 })
     const line = new ThreeLine(geometry, material)
     line.frustumCulled = false
     line.raycast = () => undefined
@@ -150,17 +179,19 @@ export const ThirdPersonCharacterController = ({
     aimingLine.material.dispose()
   }, [aimingLine])
 
-  // Initialize state and snap camera into close-up 3rd-person view centered on the character
+  // Initialize state, pointer lock, mouse look, and Minecraft-style controls
   useEffect(() => {
     const activeEntity = entityRef.current
+    const canvas = gl.domElement
     if (!entityId || !activeEntity) {
       stateRef.current = undefined
       bouldersRef.current = []
-      burstsRef.current = []
+      effectsRef.current = []
       debrisRef.current = []
       setRenderBoulders([])
-      setRenderBursts([])
+      setRenderEffects([])
       setRenderDebris([])
+      onPointerLockChangeRef.current?.(false)
       return
     }
     const { x, y, z, rotationRadians } = activeEntity.transform
@@ -173,22 +204,81 @@ export const ThirdPersonCharacterController = ({
       grounded: true,
       moving: false,
     }
-    if (orbit) {
-      orbit.enablePan = false
-      const targetY = y + shoulderOffsetY
-      orbit.target.set(x, targetY, z)
-      lastTargetRef.current.set(x, targetY, z)
-      const backX = -Math.sin(rotationRadians)
-      const backZ = -Math.cos(rotationRadians)
-      cameraOffsetRef.current.set(
-        backX * initialCameraDistance,
-        initialCameraHeight,
-        backZ * initialCameraDistance,
+    // Place camera directly behind the character facing forward
+    yawRef.current = rotationRadians + Math.PI
+    pitchRef.current = isCatapult ? 0.38 : 0.3
+    distanceRef.current = initialCameraDistance
+
+    const applyCameraTransform = (cx: number, cy: number, cz: number) => {
+      const targetY = cy + shoulderOffsetY
+      const cosP = Math.cos(pitchRef.current)
+      const sinP = Math.sin(pitchRef.current)
+      const dist = distanceRef.current
+      camera.position.set(
+        cx + Math.sin(yawRef.current) * cosP * dist,
+        targetY + sinP * dist,
+        cz + Math.cos(yawRef.current) * cosP * dist,
       )
-      camera.position.copy(orbit.target).add(cameraOffsetRef.current)
-      orbit.update()
+      camera.lookAt(cx, targetY, cz)
+      if (orbit) orbit.target.set(cx, targetY, cz)
+    }
+    applyCameraTransform(x, y, z)
+    invalidate()
+
+    // Request Pointer Lock immediately upon entering 3rd-person mode
+    requestCanvasPointerLock(canvas)
+
+    const syncLockState = () => {
+      const locked = document.pointerLockElement === canvas
+      isPointerLockedRef.current = locked
+      onPointerLockChangeRef.current?.(locked)
       invalidate()
     }
+    syncLockState()
+
+    const onMouseMove = (event: MouseEvent) => {
+      if (!isPointerLockedRef.current) return
+      yawRef.current -= event.movementX * MOUSE_LOOK_SENSITIVITY
+      pitchRef.current = Math.max(
+        MIN_PITCH_RAD,
+        Math.min(MAX_PITCH_RAD, pitchRef.current + event.movementY * MOUSE_LOOK_SENSITIVITY),
+      )
+      invalidate()
+    }
+
+    const onCanvasMouseDown = (event: MouseEvent) => {
+      if (!isPointerLockedRef.current) {
+        // Clicking the 3D canvas while unlocked re-engages Pointer Lock
+        if (event.button === 0) {
+          requestCanvasPointerLock(canvas)
+        }
+        return
+      }
+      if (event.button === 0) {
+        // Left-click: primary class skill / break brick (MC style)
+        event.preventDefault()
+        skillRequestedRef.current = true
+        invalidate()
+      } else if (event.button === 2) {
+        // Right-click: place active hotbar brick at center crosshair (MC style)
+        event.preventDefault()
+        placeAtCrosshairRef.current = true
+        invalidate()
+      }
+    }
+
+    const onContextMenu = (event: MouseEvent) => {
+      if (isPointerLockedRef.current) event.preventDefault()
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      if (!isPointerLockedRef.current) return
+      event.preventDefault()
+      if (Math.abs(event.deltaY) > 2) {
+        onCycleHotbarSlotRef.current?.(event.deltaY > 0 ? 1 : -1)
+      }
+    }
+
     const keys = keysRef.current
     const updateKey = (code: string, pressed: boolean) => {
       if (code === 'KeyW' || code === 'ArrowUp') keys.forward = pressed
@@ -203,9 +293,11 @@ export const ThirdPersonCharacterController = ({
     const onKeyDown = (event: KeyboardEvent) => {
       if (isEditableElement(event.target)) return
       if (event.key === 'Escape') {
-        event.preventDefault()
-        const latest = stateRef.current
-        if (latest) onExitRef.current?.(entityId, { x: latest.x, y: latest.y, z: latest.z, rotationRadians: latest.rotationRadians })
+        if (!isPointerLockedRef.current) {
+          event.preventDefault()
+          const latest = stateRef.current
+          if (latest) onExitRef.current?.(entityId, { x: latest.x, y: latest.y, z: latest.z, rotationRadians: latest.rotationRadians })
+        }
         return
       }
       if ((event.key === 'Backspace' || event.key === 'Delete') && selectedIdRef.current) {
@@ -222,7 +314,8 @@ export const ThirdPersonCharacterController = ({
       }
       if (event.code === 'KeyE') {
         event.preventDefault()
-        placeRequestedRef.current = true
+        if (isPointerLockedRef.current) placeAtCrosshairRef.current = true
+        else placeInFrontRef.current = true
         invalidate()
         return
       }
@@ -246,6 +339,9 @@ export const ThirdPersonCharacterController = ({
       skillRequestedRef.current = true
       invalidate()
     }
+    const onCustomRelock = () => {
+      requestCanvasPointerLock(canvas)
+    }
     const onBlur = () => {
       keys.forward = false
       keys.backward = false
@@ -254,32 +350,62 @@ export const ThirdPersonCharacterController = ({
       keys.jump = false
       keys.sprint = false
     }
+
+    document.addEventListener('pointerlockchange', syncLockState)
+    window.addEventListener('mousemove', onMouseMove)
+    canvas.addEventListener('mousedown', onCanvasMouseDown)
+    canvas.addEventListener('contextmenu', onContextMenu)
+    canvas.addEventListener('wheel', onWheel, { passive: false })
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
     window.addEventListener('brick-flow-third-person-skill', onCustomSkill)
+    window.addEventListener('brick-flow-third-person-relock', onCustomRelock)
+
     return () => {
+      document.removeEventListener('pointerlockchange', syncLockState)
+      window.removeEventListener('mousemove', onMouseMove)
+      canvas.removeEventListener('mousedown', onCanvasMouseDown)
+      canvas.removeEventListener('contextmenu', onContextMenu)
+      canvas.removeEventListener('wheel', onWheel)
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
       window.removeEventListener('brick-flow-third-person-skill', onCustomSkill)
+      window.removeEventListener('brick-flow-third-person-relock', onCustomRelock)
       onBlur()
-      if (orbit) orbit.enablePan = true
+      if (document.pointerLockElement === canvas) {
+        try { document.exitPointerLock?.() } catch { /* ignore */ }
+      }
+      isPointerLockedRef.current = false
+      onPointerLockChangeRef.current?.(false)
+      if (orbit) {
+        orbit.enablePan = true
+        orbit.update()
+      }
       const currentEntity = entityRef.current
       if (currentEntity) currentEntity.behaviorState = 'idle'
     }
-  }, [camera, entityId, initialCameraDistance, initialCameraHeight, invalidate, orbit, shoulderOffsetY])
+  }, [camera, entityId, gl.domElement, initialCameraDistance, invalidate, isCatapult, orbit, shoulderOffsetY])
 
   useFrame((_threeState, deltaSeconds) => {
     const activeEntity = entityRef.current
     const current = stateRef.current
     if (!activeEntity || !current || !collider) return
 
-    if (orbit) {
-      cameraOffsetRef.current.subVectors(camera.position, lastTargetRef.current)
-    }
-
+    // Apply spherical camera locked strictly to character shoulder
+    const cosP = Math.cos(pitchRef.current)
+    const sinP = Math.sin(pitchRef.current)
+    const dist = distanceRef.current
+    const prevTargetY = current.y + shoulderOffsetY
+    camera.position.set(
+      current.x + Math.sin(yawRef.current) * cosP * dist,
+      prevTargetY + sinP * dist,
+      current.z + Math.cos(yawRef.current) * cosP * dist,
+    )
+    camera.lookAt(current.x, prevTargetY, current.z)
     camera.getWorldDirection(forwardVec)
+
     const keys = keysRef.current
     const wasGrounded = current.grounded
     const next = stepThirdPersonPhysics(
@@ -314,18 +440,44 @@ export const ThirdPersonCharacterController = ({
     activeEntity.transform.rotationRadians = next.rotationRadians
     activeEntity.behaviorState = next.moving ? 'moving' : 'idle'
 
-    if (orbit) {
-      orbit.enablePan = false
-      const targetY = next.y + shoulderOffsetY
-      orbit.target.set(next.x, targetY, next.z)
-      lastTargetRef.current.set(next.x, targetY, next.z)
-      camera.position.copy(orbit.target).add(cameraOffsetRef.current)
-      orbit.update()
+    // Keep camera locked to updated character position
+    const targetY = next.y + shoulderOffsetY
+    camera.position.set(
+      next.x + Math.sin(yawRef.current) * cosP * dist,
+      targetY + sinP * dist,
+      next.z + Math.cos(yawRef.current) * cosP * dist,
+    )
+    camera.lookAt(next.x, targetY, next.z)
+    if (orbit) orbit.target.set(next.x, targetY, next.z)
+    camera.getWorldDirection(forwardVec)
+
+    // Right-click / E crosshair raycast brick placement (MC style)
+    if (placeAtCrosshairRef.current) {
+      placeAtCrosshairRef.current = false
+      raycaster.setFromCamera(CENTER_NDC, camera)
+      const hits = raycaster.intersectObjects(scene.children, true).filter((hit) => hit.distance <= BUILD_REACH_STUDS + dist)
+      const hit = hits[0]
+      if (hit) {
+        if (hit.face) {
+          tempHitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize()
+        } else {
+          tempHitNormal.set(0, 1, 0)
+        }
+        onPlaceBrickAtRef.current?.({
+          x: hit.point.x + tempHitNormal.x * 0.25,
+          y: Math.max(0, hit.point.y + (tempHitNormal.y > 0.5 ? 0 : tempHitNormal.y * 0.2)),
+          z: hit.point.z + tempHitNormal.z * 0.25,
+        })
+      } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
+        const groundDist = Math.hypot(tempGroundPoint.x - next.x, tempGroundPoint.z - next.z)
+        if (groundDist <= BUILD_REACH_STUDS) {
+          onPlaceBrickAtRef.current?.({ x: tempGroundPoint.x, y: 0, z: tempGroundPoint.z })
+        }
+      }
     }
 
-    // Place active hotbar brick directly in front of character on E
-    if (placeRequestedRef.current) {
-      placeRequestedRef.current = false
+    if (placeInFrontRef.current) {
+      placeInFrontRef.current = false
       const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
       const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
       const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
@@ -365,15 +517,18 @@ export const ThirdPersonCharacterController = ({
       impact: CatapultVec3,
       blastRadius: number,
       enableCollapse: boolean,
-      burstKind: 'blast' | 'cleave',
+      vfxKind: SkillVfxEvent['kind'],
+      yaw = 0,
+      vfxOrigin: CatapultVec3 = impact,
     ) => {
       const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, blastRadius, enableCollapse)
-      burstsRef.current.push({
+      effectsRef.current.push({
         id: nextProjectileIdRef.current++,
-        kind: burstKind,
-        x: impact.x,
-        y: impact.y,
-        z: impact.z,
+        kind: vfxKind,
+        x: vfxOrigin.x,
+        y: vfxOrigin.y,
+        z: vfxOrigin.z,
+        yaw,
         radius: blastRadius,
         age: 0,
       })
@@ -383,14 +538,14 @@ export const ThirdPersonCharacterController = ({
           destroyedIds,
           impact,
           () => nextProjectileIdRef.current++,
-          burstKind === 'blast' ? 48 : 18,
+          vfxKind === 'blast' ? 48 : 18,
         )
         debrisRef.current = [...debrisRef.current.slice(-40), ...newDebris]
         onDestroyBricksRef.current?.(destroyedIds)
       }
     }
 
-    // All-class F active skills
+    // Primary left-click / F skill execution
     let visualsDirty = false
     if (skillRequestedRef.current) {
       skillRequestedRef.current = false
@@ -400,6 +555,7 @@ export const ThirdPersonCharacterController = ({
         const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
         const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
         const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
+        const facingYaw = Math.atan2(fx, fz)
 
         if (roleId === 'catapult') {
           const origin: CatapultVec3 = { x: next.x, y: next.y + characterHeight * 0.92, z: next.z }
@@ -431,28 +587,34 @@ export const ThirdPersonCharacterController = ({
           visualsDirty = true
         } else if (roleId === 'priest') {
           const repaired = onRepairBricksRef.current?.()
-          burstsRef.current.push({
+          effectsRef.current.push({
             id: nextProjectileIdRef.current++,
             kind: 'heal',
             x: next.x,
-            y: next.y + 0.5,
+            y: next.y,
             z: next.z,
-            radius: 3.4,
+            yaw: facingYaw,
+            radius: 3.6,
             age: 0,
           })
           if (repaired !== false) playHealRepairSound()
           visualsDirty = true
         } else {
-          // Knight melee cleave
-          activeEntity.transform.rotationRadians = Math.atan2(fx, fz)
-          stateRef.current = { ...next, rotationRadians: activeEntity.transform.rotationRadians }
+          // Knight sweeping crescent sword cleave + crosshair mining
+          activeEntity.transform.rotationRadians = facingYaw
+          stateRef.current = { ...next, rotationRadians: facingYaw }
           playSwordSwingSound()
-          const impact: CatapultVec3 = {
+          const cleaveCenter: CatapultVec3 = {
             x: next.x + fx * KNIGHT_CLEAVE_RANGE,
             y: next.y + characterHeight * 0.55,
             z: next.z + fz * KNIGHT_CLEAVE_RANGE,
           }
-          triggerImpactDestruction(impact, KNIGHT_CLEAVE_RADIUS, false, 'cleave')
+          const slashOrigin: CatapultVec3 = {
+            x: next.x,
+            y: next.y + characterHeight * 0.56,
+            z: next.z,
+          }
+          triggerImpactDestruction(cleaveCenter, KNIGHT_CLEAVE_RADIUS, false, 'cleave', facingYaw, slashOrigin)
           visualsDirty = true
         }
       }
@@ -469,7 +631,7 @@ export const ThirdPersonCharacterController = ({
             triggerImpactDestruction(impact, CATAPULT_BLAST_RADIUS, true, 'blast')
           } else {
             playBrickBreakSound()
-            triggerImpactDestruction(impact, 1.15, false, 'cleave')
+            triggerImpactDestruction(impact, 1.15, false, 'arrow-hit')
           }
         } else if (moved.age < 5) {
           surviving.push(moved)
@@ -479,11 +641,11 @@ export const ThirdPersonCharacterController = ({
       visualsDirty = true
     }
 
-    // Step impact bursts
-    if (burstsRef.current.length > 0) {
-      burstsRef.current = burstsRef.current
-        .map((burst) => ({ ...burst, age: burst.age + Math.min(deltaSeconds, 0.05) }))
-        .filter((burst) => burst.age < 0.48)
+    // Step skill VFX
+    if (effectsRef.current.length > 0) {
+      effectsRef.current = effectsRef.current
+        .map((fx) => ({ ...fx, age: fx.age + Math.min(deltaSeconds, 0.05) }))
+        .filter((fx) => fx.age < getEffectDuration(fx.kind))
       visualsDirty = true
     }
 
@@ -495,7 +657,7 @@ export const ThirdPersonCharacterController = ({
 
     if (visualsDirty) {
       setRenderBoulders([...bouldersRef.current])
-      setRenderBursts([...burstsRef.current])
+      setRenderEffects([...effectsRef.current])
       setRenderDebris([...debrisRef.current])
     }
 
@@ -507,7 +669,7 @@ export const ThirdPersonCharacterController = ({
       || Math.abs(dz) > 1e-5
       || keys.jump
       || bouldersRef.current.length > 0
-      || burstsRef.current.length > 0
+      || effectsRef.current.length > 0
       || debrisRef.current.length > 0
     ) {
       invalidate()
@@ -527,65 +689,7 @@ export const ThirdPersonCharacterController = ({
           </mesh>
         </>
       )}
-      {renderBoulders.map((boulder) => (
-        boulder.kind === 'arrow' ? (
-          <mesh
-            key={boulder.id}
-            position={[boulder.x, boulder.y, boulder.z]}
-            rotation={[Math.PI / 2, Math.atan2(boulder.vx, boulder.vz), 0]}
-            raycast={() => null}
-          >
-            <cylinderGeometry args={[0.05, 0.05, 1.1, 8]} />
-            <meshStandardMaterial color="#b45309" roughness={0.6} />
-          </mesh>
-        ) : (
-          <mesh
-            key={boulder.id}
-            position={[boulder.x, boulder.y, boulder.z]}
-            rotation={[boulder.age * 7, boulder.age * 5, 0]}
-            castShadow
-            raycast={() => null}
-          >
-            <dodecahedronGeometry args={[0.58, 1]} />
-            <meshStandardMaterial color="#57534e" roughness={0.92} />
-          </mesh>
-        )
-      ))}
-      {renderBursts.map((burst) => {
-        const t = Math.min(1, burst.age / 0.48)
-        const scale = 0.55 + t * (burst.radius * 1.15)
-        const color = burst.kind === 'heal'
-          ? '#facc15'
-          : burst.kind === 'cleave'
-            ? '#38bdf8'
-            : t < 0.35 ? '#fb923c' : '#cbd5e1'
-        return (
-          <mesh key={burst.id} position={[burst.x, burst.y, burst.z]} scale={[scale, scale, scale]} raycast={() => null}>
-            <sphereGeometry args={[1, 14, 12]} />
-            <meshBasicMaterial color={color} transparent opacity={(1 - t) * 0.5} depthWrite={false} />
-          </mesh>
-        )
-      })}
-      {renderDebris.map((fragment) => {
-        const fade = fragment.age > 1.35 ? Math.max(0, 1 - (fragment.age - 1.35) / 0.55) : 1
-        return (
-          <mesh
-            key={fragment.id}
-            position={[fragment.x, fragment.y, fragment.z]}
-            rotation={[fragment.rx, fragment.ry, fragment.rz]}
-            scale={[fragment.sx, fragment.sy, fragment.sz]}
-            raycast={() => null}
-          >
-            <boxGeometry args={[1, 1, 1]} />
-            <meshStandardMaterial
-              color={fragment.color}
-              roughness={0.5}
-              transparent={fade < 1}
-              opacity={fade}
-            />
-          </mesh>
-        )
-      })}
+      <ThirdPersonSkillVfx projectiles={renderBoulders} effects={renderEffects} debris={renderDebris} />
     </group>
   )
 }
