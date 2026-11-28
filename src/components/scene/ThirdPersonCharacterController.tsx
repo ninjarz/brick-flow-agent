@@ -173,7 +173,6 @@ export const ThirdPersonCharacterController = ({
       grounded: true,
       moving: false,
     }
-    const prevEnablePan = orbit?.enablePan ?? true
     if (orbit) {
       orbit.enablePan = false
       const targetY = y + shoulderOffsetY
@@ -265,7 +264,7 @@ export const ThirdPersonCharacterController = ({
       window.removeEventListener('blur', onBlur)
       window.removeEventListener('brick-flow-third-person-skill', onCustomSkill)
       onBlur()
-      if (orbit) orbit.enablePan = prevEnablePan
+      if (orbit) orbit.enablePan = true
       const currentEntity = entityRef.current
       if (currentEntity) currentEntity.behaviorState = 'idle'
     }
