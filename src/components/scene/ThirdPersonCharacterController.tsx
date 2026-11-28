@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Mesh } from 'three'
+import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import {
@@ -34,19 +34,34 @@ import {
   stepThirdPersonPhysics,
   type ThirdPersonState,
 } from '../../lib/thirdPersonPhysics'
+import type { VoxelPlacementSurface } from '../../lib/voxelBlockState'
 import type { PlacedBrick } from '../../types/bricks'
 import type { WorldEntity } from '../../types/world'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
-const THIRD_PERSON_CAMERA_DISTANCE = 6.8
 const MAX_TRAJECTORY_POINTS = 46
 const MOUSE_LOOK_SENSITIVITY = 0.0024
-const MIN_PITCH_RAD = -0.42
-const MAX_PITCH_RAD = 1.18
-const BUILD_REACH_STUDS = 18
+const MIN_PITCH_RAD = -Math.PI * 0.46
+const MAX_PITCH_RAD = Math.PI * 0.46
+const BUILD_REACH_STUDS = 14
 
 const CENTER_NDC = new Vector2(0, 0)
 const GROUND_PLANE = new Plane(new Vector3(0, 1, 0), 0)
+
+const shouldIgnoreRaycastObject = (object: Object3D) => {
+  let current: Object3D | null = object
+  while (current) {
+    if (current.userData.placementGhost === true || current.userData.ignoreFirstPersonRaycast === true) {
+      return true
+    }
+    current = current.parent
+  }
+  return false
+}
+
+const triggerHandSwing = () => {
+  window.dispatchEvent(new Event('brick-flow-fp-hand-action'))
+}
 
 const isEditableElement = (target: EventTarget | null) =>
   target instanceof HTMLElement
@@ -76,6 +91,9 @@ export const ThirdPersonCharacterController = ({
   onDestroyBricks,
   onRepairBricks,
   onPlaceBrickAt,
+  onPreviewSurfaceChange,
+  onPlacePreviewBrick,
+  onRotateHeldBrick,
   onSelectHotbarSlot,
   onCycleHotbarSlot,
   onPointerLockChange,
@@ -88,6 +106,9 @@ export const ThirdPersonCharacterController = ({
   onDestroyBricks?: (brickIds: Set<string>) => void
   onRepairBricks?: () => boolean
   onPlaceBrickAt?: (point: { x: number; y: number; z: number }) => void
+  onPreviewSurfaceChange?: (surface: VoxelPlacementSurface | undefined) => void
+  onPlacePreviewBrick?: () => void
+  onRotateHeldBrick?: () => void
   onSelectHotbarSlot?: (index: number) => void
   onCycleHotbarSlot?: (delta: -1 | 1) => void
   onPointerLockChange?: (locked: boolean) => void
@@ -113,6 +134,9 @@ export const ThirdPersonCharacterController = ({
   const onDestroyBricksRef = useRef(onDestroyBricks)
   const onRepairBricksRef = useRef(onRepairBricks)
   const onPlaceBrickAtRef = useRef(onPlaceBrickAt)
+  const onPreviewSurfaceChangeRef = useRef(onPreviewSurfaceChange)
+  const onPlacePreviewBrickRef = useRef(onPlacePreviewBrick)
+  const onRotateHeldBrickRef = useRef(onRotateHeldBrick)
   const onSelectHotbarSlotRef = useRef(onSelectHotbarSlot)
   const onCycleHotbarSlotRef = useRef(onCycleHotbarSlot)
   const onPointerLockChangeRef = useRef(onPointerLockChange)
@@ -122,6 +146,9 @@ export const ThirdPersonCharacterController = ({
   onDestroyBricksRef.current = onDestroyBricks
   onRepairBricksRef.current = onRepairBricks
   onPlaceBrickAtRef.current = onPlaceBrickAt
+  onPreviewSurfaceChangeRef.current = onPreviewSurfaceChange
+  onPlacePreviewBrickRef.current = onPlacePreviewBrick
+  onRotateHeldBrickRef.current = onRotateHeldBrick
   onSelectHotbarSlotRef.current = onSelectHotbarSlot
   onCycleHotbarSlotRef.current = onCycleHotbarSlot
   onPointerLockChangeRef.current = onPointerLockChange
@@ -133,11 +160,11 @@ export const ThirdPersonCharacterController = ({
   const tempHitNormal = useMemo(() => new Vector3(), [])
   const tempGroundPoint = useMemo(() => new Vector3(), [])
 
-  // Spherical camera orientation around character shoulder
+  // First-person eye orientation (YXZ Euler: yaw around Y, pitch around X)
   const yawRef = useRef(0)
-  const pitchRef = useRef(0.32)
-  const distanceRef = useRef(THIRD_PERSON_CAMERA_DISTANCE)
+  const pitchRef = useRef(-0.08)
   const isPointerLockedRef = useRef(false)
+  const lastPreviewKeyRef = useRef('')
 
   // Combat, debris & VFX state
   const bouldersRef = useRef<ActiveBoulder[]>([])
@@ -149,8 +176,7 @@ export const ThirdPersonCharacterController = ({
   const nextProjectileIdRef = useRef(1)
   const lastSkillTimeRef = useRef(0)
   const skillRequestedRef = useRef(false)
-  const placeAtCrosshairRef = useRef(false)
-  const placeInFrontRef = useRef(false)
+  const placeRequestedRef = useRef(false)
   const reticleRef = useRef<Mesh>(null)
 
   const entityId = entity?.id
@@ -159,8 +185,7 @@ export const ThirdPersonCharacterController = ({
   const definition = entity ? worldEntityDefinitionById.get(entity.definitionId) : undefined
   const characterHeight = definition?.visual.heightStuds ?? 2.0
   const characterRadius = isCatapult ? 1.55 : THIRD_PERSON_RADIUS
-  const shoulderOffsetY = characterHeight * 0.78
-  const initialCameraDistance = isCatapult ? Math.max(THIRD_PERSON_CAMERA_DISTANCE, characterHeight * 2.6) : THIRD_PERSON_CAMERA_DISTANCE
+  const eyeOffsetY = isCatapult ? characterHeight * 0.95 : characterHeight * 0.86
 
   // Pre-allocated aiming arc line updated in-place each frame for catapults
   const aimingLine = useMemo(() => {
@@ -179,7 +204,7 @@ export const ThirdPersonCharacterController = ({
     aimingLine.material.dispose()
   }, [aimingLine])
 
-  // Initialize state, pointer lock, mouse look, and Minecraft-style controls
+  // Initialize first-person state, pointer lock, mouse look, and Minecraft-style controls
   useEffect(() => {
     const activeEntity = entityRef.current
     const canvas = gl.domElement
@@ -191,6 +216,8 @@ export const ThirdPersonCharacterController = ({
       setRenderBoulders([])
       setRenderEffects([])
       setRenderDebris([])
+      lastPreviewKeyRef.current = ''
+      onPreviewSurfaceChangeRef.current?.(undefined)
       onPointerLockChangeRef.current?.(false)
       return
     }
@@ -204,28 +231,20 @@ export const ThirdPersonCharacterController = ({
       grounded: true,
       moving: false,
     }
-    // Place camera directly behind the character facing forward
+    // Look forward in the character's facing direction (Three.js -Z is yaw=0)
     yawRef.current = rotationRadians + Math.PI
-    pitchRef.current = isCatapult ? 0.38 : 0.3
-    distanceRef.current = initialCameraDistance
+    pitchRef.current = isCatapult ? 0.06 : -0.06
+    lastPreviewKeyRef.current = ''
 
-    const applyCameraTransform = (cx: number, cy: number, cz: number) => {
-      const targetY = cy + shoulderOffsetY
-      const cosP = Math.cos(pitchRef.current)
-      const sinP = Math.sin(pitchRef.current)
-      const dist = distanceRef.current
-      camera.position.set(
-        cx + Math.sin(yawRef.current) * cosP * dist,
-        targetY + sinP * dist,
-        cz + Math.cos(yawRef.current) * cosP * dist,
-      )
-      camera.lookAt(cx, targetY, cz)
-      if (orbit) orbit.target.set(cx, targetY, cz)
+    const applyFirstPersonCamera = (cx: number, cy: number, cz: number) => {
+      camera.position.set(cx, cy + eyeOffsetY, cz)
+      camera.rotation.order = 'YXZ'
+      camera.rotation.set(pitchRef.current, yawRef.current, 0)
     }
-    applyCameraTransform(x, y, z)
+    applyFirstPersonCamera(x, y, z)
     invalidate()
 
-    // Request Pointer Lock immediately upon entering 3rd-person mode
+    // Request Pointer Lock immediately upon entering first-person mode
     requestCanvasPointerLock(canvas)
 
     const syncLockState = () => {
@@ -241,14 +260,13 @@ export const ThirdPersonCharacterController = ({
       yawRef.current -= event.movementX * MOUSE_LOOK_SENSITIVITY
       pitchRef.current = Math.max(
         MIN_PITCH_RAD,
-        Math.min(MAX_PITCH_RAD, pitchRef.current + event.movementY * MOUSE_LOOK_SENSITIVITY),
+        Math.min(MAX_PITCH_RAD, pitchRef.current - event.movementY * MOUSE_LOOK_SENSITIVITY),
       )
       invalidate()
     }
 
     const onCanvasMouseDown = (event: MouseEvent) => {
       if (!isPointerLockedRef.current) {
-        // Clicking the 3D canvas while unlocked re-engages Pointer Lock
         if (event.button === 0) {
           requestCanvasPointerLock(canvas)
         }
@@ -258,11 +276,13 @@ export const ThirdPersonCharacterController = ({
         // Left-click: primary class skill / break brick (MC style)
         event.preventDefault()
         skillRequestedRef.current = true
+        triggerHandSwing()
         invalidate()
       } else if (event.button === 2) {
-        // Right-click: place active hotbar brick at center crosshair (MC style)
+        // Right-click: place currently previewed hotbar brick (MC style)
         event.preventDefault()
-        placeAtCrosshairRef.current = true
+        placeRequestedRef.current = true
+        triggerHandSwing()
         invalidate()
       }
     }
@@ -309,13 +329,20 @@ export const ThirdPersonCharacterController = ({
       if (event.code === 'KeyF') {
         event.preventDefault()
         skillRequestedRef.current = true
+        triggerHandSwing()
         invalidate()
         return
       }
       if (event.code === 'KeyE') {
         event.preventDefault()
-        if (isPointerLockedRef.current) placeAtCrosshairRef.current = true
-        else placeInFrontRef.current = true
+        placeRequestedRef.current = true
+        triggerHandSwing()
+        invalidate()
+        return
+      }
+      if (event.code === 'KeyR') {
+        event.preventDefault()
+        onRotateHeldBrickRef.current?.()
         invalidate()
         return
       }
@@ -337,6 +364,7 @@ export const ThirdPersonCharacterController = ({
     }
     const onCustomSkill = () => {
       skillRequestedRef.current = true
+      triggerHandSwing()
       invalidate()
     }
     const onCustomRelock = () => {
@@ -378,32 +406,37 @@ export const ThirdPersonCharacterController = ({
         try { document.exitPointerLock?.() } catch { /* ignore */ }
       }
       isPointerLockedRef.current = false
+      lastPreviewKeyRef.current = ''
+      onPreviewSurfaceChangeRef.current?.(undefined)
       onPointerLockChangeRef.current?.(false)
-      if (orbit) {
+      // Pull camera smoothly back behind the character so OrbitControls resumes cleanly
+      const latest = stateRef.current
+      if (latest && orbit) {
+        const backX = Math.sin(yawRef.current)
+        const backZ = Math.cos(yawRef.current)
+        camera.position.set(latest.x + backX * 6.5, latest.y + eyeOffsetY + 2.4, latest.z + backZ * 6.5)
+        orbit.target.set(latest.x, latest.y + eyeOffsetY * 0.75, latest.z)
+        orbit.enablePan = true
+        orbit.update()
+      } else if (orbit) {
         orbit.enablePan = true
         orbit.update()
       }
       const currentEntity = entityRef.current
       if (currentEntity) currentEntity.behaviorState = 'idle'
     }
-  }, [camera, entityId, gl.domElement, initialCameraDistance, invalidate, isCatapult, orbit, shoulderOffsetY])
+  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, isCatapult, orbit])
 
   useFrame((_threeState, deltaSeconds) => {
     const activeEntity = entityRef.current
     const current = stateRef.current
     if (!activeEntity || !current || !collider) return
 
-    // Apply spherical camera locked strictly to character shoulder
-    const cosP = Math.cos(pitchRef.current)
-    const sinP = Math.sin(pitchRef.current)
-    const dist = distanceRef.current
-    const prevTargetY = current.y + shoulderOffsetY
-    camera.position.set(
-      current.x + Math.sin(yawRef.current) * cosP * dist,
-      prevTargetY + sinP * dist,
-      current.z + Math.cos(yawRef.current) * cosP * dist,
-    )
-    camera.lookAt(current.x, prevTargetY, current.z)
+    // Apply first-person eye camera orientation before stepping movement
+    camera.position.set(current.x, current.y + eyeOffsetY, current.z)
+    camera.rotation.order = 'YXZ'
+    camera.rotation.set(pitchRef.current, yawRef.current, 0)
+    camera.updateMatrixWorld()
     camera.getWorldDirection(forwardVec)
 
     const keys = keysRef.current
@@ -428,64 +461,83 @@ export const ThirdPersonCharacterController = ({
     if (wasGrounded && !next.grounded && next.vy > 1) {
       playJumpSound()
     }
-    stateRef.current = next
+    const lookYaw = Math.atan2(forwardVec.x, forwardVec.z)
+    const syncedNext = { ...next, rotationRadians: lookYaw }
+    stateRef.current = syncedNext
 
-    const dx = next.x - current.x
-    const dy = next.y - current.y
-    const dz = next.z - current.z
+    const dx = syncedNext.x - current.x
+    const dy = syncedNext.y - current.y
+    const dz = syncedNext.z - current.z
 
-    activeEntity.transform.x = next.x
-    activeEntity.transform.y = next.y
-    activeEntity.transform.z = next.z
-    activeEntity.transform.rotationRadians = next.rotationRadians
-    activeEntity.behaviorState = next.moving ? 'moving' : 'idle'
+    activeEntity.transform.x = syncedNext.x
+    activeEntity.transform.y = syncedNext.y
+    activeEntity.transform.z = syncedNext.z
+    activeEntity.transform.rotationRadians = lookYaw
+    activeEntity.behaviorState = syncedNext.moving ? 'moving' : 'idle'
 
-    // Keep camera locked to updated character position
-    const targetY = next.y + shoulderOffsetY
-    camera.position.set(
-      next.x + Math.sin(yawRef.current) * cosP * dist,
-      targetY + sinP * dist,
-      next.z + Math.cos(yawRef.current) * cosP * dist,
-    )
-    camera.lookAt(next.x, targetY, next.z)
-    if (orbit) orbit.target.set(next.x, targetY, next.z)
+    // Keep first-person camera anchored strictly to updated eye position
+    camera.position.set(syncedNext.x, syncedNext.y + eyeOffsetY, syncedNext.z)
+    camera.rotation.order = 'YXZ'
+    camera.rotation.set(pitchRef.current, yawRef.current, 0)
+    camera.updateMatrixWorld()
     camera.getWorldDirection(forwardVec)
 
-    // Right-click / E crosshair raycast brick placement (MC style)
-    if (placeAtCrosshairRef.current) {
-      placeAtCrosshairRef.current = false
-      raycaster.setFromCamera(CENTER_NDC, camera)
-      const hits = raycaster.intersectObjects(scene.children, true).filter((hit) => hit.distance <= BUILD_REACH_STUDS + dist)
-      const hit = hits[0]
-      if (hit) {
-        if (hit.face) {
-          tempHitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize()
-        } else {
-          tempHitNormal.set(0, 1, 0)
-        }
-        onPlaceBrickAtRef.current?.({
-          x: hit.point.x + tempHitNormal.x * 0.25,
-          y: Math.max(0, hit.point.y + (tempHitNormal.y > 0.5 ? 0 : tempHitNormal.y * 0.2)),
-          z: hit.point.z + tempHitNormal.z * 0.25,
-        })
-      } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
-        const groundDist = Math.hypot(tempGroundPoint.x - next.x, tempGroundPoint.z - next.z)
-        if (groundDist <= BUILD_REACH_STUDS) {
-          onPlaceBrickAtRef.current?.({ x: tempGroundPoint.x, y: 0, z: tempGroundPoint.z })
+    // Continuous center-crosshair raycast for live Minecraft-style brick placement preview
+    raycaster.setFromCamera(CENTER_NDC, camera)
+    const hits = raycaster.intersectObjects(scene.children, true).filter(
+      (hit) => hit.distance <= BUILD_REACH_STUDS && !shouldIgnoreRaycastObject(hit.object),
+    )
+    const hit = hits[0]
+    let previewSurface: VoxelPlacementSurface | undefined
+    if (hit) {
+      if (hit.face) {
+        tempHitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize()
+      } else {
+        tempHitNormal.set(0, 1, 0)
+      }
+      const isSideHit = Math.abs(tempHitNormal.y) < 0.5
+      previewSurface = {
+        x: hit.point.x + (isSideHit ? tempHitNormal.x * 0.42 : 0),
+        y: Math.max(0, hit.point.y + (tempHitNormal.y < -0.5 ? -0.4 : 0)),
+        z: hit.point.z + (isSideHit ? tempHitNormal.z * 0.42 : 0),
+        normalX: tempHitNormal.x,
+        normalY: tempHitNormal.y,
+        normalZ: tempHitNormal.z,
+        viewDirectionX: forwardVec.x,
+        viewDirectionZ: forwardVec.z,
+      }
+    } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
+      const groundDist = Math.hypot(tempGroundPoint.x - syncedNext.x, tempGroundPoint.z - syncedNext.z)
+      if (groundDist <= BUILD_REACH_STUDS && groundDist >= 0.8) {
+        previewSurface = {
+          x: tempGroundPoint.x,
+          y: 0,
+          z: tempGroundPoint.z,
+          normalX: 0,
+          normalY: 1,
+          normalZ: 0,
+          viewDirectionX: forwardVec.x,
+          viewDirectionZ: forwardVec.z,
         }
       }
     }
 
-    if (placeInFrontRef.current) {
-      placeInFrontRef.current = false
-      const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
-      const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
-      const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
-      onPlaceBrickAtRef.current?.({
-        x: next.x + fx * (characterRadius + 1.8),
-        y: next.y,
-        z: next.z + fz * (characterRadius + 1.8),
-      })
+    const previewKey = previewSurface
+      ? `${Math.round(previewSurface.x * 2)}:${Math.round(previewSurface.y * 5)}:${Math.round(previewSurface.z * 2)}:${Math.round(previewSurface.normalX)}:${Math.round(previewSurface.normalY)}:${Math.round(previewSurface.normalZ)}`
+      : ''
+    if (previewKey !== lastPreviewKeyRef.current) {
+      lastPreviewKeyRef.current = previewKey
+      onPreviewSurfaceChangeRef.current?.(previewSurface)
+    }
+
+    // Right-click / E places the exact previewed brick (or fallback at crosshair surface)
+    if (placeRequestedRef.current) {
+      placeRequestedRef.current = false
+      if (onPlacePreviewBrickRef.current) {
+        onPlacePreviewBrickRef.current()
+      } else if (previewSurface) {
+        onPlaceBrickAtRef.current?.({ x: previewSurface.x, y: previewSurface.y, z: previewSurface.z })
+      }
     }
 
     // Catapult live parabolic aiming arc
@@ -679,7 +731,7 @@ export const ThirdPersonCharacterController = ({
   if (!entityId) return null
 
   return (
-    <group>
+    <group userData={{ ignoreFirstPersonRaycast: true }}>
       {isCatapult && (
         <>
           <primitive object={aimingLine} />

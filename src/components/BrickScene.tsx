@@ -99,9 +99,13 @@ export type BrickSceneProps = {
   worldEntityPlacementPreview?: WorldEntity
   selectedWorldEntityId?: string
   controlledWorldEntityId?: string
+  firstPersonHeldBrick?: PlacedBrick
   onThirdPersonDestroyBricks?: (brickIds: Set<string>) => void
   onThirdPersonRepair?: () => boolean
   onThirdPersonPlaceBrickAt?: (point: { x: number; y: number; z: number }) => void
+  onFirstPersonPreviewSurfaceChange?: (surface: VoxelPlacementSurface | undefined) => void
+  onFirstPersonPlacePreviewBrick?: () => void
+  onFirstPersonRotateHeldBrick?: () => void
   onThirdPersonSelectHotbarSlot?: (index: number) => void
   onThirdPersonCycleHotbarSlot?: (delta: -1 | 1) => void
   onThirdPersonPointerLockChange?: (locked: boolean) => void
@@ -2566,21 +2570,22 @@ const WorldProjectileMesh = ({ projectile, elapsedSeconds, paused }: {
   )
 }
 
-const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, placementActive, hiddenEntityIdSet, showHiddenObjects, onSelect }: {
+const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, onSelect }: {
   entities: WorldEntity[]
   events: WorldEvent[]
   elapsedSeconds: number
   paused: boolean
   preview?: WorldEntity
   selectedId?: string
+  controlledEntityId?: string
   placementActive: boolean
   hiddenEntityIdSet: Set<string>
   showHiddenObjects: boolean
   onSelect?: (id: string) => void
 }) => {
   const renderedEntities = useMemo(
-    () => entities.filter((entity) => showHiddenObjects || !hiddenEntityIdSet.has(entity.id)),
-    [entities, hiddenEntityIdSet, showHiddenObjects],
+    () => entities.filter((entity) => entity.id !== controlledEntityId && (showHiddenObjects || !hiddenEntityIdSet.has(entity.id))),
+    [controlledEntityId, entities, hiddenEntityIdSet, showHiddenObjects],
   )
   const projectiles = useMemo(
     () => getWorldProjectileVisuals(events, renderedEntities, elapsedSeconds),
@@ -2614,6 +2619,102 @@ const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, s
   )
 }
 
+
+const FirstPersonHeldBrick = ({ brick }: { brick?: PlacedBrick }) => {
+  const rootRef = useRef<Group>(null)
+  const handRef = useRef<Group>(null)
+  const prevCamPosRef = useRef<Vector3>()
+  const walkPhaseRef = useRef(0)
+  const swingProgressRef = useRef(1)
+  const { invalidate } = useThree()
+
+  useEffect(() => {
+    const onSwing = () => {
+      swingProgressRef.current = 0
+      invalidate()
+    }
+    window.addEventListener('brick-flow-fp-hand-action', onSwing)
+    return () => window.removeEventListener('brick-flow-fp-hand-action', onSwing)
+  }, [invalidate])
+
+  const definition = brick ? brickById.get(brick.brickId) : undefined
+  const frame = useMemo(
+    () => (brick && definition ? getBrickWorldFrame(definition, brick.pose) : undefined),
+    [brick, definition],
+  )
+  const scale = useMemo(() => {
+    if (!frame) return 0.22
+    const maxDim = Math.max(frame.width, frame.height, frame.depth, 1)
+    return Math.min(0.22, 0.34 / maxDim)
+  }, [frame])
+
+  useFrame(({ camera }, deltaSeconds) => {
+    const root = rootRef.current
+    const hand = handRef.current
+    if (!root || !hand) return
+
+    root.position.copy(camera.position)
+    root.quaternion.copy(camera.quaternion)
+
+    const dt = Math.min(deltaSeconds, 0.05)
+    let moveSpeed = 0
+    if (prevCamPosRef.current) {
+      const dx = camera.position.x - prevCamPosRef.current.x
+      const dz = camera.position.z - prevCamPosRef.current.z
+      moveSpeed = Math.hypot(dx, dz) / Math.max(dt, 1e-4)
+      prevCamPosRef.current.copy(camera.position)
+    } else {
+      prevCamPosRef.current = camera.position.clone()
+    }
+
+    if (moveSpeed > 0.35) {
+      walkPhaseRef.current += dt * 9.5
+    }
+    const bobAmp = Math.min(1, moveSpeed / 6) * 0.022
+    const bobX = Math.cos(walkPhaseRef.current) * bobAmp
+    const bobY = Math.abs(Math.sin(walkPhaseRef.current)) * bobAmp
+
+    let swingArc = 0
+    if (swingProgressRef.current < 1) {
+      swingProgressRef.current = Math.min(1, swingProgressRef.current + dt * 5.2)
+      swingArc = Math.sin(swingProgressRef.current * Math.PI)
+      invalidate()
+    }
+
+    hand.position.set(
+      0.44 + bobX - swingArc * 0.09,
+      -0.31 - bobY - swingArc * 0.06,
+      -0.86 - swingArc * 0.14,
+    )
+    hand.rotation.set(
+      0.24 - swingArc * 0.58,
+      -0.62 + swingArc * 0.28,
+      0.12 - swingArc * 0.18,
+    )
+  })
+
+  if (!brick || !definition || !frame) return null
+
+  return (
+    <group ref={rootRef} renderOrder={40} userData={{ ignoreFirstPersonRaycast: true }}>
+      <group ref={handRef} position={[0.44, -0.31, -0.86]} rotation={[0.24, -0.62, 0.12]} scale={[scale, scale, scale]}>
+        <group position={[-frame.x, -frame.y, -frame.z]}>
+          <BrickMesh
+            brick={brick}
+            selected={false}
+            highlighted={false}
+            floating={false}
+            preferDetailedGeometry
+            showEdges
+            ghost={false}
+            placementActive={false}
+            onSelect={() => {}}
+          />
+        </group>
+      </group>
+    </group>
+  )
+}
 
 const PlacementGhosts = ({ bricks, offset, onConfirmPlacement, onCancelPlacement }: {
   bricks: PlacedBrick[]
@@ -2721,9 +2822,13 @@ export const BrickScene = ({
   worldEntityPlacementPreview,
   selectedWorldEntityId,
   controlledWorldEntityId,
+  firstPersonHeldBrick,
   onThirdPersonDestroyBricks,
   onThirdPersonRepair,
   onThirdPersonPlaceBrickAt,
+  onFirstPersonPreviewSurfaceChange,
+  onFirstPersonPlacePreviewBrick,
+  onFirstPersonRotateHeldBrick,
   onThirdPersonSelectHotbarSlot,
   onThirdPersonCycleHotbarSlot,
   onThirdPersonPointerLockChange,
@@ -3121,7 +3226,7 @@ export const BrickScene = ({
             onCancelPlacement={sceneCallbacks.onCancelPlacement}
           />
         )}
-        {placementActive && (
+        {(placementActive || (Boolean(controlledWorldEntityId) && placementPreviewBricks.length > 0)) && (
           <PlacementGhosts
             bricks={placementPreviewBricks}
             offset={placementGhostOffset}
@@ -3136,6 +3241,7 @@ export const BrickScene = ({
           paused={worldPaused}
           preview={worldEntityPlacementPreview}
           selectedId={selectedWorldEntityId}
+          controlledEntityId={controlledWorldEntityId}
           placementActive={placementActive}
           hiddenEntityIdSet={hiddenWorldEntityIdSet}
           showHiddenObjects={showHiddenObjects}
@@ -3168,11 +3274,17 @@ export const BrickScene = ({
         onDestroyBricks={onThirdPersonDestroyBricks}
         onRepairBricks={onThirdPersonRepair}
         onPlaceBrickAt={onThirdPersonPlaceBrickAt}
+        onPreviewSurfaceChange={onFirstPersonPreviewSurfaceChange}
+        onPlacePreviewBrick={onFirstPersonPlacePreviewBrick}
+        onRotateHeldBrick={onFirstPersonRotateHeldBrick}
         onSelectHotbarSlot={onThirdPersonSelectHotbarSlot}
         onCycleHotbarSlot={onThirdPersonCycleHotbarSlot}
         onPointerLockChange={onThirdPersonPointerLockChange}
         onExit={onExitThirdPersonControl}
       />
+      {controlledWorldEntityId && firstPersonHeldBrick && (
+        <FirstPersonHeldBrick brick={firstPersonHeldBrick} />
+      )}
       <CameraFrame
         centerX={gridFrame.modelCenterX}
         centerY={gridFrame.centerY}
@@ -3183,7 +3295,7 @@ export const BrickScene = ({
       />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
-      <CameraPeekUpdater enabled={cameraPeekEnabled} exemptBounds={selectionExemptBounds} />
+      <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds} />
       <CameraAzimuthObserver onChange={sceneCallbacks.onCameraAzimuthChange} />
       <SceneAnimationDriver
         active={Boolean(controlledWorldEntityId) || (worldEntities.length > 0 && !worldPaused)}

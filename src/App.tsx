@@ -360,6 +360,8 @@ function App() {
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
   const [isThirdPersonPointerLocked, setIsThirdPersonPointerLocked] = useState(false)
+  const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
+  const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
@@ -1890,6 +1892,58 @@ function App() {
     })
     return true
   }, [setPlan])
+
+  const activeHotbarSlot = thirdPersonHotbar[Math.min(thirdPersonHotbarIndex, Math.max(0, thirdPersonHotbar.length - 1))]
+
+  const firstPersonHeldBrick = useMemo<PlacedBrick | undefined>(() => {
+    if (!activeControlledWorldEntityId || !activeHotbarSlot) return undefined
+    const base = makeBrick(activeHotbarSlot.brickId, activeHotbarSlot.color, 0, 0, 0, firstPersonBrickRotation)
+    return synchronizeVoxelBlockStates([base])[0]
+  }, [activeControlledWorldEntityId, activeHotbarSlot, firstPersonBrickRotation])
+
+  const firstPersonPreviewBricks = useMemo<PlacedBrick[]>(() => {
+    if (!activeControlledWorldEntityId || !firstPersonHeldBrick || !firstPersonPreviewSurface) return []
+    const stationaryData = getStationarySpatialState(plan.bricks, new Set())
+    const surfaceY = normalizeYStud(firstPersonPreviewSurface.normalY < -0.5 ? 0 : firstPersonPreviewSurface.y)
+    const def = brickById.get(firstPersonHeldBrick.brickId)
+    const dropPoint = def?.pack === 'lego'
+      ? { x: firstPersonPreviewSurface.x, z: firstPersonPreviewSurface.z, surfaceY }
+      : { x: firstPersonPreviewSurface.x, z: firstPersonPreviewSurface.z }
+    const dropped = dropBrickGroupAtPoint([firstPersonHeldBrick], firstPersonHeldBrick.id, dropPoint, stationaryData)
+    if (!dropped || dropped.length === 0) return []
+    const adjusted = applyVoxelPlacementSurface(dropped, firstPersonPreviewSurface)
+    const previewIdSet = new Set(adjusted.map((brick) => brick.id))
+    const contextual = synchronizeVoxelBlockStates([
+      ...stationaryData.stationaryBricks,
+      ...adjusted,
+    ]).filter((brick) => previewIdSet.has(brick.id))
+    return contextual.length === adjusted.length ? contextual : adjusted
+  }, [activeControlledWorldEntityId, firstPersonHeldBrick, firstPersonPreviewSurface, getStationarySpatialState, plan.bricks])
+
+  const firstPersonPreviewBricksRef = useRef<PlacedBrick[]>([])
+  firstPersonPreviewBricksRef.current = firstPersonPreviewBricks
+
+  const handleFirstPersonPlacePreviewBrick = useCallback(() => {
+    const preview = firstPersonPreviewBricksRef.current[0]
+    if (!preview) return
+    const placed: PlacedBrick = {
+      ...preview,
+      id: makeBrick(preview.brickId, preview.color, 0, 0, 0).id,
+    }
+    setPlan((current) => ({
+      ...current,
+      bricks: [...current.bricks, placed],
+      steps: [
+        ...current.steps,
+        ...createSingleBrickSteps([placed]),
+      ],
+    }))
+    playBrickPlaceSound()
+  }, [setPlan])
+
+  const handleFirstPersonRotateHeldBrick = useCallback(() => {
+    setFirstPersonBrickRotation((current) => ((current + 1) % 4) as 0 | 1 | 2 | 3)
+  }, [])
 
   const handleThirdPersonPlaceBrickAt = useCallback((point: { x: number; y: number; z: number }) => {
     const slot = thirdPersonHotbar[Math.min(thirdPersonHotbarIndex, Math.max(0, thirdPersonHotbar.length - 1))]
@@ -3587,9 +3641,13 @@ function App() {
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
+              firstPersonHeldBrick={firstPersonHeldBrick}
               onThirdPersonDestroyBricks={handleThirdPersonDestroyBricks}
               onThirdPersonRepair={handleThirdPersonRepair}
               onThirdPersonPlaceBrickAt={handleThirdPersonPlaceBrickAt}
+              onFirstPersonPreviewSurfaceChange={setFirstPersonPreviewSurface}
+              onFirstPersonPlacePreviewBrick={handleFirstPersonPlacePreviewBrick}
+              onFirstPersonRotateHeldBrick={handleFirstPersonRotateHeldBrick}
               onThirdPersonSelectHotbarSlot={(index) => {
                 if (index >= 0 && index < thirdPersonHotbar.length) setThirdPersonHotbarIndex(index)
               }}
@@ -3601,7 +3659,7 @@ function App() {
               }}
               onThirdPersonPointerLockChange={setIsThirdPersonPointerLocked}
               onExitThirdPersonControl={exitThirdPersonControl}
-              placementPreviewBricks={placementSession?.previewBricks}
+              placementPreviewBricks={activeControlledWorldEntityId ? firstPersonPreviewBricks : placementSession?.previewBricks}
               placementGhostOffset={placementGhostOffset}
               placementSourceBrickIds={placementSourceBrickIds}
               placementActive={Boolean(placementSession || worldEntityPlacement)}
