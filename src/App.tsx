@@ -17,9 +17,10 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Trash2, Undo2, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
+import { LazyBrickGlyph } from './components/LazyBrickGlyph'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
 import type { BrickSceneTransform, BrickSceneViewMode } from './components/BrickScene'
 import { ControlPanel } from './components/ControlPanel'
@@ -27,7 +28,7 @@ import type { AssetLibraryKind, LocalizedFinishedAsset } from './components/Asse
 import { SceneErrorBoundary } from './components/SceneErrorBoundary'
 import { useWorkspace } from './hooks/useWorkspace'
 import { useWorldSimulationLoop } from './hooks/useWorldSimulationLoop'
-import { brickById, getDefaultBrickColor } from './data/basicBricks'
+import { brickById, brickDefinitions, getDefaultBrickColor } from './data/basicBricks'
 import { worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './data/worldScenarios'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
@@ -46,7 +47,7 @@ import type { ObjImportResult } from './lib/objImport'
 import { parseImportedProject, type ImportText } from './lib/planFileIO'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
-import { getBrickIdsInBlastRadius } from './lib/catapultBallistics'
+import { isSoundMuted, playBrickPlaceSound, setSoundMuted } from './lib/soundEffects'
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
 import { isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
@@ -357,6 +358,9 @@ function App() {
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
+  const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
+  const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
+  const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
     () => (controlledWorldEntityId
       ? world.entities.find((entity) => entity.id === controlledWorldEntityId && entity.health > 0)
@@ -1832,9 +1836,31 @@ function App() {
     setControlledWorldEntityId('')
   }, [controlledWorldEntityId, setWorld])
 
-  const handleCatapultImpact = useCallback((impact: { x: number; y: number; z: number }, blastRadius: number) => {
-    const destroyedIds = getBrickIdsInBlastRadius(planRef.current.bricks, impact, blastRadius)
+  const thirdPersonHotbar = useMemo(() => {
+    const colorById = new Map<string, BrickColor>()
+    for (const brick of plan.bricks) {
+      if (!colorById.has(brick.brickId)) colorById.set(brick.brickId, brick.color)
+    }
+    const used = brickDefinitions
+      .filter((def) => (brickCounts[def.id] ?? 0) > 0)
+      .sort((a, b) => (brickCounts[b.id] ?? 0) - (brickCounts[a.id] ?? 0))
+      .slice(0, 9)
+    const fallback = used.length > 0 ? used : brickDefinitions.filter((def) => def.pack === 'lego').slice(0, 9)
+    return fallback.map((def) => ({
+      brickId: def.id,
+      name: def.name,
+      kind: def.kind,
+      footprint: def.footprint,
+      color: colorById.get(def.id) ?? getDefaultBrickColor(def),
+    }))
+  }, [brickCounts, plan.bricks])
+
+  const handleThirdPersonDestroyBricks = useCallback((destroyedIds: Set<string>) => {
     if (destroyedIds.size === 0) return
+    const removed = planRef.current.bricks.filter((brick) => destroyedIds.has(brick.id))
+    if (removed.length > 0) {
+      destroyedBricksHistoryRef.current = [...destroyedBricksHistoryRef.current.slice(-11), removed]
+    }
     setPlan((current) => {
       const remaining = current.bricks.filter((brick) => !destroyedIds.has(brick.id))
       if (remaining.length === current.bricks.length) return current
@@ -1848,6 +1874,47 @@ function App() {
       })
     })
   }, [planRef, setPlan])
+
+  const handleThirdPersonRepair = useCallback(() => {
+    const lastBatch = destroyedBricksHistoryRef.current.pop()
+    if (!lastBatch || lastBatch.length === 0) return false
+    setPlan((current) => {
+      const existingIds = new Set(current.bricks.map((b) => b.id))
+      const toRestore = lastBatch.filter((b) => !existingIds.has(b.id))
+      if (toRestore.length === 0) return current
+      return {
+        ...current,
+        bricks: [...current.bricks, ...toRestore],
+      }
+    })
+    return true
+  }, [setPlan])
+
+  const handleThirdPersonPlaceBrickAt = useCallback((point: { x: number; y: number; z: number }) => {
+    const slot = thirdPersonHotbar[Math.min(thirdPersonHotbarIndex, Math.max(0, thirdPersonHotbar.length - 1))]
+    if (!slot) return
+    const nextBrick = synchronizeVoxelBlockStates([
+      makeBrick(slot.brickId, slot.color, 0, 0, 0),
+    ])[0]
+    const stationaryData = getStationarySpatialState(planRef.current.bricks, new Set())
+    const dropped = dropBrickGroupAtPoint(
+      [nextBrick],
+      nextBrick.id,
+      { x: point.x, z: point.z, surfaceY: normalizeYStud(point.y) },
+      stationaryData,
+    )
+    if (!dropped || dropped.length === 0) return
+    const placed = dropped[0]
+    setPlan((current) => ({
+      ...current,
+      bricks: [...current.bricks, placed],
+      steps: [
+        ...current.steps,
+        ...createSingleBrickSteps([placed]),
+      ],
+    }))
+    playBrickPlaceSound()
+  }, [getStationarySpatialState, planRef, setPlan, thirdPersonHotbar, thirdPersonHotbarIndex])
 
   const placementGhostOffset = useMemo(() => {
     if (!placementSession?.backgroundDropPoint) return undefined
@@ -3519,7 +3586,12 @@ function App() {
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
-              onCatapultImpact={handleCatapultImpact}
+              onThirdPersonDestroyBricks={handleThirdPersonDestroyBricks}
+              onThirdPersonRepair={handleThirdPersonRepair}
+              onThirdPersonPlaceBrickAt={handleThirdPersonPlaceBrickAt}
+              onThirdPersonSelectHotbarSlot={(index) => {
+                if (index >= 0 && index < thirdPersonHotbar.length) setThirdPersonHotbarIndex(index)
+              }}
               onExitThirdPersonControl={exitThirdPersonControl}
               placementPreviewBricks={placementSession?.previewBricks}
               placementGhostOffset={placementGhostOffset}
@@ -3599,26 +3671,61 @@ function App() {
             onClose={() => selectBrick('')}
           />
           {controlledWorldEntity && (
-            <div className="third-person-hud" role="status">
-              <Gamepad2 size={16} />
-              <strong>{controlledWorldEntity.name}</strong>
-              <span>{controlledWorldEntity.definitionId === 'catapult' ? t('worldEntity.catapultHudHint') : t('worldEntity.thirdPersonHudHint')}</span>
-              {controlledWorldEntity.definitionId === 'catapult' && (
+            <div className="third-person-hud-stack">
+              <div className="third-person-hud" role="status">
+                <Gamepad2 size={16} />
+                <strong>{controlledWorldEntity.name}</strong>
+                <span>{controlledWorldEntity.definitionId === 'catapult' ? t('worldEntity.catapultHudHint') : t('worldEntity.thirdPersonHudHint')}</span>
                 <button
                   type="button"
-                  className="third-person-fire-button"
-                  onClick={() => window.dispatchEvent(new Event('brick-flow-catapult-fire'))}
+                  className={`third-person-skill-button role-${controlledWorldEntity.definitionId}`}
+                  onClick={() => window.dispatchEvent(new Event('brick-flow-third-person-skill'))}
                 >
-                  {t('worldEntity.catapultFire')}
+                  {t(`worldEntity.skill.${controlledWorldEntity.definitionId}`)}
                 </button>
+                <button
+                  type="button"
+                  className="third-person-mute-button"
+                  aria-label={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
+                  title={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
+                  onClick={() => {
+                    const next = !sfxMuted
+                    setSfxMuted(next)
+                    setSoundMuted(next)
+                  }}
+                >
+                  {sfxMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                </button>
+                <button
+                  type="button"
+                  className="third-person-exit-button"
+                  onClick={() => exitThirdPersonControl(controlledWorldEntity.id, controlledWorldEntity.transform)}
+                >
+                  {t('worldEntity.exitThirdPerson')}
+                </button>
+              </div>
+              {thirdPersonHotbar.length > 0 && (
+                <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
+                  {thirdPersonHotbar.map((slot, index) => (
+                    <button
+                      key={slot.brickId}
+                      type="button"
+                      className={`third-person-hotbar-slot${index === thirdPersonHotbarIndex ? ' active' : ''}`}
+                      title={`${index + 1}: ${slot.name}`}
+                      onClick={() => setThirdPersonHotbarIndex(index)}
+                    >
+                      <span className="hotbar-index">{index + 1}</span>
+                      <LazyBrickGlyph
+                        brickId={slot.brickId}
+                        kind={slot.kind}
+                        footprint={slot.footprint}
+                        color={slot.color}
+                        className="hotbar-glyph"
+                      />
+                    </button>
+                  ))}
+                </div>
               )}
-              <button
-                type="button"
-                className="third-person-exit-button"
-                onClick={() => exitThirdPersonControl(controlledWorldEntity.id, controlledWorldEntity.transform)}
-              >
-                {t('worldEntity.exitThirdPerson')}
-              </button>
             </div>
           )}
           {selectedWorldEntity && !activeControlledWorldEntityId && (

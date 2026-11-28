@@ -1,0 +1,210 @@
+/**
+ * Lightweight procedural Web Audio synthesizer for tactile LEGO & siege SFX.
+ * Zero external audio assets; safely no-ops in headless / non-AudioContext environments.
+ */
+
+let audioCtx: AudioContext | null = null
+let muted = false
+
+export const isSoundMuted = () => muted
+export const setSoundMuted = (next: boolean) => { muted = next }
+
+const getAudioContext = (): AudioContext | null => {
+  if (muted || typeof window === 'undefined') return null
+  const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!Ctor) return null
+  if (!audioCtx) {
+    try { audioCtx = new Ctor() } catch { return null }
+  }
+  if (audioCtx.state === 'suspended') {
+    void audioCtx.resume().catch(() => undefined)
+  }
+  return audioCtx
+}
+
+const playNoiseBurst = (
+  ctx: AudioContext,
+  duration: number,
+  volume: number,
+  filterFreq: number,
+  filterType: BiquadFilterType = 'bandpass',
+  startDelay = 0,
+) => {
+  const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration))
+  const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < sampleCount; i++) data[i] = Math.random() * 2 - 1
+
+  const source = ctx.createBufferSource()
+  source.buffer = buffer
+
+  const filter = ctx.createBiquadFilter()
+  filter.type = filterType
+  filter.frequency.value = filterFreq
+
+  const gain = ctx.createGain()
+  const t0 = ctx.currentTime + startDelay
+  gain.gain.setValueAtTime(volume, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + duration)
+
+  source.connect(filter)
+  filter.connect(gain)
+  gain.connect(ctx.destination)
+  source.start(t0)
+  source.stop(t0 + duration + 0.01)
+}
+
+/** Crisp plastic LEGO brick snap/click. */
+export const playBrickPlaceSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'triangle'
+  osc.frequency.setValueAtTime(720, t0)
+  osc.frequency.exponentialRampToValueAtTime(340, t0 + 0.045)
+  gain.gain.setValueAtTime(0.16, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.05)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.055)
+  playNoiseBurst(ctx, 0.028, 0.09, 2400, 'highpass')
+}
+
+/** Short crunchy brick pop when breaking/deleting. */
+export const playBrickBreakSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  playNoiseBurst(ctx, 0.07, 0.14, 1500, 'bandpass')
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'square'
+  osc.frequency.setValueAtTime(260, t0)
+  osc.frequency.exponentialRampToValueAtTime(95, t0 + 0.07)
+  gain.gain.setValueAtTime(0.08, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.08)
+}
+
+/** Light upward hop sound on Space jump. */
+export const playJumpSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(210, t0)
+  osc.frequency.exponentialRampToValueAtTime(420, t0 + 0.09)
+  gain.gain.setValueAtTime(0.09, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.1)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.11)
+}
+
+/** Wooden catapult arm launch twang. */
+export const playCatapultLaunchSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sawtooth'
+  osc.frequency.setValueAtTime(140, t0)
+  osc.frequency.exponentialRampToValueAtTime(72, t0 + 0.18)
+  gain.gain.setValueAtTime(0.16, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.21)
+  playNoiseBurst(ctx, 0.14, 0.12, 650, 'bandpass')
+}
+
+/** Deep boulder impact boom + scattering LEGO brick clatter. */
+export const playExplosionSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(125, t0)
+  osc.frequency.exponentialRampToValueAtTime(34, t0 + 0.34)
+  gain.gain.setValueAtTime(0.32, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.36)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.38)
+  playNoiseBurst(ctx, 0.28, 0.22, 420, 'lowpass')
+  // Secondary brick clatter clicks
+  playNoiseBurst(ctx, 0.06, 0.1, 2200, 'bandpass', 0.08)
+  playNoiseBurst(ctx, 0.06, 0.08, 1900, 'bandpass', 0.16)
+}
+
+/** Crisp bowstring release for archer. */
+export const playArrowShotSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'triangle'
+  osc.frequency.setValueAtTime(520, t0)
+  osc.frequency.exponentialRampToValueAtTime(180, t0 + 0.09)
+  gain.gain.setValueAtTime(0.14, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.1)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.11)
+  playNoiseBurst(ctx, 0.05, 0.09, 3200, 'highpass')
+}
+
+/** Metallic sword slash for knight. */
+export const playSwordSwingSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  playNoiseBurst(ctx, 0.11, 0.16, 2600, 'bandpass')
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(880, t0)
+  osc.frequency.exponentialRampToValueAtTime(310, t0 + 0.1)
+  gain.gain.setValueAtTime(0.09, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.12)
+}
+
+/** Warm harmonic restoration chime for priest repair. */
+export const playHealRepairSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const notes = [523.25, 659.25, 783.99]
+  notes.forEach((freq, index) => {
+    const t0 = ctx.currentTime + index * 0.055
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(freq, t0)
+    gain.gain.setValueAtTime(0.11, t0)
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start(t0)
+    osc.stop(t0 + 0.3)
+  })
+}

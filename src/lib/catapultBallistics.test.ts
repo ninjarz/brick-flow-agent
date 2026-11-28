@@ -4,9 +4,12 @@ import { createThirdPersonCollider } from './thirdPersonPhysics'
 import {
   CATAPULT_BLAST_RADIUS,
   computeCatapultLaunchVelocity,
+  computeDestructionWithCollapse,
   getBrickIdsInBlastRadius,
   sampleCatapultTrajectory,
+  spawnDebrisFromBricks,
   stepCatapultBoulder,
+  stepDebrisFragments,
   type ActiveBoulder,
 } from './catapultBallistics'
 
@@ -31,7 +34,7 @@ describe('catapultBallistics', () => {
     const trajectory = sampleCatapultTrajectory(origin, vel, collider)
     expect(trajectory.length).toBeGreaterThan(2)
 
-    let boulder: ActiveBoulder = { id: 1, ...origin, vx: vel.x, vy: vel.y, vz: vel.z, age: 0 }
+    let boulder: ActiveBoulder = { id: 1, kind: 'stone', ...origin, vx: vel.x, vy: vel.y, vz: vel.z, age: 0 }
     let impact: { x: number; y: number; z: number } | undefined
     for (let i = 0; i < 120 && !impact; i++) {
       const stepped = stepCatapultBoulder(boulder, collider, 0.025)
@@ -42,5 +45,24 @@ describe('catapultBallistics', () => {
     const destroyed = getBrickIdsInBlastRadius(wallBricks, impact!, CATAPULT_BLAST_RADIUS)
     expect(destroyed.size).toBeGreaterThan(0)
     expect(destroyed.has(wallBricks[3].id)).toBe(false)
+  })
+
+  it('collapses unsupported upper bricks when the base is blasted away and bounces debris', () => {
+    const tower = [
+      makeBrick('brick-2x2', 'gray', 0, 0, 0),
+      makeBrick('brick-2x2', 'gray', 0, 1.2, 0),
+      makeBrick('brick-2x2', 'red', 0, 2.4, 0),
+      makeBrick('brick-2x2', 'red', 0, 3.6, 0),
+    ]
+    const { destroyedIds, collapsedIds } = computeDestructionWithCollapse(tower, { x: 1, y: 0.4, z: 1 }, 1.0, true)
+    expect(destroyedIds.has(tower[0].id)).toBe(true)
+    expect(collapsedIds.has(tower[2].id)).toBe(true)
+    expect(collapsedIds.has(tower[3].id)).toBe(true)
+
+    let id = 1
+    let debris = spawnDebrisFromBricks(tower, destroyedIds, { x: 1, y: 0.4, z: 1 }, () => id++)
+    expect(debris.length).toBeGreaterThan(0)
+    for (let i = 0; i < 30; i++) debris = stepDebrisFragments(debris, 0.03)
+    expect(debris.every((f) => f.y >= f.sy * 0.5 - 1e-4)).toBe(true)
   })
 })

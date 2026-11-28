@@ -99,7 +99,10 @@ export type BrickSceneProps = {
   worldEntityPlacementPreview?: WorldEntity
   selectedWorldEntityId?: string
   controlledWorldEntityId?: string
-  onCatapultImpact?: (impact: { x: number; y: number; z: number }, blastRadius: number) => void
+  onThirdPersonDestroyBricks?: (brickIds: Set<string>) => void
+  onThirdPersonRepair?: () => boolean
+  onThirdPersonPlaceBrickAt?: (point: { x: number; y: number; z: number }) => void
+  onThirdPersonSelectHotbarSlot?: (index: number) => void
   onExitThirdPersonControl?: (entityId: string, finalTransform: { x: number; y: number; z: number; rotationRadians: number }) => void
   placementPreviewBricks?: PlacedBrick[]
   placementGhostOffset?: { x: number; y: number; z: number }
@@ -148,7 +151,7 @@ const isPlacementGhostObject = (object: Object3D) => {
   return false
 }
 
-const getFirstPlacementSurfacePoint = (event: ThreeEvent<PointerEvent>) => {
+const getFirstPlacementSurfacePoint = (event: ThreeEvent<PointerEvent | MouseEvent>) => {
   const surfaceHit = event.intersections.find((intersection) => !isPlacementGhostObject(intersection.object))
   const point = surfaceHit?.point ?? event.point
   const normal = surfaceHit?.face?.normal
@@ -2716,7 +2719,10 @@ export const BrickScene = ({
   worldEntityPlacementPreview,
   selectedWorldEntityId,
   controlledWorldEntityId,
-  onCatapultImpact,
+  onThirdPersonDestroyBricks,
+  onThirdPersonRepair,
+  onThirdPersonPlaceBrickAt,
+  onThirdPersonSelectHotbarSlot,
   onExitThirdPersonControl,
   placementPreviewBricks = emptySceneBricks,
   placementGhostOffset,
@@ -3053,6 +3059,11 @@ export const BrickScene = ({
           event.stopPropagation()
           event.nativeEvent.preventDefault()
           sceneCallbacks.onCancelPlacement?.()
+        } : controlledWorldEntityId && onThirdPersonPlaceBrickAt ? (event) => {
+          event.stopPropagation()
+          event.nativeEvent.preventDefault()
+          const surface = getFirstPlacementSurfacePoint(event)
+          onThirdPersonPlaceBrickAt({ x: surface.x, y: Math.max(0, surface.y), z: surface.z })
         } : undefined}
       >
         <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} onBackgroundClick={clearBackgroundSelection} />
@@ -3150,7 +3161,10 @@ export const BrickScene = ({
         bricks={visibleBricks}
         selectedId={selectedId}
         onDeleteSelected={sceneCallbacks.onDeleteSelected}
-        onCatapultImpact={onCatapultImpact}
+        onDestroyBricks={onThirdPersonDestroyBricks}
+        onRepairBricks={onThirdPersonRepair}
+        onPlaceBrickAt={onThirdPersonPlaceBrickAt}
+        onSelectHotbarSlot={onThirdPersonSelectHotbarSlot}
         onExit={onExitThirdPersonControl}
       />
       <CameraFrame

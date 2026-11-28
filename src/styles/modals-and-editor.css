@@ -1689,16 +1689,24 @@ button:disabled {
   box-shadow: 0 6px 16px rgba(37, 99, 235, 0.28);
 }
 
-.third-person-hud {
+.third-person-hud-stack {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  bottom: 16px;
   transform: translateX(-50%);
   z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 28px);
+}
+
+.third-person-hud {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 7px 14px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.88);
   color: #f8fafc;
@@ -1713,7 +1721,11 @@ button:disabled {
   font-size: 12px;
 }
 
-.third-person-exit-button {
+.third-person-exit-button,
+.third-person-mute-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 4px 10px;
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 999px;
@@ -1724,11 +1736,16 @@ button:disabled {
   cursor: pointer;
 }
 
-.third-person-exit-button:hover {
+.third-person-mute-button {
+  padding: 5px 8px;
+}
+
+.third-person-exit-button:hover,
+.third-person-mute-button:hover {
   background: rgba(255, 255, 255, 0.24);
 }
 
-.third-person-fire-button {
+.third-person-skill-button {
   padding: 4px 12px;
   border: 1px solid #f59e0b;
   border-radius: 999px;
@@ -1739,8 +1756,83 @@ button:disabled {
   cursor: pointer;
 }
 
-.third-person-fire-button:hover {
+.third-person-skill-button.role-knight {
+  border-color: #38bdf8;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+}
+
+.third-person-skill-button.role-archer {
+  border-color: #34d399;
+  background: linear-gradient(135deg, #10b981, #059669);
+}
+
+.third-person-skill-button.role-priest {
+  border-color: #facc15;
+  background: linear-gradient(135deg, #eab308, #ca8a04);
+}
+
+.third-person-skill-button:hover {
   filter: brightness(1.08);
+}
+
+.third-person-hotbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.84);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
+}
+
+.third-person-hotbar-slot {
+  position: relative;
+  width: 48px;
+  height: 44px;
+  padding: 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, transform 0.12s ease;
+}
+
+.third-person-hotbar-slot:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.third-person-hotbar-slot.active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.24);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
+}
+
+.third-person-hotbar-slot .hotbar-index {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  color: #e2e8f0;
+  line-height: 1;
+}
+
+.third-person-hotbar-slot .hotbar-glyph {
+  width: 34px;
+  height: 28px;
+  display: block;
+}
+
+.third-person-hotbar-slot .hotbar-glyph img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .world-entity-stats {

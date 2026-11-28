@@ -1,15 +1,32 @@
+import { colorHex } from '../data/basicBricks'
 import type { PlacedBrick } from '../types/bricks'
-import { getBrickBounds } from './planUtils'
+import { createBuildGraph, getBrickBounds } from './planUtils'
 import type { ThirdPersonCollider } from './thirdPersonPhysics'
 
 export const CATAPULT_LAUNCH_SPEED = 32
 export const CATAPULT_GRAVITY = -24
 export const CATAPULT_BLAST_RADIUS = 3.2
 export const CATAPULT_COOLDOWN_SECONDS = 0.45
+export const ARCHER_ARROW_SPEED = 42
+export const ARCHER_GRAVITY = -9
+export const KNIGHT_CLEAVE_RANGE = 2.6
+export const KNIGHT_CLEAVE_RADIUS = 1.6
 
 export type CatapultVec3 = { x: number; y: number; z: number }
 
 export type ActiveBoulder = {
+  id: number
+  kind: 'stone' | 'arrow'
+  x: number
+  y: number
+  z: number
+  vx: number
+  vy: number
+  vz: number
+  age: number
+}
+
+export type DebrisFragment = {
   id: number
   x: number
   y: number
@@ -17,6 +34,16 @@ export type ActiveBoulder = {
   vx: number
   vy: number
   vz: number
+  rx: number
+  ry: number
+  rz: number
+  vrx: number
+  vry: number
+  vrz: number
+  sx: number
+  sy: number
+  sz: number
+  color: string
   age: number
 }
 
@@ -110,7 +137,7 @@ export const sampleCatapultTrajectory = (
   return points
 }
 
-/** Advances a flying boulder with substepping so fast stones never tunnel through thin walls. */
+/** Advances a flying boulder or arrow with substepping so fast projectiles never tunnel through thin walls. */
 export const stepCatapultBoulder = (
   boulder: ActiveBoulder,
   collider: ThirdPersonCollider,
@@ -119,22 +146,180 @@ export const stepCatapultBoulder = (
   const dt = Math.min(Math.max(deltaSeconds, 0), 0.05)
   const substeps = 4
   const subDt = dt / substeps
+  const gravity = boulder.kind === 'arrow' ? ARCHER_GRAVITY : CATAPULT_GRAVITY
+  const hitRadius = boulder.kind === 'arrow' ? 0.25 : 0.42
   const { vx, vz } = boulder
   let { x, y, z, vy, age } = boulder
   for (let s = 0; s < substeps; s++) {
     x += vx * subDt
-    y += vy * subDt + 0.5 * CATAPULT_GRAVITY * subDt * subDt
+    y += vy * subDt + 0.5 * gravity * subDt * subDt
     z += vz * subDt
-    vy += CATAPULT_GRAVITY * subDt
+    vy += gravity * subDt
     age += subDt
     if (y <= 0.15) {
       return { boulder: { ...boulder, x, y: 0.15, z, vx, vy, vz, age }, impact: { x, y: 0.15, z } }
     }
-    if (age > 0.08 && doesPointHitCollider(x, y, z, collider, 0.42)) {
+    if (age > 0.05 && doesPointHitCollider(x, y, z, collider, hitRadius)) {
       return { boulder: { ...boulder, x, y, z, vx, vy, vz, age }, impact: { x, y, z } }
     }
   }
   return { boulder: { ...boulder, x, y, z, vx, vy, vz, age } }
+}
+
+/** Computes initial arrow velocity along camera aim with slight upward loft. */
+export const computeArcherArrowVelocity = (
+  cameraForward: CatapultVec3,
+  speed = ARCHER_ARROW_SPEED,
+): CatapultVec3 => {
+  const len = Math.hypot(cameraForward.x, cameraForward.y, cameraForward.z)
+  if (len < 1e-6) return { x: 0, y: 2, z: -speed }
+  return {
+    x: (cameraForward.x / len) * speed,
+    y: (cameraForward.y / len) * speed + 2.2,
+    z: (cameraForward.z / len) * speed,
+  }
+}
+
+/**
+ * Finds all bricks destroyed by an impact: both direct blast hits AND any
+ * bricks that lose ground support and collapse as a result (up to maxCollapse).
+ */
+export const computeDestructionWithCollapse = (
+  bricks: PlacedBrick[],
+  impact: CatapultVec3,
+  blastRadius = CATAPULT_BLAST_RADIUS,
+  enableCollapse = true,
+): { destroyedIds: Set<string>; collapsedIds: Set<string> } => {
+  const directIds = getBrickIdsInBlastRadius(bricks, impact, blastRadius)
+  const collapsedIds = new Set<string>()
+  if (!enableCollapse || directIds.size === 0) {
+    return { destroyedIds: directIds, collapsedIds }
+  }
+  const remaining = bricks.filter((brick) => !directIds.has(brick.id))
+  if (remaining.length === 0) return { destroyedIds: directIds, collapsedIds }
+
+  // Find bricks that were grounded before (or just check newly ungrounded bricks near the blast)
+  const graphAfter = createBuildGraph(remaining)
+  for (let i = 0; i < remaining.length; i++) {
+    const brick = remaining[i]
+    if (!graphAfter.groundedIds.has(brick.id)) {
+      collapsedIds.add(brick.id)
+    }
+  }
+  const destroyedIds = new Set(directIds)
+  for (const id of collapsedIds) destroyedIds.add(id)
+  return { destroyedIds, collapsedIds }
+}
+
+/** Spawns up to maxFragments tumbling colored 3D brick debris pieces from destroyed bricks. */
+export const spawnDebrisFromBricks = (
+  bricks: PlacedBrick[],
+  destroyedIds: Set<string>,
+  impact: CatapultVec3,
+  nextId: () => number,
+  maxFragments = 48,
+): DebrisFragment[] => {
+  const candidates: PlacedBrick[] = []
+  for (let i = 0; i < bricks.length; i++) {
+    if (destroyedIds.has(bricks[i].id)) candidates.push(bricks[i])
+  }
+  if (candidates.length === 0) return []
+  const stride = Math.max(1, Math.ceil(candidates.length / maxFragments))
+  const fragments: DebrisFragment[] = []
+  for (let i = 0; i < candidates.length && fragments.length < maxFragments; i += stride) {
+    const brick = candidates[i]
+    const b = getBrickBounds(brick)
+    if (!b) continue
+    const cx = (b.minX + b.maxX) * 0.5
+    const cy = (b.minY + b.maxY) * 0.5
+    const cz = (b.minZ + b.maxZ) * 0.5
+    const dx = cx - impact.x
+    const dy = cy - impact.y
+    const dz = cz - impact.z
+    const dist = Math.max(0.4, Math.hypot(dx, dy, dz))
+    const blastSpeed = Math.min(18, 9.5 / Math.sqrt(dist) + Math.random() * 5)
+    fragments.push({
+      id: nextId(),
+      x: cx,
+      y: Math.max(0.2, cy),
+      z: cz,
+      vx: (dx / dist) * blastSpeed + (Math.random() - 0.5) * 4,
+      vy: Math.max(3.5, (dy / dist) * blastSpeed * 0.7 + 4 + Math.random() * 5),
+      vz: (dz / dist) * blastSpeed + (Math.random() - 0.5) * 4,
+      rx: Math.random() * Math.PI,
+      ry: Math.random() * Math.PI,
+      rz: Math.random() * Math.PI,
+      vrx: (Math.random() - 0.5) * 14,
+      vry: (Math.random() - 0.5) * 14,
+      vrz: (Math.random() - 0.5) * 14,
+      sx: Math.min(2.2, Math.max(0.35, b.maxX - b.minX)),
+      sy: Math.min(1.4, Math.max(0.28, b.maxY - b.minY)),
+      sz: Math.min(2.2, Math.max(0.35, b.maxZ - b.minZ)),
+      color: colorHex[brick.color] ?? '#94a3b8',
+      age: 0,
+    })
+  }
+  return fragments
+}
+
+/** Advances tumbling brick debris with gravity and floor bounce. */
+export const stepDebrisFragments = (
+  fragments: DebrisFragment[],
+  deltaSeconds: number,
+  maxAge = 1.9,
+): DebrisFragment[] => {
+  const dt = Math.min(Math.max(deltaSeconds, 0), 0.05)
+  const next: DebrisFragment[] = []
+  for (let i = 0; i < fragments.length; i++) {
+    const f = fragments[i]
+    const age = f.age + dt
+    if (age >= maxAge) continue
+    let vx = f.vx
+    let vy = f.vy + CATAPULT_GRAVITY * dt
+    let vz = f.vz
+    const x = f.x + vx * dt
+    let y = f.y + vy * dt
+    const z = f.z + vz * dt
+    const floorY = f.sy * 0.5
+    let vrx = f.vrx
+    let vry = f.vry
+    let vrz = f.vrz
+    if (y <= floorY) {
+      y = floorY
+      if (Math.abs(vy) > 1.8) {
+        vy = -vy * 0.38
+        vx *= 0.68
+        vz *= 0.68
+        vrx *= 0.65
+        vry *= 0.65
+        vrz *= 0.65
+      } else {
+        vy = 0
+        vx *= 0.8
+        vz *= 0.8
+        vrx *= 0.5
+        vry *= 0.5
+        vrz *= 0.5
+      }
+    }
+    next.push({
+      ...f,
+      x,
+      y,
+      z,
+      vx,
+      vy,
+      vz,
+      rx: f.rx + vrx * dt,
+      ry: f.ry + vry * dt,
+      rz: f.rz + vrz * dt,
+      vrx,
+      vry,
+      vrz,
+      age,
+    })
+  }
+  return next
 }
 
 /** Returns IDs of all bricks whose bounding box overlaps the spherical blast zone. */
