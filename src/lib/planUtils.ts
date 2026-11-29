@@ -1720,13 +1720,9 @@ export const snapBrickToPlan = (
 
   if (!best) return rememberSnap(brick)
 
-  const snappedBrick = buildPlacedBrickWithPose(brick, best.pose)
-  if (!hasBrickCollision(snappedBrick, staticBricks, spatialState.collisionIndex, context)) {
-    return rememberSnap(snappedBrick)
-  }
-
-  // If snapping onto an angled brick's stud failed due to yaw mismatch, auto-align
-  // to the nearest 90°-equivalent yaw of the target brick and re-snap onto that stud.
+  // When snapping onto an angled brick's stud/tube, auto-align to the nearest
+  // 90°-equivalent yaw of the target brick first so even 1x1 bricks sit square
+  // with angled walls and plates.
   const targetBrick = spatialState.collisionIndex.bricksById.get(best.targetBrickId)
   if (
     targetBrick &&
@@ -1757,6 +1753,11 @@ export const snapBrickToPlan = (
         }
       }
     }
+  }
+
+  const snappedBrick = buildPlacedBrickWithPose(brick, best.pose)
+  if (!hasBrickCollision(snappedBrick, staticBricks, spatialState.collisionIndex, context)) {
+    return rememberSnap(snappedBrick)
   }
 
   return rememberSnap(brick)

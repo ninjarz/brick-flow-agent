@@ -523,7 +523,7 @@ export const ThirdPersonCharacterController = ({
     }
 
     const previewKey = previewSurface
-      ? `${Math.round(previewSurface.x * 2)}:${Math.round(previewSurface.y * 5)}:${Math.round(previewSurface.z * 2)}:${Math.round(previewSurface.normalX)}:${Math.round(previewSurface.normalY)}:${Math.round(previewSurface.normalZ)}`
+      ? `${Math.round(previewSurface.x * 4)}:${Math.round(previewSurface.y * 5)}:${Math.round(previewSurface.z * 4)}:${Math.round(previewSurface.normalX)}:${Math.round(previewSurface.normalY)}:${Math.round(previewSurface.normalZ)}`
       : ''
     if (previewKey !== lastPreviewKeyRef.current) {
       lastPreviewKeyRef.current = previewKey

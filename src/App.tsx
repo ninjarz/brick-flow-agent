@@ -1906,11 +1906,51 @@ function App() {
     const stationaryData = getStationarySpatialState(plan.bricks, new Set())
     const surfaceY = normalizeYStud(firstPersonPreviewSurface.normalY < -0.5 ? 0 : firstPersonPreviewSurface.y)
     const def = brickById.get(firstPersonHeldBrick.brickId)
+
+    // For LEGO bricks aimed at an existing structure, try exact connector/stud snapping
+    // directly at the unrounded raycast hit point first so angled & off-grid studs align flush.
+    if (def?.pack === 'lego' && firstPersonPreviewSurface.y > 0.02) {
+      const heldFrame = getBrickWorldFrame(def, firstPersonHeldBrick.pose)
+      for (const yOffset of [0, -0.12]) {
+        const rawCandidate: PlacedBrick = {
+          ...firstPersonHeldBrick,
+          pose: {
+            ...firstPersonHeldBrick.pose,
+            xStud: firstPersonPreviewSurface.x - heldFrame.x,
+            yStud: Math.max(0, firstPersonPreviewSurface.y + yOffset),
+            zStud: firstPersonPreviewSurface.z - heldFrame.z,
+          },
+        }
+        const snapped = snapBrickToPlan(rawCandidate, stationaryData.stationaryBricks, {
+          spatialState: stationaryData.spatialState,
+        })
+        if (
+          snapped !== rawCandidate
+          && isBrickAboveGround(snapped)
+          && !hasBrickCollision(snapped, stationaryData.stationaryBricks, stationaryData.spatialState.collisionIndex)
+        ) {
+          return [snapped]
+        }
+      }
+    }
+
     const dropPoint = def?.pack === 'lego'
       ? { x: firstPersonPreviewSurface.x, z: firstPersonPreviewSurface.z, surfaceY }
       : { x: firstPersonPreviewSurface.x, z: firstPersonPreviewSurface.z }
     const dropped = dropBrickGroupAtPoint([firstPersonHeldBrick], firstPersonHeldBrick.id, dropPoint, stationaryData)
     if (!dropped || dropped.length === 0) return []
+    if (def?.pack === 'lego' && dropped.length === 1) {
+      const snappedDropped = snapBrickToPlan(dropped[0], stationaryData.stationaryBricks, {
+        spatialState: stationaryData.spatialState,
+      })
+      if (
+        snappedDropped !== dropped[0]
+        && isBrickAboveGround(snappedDropped)
+        && !hasBrickCollision(snappedDropped, stationaryData.stationaryBricks, stationaryData.spatialState.collisionIndex)
+      ) {
+        return [snappedDropped]
+      }
+    }
     const adjusted = applyVoxelPlacementSurface(dropped, firstPersonPreviewSurface)
     const previewIdSet = new Set(adjusted.map((brick) => brick.id))
     const contextual = synchronizeVoxelBlockStates([

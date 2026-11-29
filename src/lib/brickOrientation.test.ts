@@ -160,4 +160,12 @@ describe('unified brick orientation', () => {
     expect(getBrickEulerAngles(snapped.pose).yaw).toBeCloseTo(33.7, 1)
     expect(hasBrickCollision(snapped, [angledBase])).toBe(false)
   })
+
+  it('auto-aligns yaw even for a non-colliding 1x1 plate snapped onto an angled stud', () => {
+    const angledBase = applyBrickEulerAngles(makeBrick('plate-1x3', 'tan', 20, 0, 20), { yaw: 33.7, pitch: 0, roll: 0 })
+    const incoming1x1 = makeBrick('plate-1x1', 'white', 21.1, 0.4, 20.1)
+    const snapped = snapBrickToPlan(incoming1x1, [angledBase])
+    expect(getBrickEulerAngles(snapped.pose).yaw).toBeCloseTo(33.7, 1)
+    expect(hasBrickCollision(snapped, [angledBase])).toBe(false)
+  })
 })
