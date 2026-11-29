@@ -3168,11 +3168,6 @@ export const BrickScene = ({
           event.stopPropagation()
           event.nativeEvent.preventDefault()
           sceneCallbacks.onCancelPlacement?.()
-        } : controlledWorldEntityId && onThirdPersonPlaceBrickAt ? (event) => {
-          event.stopPropagation()
-          event.nativeEvent.preventDefault()
-          const surface = getFirstPlacementSurfacePoint(event)
-          onThirdPersonPlaceBrickAt({ x: surface.x, y: Math.max(0, surface.y), z: surface.z })
         } : undefined}
       >
         <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} onBackgroundClick={clearBackgroundSelection} />
@@ -3270,6 +3265,7 @@ export const BrickScene = ({
         entity={controlledWorldEntityId ? worldEntities.find((entity) => entity.id === controlledWorldEntityId) : undefined}
         bricks={visibleBricks}
         selectedId={selectedId}
+        isWeaponMode={!firstPersonHeldBrick}
         onDeleteSelected={sceneCallbacks.onDeleteSelected}
         onDestroyBricks={onThirdPersonDestroyBricks}
         onRepairBricks={onThirdPersonRepair}

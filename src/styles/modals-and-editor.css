@@ -1868,6 +1868,26 @@ button:disabled {
   box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35);
 }
 
+.third-person-hotbar-slot.weapon-slot {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.third-person-hotbar-slot.weapon-slot.active {
+  color: #fffbeb;
+  border-color: #fbbf24;
+  background: rgba(245, 158, 11, 0.34);
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.38);
+}
+
+.third-person-hotbar-divider {
+  width: 1px;
+  height: 28px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
 .third-person-hotbar-slot .hotbar-index {
   position: absolute;
   top: 2px;

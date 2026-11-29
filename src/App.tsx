@@ -17,7 +17,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Trash2, Undo2, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Swords, Trash2, Undo2, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { LazyBrickGlyph } from './components/LazyBrickGlyph'
@@ -1893,7 +1893,9 @@ function App() {
     return true
   }, [setPlan])
 
-  const activeHotbarSlot = thirdPersonHotbar[Math.min(thirdPersonHotbarIndex, Math.max(0, thirdPersonHotbar.length - 1))]
+  const activeHotbarSlot = thirdPersonHotbarIndex > 0
+    ? thirdPersonHotbar[Math.min(thirdPersonHotbarIndex - 1, Math.max(0, thirdPersonHotbar.length - 1))]
+    : undefined
 
   const firstPersonHeldBrick = useMemo<PlacedBrick | undefined>(() => {
     if (!activeControlledWorldEntityId || !activeHotbarSlot) return undefined
@@ -1986,10 +1988,10 @@ function App() {
   }, [])
 
   const handleThirdPersonPlaceBrickAt = useCallback((point: { x: number; y: number; z: number }) => {
-    const slot = thirdPersonHotbar[Math.min(thirdPersonHotbarIndex, Math.max(0, thirdPersonHotbar.length - 1))]
+    const slot = activeHotbarSlot
     if (!slot) return
     const nextBrick = synchronizeVoxelBlockStates([
-      makeBrick(slot.brickId, slot.color, 0, 0, 0),
+      makeBrick(slot.brickId, slot.color, 0, 0, 0, firstPersonBrickRotation),
     ])[0]
     const stationaryData = getStationarySpatialState(planRef.current.bricks, new Set())
     const dropped = dropBrickGroupAtPoint(
@@ -2009,7 +2011,7 @@ function App() {
       ],
     }))
     playBrickPlaceSound()
-  }, [getStationarySpatialState, planRef, setPlan, thirdPersonHotbar, thirdPersonHotbarIndex])
+  }, [activeHotbarSlot, firstPersonBrickRotation, getStationarySpatialState, planRef, setPlan])
 
   const placementGhostOffset = useMemo(() => {
     if (!placementSession?.backgroundDropPoint) return undefined
@@ -3689,11 +3691,11 @@ function App() {
               onFirstPersonPlacePreviewBrick={handleFirstPersonPlacePreviewBrick}
               onFirstPersonRotateHeldBrick={handleFirstPersonRotateHeldBrick}
               onThirdPersonSelectHotbarSlot={(index) => {
-                if (index >= 0 && index < thirdPersonHotbar.length) setThirdPersonHotbarIndex(index)
+                if (index >= 0 && index <= thirdPersonHotbar.length) setThirdPersonHotbarIndex(index)
               }}
               onThirdPersonCycleHotbarSlot={(delta) => {
                 setThirdPersonHotbarIndex((current) => {
-                  const len = Math.max(1, thirdPersonHotbar.length)
+                  const len = 1 + thirdPersonHotbar.length
                   return (current + delta + len) % len
                 })
               }}
@@ -3796,13 +3798,6 @@ function App() {
                 <span>{controlledWorldEntity.definitionId === 'catapult' ? t('worldEntity.catapultHudHint') : t('worldEntity.thirdPersonHudHint')}</span>
                 <button
                   type="button"
-                  className={`third-person-skill-button role-${controlledWorldEntity.definitionId}`}
-                  onClick={() => window.dispatchEvent(new Event('brick-flow-third-person-skill'))}
-                >
-                  {t(`worldEntity.skill.${controlledWorldEntity.definitionId}`)}
-                </button>
-                <button
-                  type="button"
                   className="third-person-mute-button"
                   aria-label={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
                   title={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
@@ -3822,28 +3817,36 @@ function App() {
                   {t('worldEntity.exitThirdPerson')}
                 </button>
               </div>
-              {thirdPersonHotbar.length > 0 && (
-                <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
-                  {thirdPersonHotbar.map((slot, index) => (
-                    <button
-                      key={slot.brickId}
-                      type="button"
-                      className={`third-person-hotbar-slot${index === thirdPersonHotbarIndex ? ' active' : ''}`}
-                      title={`${index + 1}: ${slot.name}`}
-                      onClick={() => setThirdPersonHotbarIndex(index)}
-                    >
-                      <span className="hotbar-index">{index + 1}</span>
-                      <LazyBrickGlyph
-                        brickId={slot.brickId}
-                        kind={slot.kind}
-                        footprint={slot.footprint}
-                        color={slot.color}
-                        className="hotbar-glyph"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
+                <button
+                  type="button"
+                  className={`third-person-hotbar-slot weapon-slot${thirdPersonHotbarIndex === 0 ? ' active' : ''}`}
+                  title={`0: ${t(`worldEntity.skill.${controlledWorldEntity.definitionId}`)}`}
+                  onClick={() => setThirdPersonHotbarIndex(0)}
+                >
+                  <span className="hotbar-index">0</span>
+                  <Swords size={18} />
+                </button>
+                {thirdPersonHotbar.length > 0 && <span className="third-person-hotbar-divider" aria-hidden="true" />}
+                {thirdPersonHotbar.map((slot, index) => (
+                  <button
+                    key={slot.brickId}
+                    type="button"
+                    className={`third-person-hotbar-slot${thirdPersonHotbarIndex === index + 1 ? ' active' : ''}`}
+                    title={`${index + 1}: ${slot.name}`}
+                    onClick={() => setThirdPersonHotbarIndex(index + 1)}
+                  >
+                    <span className="hotbar-index">{index + 1}</span>
+                    <LazyBrickGlyph
+                      brickId={slot.brickId}
+                      kind={slot.kind}
+                      footprint={slot.footprint}
+                      color={slot.color}
+                      className="hotbar-glyph"
+                    />
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           {selectedWorldEntity && !activeControlledWorldEntityId && (

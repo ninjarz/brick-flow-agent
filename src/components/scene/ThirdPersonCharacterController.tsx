@@ -87,6 +87,7 @@ export const ThirdPersonCharacterController = ({
   entity,
   bricks,
   selectedId,
+  isWeaponMode = true,
   onDeleteSelected,
   onDestroyBricks,
   onRepairBricks,
@@ -102,6 +103,7 @@ export const ThirdPersonCharacterController = ({
   entity?: WorldEntity
   bricks: PlacedBrick[]
   selectedId?: string
+  isWeaponMode?: boolean
   onDeleteSelected?: () => void
   onDestroyBricks?: (brickIds: Set<string>) => void
   onRepairBricks?: () => boolean
@@ -128,6 +130,7 @@ export const ThirdPersonCharacterController = ({
   const stateRef = useRef<ThirdPersonState>()
   const entityRef = useRef<WorldEntity | undefined>(entity)
   const bricksRef = useRef<PlacedBrick[]>(bricks)
+  const isWeaponModeRef = useRef(isWeaponMode)
   const onExitRef = useRef(onExit)
   const selectedIdRef = useRef(selectedId)
   const onDeleteSelectedRef = useRef(onDeleteSelected)
@@ -140,6 +143,7 @@ export const ThirdPersonCharacterController = ({
   const onSelectHotbarSlotRef = useRef(onSelectHotbarSlot)
   const onCycleHotbarSlotRef = useRef(onCycleHotbarSlot)
   const onPointerLockChangeRef = useRef(onPointerLockChange)
+  isWeaponModeRef.current = isWeaponMode
   onExitRef.current = onExit
   selectedIdRef.current = selectedId
   onDeleteSelectedRef.current = onDeleteSelected
@@ -273,16 +277,19 @@ export const ThirdPersonCharacterController = ({
         return
       }
       if (event.button === 0) {
-        // Left-click: primary class skill / break brick (MC style)
+        // Unified left-click: weapon/empty-hand (slot 0) uses class skill; brick slot (1-9) places previewed brick
         event.preventDefault()
-        skillRequestedRef.current = true
+        if (isWeaponModeRef.current) {
+          skillRequestedRef.current = true
+        } else {
+          placeRequestedRef.current = true
+        }
         triggerHandSwing()
         invalidate()
-      } else if (event.button === 2) {
-        // Right-click: place currently previewed hotbar brick (MC style)
+      } else if (event.button === 2 && !isWeaponModeRef.current) {
+        // Right-click while holding a brick rotates it 90 degrees
         event.preventDefault()
-        placeRequestedRef.current = true
-        triggerHandSwing()
+        onRotateHeldBrickRef.current?.()
         invalidate()
       }
     }
@@ -326,21 +333,7 @@ export const ThirdPersonCharacterController = ({
         onDeleteSelectedRef.current?.()
         return
       }
-      if (event.code === 'KeyF') {
-        event.preventDefault()
-        skillRequestedRef.current = true
-        triggerHandSwing()
-        invalidate()
-        return
-      }
-      if (event.code === 'KeyE') {
-        event.preventDefault()
-        placeRequestedRef.current = true
-        triggerHandSwing()
-        invalidate()
-        return
-      }
-      if (event.code === 'KeyR') {
+      if (event.code === 'KeyR' && !isWeaponModeRef.current) {
         event.preventDefault()
         onRotateHeldBrickRef.current?.()
         invalidate()
@@ -348,9 +341,9 @@ export const ThirdPersonCharacterController = ({
       }
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.code.startsWith('Digit')) {
         const digit = Number(event.code.slice(5))
-        if (digit >= 1 && digit <= 9) {
+        if (digit >= 0 && digit <= 9) {
           event.preventDefault()
-          onSelectHotbarSlotRef.current?.(digit - 1)
+          onSelectHotbarSlotRef.current?.(digit)
           return
         }
       }
@@ -482,42 +475,44 @@ export const ThirdPersonCharacterController = ({
     camera.updateMatrixWorld()
     camera.getWorldDirection(forwardVec)
 
-    // Continuous center-crosshair raycast for live Minecraft-style brick placement preview
-    raycaster.setFromCamera(CENTER_NDC, camera)
-    const hits = raycaster.intersectObjects(scene.children, true).filter(
-      (hit) => hit.distance <= BUILD_REACH_STUDS && !shouldIgnoreRaycastObject(hit.object),
-    )
-    const hit = hits[0]
+    // Continuous center-crosshair raycast only while holding a brick (slots 1-9)
     let previewSurface: VoxelPlacementSurface | undefined
-    if (hit) {
-      if (hit.face) {
-        tempHitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize()
-      } else {
-        tempHitNormal.set(0, 1, 0)
-      }
-      const isSideHit = Math.abs(tempHitNormal.y) < 0.5
-      previewSurface = {
-        x: hit.point.x + (isSideHit ? tempHitNormal.x * 0.42 : 0),
-        y: Math.max(0, hit.point.y + (tempHitNormal.y < -0.5 ? -0.4 : 0)),
-        z: hit.point.z + (isSideHit ? tempHitNormal.z * 0.42 : 0),
-        normalX: tempHitNormal.x,
-        normalY: tempHitNormal.y,
-        normalZ: tempHitNormal.z,
-        viewDirectionX: forwardVec.x,
-        viewDirectionZ: forwardVec.z,
-      }
-    } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
-      const groundDist = Math.hypot(tempGroundPoint.x - syncedNext.x, tempGroundPoint.z - syncedNext.z)
-      if (groundDist <= BUILD_REACH_STUDS && groundDist >= 0.8) {
+    if (!isWeaponModeRef.current) {
+      raycaster.setFromCamera(CENTER_NDC, camera)
+      const hits = raycaster.intersectObjects(scene.children, true).filter(
+        (hit) => hit.distance <= BUILD_REACH_STUDS && !shouldIgnoreRaycastObject(hit.object),
+      )
+      const hit = hits[0]
+      if (hit) {
+        if (hit.face) {
+          tempHitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize()
+        } else {
+          tempHitNormal.set(0, 1, 0)
+        }
+        const isSideHit = Math.abs(tempHitNormal.y) < 0.5
         previewSurface = {
-          x: tempGroundPoint.x,
-          y: 0,
-          z: tempGroundPoint.z,
-          normalX: 0,
-          normalY: 1,
-          normalZ: 0,
+          x: hit.point.x + (isSideHit ? tempHitNormal.x * 0.42 : 0),
+          y: Math.max(0, hit.point.y + (tempHitNormal.y < -0.5 ? -0.4 : 0)),
+          z: hit.point.z + (isSideHit ? tempHitNormal.z * 0.42 : 0),
+          normalX: tempHitNormal.x,
+          normalY: tempHitNormal.y,
+          normalZ: tempHitNormal.z,
           viewDirectionX: forwardVec.x,
           viewDirectionZ: forwardVec.z,
+        }
+      } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
+        const groundDist = Math.hypot(tempGroundPoint.x - syncedNext.x, tempGroundPoint.z - syncedNext.z)
+        if (groundDist <= BUILD_REACH_STUDS && groundDist >= 0.8) {
+          previewSurface = {
+            x: tempGroundPoint.x,
+            y: 0,
+            z: tempGroundPoint.z,
+            normalX: 0,
+            normalY: 1,
+            normalZ: 0,
+            viewDirectionX: forwardVec.x,
+            viewDirectionZ: forwardVec.z,
+          }
         }
       }
     }
@@ -530,7 +525,7 @@ export const ThirdPersonCharacterController = ({
       onPreviewSurfaceChangeRef.current?.(previewSurface)
     }
 
-    // Right-click / E places the exact previewed brick (or fallback at crosshair surface)
+    // Left-click in brick mode places the exact previewed brick
     if (placeRequestedRef.current) {
       placeRequestedRef.current = false
       if (onPlacePreviewBrickRef.current) {
@@ -540,8 +535,8 @@ export const ThirdPersonCharacterController = ({
       }
     }
 
-    // Catapult live parabolic aiming arc
-    if (isCatapult) {
+    // Catapult live parabolic aiming arc (only shown in weapon slot 0)
+    if (isCatapult && isWeaponModeRef.current) {
       const origin: CatapultVec3 = {
         x: next.x,
         y: next.y + characterHeight * 0.92,
@@ -732,7 +727,7 @@ export const ThirdPersonCharacterController = ({
 
   return (
     <group userData={{ ignoreFirstPersonRaycast: true }}>
-      {isCatapult && (
+      {isCatapult && isWeaponMode && (
         <>
           <primitive object={aimingLine} />
           <mesh ref={reticleRef} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
