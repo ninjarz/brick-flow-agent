@@ -11,6 +11,7 @@ import {
   stepCatapultBoulder,
   stepDebrisFragments,
   type ActiveBoulder,
+  type DebrisFragment,
 } from './catapultBallistics'
 
 describe('catapultBallistics', () => {
@@ -64,5 +65,30 @@ describe('catapultBallistics', () => {
     expect(debris.length).toBeGreaterThan(0)
     for (let i = 0; i < 30; i++) debris = stepDebrisFragments(debris, 0.03)
     expect(debris.every((f) => f.y >= f.sy * 0.5 - 1e-4)).toBe(true)
+  })
+
+  it('triggers grainy mist sublimation after landing or prolonged falling and removes finished debris', () => {
+    let landed: DebrisFragment[] = [{
+      id: 1, x: 0, y: 0.3, z: 0, vx: 0, vy: -1, vz: 0,
+      rx: 0, ry: 0, rz: 0, vrx: 1, vry: 1, vrz: 1,
+      sx: 1, sy: 0.4, sz: 1, color: '#ef4444', age: 0,
+    }]
+    for (let i = 0; i < 10; i++) landed = stepDebrisFragments(landed, 0.04)
+    expect(landed[0]?.sublimationProgress).toBeGreaterThan(0)
+    const yAtStart = landed[0]!.y
+    for (let i = 0; i < 8; i++) landed = stepDebrisFragments(landed, 0.04)
+    expect(landed[0]?.y).toBeGreaterThan(yAtStart)
+    for (let i = 0; i < 30; i++) landed = stepDebrisFragments(landed, 0.04)
+    expect(landed.length).toBe(0)
+
+    let highFall: DebrisFragment[] = [{
+      id: 2, x: 0, y: 80, z: 0, vx: 0, vy: 0, vz: 0,
+      rx: 0, ry: 0, rz: 0, vrx: 1, vry: 1, vrz: 1,
+      sx: 1, sy: 0.4, sz: 1, color: '#38bdf8', age: 0,
+    }]
+    for (let i = 0; i < 30; i++) highFall = stepDebrisFragments(highFall, 0.04)
+    expect(highFall[0]?.sublimationProgress).toBeGreaterThan(0)
+    for (let i = 0; i < 30; i++) highFall = stepDebrisFragments(highFall, 0.04)
+    expect(highFall.length).toBe(0)
   })
 })

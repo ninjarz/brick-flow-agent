@@ -26,6 +26,10 @@ export type ActiveBoulder = {
   age: number
 }
 
+export const DEBRIS_FALL_SUBLIMATION_DELAY = 1.05
+export const DEBRIS_LANDED_SUBLIMATION_DELAY = 0.14
+export const DEBRIS_SUBLIMATION_DURATION = 0.85
+
 export type DebrisFragment = {
   id: number
   x: number
@@ -45,6 +49,8 @@ export type DebrisFragment = {
   sz: number
   color: string
   age: number
+  landedAge?: number
+  sublimationProgress?: number
 }
 
 /** Computes initial boulder velocity from camera aim direction, clamped to a satisfying mortar arc. */
@@ -262,11 +268,11 @@ export const spawnDebrisFromBricks = (
   return fragments
 }
 
-/** Advances tumbling brick debris with gravity and floor bounce. */
+/** Advances tumbling brick debris with gravity, floor bounce, and grainy mist sublimation. */
 export const stepDebrisFragments = (
   fragments: DebrisFragment[],
   deltaSeconds: number,
-  maxAge = 1.9,
+  maxAge = 3.2,
 ): DebrisFragment[] => {
   const dt = Math.min(Math.max(deltaSeconds, 0), 0.05)
   const next: DebrisFragment[] = []
@@ -274,34 +280,67 @@ export const stepDebrisFragments = (
     const f = fragments[i]
     const age = f.age + dt
     if (age >= maxAge) continue
+
+    let landedAge = f.landedAge
+    let sublimationProgress = f.sublimationProgress ?? 0
+    const isSublimating =
+      sublimationProgress > 0
+      || (landedAge !== undefined && landedAge >= DEBRIS_LANDED_SUBLIMATION_DELAY)
+      || age >= DEBRIS_FALL_SUBLIMATION_DELAY
+
     let vx = f.vx
-    let vy = f.vy + CATAPULT_GRAVITY * dt
+    let vy = f.vy
     let vz = f.vz
-    const x = f.x + vx * dt
-    let y = f.y + vy * dt
-    const z = f.z + vz * dt
-    const floorY = f.sy * 0.5
     let vrx = f.vrx
     let vry = f.vry
     let vrz = f.vrz
-    if (y <= floorY) {
-      y = floorY
-      if (Math.abs(vy) > 1.8) {
-        vy = -vy * 0.38
-        vx *= 0.68
-        vz *= 0.68
-        vrx *= 0.65
-        vry *= 0.65
-        vrz *= 0.65
-      } else {
-        vy = 0
-        vx *= 0.8
-        vz *= 0.8
-        vrx *= 0.5
-        vry *= 0.5
-        vrz *= 0.5
+    let x = f.x
+    let y = f.y
+    let z = f.z
+    const floorY = f.sy * 0.5
+
+    if (isSublimating) {
+      sublimationProgress += dt / DEBRIS_SUBLIMATION_DURATION
+      if (sublimationProgress >= 1) continue
+      // Gentle upward sublimation lift into grainy mist
+      const liftTarget = 1.25 + sublimationProgress * 1.1
+      vy = vy + (liftTarget - vy) * Math.min(1, dt * 6.5)
+      vx *= Math.pow(0.18, dt)
+      vz *= Math.pow(0.18, dt)
+      vrx *= Math.pow(0.25, dt)
+      vry *= Math.pow(0.25, dt)
+      vrz *= Math.pow(0.25, dt)
+      x += vx * dt
+      y = Math.max(floorY, y + vy * dt)
+      z += vz * dt
+    } else {
+      vy += CATAPULT_GRAVITY * dt
+      x += vx * dt
+      y += vy * dt
+      z += vz * dt
+      if (y <= floorY) {
+        y = floorY
+        landedAge = (landedAge ?? 0) + dt
+        if (Math.abs(vy) > 1.8) {
+          vy = -vy * 0.34
+          vx *= 0.65
+          vz *= 0.65
+          vrx *= 0.6
+          vry *= 0.6
+          vrz *= 0.6
+        } else {
+          vy = 0
+          vx *= 0.78
+          vz *= 0.78
+          vrx *= 0.45
+          vry *= 0.45
+          vrz *= 0.45
+        }
+      } else if (landedAge !== undefined) {
+        landedAge += dt
       }
     }
+
     next.push({
       ...f,
       x,
@@ -317,6 +356,8 @@ export const stepDebrisFragments = (
       vry,
       vrz,
       age,
+      landedAge,
+      sublimationProgress,
     })
   }
   return next

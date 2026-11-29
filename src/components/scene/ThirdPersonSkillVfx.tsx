@@ -1,6 +1,147 @@
-import { useMemo } from 'react'
-import { DoubleSide, Quaternion, Vector3 } from 'three'
+import { useEffect, useMemo } from 'react'
+import { Color, DoubleSide, Quaternion, ShaderMaterial, Vector3 } from 'three'
 import type { ActiveBoulder, DebrisFragment } from '../../lib/catapultBallistics'
+
+const SUBLIMATION_VERTEX_SHADER = /* glsl */ `
+  uniform float uSublimation;
+  varying vec3 vNormalDir;
+  varying vec3 vLocalPos;
+
+  void main() {
+    vNormalDir = normalize(normalMatrix * normal);
+    vLocalPos = position;
+    vec3 displaced = position;
+    // Gently stretch and puff upward as the brick sublimates into grainy mist
+    displaced.y += uSublimation * 0.28 * (position.y + 0.5);
+    displaced.xz *= 1.0 + uSublimation * 0.14;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+  }
+`
+
+const SUBLIMATION_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uSublimation;
+  uniform float uSeed;
+  varying vec3 vNormalDir;
+  varying vec3 vLocalPos;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+  }
+
+  void main() {
+    // Crisp screen-space + object-space grainy stipple noise ("颗粒感雾化")
+    vec2 grainCoord = floor(gl_FragCoord.xy * 0.5) + vec2(uSeed * 17.3, floor(uSublimation * 24.0) * 11.7);
+    float screenGrain = hash21(grainCoord);
+    float fineGrain = hash21(gl_FragCoord.xy + vec2(uSeed * 31.1, uSublimation * 13.0));
+    float grain = mix(screenGrain, fineGrain, 0.45);
+
+    // Dissolve progressively from bottom to top with grainy mist edges
+    float verticalBias = clamp(vLocalPos.y + 0.5, 0.0, 1.0);
+    float threshold = clamp(uSublimation * 1.28 - verticalBias * 0.24, 0.0, 1.05);
+    if (grain < threshold) discard;
+
+    // Soft directional + hemisphere brick shading
+    vec3 lightDir = normalize(vec3(0.45, 0.85, 0.55));
+    float ndl = max(dot(normalize(vNormalDir), lightDir), 0.0);
+    vec3 lit = uColor * (0.48 + ndl * 0.58);
+
+    // Bright misty sublimation fringe near the grainy erosion edge
+    float edgeBand = 1.0 - smoothstep(0.0, 0.24, grain - threshold);
+    vec3 mistColor = mix(lit, vec3(0.92, 0.96, 1.0), clamp(uSublimation * 0.45 + edgeBand * 0.62, 0.0, 0.92));
+    float alpha = clamp((1.0 - uSublimation * 0.72) * (1.0 - edgeBand * 0.25), 0.12, 1.0);
+    gl_FragColor = vec4(mistColor, alpha);
+  }
+`
+
+const SUBLIMATION_MOTE_OFFSETS: [number, number, number][] = [
+  [0.34, 0.2, 0.26],
+  [-0.32, 0.35, 0.22],
+  [0.18, 0.48, -0.34],
+  [-0.26, 0.15, -0.28],
+  [0.04, 0.62, 0.06],
+]
+
+const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
+  const progress = Math.max(0, Math.min(1, fragment.sublimationProgress ?? 0))
+  const material = useMemo(
+    () => new ShaderMaterial({
+      uniforms: {
+        uColor: { value: new Color(fragment.color) },
+        uSublimation: { value: 0 },
+        uSeed: { value: (fragment.id * 0.6180339) % 10 },
+      },
+      vertexShader: SUBLIMATION_VERTEX_SHADER,
+      fragmentShader: SUBLIMATION_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      side: DoubleSide,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [fragment.id],
+  )
+
+  useEffect(() => () => material.dispose(), [material])
+  material.uniforms.uSublimation.value = progress
+
+  if (progress <= 0.001) {
+    return (
+      <mesh
+        position={[fragment.x, fragment.y, fragment.z]}
+        rotation={[fragment.rx, fragment.ry, fragment.rz]}
+        scale={[fragment.sx, fragment.sy, fragment.sz]}
+        raycast={() => null}
+      >
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color={fragment.color} roughness={0.5} />
+      </mesh>
+    )
+  }
+
+  const moteAlpha = Math.sin(progress * Math.PI) * 0.78
+  const baseRadius = Math.max(fragment.sx, fragment.sz) * 0.65
+
+  return (
+    <group position={[fragment.x, fragment.y, fragment.z]}>
+      <mesh
+        rotation={[fragment.rx, fragment.ry, fragment.rz]}
+        scale={[fragment.sx, fragment.sy, fragment.sz]}
+        material={material}
+        raycast={() => null}
+      >
+        <boxGeometry args={[1, 1, 1]} />
+      </mesh>
+      {/* Rising grainy mist granules during sublimation */}
+      {moteAlpha > 0.03 && SUBLIMATION_MOTE_OFFSETS.map(([ox, oy, oz], idx) => {
+        const swirl = progress * 2.2 + idx * 1.3
+        const size = (0.11 + (idx % 2) * 0.05) * (1 - progress * 0.55)
+        return (
+          <mesh
+            key={idx}
+            position={[
+              ox * baseRadius + Math.cos(swirl) * 0.14 * progress,
+              oy * 0.6 + progress * (1.15 + idx * 0.22),
+              oz * baseRadius + Math.sin(swirl) * 0.14 * progress,
+            ]}
+            rotation={[swirl, swirl * 0.7, 0]}
+            scale={[size, size, size]}
+            raycast={() => null}
+          >
+            <octahedronGeometry args={[1, 0]} />
+            <meshBasicMaterial
+              color={idx % 2 === 0 ? fragment.color : '#e2e8f0'}
+              transparent
+              opacity={moteAlpha}
+              depthWrite={false}
+            />
+          </mesh>
+        )
+      })}
+    </group>
+  )
+}
 
 export type SkillVfxEvent = {
   id: number
@@ -274,27 +415,10 @@ export const ThirdPersonSkillVfx = ({
         )
       })}
 
-      {/* Tumbling colored LEGO brick debris */}
-      {debris.map((fragment) => {
-        const fade = fragment.age > 1.35 ? Math.max(0, 1 - (fragment.age - 1.35) / 0.55) : 1
-        return (
-          <mesh
-            key={fragment.id}
-            position={[fragment.x, fragment.y, fragment.z]}
-            rotation={[fragment.rx, fragment.ry, fragment.rz]}
-            scale={[fragment.sx, fragment.sy, fragment.sz]}
-            raycast={() => null}
-          >
-            <boxGeometry args={[1, 1, 1]} />
-            <meshStandardMaterial
-              color={fragment.color}
-              roughness={0.5}
-              transparent={fade < 1}
-              opacity={fade}
-            />
-          </mesh>
-        )
-      })}
+      {/* Tumbling colored LEGO brick debris with grainy mist sublimation */}
+      {debris.map((fragment) => (
+        <SublimatingDebrisPiece key={fragment.id} fragment={fragment} />
+      ))}
     </group>
   )
 }
