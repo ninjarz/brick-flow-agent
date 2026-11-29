@@ -1,19 +1,23 @@
 import { useEffect, useMemo } from 'react'
 import { Color, DoubleSide, Quaternion, ShaderMaterial, Vector3 } from 'three'
+import { brickById } from '../../data/basicBricks'
 import type { ActiveBoulder, DebrisFragment } from '../../lib/catapultBallistics'
+import { createLoadedLDrawBodyGeometry } from '../../lib/ldrawVisualGeometry'
 
 const SUBLIMATION_VERTEX_SHADER = /* glsl */ `
   uniform float uSublimation;
+  uniform float uHalfHeight;
   varying vec3 vNormalDir;
-  varying vec3 vLocalPos;
+  varying float vNormY;
 
   void main() {
     vNormalDir = normalize(normalMatrix * normal);
-    vLocalPos = position;
+    float halfH = max(uHalfHeight, 0.15);
+    vNormY = clamp(position.y / (halfH * 2.0) + 0.5, 0.0, 1.0);
     vec3 displaced = position;
     // Gently stretch and puff upward as the brick sublimates into grainy mist
-    displaced.y += uSublimation * 0.28 * (position.y + 0.5);
-    displaced.xz *= 1.0 + uSublimation * 0.14;
+    displaced.y += uSublimation * 0.28 * halfH * 2.0 * vNormY;
+    displaced.xz *= 1.0 + uSublimation * 0.12;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
   }
 `
@@ -23,7 +27,7 @@ const SUBLIMATION_FRAGMENT_SHADER = /* glsl */ `
   uniform float uSublimation;
   uniform float uSeed;
   varying vec3 vNormalDir;
-  varying vec3 vLocalPos;
+  varying float vNormY;
 
   float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -39,8 +43,7 @@ const SUBLIMATION_FRAGMENT_SHADER = /* glsl */ `
     float grain = mix(screenGrain, fineGrain, 0.45);
 
     // Dissolve progressively from bottom to top with grainy mist edges
-    float verticalBias = clamp(vLocalPos.y + 0.5, 0.0, 1.0);
-    float threshold = clamp(uSublimation * 1.28 - verticalBias * 0.24, 0.0, 1.05);
+    float threshold = clamp(uSublimation * 1.28 - vNormY * 0.24, 0.0, 1.05);
     if (grain < threshold) discard;
 
     // Soft directional + hemisphere brick shading
@@ -66,11 +69,25 @@ const SUBLIMATION_MOTE_OFFSETS: [number, number, number][] = [
 
 const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
   const progress = Math.max(0, Math.min(1, fragment.sublimationProgress ?? 0))
+  const ldrawGeometry = useMemo(() => {
+    if (!fragment.brickId) return undefined
+    const definition = brickById.get(fragment.brickId)
+    if (!definition || definition.pack !== 'lego') return undefined
+    return createLoadedLDrawBodyGeometry(definition.partNumber, definition.footprint)
+  }, [fragment.brickId])
+  const halfHeight = useMemo(() => {
+    if (!ldrawGeometry) return 0.5
+    if (!ldrawGeometry.boundingBox) ldrawGeometry.computeBoundingBox()
+    const box = ldrawGeometry.boundingBox
+    return box ? Math.max(0.15, (box.max.y - box.min.y) * 0.5) : 0.5
+  }, [ldrawGeometry])
+
   const material = useMemo(
     () => new ShaderMaterial({
       uniforms: {
         uColor: { value: new Color(fragment.color) },
         uSublimation: { value: 0 },
+        uHalfHeight: { value: halfHeight },
         uSeed: { value: (fragment.id * 0.6180339) % 10 },
       },
       vertexShader: SUBLIMATION_VERTEX_SHADER,
@@ -85,17 +102,21 @@ const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
 
   useEffect(() => () => material.dispose(), [material])
   material.uniforms.uSublimation.value = progress
+  material.uniforms.uHalfHeight.value = halfHeight
+
+  const meshScale: [number, number, number] = ldrawGeometry ? [1, 1, 1] : [fragment.sx, fragment.sy, fragment.sz]
 
   if (progress <= 0.001) {
     return (
       <mesh
         position={[fragment.x, fragment.y, fragment.z]}
         rotation={[fragment.rx, fragment.ry, fragment.rz]}
-        scale={[fragment.sx, fragment.sy, fragment.sz]}
+        scale={meshScale}
+        geometry={ldrawGeometry}
         raycast={() => null}
       >
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial color={fragment.color} roughness={0.5} />
+        {!ldrawGeometry && <boxGeometry args={[1, 1, 1]} />}
+        <meshStandardMaterial color={fragment.color} roughness={0.48} metalness={0.02} />
       </mesh>
     )
   }
@@ -107,11 +128,12 @@ const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
     <group position={[fragment.x, fragment.y, fragment.z]}>
       <mesh
         rotation={[fragment.rx, fragment.ry, fragment.rz]}
-        scale={[fragment.sx, fragment.sy, fragment.sz]}
+        scale={meshScale}
+        geometry={ldrawGeometry}
         material={material}
         raycast={() => null}
       >
-        <boxGeometry args={[1, 1, 1]} />
+        {!ldrawGeometry && <boxGeometry args={[1, 1, 1]} />}
       </mesh>
       {/* Rising grainy mist granules during sublimation */}
       {moteAlpha > 0.03 && SUBLIMATION_MOTE_OFFSETS.map(([ox, oy, oz], idx) => {

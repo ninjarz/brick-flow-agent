@@ -1,5 +1,7 @@
+import { Euler } from 'three'
 import { colorHex } from '../data/basicBricks'
 import type { PlacedBrick } from '../types/bricks'
+import { getBrickRotationMatrix } from './brickOrientation'
 import { createBuildGraph, getBrickBounds } from './planUtils'
 import type { ThirdPersonCollider } from './thirdPersonPhysics'
 
@@ -32,6 +34,7 @@ export const DEBRIS_SUBLIMATION_DURATION = 0.85
 
 export type DebrisFragment = {
   id: number
+  brickId?: string
   x: number
   y: number
   z: number
@@ -244,20 +247,22 @@ export const spawnDebrisFromBricks = (
     const dz = cz - impact.z
     const dist = Math.max(0.4, Math.hypot(dx, dy, dz))
     const blastSpeed = Math.min(18, 9.5 / Math.sqrt(dist) + Math.random() * 5)
+    const initialEuler = new Euler().setFromRotationMatrix(getBrickRotationMatrix(brick.pose))
     fragments.push({
       id: nextId(),
+      brickId: brick.brickId,
       x: cx,
       y: Math.max(0.2, cy),
       z: cz,
       vx: (dx / dist) * blastSpeed + (Math.random() - 0.5) * 4,
       vy: Math.max(3.5, (dy / dist) * blastSpeed * 0.7 + 4 + Math.random() * 5),
       vz: (dz / dist) * blastSpeed + (Math.random() - 0.5) * 4,
-      rx: Math.random() * Math.PI,
-      ry: Math.random() * Math.PI,
-      rz: Math.random() * Math.PI,
-      vrx: (Math.random() - 0.5) * 14,
-      vry: (Math.random() - 0.5) * 14,
-      vrz: (Math.random() - 0.5) * 14,
+      rx: initialEuler.x,
+      ry: initialEuler.y,
+      rz: initialEuler.z,
+      vrx: (Math.random() - 0.5) * 10,
+      vry: (Math.random() - 0.5) * 10,
+      vrz: (Math.random() - 0.5) * 10,
       sx: Math.min(2.2, Math.max(0.35, b.maxX - b.minX)),
       sy: Math.min(1.4, Math.max(0.28, b.maxY - b.minY)),
       sz: Math.min(2.2, Math.max(0.35, b.maxZ - b.minZ)),
