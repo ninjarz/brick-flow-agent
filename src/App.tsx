@@ -3705,13 +3705,13 @@ function App() {
               placementGhostOffset={placementGhostOffset}
               placementSourceBrickIds={placementSourceBrickIds}
               placementActive={Boolean(placementSession || worldEntityPlacement)}
-              onSelect={generationPreview ? () => undefined : selectBrick}
-              onSelectConnected={generationPreview ? undefined : selectConnectedGroup}
-              onSelectWorldEntity={selectWorldEntity}
+              onSelect={generationPreview || activeControlledWorldEntityId ? () => undefined : selectBrick}
+              onSelectConnected={generationPreview || activeControlledWorldEntityId ? undefined : selectConnectedGroup}
+              onSelectWorldEntity={activeControlledWorldEntityId ? undefined : selectWorldEntity}
               onPlacementPointChange={updatePlacementPoint}
               onConfirmPlacement={confirmActivePlacement}
               onCancelPlacement={cancelPlacement}
-              onBeginDragSelected={beginSelectedPlacement}
+              onBeginDragSelected={activeControlledWorldEntityId ? undefined : beginSelectedPlacement}
               analysisPaused={isGenerating || Boolean(keyboardTransforms)}
               transformsByBrickId={keyboardTransforms}
               onEndNudge={endKeyboardMove}
