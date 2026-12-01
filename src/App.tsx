@@ -359,7 +359,8 @@ function App() {
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
-  const [thirdPersonHotbarOverrides, setThirdPersonHotbarOverrides] = useState<Record<number, { brickId: string; color?: BrickColor }>>({})
+  const [thirdPersonHotbarSlots, setThirdPersonHotbarSlots] = useState<Array<{ brickId: string; color: BrickColor }>>([])
+  const hotbarInitializedPlanIdRef = useRef('')
   const [isThirdPersonPointerLocked, setIsThirdPersonPointerLocked] = useState(false)
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
@@ -1840,41 +1841,61 @@ function App() {
     setControlledWorldEntityId('')
   }, [controlledWorldEntityId, setWorld])
 
-  const thirdPersonHotbar = useMemo(() => {
+  // Populate default 1-9 hotbar slots once per plan so building/breaking never reshuffles slots
+  useEffect(() => {
+    if (!activeControlledWorldEntityId) return
+    if (thirdPersonHotbarSlots.length === 9 && hotbarInitializedPlanIdRef.current === plan.id) return
+    const currentBricks = planRef.current.bricks
     const colorById = new Map<string, BrickColor>()
-    for (const brick of plan.bricks) {
+    const countsById: Record<string, number> = {}
+    for (const brick of currentBricks) {
       if (!colorById.has(brick.brickId)) colorById.set(brick.brickId, brick.color)
+      countsById[brick.brickId] = (countsById[brick.brickId] ?? 0) + 1
     }
     const used = brickDefinitions
-      .filter((def) => (brickCounts[def.id] ?? 0) > 0)
-      .sort((a, b) => (brickCounts[b.id] ?? 0) - (brickCounts[a.id] ?? 0))
+      .filter((def) => (countsById[def.id] ?? 0) > 0)
+      .sort((a, b) => (countsById[b.id] ?? 0) - (countsById[a.id] ?? 0))
       .slice(0, 9)
-    const defaults = used.length > 0 ? used : brickDefinitions.filter((def) => def.pack === 'lego').slice(0, 9)
     const fallbackList = brickDefinitions.filter((def) => def.pack === 'lego')
-    const baseSlots = defaults.length >= 9
-      ? defaults
-      : [...defaults, ...fallbackList.filter((def) => !defaults.some((d) => d.id === def.id))].slice(0, 9)
-    return baseSlots.map((defaultDef, slotIndex) => {
-      const override = thirdPersonHotbarOverrides[slotIndex]
-      const overrideDef = override ? brickById.get(override.brickId) : undefined
-      const def = overrideDef ?? defaultDef
-      return {
+    const baseDefs = used.length >= 9
+      ? used
+      : [...used, ...fallbackList.filter((def) => !used.some((d) => d.id === def.id))].slice(0, 9)
+    hotbarInitializedPlanIdRef.current = plan.id
+    setThirdPersonHotbarSlots(
+      baseDefs.map((def) => ({
+        brickId: def.id,
+        color: colorById.get(def.id) ?? getDefaultBrickColor(def),
+      })),
+    )
+  }, [activeControlledWorldEntityId, plan.id, planRef, thirdPersonHotbarSlots.length])
+
+  const thirdPersonHotbar = useMemo(() => (
+    thirdPersonHotbarSlots.flatMap((slot) => {
+      const def = brickById.get(slot.brickId)
+      if (!def) return []
+      return [{
         brickId: def.id,
         name: def.name,
         kind: def.kind,
         footprint: def.footprint,
-        color: override?.color ?? colorById.get(def.id) ?? getDefaultBrickColor(def),
-      }
+        color: slot.color,
+      }]
     })
-  }, [brickCounts, plan.bricks, thirdPersonHotbarOverrides])
+  ), [thirdPersonHotbarSlots])
 
   const handleAssignHotbarSlot = useCallback((slotIndex: number, brickId: string, color?: BrickColor) => {
     if (slotIndex < 0 || slotIndex > 8) return
-    if (!brickById.has(brickId)) return
-    setThirdPersonHotbarOverrides((current) => ({
-      ...current,
-      [slotIndex]: { brickId, color },
-    }))
+    const def = brickById.get(brickId)
+    if (!def) return
+    setThirdPersonHotbarSlots((current) => {
+      const next = [...current]
+      if (slotIndex >= next.length) return current
+      next[slotIndex] = {
+        brickId,
+        color: color ?? getDefaultBrickColor(def),
+      }
+      return next
+    })
     setThirdPersonHotbarIndex(slotIndex + 1)
   }, [])
 
