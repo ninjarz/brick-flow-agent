@@ -27,6 +27,9 @@ const createTestUniforms = (): CameraPeekUniforms => ({
   uPeekExemptMin: { value: new Vector3() },
   uPeekExemptMax: { value: new Vector3() },
   uPeekFogColor: { value: new Color('#eef2f5') },
+  uReticleActive: { value: 0 },
+  uReticleCenter: { value: new Vector3() },
+  uReticleRadius: { value: 3.2 },
 })
 
 describe('cameraPeekShader', () => {

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Object3D } from 'three'
+import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
-import { createProjectedBlastReticle } from '../../lib/projectedBlastReticle'
+import { updateBlastReticleUniforms } from '../../lib/cameraPeekShader'
 import {
   CATAPULT_BLAST_RADIUS,
   CATAPULT_COOLDOWN_SECONDS,
@@ -191,6 +191,7 @@ export const ThirdPersonCharacterController = ({
   const lastSkillTimeRef = useRef(0)
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
+  const groundReticleRef = useRef<Mesh>(null)
 
   const entityId = entity?.id
   const roleId = entity?.definitionId ?? 'knight'
@@ -200,7 +201,7 @@ export const ThirdPersonCharacterController = ({
   const characterRadius = isCatapult ? 1.55 : THIRD_PERSON_RADIUS
   const eyeOffsetY = isCatapult ? characterHeight * 0.95 : characterHeight * 0.86
 
-  // Pre-allocated aiming arc line & surface-projected blast reticle for catapults
+  // Pre-allocated aiming arc line for catapults
   const aimingLine = useMemo(() => {
     const geometry = new BufferGeometry()
     const positions = new Float32Array(MAX_TRAJECTORY_POINTS * 3)
@@ -212,12 +213,11 @@ export const ThirdPersonCharacterController = ({
     line.raycast = () => undefined
     return line
   }, [])
-  const projectedReticle = useMemo(() => createProjectedBlastReticle(), [])
   useEffect(() => () => {
     aimingLine.geometry.dispose()
     aimingLine.material.dispose()
-    projectedReticle.dispose()
-  }, [aimingLine, projectedReticle])
+    updateBlastReticleUniforms(false)
+  }, [aimingLine])
 
   // Initialize first-person state, pointer lock, mouse look, and Minecraft-style controls
   useEffect(() => {
@@ -567,9 +567,27 @@ export const ThirdPersonCharacterController = ({
       aimingLine.geometry.setDrawRange(0, count)
       if (count > 0) {
         const last = arcPoints[count - 1]
-        const prev = arcPoints[Math.max(0, count - 2)]
-        projectedReticle.update(scene, raycaster, last, prev, CATAPULT_BLAST_RADIUS, shouldIgnoreRaycastObject)
+        // Paint pixel-accurate spherical blast projection directly onto all bricks in shader
+        updateBlastReticleUniforms(true, last[0], last[1], last[2], CATAPULT_BLAST_RADIUS)
+        // Seamlessly render the matching ground-plane intersection circle when sphere touches y=0
+        if (groundReticleRef.current) {
+          const groundRSq = CATAPULT_BLAST_RADIUS * CATAPULT_BLAST_RADIUS - last[1] * last[1]
+          if (groundRSq > 0.04) {
+            const groundR = Math.sqrt(groundRSq)
+            groundReticleRef.current.visible = true
+            groundReticleRef.current.position.set(last[0], 0.04, last[2])
+            groundReticleRef.current.scale.set(groundR, groundR, 1)
+          } else {
+            groundReticleRef.current.visible = false
+          }
+        }
+      } else {
+        updateBlastReticleUniforms(false)
+        if (groundReticleRef.current) groundReticleRef.current.visible = false
       }
+    } else {
+      updateBlastReticleUniforms(false)
+      if (groundReticleRef.current) groundReticleRef.current.visible = false
     }
 
     const triggerImpactDestruction = (
@@ -756,8 +774,10 @@ export const ThirdPersonCharacterController = ({
       {isCatapult && isWeaponMode && (
         <>
           <primitive object={aimingLine} />
-          <primitive object={projectedReticle.ribbonMesh} />
-          <primitive object={projectedReticle.outlineLoop} />
+          <mesh ref={groundReticleRef} rotation={[-Math.PI / 2, 0, 0]} visible={false} raycast={() => null}>
+            <ringGeometry args={[0.88, 1.0, 36]} />
+            <meshBasicMaterial color="#f59e0b" transparent opacity={0.62} depthWrite={false} />
+          </mesh>
         </>
       )}
       <ThirdPersonSkillVfx projectiles={renderBoulders} effects={renderEffects} debris={renderDebris} />

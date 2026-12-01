@@ -18,6 +18,9 @@ export type CameraPeekUniforms = {
   uPeekExemptMin: { value: Vector3 }
   uPeekExemptMax: { value: Vector3 }
   uPeekFogColor: { value: Color }
+  uReticleActive: { value: number }
+  uReticleCenter: { value: Vector3 }
+  uReticleRadius: { value: number }
 }
 
 /** Shared GPU uniform objects updated once per rendered frame from the active camera. */
@@ -34,6 +37,23 @@ export const cameraPeekUniforms: CameraPeekUniforms = {
   uPeekExemptMin: { value: new Vector3(0, 0, 0) },
   uPeekExemptMax: { value: new Vector3(0, 0, 0) },
   uPeekFogColor: { value: new Color('#eef2f5') },
+  uReticleActive: { value: 0 },
+  uReticleCenter: { value: new Vector3(0, 0, 0) },
+  uReticleRadius: { value: 3.2 },
+}
+
+export const updateBlastReticleUniforms = (
+  active: boolean,
+  x = 0,
+  y = 0,
+  z = 0,
+  radius = 3.2,
+  target: CameraPeekUniforms = cameraPeekUniforms,
+) => {
+  target.uReticleActive.value = active ? 1 : 0
+  if (!active) return
+  target.uReticleCenter.value.set(x, y, z)
+  target.uReticleRadius.value = radius
 }
 
 const tempForward = new Vector3()
@@ -202,6 +222,9 @@ float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
 const PEEK_FRAGMENT_PARS = /* glsl */ `
 uniform float uPeekEnabled;
 uniform vec3 uPeekFogColor;
+uniform float uReticleActive;
+uniform vec3 uReticleCenter;
+uniform float uReticleRadius;
 varying vec3 vPeekWorldPos;
 varying float vPeekAlpha;
 `
@@ -209,10 +232,22 @@ varying float vPeekAlpha;
 /**
  * Inside the clear circle or outer wireframe ring: solid brick body is hidden (discard)
  * so the inner circle is completely open and the outer ring shows crisp CAD wireframe only.
+ * Also projects the catapult's spherical blast reticle directly onto arbitrary brick surfaces.
  */
 const PEEK_BODY_FRAGMENT_DISSOLVE = /* glsl */ `
 if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
   discard;
+}
+if (uReticleActive > 0.5) {
+  float retDist = length(vPeekWorldPos - uReticleCenter);
+  if (retDist <= uReticleRadius + 0.14) {
+    float retRing = smoothstep(uReticleRadius - 0.34, uReticleRadius - 0.16, retDist)
+      * (1.0 - smoothstep(uReticleRadius - 0.04, uReticleRadius + 0.08, retDist));
+    float retCore = 1.0 - smoothstep(0.0, 0.28, retDist);
+    float retFill = (1.0 - smoothstep(0.0, uReticleRadius, retDist)) * 0.18;
+    float retBlend = clamp(retRing * 0.88 + retCore * 0.75 + retFill, 0.0, 0.92);
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(1.0, 0.68, 0.12), retBlend);
+  }
 }
 `
 
@@ -240,11 +275,14 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uPeekExemptMin = cameraPeekUniforms.uPeekExemptMin
   shader.uniforms.uPeekExemptMax = cameraPeekUniforms.uPeekExemptMax
   shader.uniforms.uPeekFogColor = cameraPeekUniforms.uPeekFogColor
+  shader.uniforms.uReticleActive = cameraPeekUniforms.uReticleActive
+  shader.uniforms.uReticleCenter = cameraPeekUniforms.uReticleCenter
+  shader.uniforms.uReticleRadius = cameraPeekUniforms.uReticleRadius
 }
 
-export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v5'
-export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v5'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v5'
+export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v6'
+export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v6'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v6'
 
 /** Injects circular inner-hide + outer-ring grainy-mist cutaway into MeshStandardMaterial. */
 export const createCameraPeekStandardCompile = (localBox?: Box3) => {
