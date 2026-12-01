@@ -1842,6 +1842,124 @@ button:disabled {
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.28);
 }
 
+.first-person-status-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  color: #f8fafc;
+  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.24);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.first-person-status-bar.damaged {
+  border-color: rgba(248, 113, 113, 0.85);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35), 0 6px 18px rgba(15, 23, 42, 0.28);
+}
+
+.fp-health-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fp-health-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #94a3b8;
+}
+
+.fp-health-track {
+  width: 148px;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+
+.fp-health-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.18s ease, background-color 0.18s ease;
+}
+
+.fp-health-fill.healthy {
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+}
+
+.fp-health-fill.warning {
+  background: linear-gradient(90deg, #f59e0b, #facc15);
+}
+
+.fp-health-fill.critical {
+  background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.fp-health-value {
+  min-width: 60px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.fp-stats-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fp-stat-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fp-stat-chip strong {
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.fp-stat-chip.role-chip i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  display: inline-block;
+  background: #94a3b8;
+}
+
+.fp-stat-chip.role-chip i.faction-blue {
+  background: #38bdf8;
+}
+
+.fp-stat-chip.role-chip i.faction-red {
+  background: #f87171;
+}
+
+.fp-stat-chip.heal-chip {
+  background: rgba(250, 204, 21, 0.18);
+  color: #fef08a;
+}
+
+.fp-stat-chip.heal-chip strong {
+  color: #fde047;
+}
+
 .third-person-hotbar-slot {
   position: relative;
   width: 48px;

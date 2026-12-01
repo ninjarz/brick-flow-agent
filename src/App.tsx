@@ -3896,7 +3896,14 @@ function App() {
               {t('worldEntity.clickToLockMouse')}
             </button>
           )}
-          {controlledWorldEntity && (
+          {controlledWorldEntity && (() => {
+            const controlledDef = worldEntityDefinitionById.get(controlledWorldEntity.definitionId)
+            const hpRatio = Math.max(0, Math.min(1, controlledWorldEntity.health / Math.max(1, controlledWorldEntity.maxHealth)))
+            const hpTone = hpRatio > 0.6 ? 'healthy' : hpRatio > 0.3 ? 'warning' : 'critical'
+            const isRecentlyHit = controlledWorldEntity.combat.lastDamagedAtSeconds !== undefined
+              && world.elapsedSeconds >= controlledWorldEntity.combat.lastDamagedAtSeconds
+              && world.elapsedSeconds - controlledWorldEntity.combat.lastDamagedAtSeconds < 0.45
+            return (
             <div className="third-person-hud-stack">
               <div className="third-person-hud" role="status">
                 <Gamepad2 size={16} />
@@ -3922,6 +3929,30 @@ function App() {
                 >
                   {t('worldEntity.exitThirdPerson')}
                 </button>
+              </div>
+              <div className={`first-person-status-bar${isRecentlyHit ? ' damaged' : ''}`} aria-label={locale === 'zh-CN' ? '角色状态与数值' : 'Character health and stats'}>
+                <div className="fp-health-group">
+                  <span className="fp-health-label">HP</span>
+                  <div className="fp-health-track">
+                    <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
+                  </div>
+                  <strong className="fp-health-value">{Math.ceil(controlledWorldEntity.health)} / {controlledWorldEntity.maxHealth}</strong>
+                </div>
+                {controlledDef && (
+                  <div className="fp-stats-group">
+                    <span className="fp-stat-chip role-chip">
+                      <i className={`faction-${controlledWorldEntity.factionId}`} />
+                      {controlledDef.displayName}
+                    </span>
+                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>
+                    {controlledWorldEntity.definitionId === 'priest' && (
+                      <span className="fp-stat-chip heal-chip">{locale === 'zh-CN' ? '治疗' : 'HEAL'} <strong>+12</strong></span>
+                    )}
+                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '射程' : 'RNG'} <strong>{controlledWorldEntity.definitionId === 'priest' ? 11 : controlledDef.combat.attackRangeStuds}</strong></span>
+                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '冷却' : 'CD'} <strong>{controlledDef.combat.cooldownSeconds}s</strong></span>
+                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '移速' : 'SPD'} <strong>{controlledDef.movement.speedStudsPerSecond}</strong></span>
+                  </div>
+                )}
               </div>
               <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
                 <button
@@ -3955,7 +3986,8 @@ function App() {
                 ))}
               </div>
             </div>
-          )}
+            )
+          })()}
           {selectedWorldEntity && !activeControlledWorldEntityId && (
             <Suspense fallback={null}>
               <WorldEntityEditorPanel
