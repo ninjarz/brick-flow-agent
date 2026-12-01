@@ -790,7 +790,12 @@ export const ThirdPersonCharacterController = ({
           stateRef.current = { ...syncedNext, rotationRadians: facingYaw }
           playSwordSwingSound()
           const eyeY = syncedNext.y + eyeOffsetY
-          const meleeReach = KNIGHT_CLEAVE_RANGE + KNIGHT_CLEAVE_RADIUS
+          // When aiming downward, extend raycast reach so the player can always hit bricks directly underfoot
+          const downwardFactor = Math.max(0, -forwardVec.y)
+          const meleeReach = Math.max(
+            KNIGHT_CLEAVE_RANGE + KNIGHT_CLEAVE_RADIUS,
+            eyeOffsetY + 1.8 * downwardFactor + 0.85,
+          )
           raycaster.setFromCamera(CENTER_NDC, camera)
           const meleeHit = raycaster.intersectObjects(scene.children, true).find(
             (hit) => hit.distance <= meleeReach && !shouldIgnoreRaycastObject(hit.object),
@@ -803,7 +808,9 @@ export const ThirdPersonCharacterController = ({
               }
             : {
                 x: syncedNext.x + forwardVec.x * KNIGHT_CLEAVE_RANGE,
-                y: Math.max(0.05, eyeY + forwardVec.y * KNIGHT_CLEAVE_RANGE),
+                y: downwardFactor > 0.55
+                  ? Math.max(0.05, syncedNext.y - 0.15)
+                  : Math.max(0.05, eyeY + forwardVec.y * KNIGHT_CLEAVE_RANGE),
                 z: syncedNext.z + forwardVec.z * KNIGHT_CLEAVE_RANGE,
               }
           const slashOrigin: CatapultVec3 = {
