@@ -10,6 +10,14 @@ import {
   type DebrisFragment,
 } from '../../lib/catapultBallistics'
 import { getWorldProjectileFlightSeconds, getWorldProjectileVisuals, sampleWorldProjectilePosition } from '../../lib/worldProjectiles'
+import {
+  getSpatialSoundGain,
+  playArrowShotSound,
+  playCatapultLaunchSound,
+  playExplosionSound,
+  playHealRepairSound,
+  playSwordSwingSound,
+} from '../../lib/soundEffects'
 import type { PlacedBrick } from '../../types/bricks'
 import type { WorldEntity, WorldEvent } from '../../types/world'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
@@ -191,7 +199,7 @@ export const WorldCombatSkillVfx = ({
     return items
   }, [elapsedSeconds, entities, events])
 
-  const { invalidate } = useThree()
+  const { camera, invalidate } = useThree()
   const visualTimeRef = useRef(elapsedSeconds)
   useEffect(() => {
     // Re-sync directly to authoritative simulation clock so drift or scene resets never hide VFX
@@ -199,6 +207,7 @@ export const WorldCombatSkillVfx = ({
   }, [elapsedSeconds])
 
   const triggeredDestructionIdsRef = useRef(new Set<string>())
+  const playedAudioIdsRef = useRef(new Set<string>())
   const debrisRef = useRef<DebrisFragment[]>([])
   const nextDebrisIdRef = useRef(50000)
 
@@ -217,6 +226,26 @@ export const WorldCombatSkillVfx = ({
       const age = tNow - p.createdAtSeconds
       if (age < 0 || age >= p.lifetimeSeconds) continue
       const pos = sampleWorldProjectilePosition(p, tNow)
+      if (!paused && age < 0.25) {
+        const audioKey = `launch:${p.id}`
+        if (!playedAudioIdsRef.current.has(audioKey)) {
+          playedAudioIdsRef.current.add(audioKey)
+          if (playedAudioIdsRef.current.size > 200) {
+            playedAudioIdsRef.current.clear()
+            playedAudioIdsRef.current.add(audioKey)
+          }
+          const dist = Math.hypot(
+            pos.x - camera.position.x,
+            pos.y - camera.position.y,
+            pos.z - camera.position.z,
+          )
+          const gain = getSpatialSoundGain(dist)
+          if (gain > 0.01) {
+            if (p.kind === 'stone') playCatapultLaunchSound(gain)
+            else playArrowShotSound(gain)
+          }
+        }
+      }
       const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, tNow + 0.02))
       const invStep = 1 / 0.02
       let numericId = 0
@@ -239,6 +268,27 @@ export const WorldCombatSkillVfx = ({
       const fx = scheduled[i]
       const age = tNow - fx.startTimeSeconds
       if (age >= 0 && age < fx.durationSeconds) {
+        if (!paused && age < 0.25) {
+          const audioKey = `fx:${fx.eventId}`
+          if (!playedAudioIdsRef.current.has(audioKey)) {
+            playedAudioIdsRef.current.add(audioKey)
+            if (playedAudioIdsRef.current.size > 200) {
+              playedAudioIdsRef.current.clear()
+              playedAudioIdsRef.current.add(audioKey)
+            }
+            const dist = Math.hypot(
+              fx.x - camera.position.x,
+              fx.y - camera.position.y,
+              fx.z - camera.position.z,
+            )
+            const gain = getSpatialSoundGain(dist)
+            if (gain > 0.01) {
+              if (fx.kind === 'blast') playExplosionSound(gain)
+              else if (fx.kind === 'cleave') playSwordSwingSound(gain)
+              else if (fx.kind === 'heal') playHealRepairSound(gain)
+            }
+          }
+        }
         if (fx.destroysBricks && !triggeredDestructionIdsRef.current.has(fx.eventId)) {
           triggeredDestructionIdsRef.current.add(fx.eventId)
           if (triggeredDestructionIdsRef.current.size > 120) {

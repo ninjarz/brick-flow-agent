@@ -3,6 +3,7 @@ import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
 import { ThirdPersonCharacterController, type FirstPersonCombatHit } from './scene/ThirdPersonCharacterController'
+import { FirstPersonWeaponViewmodel } from './scene/FirstPersonWeaponViewmodel'
 import { WorldCombatSkillVfx } from './scene/WorldCombatSkillVfx'
 import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey, createCameraPeekStandardCompile } from '../lib/cameraPeekShader'
 import { ManualCameraFollow } from './scene/ManualCameraFollow'
@@ -2301,6 +2302,9 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
   const showDamage = !ghost
     && Boolean(entity.combat.lastDamageAmount)
     && (entity.combat.damageIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
+  const showHeal = !ghost
+    && Boolean(entity.combat.lastHealAmount)
+    && (entity.combat.healIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
   return (
     <group
       ref={groupRef}
@@ -2334,6 +2338,11 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
       {showDamage && (
         <Html position={[0, definition.visual.heightStuds + 0.7, 0]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
           <div className="world-entity-damage-number">-{entity.combat.lastDamageAmount}</div>
+        </Html>
+      )}
+      {showHeal && (
+        <Html position={[0, definition.visual.heightStuds + (showDamage ? 1.15 : 0.7), 0]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
+          <div className="world-entity-heal-number">+{entity.combat.lastHealAmount}</div>
         </Html>
       )}
       {selected && (
@@ -3282,6 +3291,10 @@ export const BrickScene = ({
       {controlledWorldEntityId && firstPersonHeldBrick && (
         <FirstPersonHeldBrick brick={firstPersonHeldBrick} />
       )}
+      {controlledWorldEntityId && !firstPersonHeldBrick && (() => {
+        const controlled = worldEntities.find((entity) => entity.id === controlledWorldEntityId)
+        return controlled ? <FirstPersonWeaponViewmodel roleId={controlled.definitionId} /> : null
+      })()}
       <CameraFrame
         centerX={gridFrame.modelCenterX}
         centerY={gridFrame.centerY}

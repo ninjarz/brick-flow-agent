@@ -110,8 +110,35 @@ export const playJumpSound = () => {
   osc.stop(t0 + 0.11)
 }
 
+/** Subtle rhythmic footstep tap for first-person walking/sprinting. */
+export const playFootstepSound = (onBrick = false) => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  playNoiseBurst(ctx, 0.032, onBrick ? 0.048 : 0.036, onBrick ? 1450 : 620, 'bandpass')
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(onBrick ? 190 : 120, t0)
+  osc.frequency.exponentialRampToValueAtTime(62, t0 + 0.035)
+  gain.gain.setValueAtTime(0.035, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.04)
+  osc.connect(gain)
+  gain.connect(ctx.destination)
+  osc.start(t0)
+  osc.stop(t0 + 0.045)
+}
+
+/** Computes smooth distance attenuation factor in [0, 0.72] for spatial NPC combat SFX. */
+export const getSpatialSoundGain = (distanceStuds: number, maxDistance = 42) => {
+  if (distanceStuds >= maxDistance) return 0
+  const norm = 1 - distanceStuds / maxDistance
+  return Math.min(0.72, Math.max(0.06, norm * norm * 0.72))
+}
+
 /** Wooden catapult arm launch twang. */
-export const playCatapultLaunchSound = () => {
+export const playCatapultLaunchSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
   const ctx = getAudioContext()
   if (!ctx) return
   const t0 = ctx.currentTime
@@ -120,17 +147,18 @@ export const playCatapultLaunchSound = () => {
   osc.type = 'sawtooth'
   osc.frequency.setValueAtTime(140, t0)
   osc.frequency.exponentialRampToValueAtTime(72, t0 + 0.18)
-  gain.gain.setValueAtTime(0.16, t0)
+  gain.gain.setValueAtTime(0.16 * gainScale, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2)
   osc.connect(gain)
   gain.connect(ctx.destination)
   osc.start(t0)
   osc.stop(t0 + 0.21)
-  playNoiseBurst(ctx, 0.14, 0.12, 650, 'bandpass')
+  playNoiseBurst(ctx, 0.14, 0.12 * gainScale, 650, 'bandpass')
 }
 
 /** Deep boulder impact boom + scattering LEGO brick clatter. */
-export const playExplosionSound = () => {
+export const playExplosionSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
   const ctx = getAudioContext()
   if (!ctx) return
   const t0 = ctx.currentTime
@@ -139,20 +167,21 @@ export const playExplosionSound = () => {
   osc.type = 'sine'
   osc.frequency.setValueAtTime(125, t0)
   osc.frequency.exponentialRampToValueAtTime(34, t0 + 0.34)
-  gain.gain.setValueAtTime(0.32, t0)
+  gain.gain.setValueAtTime(0.32 * gainScale, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.36)
   osc.connect(gain)
   gain.connect(ctx.destination)
   osc.start(t0)
   osc.stop(t0 + 0.38)
-  playNoiseBurst(ctx, 0.28, 0.22, 420, 'lowpass')
+  playNoiseBurst(ctx, 0.28, 0.22 * gainScale, 420, 'lowpass')
   // Secondary brick clatter clicks
-  playNoiseBurst(ctx, 0.06, 0.1, 2200, 'bandpass', 0.08)
-  playNoiseBurst(ctx, 0.06, 0.08, 1900, 'bandpass', 0.16)
+  playNoiseBurst(ctx, 0.06, 0.1 * gainScale, 2200, 'bandpass', 0.08)
+  playNoiseBurst(ctx, 0.06, 0.08 * gainScale, 1900, 'bandpass', 0.16)
 }
 
 /** Crisp bowstring release for archer. */
-export const playArrowShotSound = () => {
+export const playArrowShotSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
   const ctx = getAudioContext()
   if (!ctx) return
   const t0 = ctx.currentTime
@@ -161,27 +190,28 @@ export const playArrowShotSound = () => {
   osc.type = 'triangle'
   osc.frequency.setValueAtTime(520, t0)
   osc.frequency.exponentialRampToValueAtTime(180, t0 + 0.09)
-  gain.gain.setValueAtTime(0.14, t0)
+  gain.gain.setValueAtTime(0.14 * gainScale, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.1)
   osc.connect(gain)
   gain.connect(ctx.destination)
   osc.start(t0)
   osc.stop(t0 + 0.11)
-  playNoiseBurst(ctx, 0.05, 0.09, 3200, 'highpass')
+  playNoiseBurst(ctx, 0.05, 0.09 * gainScale, 3200, 'highpass')
 }
 
 /** Metallic sword slash for knight. */
-export const playSwordSwingSound = () => {
+export const playSwordSwingSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
   const ctx = getAudioContext()
   if (!ctx) return
-  playNoiseBurst(ctx, 0.11, 0.16, 2600, 'bandpass')
+  playNoiseBurst(ctx, 0.11, 0.16 * gainScale, 2600, 'bandpass')
   const t0 = ctx.currentTime
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
   osc.type = 'sine'
   osc.frequency.setValueAtTime(880, t0)
   osc.frequency.exponentialRampToValueAtTime(310, t0 + 0.1)
-  gain.gain.setValueAtTime(0.09, t0)
+  gain.gain.setValueAtTime(0.09 * gainScale, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11)
   osc.connect(gain)
   gain.connect(ctx.destination)
@@ -189,8 +219,9 @@ export const playSwordSwingSound = () => {
   osc.stop(t0 + 0.12)
 }
 
-/** Warm harmonic restoration chime for priest repair. */
-export const playHealRepairSound = () => {
+/** Warm harmonic restoration chime for priest repair & healing. */
+export const playHealRepairSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
   const ctx = getAudioContext()
   if (!ctx) return
   const notes = [523.25, 659.25, 783.99]
@@ -200,7 +231,7 @@ export const playHealRepairSound = () => {
     const gain = ctx.createGain()
     osc.type = 'sine'
     osc.frequency.setValueAtTime(freq, t0)
-    gain.gain.setValueAtTime(0.11, t0)
+    gain.gain.setValueAtTime(0.11 * gainScale, t0)
     gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.28)
     osc.connect(gain)
     gain.connect(ctx.destination)

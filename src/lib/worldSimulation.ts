@@ -1730,9 +1730,15 @@ export const stepWorldSimulation = (
               }
               if (bestAllyIndex >= 0) {
                 const ally = entities[bestAllyIndex]
+                const healedAmount = Math.min(8, ally.maxHealth - ally.health)
                 entities[bestAllyIndex] = {
                   ...ally,
                   health: Math.min(ally.maxHealth, ally.health + 8),
+                  combat: {
+                    ...ally.combat,
+                    lastHealAmount: healedAmount,
+                    healIndicatorExpiresAtSeconds: timeSeconds + 1.1,
+                  },
                 }
               }
             }

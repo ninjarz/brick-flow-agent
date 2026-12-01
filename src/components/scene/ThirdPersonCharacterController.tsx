@@ -25,6 +25,7 @@ import {
   playBrickBreakSound,
   playCatapultLaunchSound,
   playExplosionSound,
+  playFootstepSound,
   playHealRepairSound,
   playJumpSound,
   playSwordSwingSound,
@@ -211,6 +212,7 @@ export const ThirdPersonCharacterController = ({
   const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
   const nextProjectileIdRef = useRef(1)
   const lastSkillTimeRef = useRef(0)
+  const footstepTimerRef = useRef(0)
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
   const groundReticleRef = useRef<Mesh>(null)
@@ -489,6 +491,16 @@ export const ThirdPersonCharacterController = ({
     if (wasGrounded && !next.grounded && next.vy > 1) {
       playJumpSound()
     }
+    if (next.grounded && next.moving) {
+      const stepInterval = keys.sprint ? 0.25 : 0.36
+      footstepTimerRef.current += deltaSeconds
+      if (footstepTimerRef.current >= stepInterval) {
+        footstepTimerRef.current = 0
+        playFootstepSound(next.y > 0.05)
+      }
+    } else {
+      footstepTimerRef.current = 0.22
+    }
     const lookYaw = Math.atan2(forwardVec.x, forwardVec.z)
     const syncedNext = { ...next, rotationRadians: lookYaw }
     stateRef.current = syncedNext
@@ -685,6 +697,7 @@ export const ThirdPersonCharacterController = ({
         )
         debrisRef.current = [...debrisRef.current.slice(-24), ...newDebris]
         onDestroyBricksRef.current?.(destroyedIds)
+        window.dispatchEvent(new CustomEvent('brick-flow-fp-hitmarker', { detail: { enemy: false } }))
       }
       // Apply the exact same balanced class damage to characters in the skill radius
       const combatDef = worldEntityDefinitionById.get(roleId)?.combat
@@ -708,6 +721,7 @@ export const ThirdPersonCharacterController = ({
       const now = performance.now() / 1000
       if (now - lastSkillTimeRef.current >= CATAPULT_COOLDOWN_SECONDS) {
         lastSkillTimeRef.current = now
+        window.dispatchEvent(new CustomEvent('brick-flow-fp-cooldown', { detail: { durationSeconds: CATAPULT_COOLDOWN_SECONDS } }))
         const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
         const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
         const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)

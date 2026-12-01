@@ -366,6 +366,8 @@ function App() {
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
+  const [hitmarkerTone, setHitmarkerTone] = useState<'none' | 'brick' | 'enemy'>('none')
+  const [weaponCooldown, setWeaponCooldown] = useState<{ key: number; durationSeconds: number }>({ key: 0, durationSeconds: 0 })
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
     () => (controlledWorldEntityId
@@ -380,6 +382,26 @@ function App() {
       setControlledWorldEntityId('')
     }
   }, [controlledWorldEntity, controlledWorldEntityId])
+  useEffect(() => {
+    let hitTimer: number | undefined
+    const onHitmarker = (event: Event) => {
+      const enemy = Boolean((event as CustomEvent<{ enemy?: boolean }>).detail?.enemy)
+      setHitmarkerTone((prev) => (prev === 'enemy' && !enemy ? 'enemy' : enemy ? 'enemy' : 'brick'))
+      if (hitTimer !== undefined) window.clearTimeout(hitTimer)
+      hitTimer = window.setTimeout(() => setHitmarkerTone('none'), 180)
+    }
+    const onCooldown = (event: Event) => {
+      const durationSeconds = Number((event as CustomEvent<{ durationSeconds?: number }>).detail?.durationSeconds ?? 0.5)
+      setWeaponCooldown((prev) => ({ key: prev.key + 1, durationSeconds }))
+    }
+    window.addEventListener('brick-flow-fp-hitmarker', onHitmarker)
+    window.addEventListener('brick-flow-fp-cooldown', onCooldown)
+    return () => {
+      if (hitTimer !== undefined) window.clearTimeout(hitTimer)
+      window.removeEventListener('brick-flow-fp-hitmarker', onHitmarker)
+      window.removeEventListener('brick-flow-fp-cooldown', onCooldown)
+    }
+  }, [])
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -1946,6 +1968,7 @@ function App() {
       }
       if (candidates.length === 0) return current
       let changed = false
+      let hitEnemy = false
       const healAmount = hit.healAmount ?? 10
       const updatedEntities = current.entities.map((entity) => {
         const entry = candidates.find((c) => c.entity.id === entity.id)
@@ -1953,7 +1976,17 @@ function App() {
         if (entry.isAlly) {
           if (!hit.healAllies || entity.health >= entity.maxHealth) return entity
           changed = true
-          return { ...entity, health: Math.min(entity.maxHealth, entity.health + healAmount) }
+          const nextHealth = Math.min(entity.maxHealth, entity.health + healAmount)
+          const healed = Math.max(1, Math.round(nextHealth - entity.health))
+          return {
+            ...entity,
+            health: nextHealth,
+            combat: {
+              ...entity.combat,
+              lastHealAmount: healed,
+              healIndicatorExpiresAtSeconds: timeSeconds + 1.1,
+            },
+          }
         }
         const amount = entity.id === closestId
           ? hit.damage
@@ -1962,6 +1995,7 @@ function App() {
             : 0
         if (amount <= 0) return entity
         changed = true
+        hitEnemy = true
         const nextHealth = Math.max(0, entity.health - amount)
         const defeated = nextHealth <= 0
         return {
@@ -1979,6 +2013,11 @@ function App() {
           },
         }
       })
+      if (hitEnemy) {
+        queueMicrotask(() => {
+          window.dispatchEvent(new CustomEvent('brick-flow-fp-hitmarker', { detail: { enemy: true } }))
+        })
+      }
       return changed ? { ...current, entities: updatedEntities } : current
     })
   }, [setWorld])
@@ -3884,8 +3923,17 @@ function App() {
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
           />
+          {controlledWorldEntity && controlledWorldEntity.combat.lastDamagedAtSeconds !== undefined
+            && world.elapsedSeconds >= controlledWorldEntity.combat.lastDamagedAtSeconds
+            && world.elapsedSeconds - controlledWorldEntity.combat.lastDamagedAtSeconds < 0.45 && (
+              <div className="first-person-damage-vignette" aria-hidden="true" />
+            )}
           {controlledWorldEntity && isThirdPersonPointerLocked && (
-            <div className="third-person-crosshair" aria-hidden="true" />
+            <div className="third-person-crosshair" aria-hidden="true">
+              {hitmarkerTone !== 'none' && (
+                <span className={`third-person-hitmarker tone-${hitmarkerTone}`} />
+              )}
+            </div>
           )}
           {controlledWorldEntity && !isThirdPersonPointerLocked && (
             <button
@@ -3903,6 +3951,8 @@ function App() {
             const isRecentlyHit = controlledWorldEntity.combat.lastDamagedAtSeconds !== undefined
               && world.elapsedSeconds >= controlledWorldEntity.combat.lastDamagedAtSeconds
               && world.elapsedSeconds - controlledWorldEntity.combat.lastDamagedAtSeconds < 0.45
+            const showSelfHeal = Boolean(controlledWorldEntity.combat.lastHealAmount)
+              && (controlledWorldEntity.combat.healIndicatorExpiresAtSeconds ?? 0) > world.elapsedSeconds
             return (
             <div className="third-person-hud-stack">
               <div className="third-person-hud" role="status">
@@ -3937,6 +3987,9 @@ function App() {
                     <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
                   </div>
                   <strong className="fp-health-value">{Math.ceil(controlledWorldEntity.health)} / {controlledWorldEntity.maxHealth}</strong>
+                  {showSelfHeal && (
+                    <span className="fp-self-heal-badge">+{controlledWorldEntity.combat.lastHealAmount}</span>
+                  )}
                 </div>
                 {controlledDef && (
                   <div className="fp-stats-group">
@@ -3963,6 +4016,14 @@ function App() {
                 >
                   <span className="hotbar-index">0</span>
                   <Swords size={18} />
+                  {weaponCooldown.key > 0 && (
+                    <span
+                      key={weaponCooldown.key}
+                      className="hotbar-cooldown-sweep"
+                      style={{ animationDuration: `${weaponCooldown.durationSeconds}s` }}
+                      aria-hidden="true"
+                    />
+                  )}
                 </button>
                 {thirdPersonHotbar.length > 0 && <span className="third-person-hotbar-divider" aria-hidden="true" />}
                 {thirdPersonHotbar.map((slot, index) => (
