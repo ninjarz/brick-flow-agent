@@ -13,11 +13,13 @@ type BrickCountItem = {
   quantity: number
 }
 
-export const BrickCountList = memo(({ items, onSelectBrick, onDropBrick, onCancelDrag }: {
+export const BrickCountList = memo(({ items, onSelectBrick, onDropBrick, onCancelDrag, hotbarAssignMode = false, onAssignHotbarSlot }: {
   items: BrickCountItem[]
   onSelectBrick?: (brickId: string, color: BrickColor) => void
   onDropBrick?: () => void
   onCancelDrag?: () => void
+  hotbarAssignMode?: boolean
+  onAssignHotbarSlot?: (slotIndex: number, brickId: string, color?: BrickColor) => void
 }) => {
   const { t } = useI18n()
   const suppressNextClickRef = useRef(false)
@@ -27,22 +29,27 @@ export const BrickCountList = memo(({ items, onSelectBrick, onDropBrick, onCance
       const definition = brickById.get(item.brickId)
       return <article
         key={item.key}
-        className={onSelectBrick ? 'clickable' : undefined}
-        role={onSelectBrick ? 'button' : undefined}
-        tabIndex={onSelectBrick ? 0 : undefined}
+        className={onSelectBrick || hotbarAssignMode ? 'clickable' : undefined}
+        role={onSelectBrick || hotbarAssignMode ? 'button' : undefined}
+        tabIndex={onSelectBrick || hotbarAssignMode ? 0 : undefined}
         onDragStart={(event) => event.preventDefault()}
-        onPointerDown={onSelectBrick && onDropBrick && onCancelDrag ? (event) => {
+        onPointerDown={(hotbarAssignMode && onAssignHotbarSlot) || (onSelectBrick && onDropBrick && onCancelDrag) ? (event) => {
           beginCatalogCardPointerDrag(event, {
-            onBegin: () => onSelectBrick(item.brickId, item.color),
-            onDropOnCanvas: onDropBrick,
-            onCancel: onCancelDrag,
+            onBegin: () => onSelectBrick?.(item.brickId, item.color),
+            onDropOnCanvas: () => onDropBrick?.(),
+            onCancel: () => onCancelDrag?.(),
+            hotbarOnly: hotbarAssignMode,
+            dragLabel: item.name,
+            onDropOnHotbarSlot: onAssignHotbarSlot
+              ? (slotIndex) => onAssignHotbarSlot(slotIndex, item.brickId, item.color)
+              : undefined,
           }, suppressNextClickRef)
         } : undefined}
-        onClick={onSelectBrick ? () => {
+        onClick={onSelectBrick && !hotbarAssignMode ? () => {
           if (suppressNextClickRef.current) return
           onSelectBrick(item.brickId, item.color)
         } : undefined}
-        onKeyDown={onSelectBrick ? (event) => {
+        onKeyDown={onSelectBrick && !hotbarAssignMode ? (event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
             onSelectBrick(item.brickId, item.color)

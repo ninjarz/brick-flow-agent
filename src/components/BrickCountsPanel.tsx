@@ -10,9 +10,11 @@ type BrickCountsPanelProps = {
   onAddBrick?: (brickId: string, color?: BrickColor) => void
   onConfirmPlacement?: () => void
   onCancelPlacement?: () => void
+  hotbarAssignMode?: boolean
+  onAssignHotbarSlot?: (slotIndex: number, brickId: string, color?: BrickColor) => void
 }
 
-export const BrickCountsPanel = memo(({ plan, brickCounts, onAddBrick, onConfirmPlacement, onCancelPlacement }: BrickCountsPanelProps) => {
+export const BrickCountsPanel = memo(({ plan, brickCounts, onAddBrick, onConfirmPlacement, onCancelPlacement, hotbarAssignMode = false, onAssignHotbarSlot }: BrickCountsPanelProps) => {
   const { t } = useI18n()
   const usedBricks = useMemo(
     () => brickDefinitions.filter((brick) => brickCounts[brick.id]),
@@ -43,6 +45,8 @@ export const BrickCountsPanel = memo(({ plan, brickCounts, onAddBrick, onConfirm
         onSelectBrick={onAddBrick}
         onDropBrick={onConfirmPlacement}
         onCancelDrag={onCancelPlacement}
+        hotbarAssignMode={hotbarAssignMode}
+        onAssignHotbarSlot={onAssignHotbarSlot}
       />
       {usedBricks.length === 0 && <p className="muted">{t('counts.empty')}</p>}
     </section>

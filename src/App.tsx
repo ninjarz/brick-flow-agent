@@ -359,6 +359,7 @@ function App() {
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
+  const [thirdPersonHotbarOverrides, setThirdPersonHotbarOverrides] = useState<Record<number, { brickId: string; color?: BrickColor }>>({})
   const [isThirdPersonPointerLocked, setIsThirdPersonPointerLocked] = useState(false)
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
@@ -1848,15 +1849,34 @@ function App() {
       .filter((def) => (brickCounts[def.id] ?? 0) > 0)
       .sort((a, b) => (brickCounts[b.id] ?? 0) - (brickCounts[a.id] ?? 0))
       .slice(0, 9)
-    const fallback = used.length > 0 ? used : brickDefinitions.filter((def) => def.pack === 'lego').slice(0, 9)
-    return fallback.map((def) => ({
-      brickId: def.id,
-      name: def.name,
-      kind: def.kind,
-      footprint: def.footprint,
-      color: colorById.get(def.id) ?? getDefaultBrickColor(def),
+    const defaults = used.length > 0 ? used : brickDefinitions.filter((def) => def.pack === 'lego').slice(0, 9)
+    const fallbackList = brickDefinitions.filter((def) => def.pack === 'lego')
+    const baseSlots = defaults.length >= 9
+      ? defaults
+      : [...defaults, ...fallbackList.filter((def) => !defaults.some((d) => d.id === def.id))].slice(0, 9)
+    return baseSlots.map((defaultDef, slotIndex) => {
+      const override = thirdPersonHotbarOverrides[slotIndex]
+      const overrideDef = override ? brickById.get(override.brickId) : undefined
+      const def = overrideDef ?? defaultDef
+      return {
+        brickId: def.id,
+        name: def.name,
+        kind: def.kind,
+        footprint: def.footprint,
+        color: override?.color ?? colorById.get(def.id) ?? getDefaultBrickColor(def),
+      }
+    })
+  }, [brickCounts, plan.bricks, thirdPersonHotbarOverrides])
+
+  const handleAssignHotbarSlot = useCallback((slotIndex: number, brickId: string, color?: BrickColor) => {
+    if (slotIndex < 0 || slotIndex > 8) return
+    if (!brickById.has(brickId)) return
+    setThirdPersonHotbarOverrides((current) => ({
+      ...current,
+      [slotIndex]: { brickId, color },
     }))
-  }, [brickCounts, plan.bricks])
+    setThirdPersonHotbarIndex(slotIndex + 1)
+  }, [])
 
   const handleThirdPersonDestroyBricks = useCallback((destroyedIds: Set<string>) => {
     if (destroyedIds.size === 0) return
@@ -3830,8 +3850,9 @@ function App() {
                 {thirdPersonHotbar.length > 0 && <span className="third-person-hotbar-divider" aria-hidden="true" />}
                 {thirdPersonHotbar.map((slot, index) => (
                   <button
-                    key={slot.brickId}
+                    key={`${index}:${slot.brickId}`}
                     type="button"
+                    data-hotbar-brick-slot={index}
                     className={`third-person-hotbar-slot${thirdPersonHotbarIndex === index + 1 ? ' active' : ''}`}
                     title={`${index + 1}: ${slot.name}`}
                     onClick={() => setThirdPersonHotbarIndex(index + 1)}
@@ -3870,6 +3891,8 @@ function App() {
           onAddBrick={beginNewBrickPlacement}
           onConfirmPlacement={confirmDraggedPlacement}
           onCancelPlacement={cancelPlacement}
+          hotbarAssignMode={Boolean(activeControlledWorldEntityId && !isThirdPersonPointerLocked)}
+          onAssignHotbarSlot={handleAssignHotbarSlot}
         />
       </section>
 
@@ -3892,6 +3915,8 @@ function App() {
         onAddWorldEntity={beginWorldEntityPlacement}
         onConfirmPlacement={confirmDraggedPlacement}
         onCancelPlacement={cancelPlacement}
+        hotbarAssignMode={Boolean(activeControlledWorldEntityId && !isThirdPersonPointerLocked)}
+        onAssignHotbarSlot={handleAssignHotbarSlot}
         worldEntityCounts={worldEntityCounts}
         inventoryOverrides={inventoryOverrides}
         onInventoryChange={(brickId, inventory) => {

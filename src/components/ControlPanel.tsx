@@ -29,6 +29,8 @@ type ControlPanelProps = {
   onAddWorldEntity: (definitionId: string) => void
   onConfirmPlacement?: () => void
   onCancelPlacement?: () => void
+  hotbarAssignMode?: boolean
+  onAssignHotbarSlot?: (slotIndex: number, brickId: string) => void
   worldEntityCounts: Record<string, number>
   inventoryOverrides: Record<string, number>
   onInventoryChange: (brickId: string, inventory?: number) => void
@@ -68,6 +70,8 @@ export const ControlPanel = ({
   onAddWorldEntity,
   onConfirmPlacement,
   onCancelPlacement,
+  hotbarAssignMode = false,
+  onAssignHotbarSlot,
   worldEntityCounts,
   inventoryOverrides,
   onInventoryChange,
@@ -397,15 +401,20 @@ export const ControlPanel = ({
                   title={isOutOfStock ? t('control.partOut', { name: displayName }) : t('control.addPart', { name: displayName })}
                   disabled={isOutOfStock}
                   onDragStart={(event) => event.preventDefault()}
-                  onPointerDown={!isOutOfStock && onConfirmPlacement && onCancelPlacement ? (event) => {
+                  onPointerDown={!isOutOfStock && ((hotbarAssignMode && onAssignHotbarSlot) || (onConfirmPlacement && onCancelPlacement)) ? (event) => {
                     beginCatalogCardPointerDrag(event, {
                       onBegin: () => onAddBrick(brick.id),
-                      onDropOnCanvas: onConfirmPlacement,
-                      onCancel: onCancelPlacement,
+                      onDropOnCanvas: () => onConfirmPlacement?.(),
+                      onCancel: () => onCancelPlacement?.(),
+                      hotbarOnly: hotbarAssignMode,
+                      dragLabel: displayName,
+                      onDropOnHotbarSlot: onAssignHotbarSlot
+                        ? (slotIndex) => onAssignHotbarSlot(slotIndex, brick.id)
+                        : undefined,
                     }, suppressNextClickRef)
                   } : undefined}
                   onClick={() => {
-                    if (suppressNextClickRef.current) return
+                    if (suppressNextClickRef.current || hotbarAssignMode) return
                     onAddBrick(brick.id)
                   }}
                 >
