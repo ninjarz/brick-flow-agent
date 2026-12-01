@@ -116,6 +116,7 @@ export const isWorldEntityGroundPointBlockedByBricks = (
 ) => {
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   const bodyHeight = definition?.body.heightStuds ?? 5
+  const baseY = entity.transform.y
   const body = definition?.body
   const radius = body?.shape === 'capsule'
     ? body.radiusStuds
@@ -127,8 +128,8 @@ export const isWorldEntityGroundPointBlockedByBricks = (
     minZ: point.z - radius,
     maxZ: point.z + radius,
   }).some((item) => (
-    item!.minY < bodyHeight - 0.01
-    && item!.maxY > 0.05
+    item!.minY < baseY + bodyHeight - 0.01
+    && item!.maxY > baseY + 0.05
     && point.x > item!.minX - radius
     && point.x < item!.maxX + radius
     && point.z > item!.minZ - radius
@@ -1948,17 +1949,15 @@ export const stepWorldSimulation = (
       : rangedAttackPoint ?? targetPoint
     const movement = moveEntityToward(entity, target, movementTargetPoint, bricks, entityOccupancy, deltaSeconds, groundBounds)
     entity = movement.entity
-    // If a ground melee unit is blocked trying to reach an enemy behind a gate or on a wall, release command so it can re-target cleanly
+    // If a ground melee unit is blocked trying to reach an enemy behind a corner/gate/wall, release command so it can re-target cleanly
     if (
       isAttack
       && entity.behaviorState === 'blocked'
       && entity.controller !== 'player'
       && definition
       && !definition.combat.projectileKind
-      && targetEntity
-      && targetEntity.transform.y - entity.transform.y >= 2.0
     ) {
-      entity = { ...entity, activeCommand: undefined, behaviorState: 'guarding' }
+      entity = { ...entity, activeCommand: undefined, behaviorState: 'idle' }
     }
     if (movement.arrived && !isAttack) {
       if (activeCommand.type === 'follow') {

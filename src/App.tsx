@@ -1072,7 +1072,7 @@ function App() {
   }, [isContinuousAiDirectorEnabled, setWorld, worldRef, workspaceStorage.hydrated])
 
   useWorldSimulationLoop({
-    active: workspaceStorage.hydrated && !workspaceStorage.busy && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement && !activeControlledWorldEntityId,
+    active: workspaceStorage.hydrated && !workspaceStorage.busy && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement,
     enableAi: llmConfigComplete,
     readPlan: () => planRef.current,
     readWorld: () => worldRef.current,
