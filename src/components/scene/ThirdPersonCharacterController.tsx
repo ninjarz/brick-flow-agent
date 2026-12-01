@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
+import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { createProjectedBlastReticle } from '../../lib/projectedBlastReticle'
 import {
   CATAPULT_BLAST_RADIUS,
   CATAPULT_COOLDOWN_SECONDS,
@@ -190,7 +191,6 @@ export const ThirdPersonCharacterController = ({
   const lastSkillTimeRef = useRef(0)
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
-  const reticleRef = useRef<Mesh>(null)
 
   const entityId = entity?.id
   const roleId = entity?.definitionId ?? 'knight'
@@ -200,7 +200,7 @@ export const ThirdPersonCharacterController = ({
   const characterRadius = isCatapult ? 1.55 : THIRD_PERSON_RADIUS
   const eyeOffsetY = isCatapult ? characterHeight * 0.95 : characterHeight * 0.86
 
-  // Pre-allocated aiming arc line updated in-place each frame for catapults
+  // Pre-allocated aiming arc line & surface-projected blast reticle for catapults
   const aimingLine = useMemo(() => {
     const geometry = new BufferGeometry()
     const positions = new Float32Array(MAX_TRAJECTORY_POINTS * 3)
@@ -212,10 +212,12 @@ export const ThirdPersonCharacterController = ({
     line.raycast = () => undefined
     return line
   }, [])
+  const projectedReticle = useMemo(() => createProjectedBlastReticle(), [])
   useEffect(() => () => {
     aimingLine.geometry.dispose()
     aimingLine.material.dispose()
-  }, [aimingLine])
+    projectedReticle.dispose()
+  }, [aimingLine, projectedReticle])
 
   // Initialize first-person state, pointer lock, mouse look, and Minecraft-style controls
   useEffect(() => {
@@ -563,9 +565,10 @@ export const ThirdPersonCharacterController = ({
       }
       posAttr.needsUpdate = true
       aimingLine.geometry.setDrawRange(0, count)
-      if (reticleRef.current && count > 0) {
+      if (count > 0) {
         const last = arcPoints[count - 1]
-        reticleRef.current.position.set(last[0], last[1] + 0.08, last[2])
+        const prev = arcPoints[Math.max(0, count - 2)]
+        projectedReticle.update(scene, raycaster, last, prev, CATAPULT_BLAST_RADIUS, shouldIgnoreRaycastObject)
       }
     }
 
@@ -753,10 +756,8 @@ export const ThirdPersonCharacterController = ({
       {isCatapult && isWeaponMode && (
         <>
           <primitive object={aimingLine} />
-          <mesh ref={reticleRef} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-            <ringGeometry args={[CATAPULT_BLAST_RADIUS * 0.72, CATAPULT_BLAST_RADIUS * 0.92, 28]} />
-            <meshBasicMaterial color="#f59e0b" transparent opacity={0.55} depthWrite={false} />
-          </mesh>
+          <primitive object={projectedReticle.ribbonMesh} />
+          <primitive object={projectedReticle.outlineLoop} />
         </>
       )}
       <ThirdPersonSkillVfx projectiles={renderBoulders} effects={renderEffects} debris={renderDebris} />
