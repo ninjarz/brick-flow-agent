@@ -3009,11 +3009,12 @@ export const BrickScene = ({
 
   const localOrbitBounds = useMemo(() => {
     void ldrawBoundsVersion
+    if (controlledWorldEntityId) return []
     return displayedBricks.flatMap(brick => {
       const bounds = getBrickBounds(brick)
       return bounds ? [new Box3(new Vector3(bounds.minX, bounds.minY, bounds.minZ), new Vector3(bounds.maxX, bounds.maxY, bounds.maxZ))] : []
     })
-  }, [displayedBricks, ldrawBoundsVersion])
+  }, [controlledWorldEntityId, displayedBricks, ldrawBoundsVersion])
   const followBounds = useMemo(() => {
     void ldrawBoundsVersion
     const bounds = new Box3()

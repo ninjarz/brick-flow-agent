@@ -30,8 +30,9 @@ import {
 } from '../../lib/soundEffects'
 import {
   THIRD_PERSON_RADIUS,
-  createThirdPersonCollider,
   stepThirdPersonPhysics,
+  syncThirdPersonCollider,
+  type ThirdPersonCollider,
   type ThirdPersonState,
 } from '../../lib/thirdPersonPhysics'
 import type { VoxelPlacementSurface } from '../../lib/voxelBlockState'
@@ -118,7 +119,15 @@ export const ThirdPersonCharacterController = ({
 }) => {
   const { camera, controls, gl, scene, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
-  const collider = useMemo(() => (entity ? createThirdPersonCollider(bricks) : undefined), [bricks, entity])
+  const colliderRef = useRef<ThirdPersonCollider>()
+  const collider = useMemo(() => {
+    if (!entity) {
+      colliderRef.current = undefined
+      return undefined
+    }
+    colliderRef.current = syncThirdPersonCollider(colliderRef.current, bricks)
+    return colliderRef.current
+  }, [bricks, entity])
   const keysRef = useRef({
     forward: false,
     backward: false,
@@ -587,9 +596,9 @@ export const ThirdPersonCharacterController = ({
           destroyedIds,
           impact,
           () => nextProjectileIdRef.current++,
-          vfxKind === 'blast' ? 48 : 18,
+          vfxKind === 'blast' ? 24 : 12,
         )
-        debrisRef.current = [...debrisRef.current.slice(-40), ...newDebris]
+        debrisRef.current = [...debrisRef.current.slice(-24), ...newDebris]
         onDestroyBricksRef.current?.(destroyedIds)
       }
     }

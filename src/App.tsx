@@ -3753,7 +3753,7 @@ function App() {
               onConfirmPlacement={confirmActivePlacement}
               onCancelPlacement={cancelPlacement}
               onBeginDragSelected={activeControlledWorldEntityId ? undefined : beginSelectedPlacement}
-              analysisPaused={isGenerating || Boolean(keyboardTransforms)}
+              analysisPaused={isGenerating || Boolean(keyboardTransforms) || Boolean(activeControlledWorldEntityId)}
               transformsByBrickId={keyboardTransforms}
               onEndNudge={endKeyboardMove}
               onNudgeSelected={nudgeSelected}

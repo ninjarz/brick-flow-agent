@@ -15,6 +15,7 @@ export type ThirdPersonObb = {
 }
 
 export type ThirdPersonBox = {
+  brickId?: string
   minX: number
   maxX: number
   minY: number
@@ -27,6 +28,7 @@ export type ThirdPersonBox = {
 export type ThirdPersonCollider = {
   cellSize: number
   cells: Map<string, ThirdPersonBox[]>
+  entriesByBrickId?: Map<string, { box: ThirdPersonBox; keys: string[]; brick: PlacedBrick }>
 }
 
 export type ThirdPersonState = {
@@ -111,29 +113,83 @@ const doesCircleOverlapBox = (box: ThirdPersonBox, x: number, z: number, radius:
   return ex * ex + ey * ey + ez * ez < (radius - EPS) * (radius - EPS)
 }
 
+const insertBrickIntoCollider = (
+  cells: Map<string, ThirdPersonBox[]>,
+  entriesByBrickId: Map<string, { box: ThirdPersonBox; keys: string[]; brick: PlacedBrick }>,
+  brick: PlacedBrick,
+) => {
+  const b = getBrickBounds(brick)
+  if (!b) return
+  const obb = buildBrickObb(brick)
+  const entry: ThirdPersonBox = obb ? { brickId: brick.id, ...b, obb } : { brickId: brick.id, ...b }
+  const x0 = Math.floor(b.minX / COLLIDER_CELL_SIZE)
+  const x1 = Math.floor(b.maxX / COLLIDER_CELL_SIZE)
+  const z0 = Math.floor(b.minZ / COLLIDER_CELL_SIZE)
+  const z1 = Math.floor(b.maxZ / COLLIDER_CELL_SIZE)
+  const keys: string[] = []
+  for (let cx = x0; cx <= x1; cx++) {
+    for (let cz = z0; cz <= z1; cz++) {
+      const key = `${cx}:${cz}`
+      keys.push(key)
+      let bucket = cells.get(key)
+      if (!bucket) { bucket = []; cells.set(key, bucket) }
+      bucket.push(entry)
+    }
+  }
+  entriesByBrickId.set(brick.id, { box: entry, keys, brick })
+}
+
+const removeBrickFromCollider = (
+  cells: Map<string, ThirdPersonBox[]>,
+  entriesByBrickId: Map<string, { box: ThirdPersonBox; keys: string[]; brick: PlacedBrick }>,
+  brickId: string,
+) => {
+  const existing = entriesByBrickId.get(brickId)
+  if (!existing) return
+  for (let i = 0; i < existing.keys.length; i++) {
+    const bucket = cells.get(existing.keys[i])
+    if (!bucket) continue
+    const idx = bucket.indexOf(existing.box)
+    if (idx >= 0) bucket.splice(idx, 1)
+  }
+  entriesByBrickId.delete(brickId)
+}
+
 /** Builds a fast 2D spatial hash of brick bounds (with exact OBBs for angled bricks) for 60 FPS collision. */
 export const createThirdPersonCollider = (bricks: PlacedBrick[]): ThirdPersonCollider => {
   const cells = new Map<string, ThirdPersonBox[]>()
+  const entriesByBrickId = new Map<string, { box: ThirdPersonBox; keys: string[]; brick: PlacedBrick }>()
+  for (let i = 0; i < bricks.length; i++) {
+    insertBrickIntoCollider(cells, entriesByBrickId, bricks[i])
+  }
+  return { cellSize: COLLIDER_CELL_SIZE, cells, entriesByBrickId }
+}
+
+/** Incrementally updates an existing collider in O(Δ) when bricks are broken or placed during combat. */
+export const syncThirdPersonCollider = (
+  collider: ThirdPersonCollider | undefined,
+  bricks: PlacedBrick[],
+): ThirdPersonCollider => {
+  if (!collider?.entriesByBrickId) return createThirdPersonCollider(bricks)
+  const entries = collider.entriesByBrickId
+  const currentIds = new Set<string>()
   for (let i = 0; i < bricks.length; i++) {
     const brick = bricks[i]
-    const b = getBrickBounds(brick)
-    if (!b) continue
-    const obb = buildBrickObb(brick)
-    const entry: ThirdPersonBox = obb ? { ...b, obb } : b
-    const x0 = Math.floor(b.minX / COLLIDER_CELL_SIZE)
-    const x1 = Math.floor(b.maxX / COLLIDER_CELL_SIZE)
-    const z0 = Math.floor(b.minZ / COLLIDER_CELL_SIZE)
-    const z1 = Math.floor(b.maxZ / COLLIDER_CELL_SIZE)
-    for (let cx = x0; cx <= x1; cx++) {
-      for (let cz = z0; cz <= z1; cz++) {
-        const key = `${cx}:${cz}`
-        let bucket = cells.get(key)
-        if (!bucket) { bucket = []; cells.set(key, bucket) }
-        bucket.push(entry)
-      }
+    currentIds.add(brick.id)
+    const prev = entries.get(brick.id)
+    if (!prev) {
+      insertBrickIntoCollider(collider.cells, entries, brick)
+    } else if (prev.brick !== brick) {
+      removeBrickFromCollider(collider.cells, entries, brick.id)
+      insertBrickIntoCollider(collider.cells, entries, brick)
     }
   }
-  return { cellSize: COLLIDER_CELL_SIZE, cells }
+  for (const existingId of entries.keys()) {
+    if (!currentIds.has(existingId)) {
+      removeBrickFromCollider(collider.cells, entries, existingId)
+    }
+  }
+  return collider
 }
 
 const queryNearbyBoxes = (

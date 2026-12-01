@@ -67,14 +67,17 @@ const SUBLIMATION_MOTE_OFFSETS: [number, number, number][] = [
   [0.04, 0.62, 0.06],
 ]
 
-const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
-  const progress = Math.max(0, Math.min(1, fragment.sublimationProgress ?? 0))
-  const ldrawGeometry = useMemo(() => {
-    if (!fragment.brickId) return undefined
-    const definition = brickById.get(fragment.brickId)
-    if (!definition || definition.pack !== 'lego') return undefined
-    return createLoadedLDrawBodyGeometry(definition.partNumber, definition.footprint)
-  }, [fragment.brickId])
+const SublimatingShaderMesh = ({
+  fragment,
+  ldrawGeometry,
+  meshScale,
+  progress,
+}: {
+  fragment: DebrisFragment
+  ldrawGeometry?: ReturnType<typeof createLoadedLDrawBodyGeometry>
+  meshScale: [number, number, number]
+  progress: number
+}) => {
   const halfHeight = useMemo(() => {
     if (!ldrawGeometry) return 0.5
     if (!ldrawGeometry.boundingBox) ldrawGeometry.computeBoundingBox()
@@ -86,7 +89,7 @@ const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
     () => new ShaderMaterial({
       uniforms: {
         uColor: { value: new Color(fragment.color) },
-        uSublimation: { value: 0 },
+        uSublimation: { value: progress },
         uHalfHeight: { value: halfHeight },
         uSeed: { value: (fragment.id * 0.6180339) % 10 },
       },
@@ -103,6 +106,28 @@ const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
   useEffect(() => () => material.dispose(), [material])
   material.uniforms.uSublimation.value = progress
   material.uniforms.uHalfHeight.value = halfHeight
+
+  return (
+    <mesh
+      rotation={[fragment.rx, fragment.ry, fragment.rz]}
+      scale={meshScale}
+      geometry={ldrawGeometry}
+      material={material}
+      raycast={() => null}
+    >
+      {!ldrawGeometry && <boxGeometry args={[1, 1, 1]} />}
+    </mesh>
+  )
+}
+
+const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
+  const progress = Math.max(0, Math.min(1, fragment.sublimationProgress ?? 0))
+  const ldrawGeometry = useMemo(() => {
+    if (!fragment.brickId) return undefined
+    const definition = brickById.get(fragment.brickId)
+    if (!definition || definition.pack !== 'lego') return undefined
+    return createLoadedLDrawBodyGeometry(definition.partNumber, definition.footprint)
+  }, [fragment.brickId])
 
   const meshScale: [number, number, number] = ldrawGeometry ? [1, 1, 1] : [fragment.sx, fragment.sy, fragment.sz]
 
@@ -126,15 +151,12 @@ const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
 
   return (
     <group position={[fragment.x, fragment.y, fragment.z]}>
-      <mesh
-        rotation={[fragment.rx, fragment.ry, fragment.rz]}
-        scale={meshScale}
-        geometry={ldrawGeometry}
-        material={material}
-        raycast={() => null}
-      >
-        {!ldrawGeometry && <boxGeometry args={[1, 1, 1]} />}
-      </mesh>
+      <SublimatingShaderMesh
+        fragment={fragment}
+        ldrawGeometry={ldrawGeometry}
+        meshScale={meshScale}
+        progress={progress}
+      />
       {/* Rising grainy mist granules during sublimation */}
       {moteAlpha > 0.03 && SUBLIMATION_MOTE_OFFSETS.map(([ox, oy, oz], idx) => {
         const swirl = progress * 2.2 + idx * 1.3

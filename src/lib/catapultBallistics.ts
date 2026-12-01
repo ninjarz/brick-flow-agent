@@ -207,12 +207,69 @@ export const computeDestructionWithCollapse = (
   const remaining = bricks.filter((brick) => !directIds.has(brick.id))
   if (remaining.length === 0) return { destroyedIds: directIds, collapsedIds }
 
-  // Find bricks that were grounded before (or just check newly ungrounded bricks near the blast)
-  const graphAfter = createBuildGraph(remaining)
-  for (let i = 0; i < remaining.length; i++) {
-    const brick = remaining[i]
-    if (!graphAfter.groundedIds.has(brick.id)) {
-      collapsedIds.add(brick.id)
+  if (remaining.length <= 500) {
+    const graphAfter = createBuildGraph(remaining)
+    for (let i = 0; i < remaining.length; i++) {
+      const brick = remaining[i]
+      if (!graphAfter.groundedIds.has(brick.id)) {
+        collapsedIds.add(brick.id)
+      }
+    }
+  } else {
+    // On large models (e.g. Hogwarts with thousands of bricks), scope collapse
+    // analysis to a local neighborhood around the blast so impact stays < 2ms.
+    const localRadius = blastRadius + 5.5
+    const localRadiusSq = localRadius * localRadius
+    const anchorRadius = localRadius + 2.5
+    const anchorRadiusSq = anchorRadius * anchorRadius
+    const localBricks: PlacedBrick[] = []
+    const outerBoundaryBounds: Array<NonNullable<ReturnType<typeof getBrickBounds>>> = []
+    for (let i = 0; i < remaining.length; i++) {
+      const brick = remaining[i]
+      const b = getBrickBounds(brick)
+      if (!b) continue
+      const cx = (b.minX + b.maxX) * 0.5
+      const cz = (b.minZ + b.maxZ) * 0.5
+      const dSq = (cx - impact.x) ** 2 + (cz - impact.z) ** 2
+      if (dSq <= localRadiusSq && b.maxY >= impact.y - 2) {
+        localBricks.push(brick)
+      } else if (dSq <= anchorRadiusSq) {
+        outerBoundaryBounds.push(b)
+      }
+    }
+    if (localBricks.length > 0 && localBricks.length <= 320) {
+      const localGraph = createBuildGraph(localBricks)
+      const supported = new Set<string>(localGraph.groundedIds)
+      // Any local brick touching the intact outer structure stays anchored
+      const queue: string[] = [...supported]
+      for (const brick of localBricks) {
+        if (supported.has(brick.id)) continue
+        const b = getBrickBounds(brick)
+        if (!b) continue
+        const touchesOuter = outerBoundaryBounds.some((ob) => (
+          b.minX <= ob.maxX + 0.08 && b.maxX >= ob.minX - 0.08
+          && b.minY <= ob.maxY + 0.08 && b.maxY >= ob.minY - 0.08
+          && b.minZ <= ob.maxZ + 0.08 && b.maxZ >= ob.minZ - 0.08
+        ))
+        if (touchesOuter) {
+          supported.add(brick.id)
+          queue.push(brick.id)
+        }
+      }
+      while (queue.length > 0) {
+        const current = queue.pop()!
+        const neighbors = localGraph.attachmentEdges.get(current)
+        if (!neighbors) continue
+        for (const neighbor of neighbors) {
+          if (!supported.has(neighbor)) {
+            supported.add(neighbor)
+            queue.push(neighbor)
+          }
+        }
+      }
+      for (const brick of localBricks) {
+        if (!supported.has(brick.id)) collapsedIds.add(brick.id)
+      }
     }
   }
   const destroyedIds = new Set(directIds)
