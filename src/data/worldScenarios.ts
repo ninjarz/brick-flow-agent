@@ -869,60 +869,63 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     transform: { x: -21, z: 0, rotationRadians: Math.PI / 2 },
   })
 
-  // Red Besiegers (攻城方): 2 Siege Catapults in wide clear lanes, 3 Assault Knights, 1 Archer, 1 Priest
+  // Red Besiegers (攻城方): 2 Siege Catapults positioned just outside firing range so siege bombardment begins within 2s
   const redCatapultNorth = createWorldEntityDefinition('catapult', {
     id: 'siege-red-catapult-north',
     name: zh ? '破门投石车' : 'Gatebreaker Catapult',
     description: zh ? '瞄准城堡主门与城墙的重型攻城投石车。' : 'Heavy siege catapult targeting the castle gate and walls.',
     factionId: 'red',
-    transform: { x: 14, z: -4.5, rotationRadians: -Math.PI / 2 },
+    transform: { x: 7.5, z: -4.5, rotationRadians: -Math.PI / 2 },
   })
   const redCatapultSouth = createWorldEntityDefinition('catapult', {
     id: 'siege-red-catapult-south',
     name: zh ? '裂墙投石车' : 'Wallbreaker Catapult',
     description: zh ? '轰击南侧城墙与城垛弓箭手的重型投石车。' : 'Heavy siege catapult bombarding the southern battlements.',
     factionId: 'red',
-    transform: { x: 14, z: 4.5, rotationRadians: -Math.PI / 2 },
+    transform: { x: 7.5, z: 5.5, rotationRadians: -Math.PI / 2 },
   })
   const redKnight1 = createWorldEntityDefinition('knight', {
     id: 'siege-red-knight-1',
     name: zh ? '攻城队长·黑岩' : 'Siege Captain Blackrock',
     description: zh ? '红方攻城先锋队长。' : 'Red siege vanguard captain.',
     factionId: 'red',
-    transform: { x: 6, z: -3.2, rotationRadians: -Math.PI / 2 },
+    transform: { x: -1, z: -2.4, rotationRadians: -Math.PI / 2 },
   })
   const redKnight2 = createWorldEntityDefinition('knight', {
     id: 'siege-red-knight-2',
     name: zh ? '破阵骑士' : 'Breach Knight',
     description: zh ? '等待城门轰开后突入城内的红方骑士。' : 'Red assault knight ready to rush the breached gate.',
     factionId: 'red',
-    transform: { x: 6, z: 0, rotationRadians: -Math.PI / 2 },
+    transform: { x: -1, z: 0, rotationRadians: -Math.PI / 2 },
   })
   const redKnight3 = createWorldEntityDefinition('knight', {
     id: 'siege-red-knight-3',
     name: zh ? '赤铁卫士' : 'Crimson Vanguard',
     description: zh ? '红方南翼攻城骑士。' : 'Red southern flank knight.',
     factionId: 'red',
-    transform: { x: 6, z: 3.2, rotationRadians: -Math.PI / 2 },
+    transform: { x: -1, z: 2.4, rotationRadians: -Math.PI / 2 },
   })
   const redArcher = createWorldEntityDefinition('archer', {
     id: 'siege-red-archer',
     name: zh ? '攻城射手' : 'Siege Marksman',
     description: zh ? '压制城墙蓝方弓箭手的红方射手。' : 'Red marksman suppressing defenders on the walls.',
     factionId: 'red',
-    transform: { x: 11, z: 0, rotationRadians: -Math.PI / 2 },
+    transform: { x: 3.5, z: 0, rotationRadians: -Math.PI / 2 },
   })
   const redPriest = createWorldEntityDefinition('priest', {
     id: 'siege-red-priest',
     name: zh ? '红衣祭司' : 'Crimson Priest',
     description: zh ? '随攻城先锋推进的红方战地祭司。' : 'Red field priest supporting the siege vanguard.',
     factionId: 'red',
-    transform: { x: 13, z: 2.4, rotationRadians: -Math.PI / 2 },
+    transform: { x: 4.2, z: 2.4, rotationRadians: -Math.PI / 2 },
   })
 
-  // Opening siege orders: North catapult bombards the castle gate, South catapult bombards the southern wall archer!
+  // Opening siege orders: catapults smash gate & wall; knights assault the main gate
   redCatapultNorth.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
   redCatapultSouth.commandQueue = [{ type: 'attack', target: { kind: 'entity', id: blueWallArcherSouth.id } }]
+  redKnight1.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
+  redKnight2.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
+  redKnight3.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
 
   const world: WorldState = {
     ...createEmptyWorldState(plan.id),

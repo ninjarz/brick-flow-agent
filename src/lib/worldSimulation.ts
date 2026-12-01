@@ -1451,6 +1451,9 @@ export const stepWorldSimulation = (
       } else if (enemy) {
         activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
         commandStarted = true
+      } else if (entity.transform.y >= 1.5) {
+        // Elevated wall defenders hold their battlement post instead of wandering off the wall
+        entity = { ...entity, behaviorState: 'guarding' }
       } else if (timeSeconds >= entity.autonomy.nextDecisionAtSeconds) {
         const socialTarget = findNearestSocialTarget(entity, entities)
         const decisionSeed = Math.floor(timeSeconds * 10)
