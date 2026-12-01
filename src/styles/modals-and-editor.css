@@ -2002,156 +2002,9 @@ button:disabled {
   white-space: nowrap;
 }
 
-.team-battle-hud {
-  position: absolute;
-  top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
-  color: #f8fafc;
-  font-size: 12px;
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.26);
-  white-space: nowrap;
-}
-
-.team-battle-side {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.team-battle-side.blue strong {
-  color: #7dd3fc;
-}
-
-.team-battle-side.red strong {
-  color: #fca5a5;
-}
-
-.team-battle-bar {
-  width: 78px;
-  height: 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  overflow: hidden;
-}
-
-.team-battle-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.2s ease;
-}
-
-.team-battle-fill.blue {
-  background: linear-gradient(90deg, #0284c7, #38bdf8);
-}
-
-.team-battle-fill.red {
-  background: linear-gradient(90deg, #ef4444, #b91c1c);
-}
-
-.team-battle-vs {
-  font-size: 10px;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  color: #94a3b8;
-}
-
-.team-battle-bricks {
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(251, 191, 36, 0.16);
-  color: #fde68a;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.team-battle-reset-btn {
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.team-battle-reset-btn:hover {
-  background: rgba(56, 189, 248, 0.34);
-  border-color: #38bdf8;
-}
-
-.team-battle-victory-banner {
-  position: absolute;
-  top: 66px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 7;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 14px 24px;
-  border-radius: 16px;
-  background: rgba(15, 23, 42, 0.92);
-  border: 1.5px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(12px);
-  color: #f8fafc;
-  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.42);
-}
-
-.team-battle-victory-banner.winner-blue {
-  border-color: rgba(56, 189, 248, 0.72);
-}
-
-.team-battle-victory-banner.winner-red {
-  border-color: rgba(248, 113, 113, 0.72);
-}
-
-.team-battle-victory-banner strong {
-  font-size: 18px;
-  letter-spacing: 0.02em;
-}
-
-.team-battle-victory-banner span {
-  font-size: 12px;
-  color: #cbd5e1;
-}
-
-.team-battle-victory-actions {
-  display: inline-flex;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.team-battle-victory-actions button {
-  padding: 5px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.12);
-  color: #f8fafc;
-  font-size: 12px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.team-battle-victory-actions button.victory-primary {
-  background: linear-gradient(135deg, #0ea5e9, #2563eb);
-  border-color: #38bdf8;
-}
-
 .fp-compass-bar {
   position: absolute;
-  top: 56px;
+  top: 14px;
   left: 50%;
   transform: translateX(-50%);
   width: 280px;
@@ -2196,7 +2049,7 @@ button:disabled {
 
 .fp-squad-toast {
   position: absolute;
-  top: 90px;
+  top: 48px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 6;

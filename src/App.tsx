@@ -371,9 +371,6 @@ function App() {
   const [isShieldBlocking, setIsShieldBlocking] = useState(false)
   const [squadCommandToast, setSquadCommandToast] = useState('')
   const [fpCompassPose, setFpCompassPose] = useState<{ yaw: number; x: number; z: number }>({ yaw: 0, x: 0, z: 0 })
-  const [battleDestroyedBricks, setBattleDestroyedBricks] = useState(0)
-  const [battleVictoryDismissedKey, setBattleVictoryDismissedKey] = useState('')
-  const battleSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
   const lastBlockedDamageAtRef = useRef(-1)
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
@@ -522,70 +519,6 @@ function App() {
       playShieldBlockSound()
     }
   }, [controlledWorldEntity, isShieldBlocking, world.elapsedSeconds])
-
-  // Team battle summary & automatic pre-battle snapshot for one-click battlefield restore
-  const teamBattleStats = useMemo(() => {
-    let blueTotal = 0
-    let blueAlive = 0
-    let blueHp = 0
-    let blueMaxHp = 0
-    let redTotal = 0
-    let redAlive = 0
-    let redHp = 0
-    let redMaxHp = 0
-    for (const e of world.entities) {
-      if (e.factionId === 'blue') {
-        blueTotal += 1
-        blueMaxHp += e.maxHealth
-        if (e.health > 0) {
-          blueAlive += 1
-          blueHp += e.health
-        }
-      } else if (e.factionId === 'red') {
-        redTotal += 1
-        redMaxHp += e.maxHealth
-        if (e.health > 0) {
-          redAlive += 1
-          redHp += e.health
-        }
-      }
-    }
-    const active = blueTotal > 0 && redTotal > 0
-    const winner: 'blue' | 'red' | null = active
-      ? (blueAlive > 0 && redAlive === 0 ? 'blue' : redAlive > 0 && blueAlive === 0 ? 'red' : null)
-      : null
-    return { active, blueTotal, blueAlive, blueHp, blueMaxHp, redTotal, redAlive, redHp, redMaxHp, winner }
-  }, [world.entities])
-
-  useEffect(() => {
-    if (!teamBattleStats.active) return
-    if (
-      battleSnapshotRef.current?.planId !== plan.id
-      && teamBattleStats.blueAlive === teamBattleStats.blueTotal
-      && teamBattleStats.redAlive === teamBattleStats.redTotal
-    ) {
-      battleSnapshotRef.current = {
-        planId: plan.id,
-        plan: JSON.parse(JSON.stringify(plan)) as BuildPlan,
-        world: JSON.parse(JSON.stringify(world)) as WorldState,
-      }
-    }
-  }, [plan, teamBattleStats, world])
-
-  const restoreBattleSnapshot = useCallback(() => {
-    const snap = battleSnapshotRef.current
-    if (!snap) return
-    setControlledWorldEntityId('')
-    setIsShieldBlocking(false)
-    setBattleDestroyedBricks(0)
-    setBattleVictoryDismissedKey('')
-    destroyedBricksHistoryRef.current = []
-    workspaceSession.replace({
-      plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
-      world: JSON.parse(JSON.stringify(snap.world)) as WorldState,
-      prompt: snap.plan.prompt,
-    })
-  }, [workspaceSession])
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -2111,7 +2044,6 @@ function App() {
     const removed = planRef.current.bricks.filter((brick) => destroyedIds.has(brick.id))
     if (removed.length > 0) {
       destroyedBricksHistoryRef.current = [...destroyedBricksHistoryRef.current.slice(-11), removed]
-      setBattleDestroyedBricks((count) => count + removed.length)
     }
     setPlan((current) => {
       const remaining = current.bricks.filter((brick) => !destroyedIds.has(brick.id))
@@ -3429,13 +3361,6 @@ function App() {
     }
 
     workspaceSession.replace({ plan: result.plan, world: result.world, prompt: mode === 'start' ? result.plan.prompt : promptRef.current })
-    battleSnapshotRef.current = {
-      planId: result.plan.id,
-      plan: JSON.parse(JSON.stringify(result.plan)) as BuildPlan,
-      world: JSON.parse(JSON.stringify(result.world)) as WorldState,
-    }
-    setBattleDestroyedBricks(0)
-    setBattleVictoryDismissedKey('')
     setScenarioPlaytest(undefined)
     setSelectedId(mode === 'start' ? '' : result.importedBrickIds.at(-1) ?? '')
     setSelectedGroupIds(mode === 'add' && result.importedBrickIds.length > 1 ? result.importedBrickIds : [])
@@ -4115,70 +4040,6 @@ function App() {
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
           />
-          {teamBattleStats.active && (
-            <div className="team-battle-hud" role="status" aria-label={locale === 'zh-CN' ? '红蓝战况条' : 'Team battle status'}>
-              <div className="team-battle-side blue">
-                <strong>{locale === 'zh-CN' ? '蓝方' : 'Blue'} {teamBattleStats.blueAlive}/{teamBattleStats.blueTotal}</strong>
-                <div className="team-battle-bar">
-                  <div
-                    className="team-battle-fill blue"
-                    style={{ width: `${(100 * teamBattleStats.blueHp / Math.max(1, teamBattleStats.blueMaxHp)).toFixed(1)}%` }}
-                  />
-                </div>
-              </div>
-              <span className="team-battle-vs">VS</span>
-              <div className="team-battle-side red">
-                <div className="team-battle-bar">
-                  <div
-                    className="team-battle-fill red"
-                    style={{ width: `${(100 * teamBattleStats.redHp / Math.max(1, teamBattleStats.redMaxHp)).toFixed(1)}%` }}
-                  />
-                </div>
-                <strong>{locale === 'zh-CN' ? '红方' : 'Red'} {teamBattleStats.redAlive}/{teamBattleStats.redTotal}</strong>
-              </div>
-              {battleDestroyedBricks > 0 && (
-                <span className="team-battle-bricks" title={locale === 'zh-CN' ? '战损积木数' : 'Destroyed bricks'}>
-                  {locale === 'zh-CN' ? `战损 ${battleDestroyedBricks}` : `${battleDestroyedBricks} broken`}
-                </span>
-              )}
-              {battleSnapshotRef.current && (
-                <button
-                  type="button"
-                  className="team-battle-reset-btn"
-                  onClick={restoreBattleSnapshot}
-                >
-                  {locale === 'zh-CN' ? '复原战场' : 'Reset'}
-                </button>
-              )}
-            </div>
-          )}
-          {teamBattleStats.winner && battleVictoryDismissedKey !== `${plan.id}:${teamBattleStats.winner}` && (
-            <div className={`team-battle-victory-banner winner-${teamBattleStats.winner}`} role="alert">
-              <strong>
-                {teamBattleStats.winner === 'blue'
-                  ? (locale === 'zh-CN' ? '蓝方胜利！' : 'Blue Team Victory!')
-                  : (locale === 'zh-CN' ? '红方胜利！' : 'Red Team Victory!')}
-              </strong>
-              <span>
-                {locale === 'zh-CN'
-                  ? `耗时 ${Math.round(world.elapsedSeconds)}s · 战损积木 ${battleDestroyedBricks}`
-                  : `${Math.round(world.elapsedSeconds)}s · ${battleDestroyedBricks} bricks destroyed`}
-              </span>
-              <div className="team-battle-victory-actions">
-                {battleSnapshotRef.current && (
-                  <button type="button" className="victory-primary" onClick={restoreBattleSnapshot}>
-                    {locale === 'zh-CN' ? '一键再来一局' : 'Play Again'}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setBattleVictoryDismissedKey(`${plan.id}:${teamBattleStats.winner}`)}
-                >
-                  {locale === 'zh-CN' ? '关闭' : 'Dismiss'}
-                </button>
-              </div>
-            </div>
-          )}
           {controlledWorldEntity && (() => {
             const cardinals: Array<{ label: string; angle: number }> = [
               { label: 'N', angle: Math.PI },
