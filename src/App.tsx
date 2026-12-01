@@ -511,10 +511,10 @@ function App() {
     }
   }, [controlledWorldEntityId, locale, setWorld, worldRef])
 
-  // Capture initial world+bricks snapshot per plan so the Reset button restores everything cleanly
+  // Capture initial world+bricks snapshot per plan so the Reset button restores custom scenes too
   useEffect(() => {
     if (world.entities.length === 0) return
-    if (worldResetSnapshotRef.current?.planId !== plan.id && world.entities.every((e) => e.health > 0)) {
+    if (worldResetSnapshotRef.current?.planId !== plan.id) {
       worldResetSnapshotRef.current = {
         planId: plan.id,
         plan: JSON.parse(JSON.stringify(plan)) as BuildPlan,
@@ -526,9 +526,37 @@ function App() {
   const resetWorldScene = useCallback(() => {
     setControlledWorldEntityId('')
     setIsShieldBlocking(false)
+    destroyedBricksHistoryRef.current = []
+
+    // 1. If this is a built-in world scenario (even after page reload), rebuild it fresh so all buildings & units restore 100%
+    const currentPlanId = planRef.current.id
+    const currentPlanTitle = planRef.current.title
+    const activeScenarioAssetId = worldRef.current.scenarios[0]?.assetId
+    const matchedScenario = createDefaultWorldScenarios(locale).find((scenario) => (
+      scenario.id === activeScenarioAssetId
+      || scenario.plan.id === currentPlanId
+      || scenario.plan.title === currentPlanTitle
+    ))
+    if (matchedScenario) {
+      const fresh = startWorldScenario(matchedScenario)
+      if (fresh) {
+        worldResetSnapshotRef.current = {
+          planId: fresh.plan.id,
+          plan: JSON.parse(JSON.stringify(fresh.plan)) as BuildPlan,
+          world: JSON.parse(JSON.stringify(fresh.world)) as WorldState,
+        }
+        workspaceSession.replace({
+          plan: fresh.plan,
+          world: fresh.world,
+          prompt: fresh.plan.prompt,
+        })
+        return
+      }
+    }
+
+    // 2. Otherwise restore the in-session pre-battle snapshot if available
     const snap = worldResetSnapshotRef.current
-    if (snap && snap.planId === planRef.current.id) {
-      destroyedBricksHistoryRef.current = []
+    if (snap && snap.planId === currentPlanId) {
       workspaceSession.replace({
         plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
         world: JSON.parse(JSON.stringify(snap.world)) as WorldState,
@@ -536,16 +564,8 @@ function App() {
       })
       return
     }
-    // Fallback for custom scenes without a scenario snapshot: restore destroyed bricks & revive all entities
-    const allRemoved = destroyedBricksHistoryRef.current.flat()
-    destroyedBricksHistoryRef.current = []
-    if (allRemoved.length > 0) {
-      setPlan((current) => {
-        const existingIds = new Set(current.bricks.map((b) => b.id))
-        const toRestore = allRemoved.filter((b) => !existingIds.has(b.id))
-        return toRestore.length > 0 ? { ...current, bricks: [...current.bricks, ...toRestore] } : current
-      })
-    }
+
+    // 3. Final fallback: revive all entities at their home positions
     setWorld((current) => ({
       ...current,
       elapsedSeconds: 0,
@@ -562,7 +582,7 @@ function App() {
         combat: { cooldownRemainingSeconds: 0 },
       })),
     }))
-  }, [planRef, setPlan, setWorld, workspaceSession])
+  }, [locale, planRef, setWorld, worldRef, workspaceSession])
 
   // Play metallic shield block SFX when the controlled Knight blocks an incoming hit
   useEffect(() => {
