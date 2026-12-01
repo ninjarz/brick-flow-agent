@@ -91,6 +91,7 @@ export type WorldEntity = {
     damageIndicatorExpiresAtSeconds?: number
     lastHealAmount?: number
     healIndicatorExpiresAtSeconds?: number
+    isBlocking?: boolean
   }
   autonomy: {
     nextDecisionAtSeconds: number

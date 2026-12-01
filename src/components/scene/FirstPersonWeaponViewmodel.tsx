@@ -32,6 +32,8 @@ export const FirstPersonWeaponViewmodel = ({
   const prevCamPosRef = useRef<Vector3>()
   const walkPhaseRef = useRef(0)
   const swingProgressRef = useRef(1)
+  const isBlockingRef = useRef(false)
+  const blockBlendRef = useRef(0)
   const [mouldsReady, setMouldsReady] = useState(roleId === 'catapult')
   const { invalidate } = useThree()
 
@@ -115,8 +117,16 @@ export const FirstPersonWeaponViewmodel = ({
       swingProgressRef.current = 0
       invalidate()
     }
+    const onBlock = (event: Event) => {
+      isBlockingRef.current = Boolean((event as CustomEvent<{ blocking?: boolean }>).detail?.blocking)
+      invalidate()
+    }
     window.addEventListener('brick-flow-fp-hand-action', onSwing)
-    return () => window.removeEventListener('brick-flow-fp-hand-action', onSwing)
+    window.addEventListener('brick-flow-fp-shield-block', onBlock)
+    return () => {
+      window.removeEventListener('brick-flow-fp-hand-action', onSwing)
+      window.removeEventListener('brick-flow-fp-shield-block', onBlock)
+    }
   }, [invalidate])
 
   useFrame(({ camera }, deltaSeconds) => {
@@ -201,16 +211,22 @@ export const FirstPersonWeaponViewmodel = ({
 
     const leftHand = leftHandRef.current
     if (leftHand) {
-      // Knight printed crest shield peeking cleanly from bottom-left
+      const targetBlock = isBlockingRef.current ? 1 : 0
+      if (Math.abs(blockBlendRef.current - targetBlock) > 0.002) {
+        blockBlendRef.current += (targetBlock - blockBlendRef.current) * Math.min(1, dt * 14)
+        invalidate()
+      }
+      const b = blockBlendRef.current
+      // Knight printed crest shield: rests at bottom-left, raises squarely in front when holding right-click to block
       leftHand.position.set(
-        -0.29 - bobX * 0.8 + swingArc * 0.03,
-        -0.16 - bobY + swingArc * 0.015,
-        -0.62 + swingArc * 0.02,
+        -0.29 + b * 0.16 - bobX * (0.8 - b * 0.5) + swingArc * 0.03 * (1 - b),
+        -0.16 + b * 0.085 - bobY * (1 - b * 0.6) + swingArc * 0.015 * (1 - b),
+        -0.62 + b * 0.08 + swingArc * 0.02,
       )
       leftHand.rotation.set(
-        0.08,
-        0.65 - swingArc * 0.12,
-        -0.06,
+        0.08 - b * 0.06,
+        0.65 - b * 0.48 - swingArc * 0.12 * (1 - b),
+        -0.06 + b * 0.04,
       )
     }
   })

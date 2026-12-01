@@ -29,6 +29,7 @@ import {
   playHealRepairSound,
   playJumpSound,
   playSwordSwingSound,
+  playTacticalPingSound,
 } from '../../lib/soundEffects'
 import {
   THIRD_PERSON_RADIUS,
@@ -85,6 +86,7 @@ const getEffectDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.34
   if (kind === 'arrow-hit') return 0.36
   if (kind === 'heal') return 0.85
+  if (kind === 'ping-move' || kind === 'ping-attack') return 3.2
   return 0.68
 }
 
@@ -215,6 +217,9 @@ export const ThirdPersonCharacterController = ({
   const footstepTimerRef = useRef(0)
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
+  const pingRequestedRef = useRef(false)
+  const isBlockingRef = useRef(false)
+  const lastCompassEmitRef = useRef(0)
   const groundReticleRef = useRef<Mesh>(null)
   const priestTargetRef = useRef<CatapultVec3>({ x: 0, y: 0, z: 0 })
 
@@ -323,12 +328,31 @@ export const ThirdPersonCharacterController = ({
         }
         triggerHandSwing()
         invalidate()
-      } else if (event.button === 2 && !isWeaponModeRef.current) {
-        // Right-click while holding a brick rotates it 90 degrees
+      } else if (event.button === 2) {
         event.preventDefault()
-        onRotateHeldBrickRef.current?.()
-        invalidate()
+        if (!isWeaponModeRef.current) {
+          // Right-click while holding a brick rotates it 90 degrees
+          onRotateHeldBrickRef.current?.()
+          invalidate()
+        } else if (roleId === 'knight') {
+          isBlockingRef.current = true
+          if (entityRef.current) entityRef.current.combat.isBlocking = true
+          window.dispatchEvent(new CustomEvent('brick-flow-fp-shield-block', { detail: { blocking: true } }))
+          invalidate()
+        }
       }
+    }
+
+    const releaseShieldBlock = () => {
+      if (!isBlockingRef.current) return
+      isBlockingRef.current = false
+      if (entityRef.current) entityRef.current.combat.isBlocking = false
+      window.dispatchEvent(new CustomEvent('brick-flow-fp-shield-block', { detail: { blocking: false } }))
+      invalidate()
+    }
+
+    const onWindowMouseUp = (event: MouseEvent) => {
+      if (event.button === 2) releaseShieldBlock()
     }
 
     const onContextMenu = (event: MouseEvent) => {
@@ -376,6 +400,24 @@ export const ThirdPersonCharacterController = ({
         invalidate()
         return
       }
+      if (event.code === 'Tab') {
+        event.preventDefault()
+        releaseShieldBlock()
+        window.dispatchEvent(new Event('brick-flow-fp-switch-ally'))
+        return
+      }
+      if (event.code === 'KeyQ') {
+        event.preventDefault()
+        playTacticalPingSound(false)
+        window.dispatchEvent(new CustomEvent('brick-flow-fp-squad-command', { detail: { kind: 'rally' } }))
+        return
+      }
+      if (event.code === 'KeyE') {
+        event.preventDefault()
+        pingRequestedRef.current = true
+        invalidate()
+        return
+      }
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.code.startsWith('Digit')) {
         const digit = Number(event.code.slice(5))
         if (digit >= 0 && digit <= 9) {
@@ -407,11 +449,13 @@ export const ThirdPersonCharacterController = ({
       keys.right = false
       keys.jump = false
       keys.sprint = false
+      releaseShieldBlock()
     }
 
     document.addEventListener('pointerlockchange', syncLockState)
     window.addEventListener('mousemove', onMouseMove)
     canvas.addEventListener('mousedown', onCanvasMouseDown)
+    window.addEventListener('mouseup', onWindowMouseUp)
     canvas.addEventListener('contextmenu', onContextMenu)
     canvas.addEventListener('wheel', onWheel, { passive: false })
     window.addEventListener('keydown', onKeyDown)
@@ -424,6 +468,7 @@ export const ThirdPersonCharacterController = ({
       document.removeEventListener('pointerlockchange', syncLockState)
       window.removeEventListener('mousemove', onMouseMove)
       canvas.removeEventListener('mousedown', onCanvasMouseDown)
+      window.removeEventListener('mouseup', onWindowMouseUp)
       canvas.removeEventListener('contextmenu', onContextMenu)
       canvas.removeEventListener('wheel', onWheel)
       window.removeEventListener('keydown', onKeyDown)
@@ -453,9 +498,12 @@ export const ThirdPersonCharacterController = ({
         orbit.update()
       }
       const currentEntity = entityRef.current
-      if (currentEntity) currentEntity.behaviorState = 'idle'
+      if (currentEntity) {
+        currentEntity.behaviorState = 'idle'
+        currentEntity.combat.isBlocking = false
+      }
     }
-  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, isCatapult, orbit])
+  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, isCatapult, orbit, roleId])
 
   useFrame((_threeState, deltaSeconds) => {
     const activeEntity = entityRef.current
@@ -521,6 +569,16 @@ export const ThirdPersonCharacterController = ({
     camera.rotation.set(pitchRef.current, yawRef.current, 0)
     camera.updateMatrixWorld()
     camera.getWorldDirection(forwardVec)
+
+    // Sync Knight shield-block state & throttled compass orientation (~15Hz)
+    activeEntity.combat.isBlocking = isBlockingRef.current && isWeaponModeRef.current && roleId === 'knight'
+    const perfNow = performance.now()
+    if (perfNow - lastCompassEmitRef.current >= 66) {
+      lastCompassEmitRef.current = perfNow
+      window.dispatchEvent(new CustomEvent('brick-flow-fp-compass', {
+        detail: { yaw: lookYaw, x: syncedNext.x, z: syncedNext.z },
+      }))
+    }
 
     // Continuous center-crosshair raycast only while holding a brick (slots 1-9)
     let previewSurface: VoxelPlacementSurface | undefined
@@ -714,8 +772,71 @@ export const ThirdPersonCharacterController = ({
       }
     }
 
-    // Primary left-click / F skill execution
+    // Tactical squad ping (E): focus-fire aimed enemy or advance to aimed point with a 3D beacon
     let visualsDirty = false
+    if (pingRequestedRef.current) {
+      pingRequestedRef.current = false
+      raycaster.setFromCamera(CENTER_NDC, camera)
+      const pingHit = raycaster.intersectObjects(scene.children, true).find(
+        (hit) => hit.distance <= 36 && !shouldIgnoreRaycastObject(hit.object),
+      )
+      let pingPoint: CatapultVec3 | undefined
+      if (pingHit) {
+        pingPoint = { x: pingHit.point.x, y: Math.max(0, pingHit.point.y), z: pingHit.point.z }
+      } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
+        const dist = Math.hypot(tempGroundPoint.x - syncedNext.x, tempGroundPoint.z - syncedNext.z)
+        if (dist <= 38) {
+          pingPoint = { x: tempGroundPoint.x, y: 0, z: tempGroundPoint.z }
+        }
+      }
+      if (pingPoint) {
+        let bestEnemy: WorldEntity | undefined
+        let bestDist = 3.0
+        for (const candidate of worldEntitiesRef.current) {
+          if (candidate.id === entityId || candidate.health <= 0) continue
+          if (activeEntity.factionId !== 'neutral' && candidate.factionId === activeEntity.factionId) continue
+          const d = Math.hypot(candidate.transform.x - pingPoint.x, candidate.transform.z - pingPoint.z)
+          if (d < bestDist) {
+            bestDist = d
+            bestEnemy = candidate
+          }
+        }
+        if (bestEnemy) {
+          playTacticalPingSound(true)
+          effectsRef.current.push({
+            id: nextProjectileIdRef.current++,
+            kind: 'ping-attack',
+            x: bestEnemy.transform.x,
+            y: bestEnemy.transform.y,
+            z: bestEnemy.transform.z,
+            yaw: 0,
+            radius: 1.5,
+            age: 0,
+          })
+          window.dispatchEvent(new CustomEvent('brick-flow-fp-squad-command', {
+            detail: { kind: 'attack', targetEntityId: bestEnemy.id, targetName: bestEnemy.name },
+          }))
+        } else {
+          playTacticalPingSound(false)
+          effectsRef.current.push({
+            id: nextProjectileIdRef.current++,
+            kind: 'ping-move',
+            x: pingPoint.x,
+            y: pingPoint.y,
+            z: pingPoint.z,
+            yaw: 0,
+            radius: 1.5,
+            age: 0,
+          })
+          window.dispatchEvent(new CustomEvent('brick-flow-fp-squad-command', {
+            detail: { kind: 'move', x: pingPoint.x, y: pingPoint.y, z: pingPoint.z },
+          }))
+        }
+        visualsDirty = true
+      }
+    }
+
+    // Primary left-click / F skill execution
     if (skillRequestedRef.current) {
       skillRequestedRef.current = false
       const now = performance.now() / 1000

@@ -239,3 +239,50 @@ export const playHealRepairSound = (gainScale = 1) => {
     osc.stop(t0 + 0.3)
   })
 }
+
+/** Metallic shield clang when blocking an incoming hit. */
+export const playShieldBlockSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc1 = ctx.createOscillator()
+  const osc2 = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc1.type = 'triangle'
+  osc2.type = 'sine'
+  osc1.frequency.setValueAtTime(620, t0)
+  osc1.frequency.exponentialRampToValueAtTime(280, t0 + 0.16)
+  osc2.frequency.setValueAtTime(1180, t0)
+  osc2.frequency.exponentialRampToValueAtTime(740, t0 + 0.14)
+  gain.gain.setValueAtTime(0.18 * gainScale, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.2)
+  osc1.connect(gain)
+  osc2.connect(gain)
+  gain.connect(ctx.destination)
+  osc1.start(t0)
+  osc2.start(t0)
+  osc1.stop(t0 + 0.21)
+  osc2.stop(t0 + 0.21)
+  playNoiseBurst(ctx, 0.06, 0.12 * gainScale, 1800, 'bandpass')
+}
+
+/** Crisp tactical squad command ping chime (rally / advance / focus-fire). */
+export const playTacticalPingSound = (isAttack = false) => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const notes = isAttack ? [740, 587.33] : [587.33, 880]
+  notes.forEach((freq, idx) => {
+    const t0 = ctx.currentTime + idx * 0.065
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(freq, t0)
+    gain.gain.setValueAtTime(0.12, t0)
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start(t0)
+    osc.stop(t0 + 0.18)
+  })
+}

@@ -483,6 +483,12 @@ const getTargetPoint = (
   entities: WorldEntity[],
   lookup: WorldTargetLookup,
 ): Point | undefined => {
+  if (target.kind === 'waypoint' && target.id.startsWith('point:')) {
+    const parts = target.id.slice(6).split(',').map(Number)
+    if (parts.length === 3 && parts.every(Number.isFinite)) {
+      return { x: parts[0], y: parts[1], z: parts[2] }
+    }
+  }
   if (target.kind === 'entity') {
     const index = lookup.entityIndexById.get(target.id)
     const entity = index === undefined ? undefined : entities[index]
@@ -1156,7 +1162,8 @@ export const stepWorldSimulation = (
     const actor = entities[actorIndex]
     const victim = entities[targetIndex]
     if (!actor || !victim || victim.health <= 0) return false
-    const nextHealth = Math.max(0, victim.health - damage)
+    const effectiveDamage = victim.combat.isBlocking ? Math.max(1, Math.round(damage * 0.5)) : damage
+    const nextHealth = Math.max(0, victim.health - effectiveDamage)
     const defeated = nextHealth <= 0
     entities[targetIndex] = defeated
       ? {
@@ -1169,9 +1176,10 @@ export const stepWorldSimulation = (
           navigation: { status: 'idle', path: [], pathIndex: 0 },
           combat: {
             ...victim.combat,
+            isBlocking: false,
             lastAttackerId: actor.id,
             lastDamagedAtSeconds: timeSeconds,
-            lastDamageAmount: damage,
+            lastDamageAmount: effectiveDamage,
             damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
           },
         }
@@ -1187,11 +1195,11 @@ export const stepWorldSimulation = (
             ...victim.combat,
             lastAttackerId: actor.id,
             lastDamagedAtSeconds: timeSeconds,
-            lastDamageAmount: damage,
+            lastDamageAmount: effectiveDamage,
             damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
           },
         }
-    events.push(makeEvent(timeSeconds, 'damage', actor.id, victim.id, damage))
+    events.push(makeEvent(timeSeconds, 'damage', actor.id, victim.id, effectiveDamage))
     if (defeated) {
       events.push(makeEvent(timeSeconds, 'defeated', actor.id, victim.id))
       entities[actorIndex] = {
@@ -1296,6 +1304,56 @@ export const stepWorldSimulation = (
       if (reviveTarget) {
         activeCommand = { type: 'revive', target: { kind: 'entity', id: reviveTarget.id } }
         commandStarted = true
+      } else if (entity.definitionId === 'priest' && entity.factionId !== 'neutral') {
+        // Priest proactively supports injured same-faction allies instead of charging solo into melee
+        let injuredAllyIndex = -1
+        let lowestRatio = 0.78
+        const detectRange = definition?.perception.detectionRangeStuds ?? 12
+        for (let allyIdx = 0; allyIdx < entities.length; allyIdx += 1) {
+          if (allyIdx === index) continue
+          const ally = entities[allyIdx]
+          if (ally.health <= 0 || ally.factionId !== entity.factionId || hiddenEntityIds.has(ally.id)) continue
+          if (distance2d(entity.transform, ally.transform) > detectRange) continue
+          const ratio = ally.health / Math.max(1, ally.maxHealth)
+          if (ratio < lowestRatio) {
+            lowestRatio = ratio
+            injuredAllyIndex = allyIdx
+          }
+        }
+        if (injuredAllyIndex >= 0) {
+          const ally = entities[injuredAllyIndex]
+          const allyDist = distance2d(entity.transform, ally.transform)
+          if (allyDist <= 6 && entity.combat.cooldownRemainingSeconds <= 0) {
+            const healAmount = Math.min(10, ally.maxHealth - ally.health)
+            entities[injuredAllyIndex] = {
+              ...ally,
+              health: Math.min(ally.maxHealth, ally.health + 10),
+              combat: {
+                ...ally.combat,
+                lastHealAmount: healAmount,
+                healIndicatorExpiresAtSeconds: timeSeconds + 1.1,
+              },
+            }
+            events.push(makeEvent(timeSeconds, 'revive', entity.id, ally.id, healAmount))
+            entity = {
+              ...entity,
+              behaviorState: 'reviving',
+              combat: {
+                ...entity.combat,
+                cooldownRemainingSeconds: definition?.combat.cooldownSeconds ?? 1.55,
+              },
+            }
+          } else if (allyDist > 5.5) {
+            activeCommand = { type: 'follow', target: { kind: 'entity', id: ally.id } }
+            commandStarted = true
+          } else if (enemy) {
+            activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
+            commandStarted = true
+          }
+        } else if (enemy) {
+          activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
+          commandStarted = true
+        }
       } else if (enemy) {
         activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
         commandStarted = true
@@ -1637,8 +1695,31 @@ export const stepWorldSimulation = (
       updateWorldEntityOccupancy(entityOccupancy, retreat.entity)
       continue
     }
+    // Archer cooldown kiting: step back when a hostile unit closes in while bow is reloading
+    if (
+      isAttack
+      && targetEntity
+      && entity.definitionId === 'archer'
+      && targetDistance < 4.5
+      && entity.combat.cooldownRemainingSeconds > 0.25
+    ) {
+      const kite = moveEntityToward(
+        entity,
+        target,
+        getRetreatPoint(entity, targetPoint, 6.5 + combinedBodyRadius),
+        bricks,
+        entityOccupancy,
+        deltaSeconds,
+        groundBounds,
+      )
+      entities[index] = kite.entity
+      updateWorldEntityOccupancy(entityOccupancy, kite.entity)
+      continue
+    }
     const hasAttackLineOfSight = definition?.combat.projectileKind !== 'arrow' || !targetEntity || hasLineOfSight(entity, targetEntity)
-    if (isAttack && definition && targetDistance <= definition.combat.attackRangeStuds && hasAttackLineOfSight) {
+    // High-ground range bonus for ranged units firing from elevated bricks
+    const highGroundRangeBonus = definition?.combat.projectileKind && entity.transform.y - targetPoint.y >= 1.2 ? 2.0 : 0
+    if (isAttack && definition && targetDistance <= definition.combat.attackRangeStuds + highGroundRangeBonus && hasAttackLineOfSight) {
       const attackTargetChanged = entity.combat.attackTargetId !== target.id
       const nextRotation = turnEntityToward(
         entity,

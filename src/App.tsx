@@ -48,7 +48,7 @@ import type { ObjImportResult } from './lib/objImport'
 import { parseImportedProject, type ImportText } from './lib/planFileIO'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
-import { isSoundMuted, playBrickPlaceSound, setSoundMuted } from './lib/soundEffects'
+import { isSoundMuted, playBrickPlaceSound, playShieldBlockSound, setSoundMuted } from './lib/soundEffects'
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
 import { isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
@@ -368,6 +368,13 @@ function App() {
   const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
   const [hitmarkerTone, setHitmarkerTone] = useState<'none' | 'brick' | 'enemy'>('none')
   const [weaponCooldown, setWeaponCooldown] = useState<{ key: number; durationSeconds: number }>({ key: 0, durationSeconds: 0 })
+  const [isShieldBlocking, setIsShieldBlocking] = useState(false)
+  const [squadCommandToast, setSquadCommandToast] = useState('')
+  const [fpCompassPose, setFpCompassPose] = useState<{ yaw: number; x: number; z: number }>({ yaw: 0, x: 0, z: 0 })
+  const [battleDestroyedBricks, setBattleDestroyedBricks] = useState(0)
+  const [battleVictoryDismissedKey, setBattleVictoryDismissedKey] = useState('')
+  const battleSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
+  const lastBlockedDamageAtRef = useRef(-1)
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
     () => (controlledWorldEntityId
@@ -384,6 +391,12 @@ function App() {
   }, [controlledWorldEntity, controlledWorldEntityId])
   useEffect(() => {
     let hitTimer: number | undefined
+    let toastTimer: number | undefined
+    const showToast = (msg: string) => {
+      setSquadCommandToast(msg)
+      if (toastTimer !== undefined) window.clearTimeout(toastTimer)
+      toastTimer = window.setTimeout(() => setSquadCommandToast(''), 2200)
+    }
     const onHitmarker = (event: Event) => {
       const enemy = Boolean((event as CustomEvent<{ enemy?: boolean }>).detail?.enemy)
       setHitmarkerTone((prev) => (prev === 'enemy' && !enemy ? 'enemy' : enemy ? 'enemy' : 'brick'))
@@ -394,14 +407,185 @@ function App() {
       const durationSeconds = Number((event as CustomEvent<{ durationSeconds?: number }>).detail?.durationSeconds ?? 0.5)
       setWeaponCooldown((prev) => ({ key: prev.key + 1, durationSeconds }))
     }
+    const onShieldBlock = (event: Event) => {
+      setIsShieldBlocking(Boolean((event as CustomEvent<{ blocking?: boolean }>).detail?.blocking))
+    }
+    const onCompass = (event: Event) => {
+      const detail = (event as CustomEvent<{ yaw?: number; x?: number; z?: number }>).detail
+      if (detail && typeof detail.yaw === 'number') {
+        setFpCompassPose({ yaw: detail.yaw, x: detail.x ?? 0, z: detail.z ?? 0 })
+      }
+    }
+    const onSwitchAlly = () => {
+      const currentId = controlledWorldEntityId
+      if (!currentId) return
+      const currentWorld = worldRef.current
+      const active = currentWorld.entities.find((e) => e.id === currentId)
+      if (!active) return
+      const allies = currentWorld.entities.filter(
+        (e) => e.health > 0 && e.factionId === active.factionId,
+      )
+      if (allies.length <= 1) return
+      const currentIdx = allies.findIndex((e) => e.id === currentId)
+      const nextAlly = allies[(currentIdx + 1) % allies.length]
+      setWorld((prev) => ({
+        ...prev,
+        entities: prev.entities.map((entity) => {
+          if (entity.id === currentId) {
+            return { ...entity, controller: 'rule', behaviorState: 'idle', combat: { ...entity.combat, isBlocking: false } }
+          }
+          if (entity.id === nextAlly.id) {
+            return { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
+          }
+          return entity
+        }),
+      }))
+      setControlledWorldEntityId(nextAlly.id)
+      setIsShieldBlocking(false)
+      showToast(locale === 'zh-CN' ? `已切换操控：${nextAlly.name}` : `Switched to: ${nextAlly.name}`)
+    }
+    const onSquadCommand = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        kind?: 'rally' | 'attack' | 'move'
+        targetEntityId?: string
+        targetName?: string
+        x?: number
+        y?: number
+        z?: number
+      }>).detail
+      const currentId = controlledWorldEntityId
+      if (!currentId || !detail?.kind) return
+      setWorld((prev) => {
+        const leader = prev.entities.find((e) => e.id === currentId && e.health > 0)
+        if (!leader) return prev
+        let command: WorldEntityCommand
+        if (detail.kind === 'rally') {
+          command = { type: 'follow', target: { kind: 'entity', id: leader.id } }
+        } else if (detail.kind === 'attack' && detail.targetEntityId) {
+          command = { type: 'attack', target: { kind: 'entity', id: detail.targetEntityId } }
+        } else if (detail.kind === 'move' && typeof detail.x === 'number' && typeof detail.z === 'number') {
+          const wpId = `point:${detail.x.toFixed(2)},${(detail.y ?? 0).toFixed(2)},${detail.z.toFixed(2)}`
+          command = { type: 'move', target: { kind: 'waypoint', id: wpId } }
+        } else {
+          return prev
+        }
+        let orderedCount = 0
+        const nextEntities = prev.entities.map((entity) => {
+          if (entity.id === leader.id || entity.health <= 0) return entity
+          if (leader.factionId !== 'neutral' && entity.factionId !== leader.factionId) return entity
+          const dist = Math.hypot(entity.transform.x - leader.transform.x, entity.transform.z - leader.transform.z)
+          if (dist > 34) return entity
+          orderedCount += 1
+          return {
+            ...entity,
+            activeCommand: command,
+            commandQueue: [],
+            navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
+          }
+        })
+        if (orderedCount > 0) {
+          if (detail.kind === 'rally') {
+            showToast(locale === 'zh-CN' ? `${orderedCount} 名友军正在集结跟随` : `${orderedCount} allies rallying to you`)
+          } else if (detail.kind === 'attack') {
+            showToast(locale === 'zh-CN' ? `全队集火：${detail.targetName ?? ''}` : `Squad focusing: ${detail.targetName ?? ''}`)
+          } else {
+            showToast(locale === 'zh-CN' ? `${orderedCount} 名友军向标记点推进` : `${orderedCount} allies advancing to ping`)
+          }
+        }
+        return { ...prev, entities: nextEntities }
+      })
+    }
     window.addEventListener('brick-flow-fp-hitmarker', onHitmarker)
     window.addEventListener('brick-flow-fp-cooldown', onCooldown)
+    window.addEventListener('brick-flow-fp-shield-block', onShieldBlock)
+    window.addEventListener('brick-flow-fp-compass', onCompass)
+    window.addEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
+    window.addEventListener('brick-flow-fp-squad-command', onSquadCommand)
     return () => {
       if (hitTimer !== undefined) window.clearTimeout(hitTimer)
+      if (toastTimer !== undefined) window.clearTimeout(toastTimer)
       window.removeEventListener('brick-flow-fp-hitmarker', onHitmarker)
       window.removeEventListener('brick-flow-fp-cooldown', onCooldown)
+      window.removeEventListener('brick-flow-fp-shield-block', onShieldBlock)
+      window.removeEventListener('brick-flow-fp-compass', onCompass)
+      window.removeEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
+      window.removeEventListener('brick-flow-fp-squad-command', onSquadCommand)
     }
-  }, [])
+  }, [controlledWorldEntityId, locale, setWorld, worldRef])
+
+  // Play metallic shield block SFX when the controlled Knight blocks an incoming hit
+  useEffect(() => {
+    if (!controlledWorldEntity || !isShieldBlocking) return
+    const lastHitAt = controlledWorldEntity.combat.lastDamagedAtSeconds
+    if (lastHitAt !== undefined && lastHitAt !== lastBlockedDamageAtRef.current && world.elapsedSeconds - lastHitAt < 0.3) {
+      lastBlockedDamageAtRef.current = lastHitAt
+      playShieldBlockSound()
+    }
+  }, [controlledWorldEntity, isShieldBlocking, world.elapsedSeconds])
+
+  // Team battle summary & automatic pre-battle snapshot for one-click battlefield restore
+  const teamBattleStats = useMemo(() => {
+    let blueTotal = 0
+    let blueAlive = 0
+    let blueHp = 0
+    let blueMaxHp = 0
+    let redTotal = 0
+    let redAlive = 0
+    let redHp = 0
+    let redMaxHp = 0
+    for (const e of world.entities) {
+      if (e.factionId === 'blue') {
+        blueTotal += 1
+        blueMaxHp += e.maxHealth
+        if (e.health > 0) {
+          blueAlive += 1
+          blueHp += e.health
+        }
+      } else if (e.factionId === 'red') {
+        redTotal += 1
+        redMaxHp += e.maxHealth
+        if (e.health > 0) {
+          redAlive += 1
+          redHp += e.health
+        }
+      }
+    }
+    const active = blueTotal > 0 && redTotal > 0
+    const winner: 'blue' | 'red' | null = active
+      ? (blueAlive > 0 && redAlive === 0 ? 'blue' : redAlive > 0 && blueAlive === 0 ? 'red' : null)
+      : null
+    return { active, blueTotal, blueAlive, blueHp, blueMaxHp, redTotal, redAlive, redHp, redMaxHp, winner }
+  }, [world.entities])
+
+  useEffect(() => {
+    if (!teamBattleStats.active) return
+    if (
+      battleSnapshotRef.current?.planId !== plan.id
+      && teamBattleStats.blueAlive === teamBattleStats.blueTotal
+      && teamBattleStats.redAlive === teamBattleStats.redTotal
+    ) {
+      battleSnapshotRef.current = {
+        planId: plan.id,
+        plan: JSON.parse(JSON.stringify(plan)) as BuildPlan,
+        world: JSON.parse(JSON.stringify(world)) as WorldState,
+      }
+    }
+  }, [plan, teamBattleStats, world])
+
+  const restoreBattleSnapshot = useCallback(() => {
+    const snap = battleSnapshotRef.current
+    if (!snap) return
+    setControlledWorldEntityId('')
+    setIsShieldBlocking(false)
+    setBattleDestroyedBricks(0)
+    setBattleVictoryDismissedKey('')
+    destroyedBricksHistoryRef.current = []
+    workspaceSession.replace({
+      plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
+      world: JSON.parse(JSON.stringify(snap.world)) as WorldState,
+      prompt: snap.plan.prompt,
+    })
+  }, [workspaceSession])
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -1927,6 +2111,7 @@ function App() {
     const removed = planRef.current.bricks.filter((brick) => destroyedIds.has(brick.id))
     if (removed.length > 0) {
       destroyedBricksHistoryRef.current = [...destroyedBricksHistoryRef.current.slice(-11), removed]
+      setBattleDestroyedBricks((count) => count + removed.length)
     }
     setPlan((current) => {
       const remaining = current.bricks.filter((brick) => !destroyedIds.has(brick.id))
@@ -3244,6 +3429,13 @@ function App() {
     }
 
     workspaceSession.replace({ plan: result.plan, world: result.world, prompt: mode === 'start' ? result.plan.prompt : promptRef.current })
+    battleSnapshotRef.current = {
+      planId: result.plan.id,
+      plan: JSON.parse(JSON.stringify(result.plan)) as BuildPlan,
+      world: JSON.parse(JSON.stringify(result.world)) as WorldState,
+    }
+    setBattleDestroyedBricks(0)
+    setBattleVictoryDismissedKey('')
     setScenarioPlaytest(undefined)
     setSelectedId(mode === 'start' ? '' : result.importedBrickIds.at(-1) ?? '')
     setSelectedGroupIds(mode === 'add' && result.importedBrickIds.length > 1 ? result.importedBrickIds : [])
@@ -3923,6 +4115,119 @@ function App() {
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
           />
+          {teamBattleStats.active && (
+            <div className="team-battle-hud" role="status" aria-label={locale === 'zh-CN' ? '红蓝战况条' : 'Team battle status'}>
+              <div className="team-battle-side blue">
+                <strong>{locale === 'zh-CN' ? '蓝方' : 'Blue'} {teamBattleStats.blueAlive}/{teamBattleStats.blueTotal}</strong>
+                <div className="team-battle-bar">
+                  <div
+                    className="team-battle-fill blue"
+                    style={{ width: `${(100 * teamBattleStats.blueHp / Math.max(1, teamBattleStats.blueMaxHp)).toFixed(1)}%` }}
+                  />
+                </div>
+              </div>
+              <span className="team-battle-vs">VS</span>
+              <div className="team-battle-side red">
+                <div className="team-battle-bar">
+                  <div
+                    className="team-battle-fill red"
+                    style={{ width: `${(100 * teamBattleStats.redHp / Math.max(1, teamBattleStats.redMaxHp)).toFixed(1)}%` }}
+                  />
+                </div>
+                <strong>{locale === 'zh-CN' ? '红方' : 'Red'} {teamBattleStats.redAlive}/{teamBattleStats.redTotal}</strong>
+              </div>
+              {battleDestroyedBricks > 0 && (
+                <span className="team-battle-bricks" title={locale === 'zh-CN' ? '战损积木数' : 'Destroyed bricks'}>
+                  {locale === 'zh-CN' ? `战损 ${battleDestroyedBricks}` : `${battleDestroyedBricks} broken`}
+                </span>
+              )}
+              {battleSnapshotRef.current && (
+                <button
+                  type="button"
+                  className="team-battle-reset-btn"
+                  onClick={restoreBattleSnapshot}
+                >
+                  {locale === 'zh-CN' ? '复原战场' : 'Reset'}
+                </button>
+              )}
+            </div>
+          )}
+          {teamBattleStats.winner && battleVictoryDismissedKey !== `${plan.id}:${teamBattleStats.winner}` && (
+            <div className={`team-battle-victory-banner winner-${teamBattleStats.winner}`} role="alert">
+              <strong>
+                {teamBattleStats.winner === 'blue'
+                  ? (locale === 'zh-CN' ? '蓝方胜利！' : 'Blue Team Victory!')
+                  : (locale === 'zh-CN' ? '红方胜利！' : 'Red Team Victory!')}
+              </strong>
+              <span>
+                {locale === 'zh-CN'
+                  ? `耗时 ${Math.round(world.elapsedSeconds)}s · 战损积木 ${battleDestroyedBricks}`
+                  : `${Math.round(world.elapsedSeconds)}s · ${battleDestroyedBricks} bricks destroyed`}
+              </span>
+              <div className="team-battle-victory-actions">
+                {battleSnapshotRef.current && (
+                  <button type="button" className="victory-primary" onClick={restoreBattleSnapshot}>
+                    {locale === 'zh-CN' ? '一键再来一局' : 'Play Again'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setBattleVictoryDismissedKey(`${plan.id}:${teamBattleStats.winner}`)}
+                >
+                  {locale === 'zh-CN' ? '关闭' : 'Dismiss'}
+                </button>
+              </div>
+            </div>
+          )}
+          {controlledWorldEntity && (() => {
+            const cardinals: Array<{ label: string; angle: number }> = [
+              { label: 'N', angle: Math.PI },
+              { label: 'NE', angle: Math.PI * 0.75 },
+              { label: 'E', angle: Math.PI * 0.5 },
+              { label: 'SE', angle: Math.PI * 0.25 },
+              { label: 'S', angle: 0 },
+              { label: 'SW', angle: -Math.PI * 0.25 },
+              { label: 'W', angle: -Math.PI * 0.5 },
+              { label: 'NW', angle: -Math.PI * 0.75 },
+            ]
+            const relPercent = (angle: number) => {
+              const delta = Math.atan2(Math.sin(angle - fpCompassPose.yaw), Math.cos(angle - fpCompassPose.yaw))
+              return 50 - (delta / (Math.PI * 0.65)) * 50
+            }
+            return (
+              <div className="fp-compass-bar" aria-hidden="true">
+                {cardinals.map((c) => {
+                  const left = relPercent(c.angle)
+                  if (left < 4 || left > 96) return null
+                  return (
+                    <span key={c.label} className="fp-compass-tick" style={{ left: `${left.toFixed(1)}%` }}>
+                      {c.label}
+                    </span>
+                  )
+                })}
+                {world.entities.map((other) => {
+                  if (other.id === controlledWorldEntity.id || other.health <= 0) return null
+                  const dx = other.transform.x - fpCompassPose.x
+                  const dz = other.transform.z - fpCompassPose.z
+                  if (dx * dx + dz * dz > 36 * 36) return null
+                  const bearing = Math.atan2(dx, dz)
+                  const left = relPercent(bearing)
+                  if (left < 3 || left > 97) return null
+                  const isAlly = controlledWorldEntity.factionId !== 'neutral' && other.factionId === controlledWorldEntity.factionId
+                  return (
+                    <span
+                      key={other.id}
+                      className={`fp-compass-blip ${isAlly ? 'ally' : 'enemy'}`}
+                      style={{ left: `${left.toFixed(1)}%` }}
+                    />
+                  )
+                })}
+              </div>
+            )
+          })()}
+          {controlledWorldEntity && squadCommandToast && (
+            <div className="fp-squad-toast" role="status">{squadCommandToast}</div>
+          )}
           {controlledWorldEntity && controlledWorldEntity.combat.lastDamagedAtSeconds !== undefined
             && world.elapsedSeconds >= controlledWorldEntity.combat.lastDamagedAtSeconds
             && world.elapsedSeconds - controlledWorldEntity.combat.lastDamagedAtSeconds < 0.45 && (
@@ -3958,7 +4263,11 @@ function App() {
               <div className="third-person-hud" role="status">
                 <Gamepad2 size={16} />
                 <strong>{controlledWorldEntity.name}</strong>
-                <span>{controlledWorldEntity.definitionId === 'catapult' ? t('worldEntity.catapultHudHint') : t('worldEntity.thirdPersonHudHint')}</span>
+                <span>
+                  {controlledWorldEntity.definitionId === 'catapult' ? t('worldEntity.catapultHudHint') : t('worldEntity.thirdPersonHudHint')}
+                  {locale === 'zh-CN' ? ' · Tab 切人 · Q 集结 · E 标点' : ' · Tab Switch · Q Rally · E Ping'}
+                  {controlledWorldEntity.definitionId === 'knight' ? (locale === 'zh-CN' ? ' · 右键举盾' : ' · RMB Block') : ''}
+                </span>
                 <button
                   type="button"
                   className="third-person-mute-button"
@@ -3989,6 +4298,9 @@ function App() {
                   <strong className="fp-health-value">{Math.ceil(controlledWorldEntity.health)} / {controlledWorldEntity.maxHealth}</strong>
                   {showSelfHeal && (
                     <span className="fp-self-heal-badge">+{controlledWorldEntity.combat.lastHealAmount}</span>
+                  )}
+                  {isShieldBlocking && (
+                    <span className="fp-block-badge">{locale === 'zh-CN' ? '举盾 -50%' : 'BLOCK -50%'}</span>
                   )}
                 </div>
                 {controlledDef && (

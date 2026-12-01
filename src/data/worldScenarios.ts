@@ -537,6 +537,215 @@ function createWorldEntityDefinition(
   return createWorldEntity(definition, options)
 }
 
+const createSiegeTeamBattleScenario = (locale: Locale): WorldScenarioAsset => {
+  const zh = locale === 'zh-CN'
+  const prompt = zh ? '红蓝要塞 5v5 攻城团战' : 'Red vs Blue 5v5 fortress siege team battle'
+
+  // Blue fortress crenellated wall (west) + flanking watchtowers with central gate
+  const blueFortress = [
+    // North wall wing
+    makeBrick('plate-4x6', 'gray', -12, 0, -8),
+    makeBrick('brick-2x4', 'gray', -10, 0.4, -8, 1),
+    makeBrick('brick-2x4', 'gray', -10, 1.6, -8, 1),
+    makeBrick('brick-2x4', 'gray', -10, 2.8, -8, 1),
+    makeBrick('brick-2x2', 'blue', -10, 4.0, -8),
+    makeBrick('brick-2x2', 'blue', -10, 4.0, -5),
+    makeBrick('slope-2x2', 'blue', -10, 5.2, -8),
+    makeBrick('brick-2x4', 'gray', -10, 0.4, -4, 1),
+    makeBrick('brick-2x4', 'gray', -10, 1.6, -4, 1),
+    makeBrick('tile-1x2', 'blue', -10, 2.8, -3, 1),
+    // South wall wing
+    makeBrick('plate-4x6', 'gray', -12, 0, 2),
+    makeBrick('brick-2x4', 'gray', -10, 0.4, 2, 1),
+    makeBrick('brick-2x4', 'gray', -10, 1.6, 2, 1),
+    makeBrick('brick-2x4', 'gray', -10, 0.4, 6, 1),
+    makeBrick('brick-2x4', 'gray', -10, 1.6, 6, 1),
+    makeBrick('brick-2x4', 'gray', -10, 2.8, 6, 1),
+    makeBrick('brick-2x2', 'blue', -10, 4.0, 6),
+    makeBrick('slope-2x2', 'blue', -10, 5.2, 6),
+    makeBrick('tile-1x2', 'blue', -10, 2.8, 3, 1),
+    // Blue banner lamp
+    makeBrick('brick-1x1', 'blue', -12, 0.4, -2),
+    makeBrick('brick-1x1', 'blue', -12, 1.6, -2),
+    makeBrick('round-1x1-plate', 'yellow', -12, 2.8, -2),
+    makeBrick('brick-1x1', 'blue', -12, 0.4, 2),
+    makeBrick('brick-1x1', 'blue', -12, 1.6, 2),
+    makeBrick('round-1x1-plate', 'yellow', -12, 2.8, 2),
+  ]
+
+  // Central destructible ruined cover barricades
+  const centerCover = [
+    makeBrick('plate-4x6', 'tan', -2, 0, -7),
+    makeBrick('brick-2x4', 'gray', -1, 0.4, -6),
+    makeBrick('brick-2x4', 'gray', -1, 1.6, -6),
+    makeBrick('slope-2x2', 'gray', -1, 2.8, -6),
+    makeBrick('plate-4x6', 'tan', -2, 0, 3),
+    makeBrick('brick-2x4', 'gray', -1, 0.4, 4),
+    makeBrick('brick-2x4', 'gray', -1, 1.6, 4),
+    makeBrick('slope-2x2', 'gray', 1, 2.8, 4),
+  ]
+
+  // Red siege barricades & crimson watchtowers (east)
+  const redSiegeCamp = [
+    makeBrick('plate-4x6', 'black', 8, 0, -8),
+    makeBrick('brick-2x4', 'black', 9, 0.4, -8, 1),
+    makeBrick('brick-2x4', 'black', 9, 1.6, -8, 1),
+    makeBrick('brick-2x4', 'red', 9, 2.8, -8, 1),
+    makeBrick('brick-2x2', 'red', 9, 4.0, -8),
+    makeBrick('slope-2x2', 'red', 9, 5.2, -8, 2),
+    makeBrick('brick-2x4', 'black', 9, 0.4, -4, 1),
+    makeBrick('brick-2x4', 'black', 9, 1.6, -4, 1),
+    makeBrick('plate-4x6', 'black', 8, 0, 2),
+    makeBrick('brick-2x4', 'black', 9, 0.4, 2, 1),
+    makeBrick('brick-2x4', 'black', 9, 1.6, 2, 1),
+    makeBrick('brick-2x4', 'black', 9, 0.4, 6, 1),
+    makeBrick('brick-2x4', 'black', 9, 1.6, 6, 1),
+    makeBrick('brick-2x4', 'red', 9, 2.8, 6, 1),
+    makeBrick('brick-2x2', 'red', 9, 4.0, 6),
+    makeBrick('slope-2x2', 'red', 9, 5.2, 6, 2),
+    makeBrick('brick-1x1', 'red', 12, 0.4, -2),
+    makeBrick('brick-1x1', 'red', 12, 1.6, -2),
+    makeBrick('round-1x1-plate', 'orange', 12, 2.8, -2),
+    makeBrick('brick-1x1', 'red', 12, 0.4, 2),
+    makeBrick('brick-1x1', 'red', 12, 1.6, 2),
+    makeBrick('round-1x1-plate', 'orange', 12, 2.8, 2),
+  ]
+
+  const bricks = [...blueFortress, ...centerCover, ...redSiegeCamp]
+  const plan = {
+    id: 'scenario-siege-team-battle-plan',
+    title: zh ? '红蓝要塞团战 (5v5)' : 'Red vs Blue Fortress Siege (5v5)',
+    prompt,
+    source: 'template-local' as const,
+    bricks,
+    steps: createSingleBrickSteps(bricks),
+    structures: [
+      {
+        id: 'scenario-siege-blue-fortress',
+        name: zh ? '蓝方要塞城墙' : 'Blue Fortress Wall',
+        description: zh ? '蓝方守军依托的石砌城墙与箭塔。' : 'Stone battlements and watchtowers held by the Blue defenders.',
+        brickIds: blueFortress.map((b) => b.id),
+      },
+      {
+        id: 'scenario-siege-center-cover',
+        name: zh ? '中场残垣掩体' : 'Central Ruined Cover',
+        description: zh ? '战场中央可供双方拉扯与破坏的石墙掩体。' : 'Destructible central stone barricades between the two lines.',
+        brickIds: centerCover.map((b) => b.id),
+      },
+      {
+        id: 'scenario-siege-red-camp',
+        name: zh ? '红方攻城营垒' : 'Red Siege Barricades',
+        description: zh ? '红方攻城军的玄石拒马与哨塔。' : 'Obsidian barricades and crimson siege towers of the Red force.',
+        brickIds: redSiegeCamp.map((b) => b.id),
+      },
+    ],
+  }
+
+  // 5v5 balanced roster: 2 knights, 1 archer, 1 priest, 1 catapult per side
+  const blueKnight1 = createWorldEntityDefinition('knight', {
+    id: 'battle-blue-knight-1',
+    name: zh ? '罗兰' : 'Roland',
+    description: zh ? '蓝方先锋骑士，带头守卫城门。' : 'Blue vanguard knight defending the fortress gate.',
+    factionId: 'blue',
+    controller: 'player',
+    transform: { x: -5, z: -2, rotationRadians: Math.PI / 2 },
+  })
+  const blueKnight2 = createWorldEntityDefinition('knight', {
+    id: 'battle-blue-knight-2',
+    name: zh ? '盖文' : 'Gawain',
+    description: zh ? '蓝方重盾骑士，掩护侧翼。' : 'Blue shield knight guarding the southern flank.',
+    factionId: 'blue',
+    transform: { x: -5, z: 2, rotationRadians: Math.PI / 2 },
+  })
+  const blueArcher = createWorldEntityDefinition('archer', {
+    id: 'battle-blue-archer',
+    name: zh ? '艾琳' : 'Eileen',
+    description: zh ? '蓝方神射手，从后排提供精准火力压制。' : 'Blue marksman providing ranged cover from the rear.',
+    factionId: 'blue',
+    transform: { x: -13, z: -1, rotationRadians: Math.PI / 2 },
+  })
+  const bluePriest = createWorldEntityDefinition('priest', {
+    id: 'battle-blue-priest',
+    name: zh ? '玛拉' : 'Mara',
+    description: zh ? '蓝方圣光牧师，负责治疗前排骑士。' : 'Blue priest supporting the frontline with holy healing.',
+    factionId: 'blue',
+    transform: { x: -12, z: 1, rotationRadians: Math.PI / 2 },
+  })
+  const blueCatapult = createWorldEntityDefinition('catapult', {
+    id: 'battle-blue-catapult',
+    name: zh ? '蓝方投石车' : 'Blue Catapult',
+    description: zh ? '蓝方守城重型投石车。' : 'Blue heavy siege catapult.',
+    factionId: 'blue',
+    transform: { x: -17, z: 0, rotationRadians: Math.PI / 2 },
+  })
+
+  const redKnight1 = createWorldEntityDefinition('knight', {
+    id: 'battle-red-knight-1',
+    name: zh ? '黑岩队长' : 'Blackrock Captain',
+    description: zh ? '红方攻城先锋队长。' : 'Red siege vanguard captain.',
+    factionId: 'red',
+    transform: { x: 5, z: -2, rotationRadians: -Math.PI / 2 },
+  })
+  const redKnight2 = createWorldEntityDefinition('knight', {
+    id: 'battle-red-knight-2',
+    name: zh ? '赤铁卫士' : 'Crimson Guard',
+    description: zh ? '红方突击重装骑士。' : 'Red assault knight.',
+    factionId: 'red',
+    transform: { x: 5, z: 2, rotationRadians: -Math.PI / 2 },
+  })
+  const redArcher = createWorldEntityDefinition('archer', {
+    id: 'battle-red-archer',
+    name: zh ? '暗影射手' : 'Shadow Archer',
+    description: zh ? '红方远程弓箭手。' : 'Red ranged archer.',
+    factionId: 'red',
+    transform: { x: 13, z: -1, rotationRadians: -Math.PI / 2 },
+  })
+  const redPriest = createWorldEntityDefinition('priest', {
+    id: 'battle-red-priest',
+    name: zh ? '红衣祭司' : 'Crimson Priest',
+    description: zh ? '红方战地祭司，为攻城部队续航。' : 'Red field priest keeping the besiegers in the fight.',
+    factionId: 'red',
+    transform: { x: 12, z: 1, rotationRadians: -Math.PI / 2 },
+  })
+  const redCatapult = createWorldEntityDefinition('catapult', {
+    id: 'battle-red-catapult',
+    name: zh ? '红方投石车' : 'Red Catapult',
+    description: zh ? '红方攻城重型投石车。' : 'Red heavy siege catapult.',
+    factionId: 'red',
+    transform: { x: 17, z: 0, rotationRadians: -Math.PI / 2 },
+  })
+
+  const world: WorldState = {
+    ...createEmptyWorldState(plan.id),
+    paused: false,
+    randomSeed: 90551,
+    entities: [
+      blueKnight1,
+      blueKnight2,
+      blueArcher,
+      bluePriest,
+      blueCatapult,
+      redKnight1,
+      redKnight2,
+      redArcher,
+      redPriest,
+      redCatapult,
+    ],
+  }
+
+  return {
+    id: 'scenario-siege-team-battle',
+    title: zh ? '红蓝要塞团战 (5v5)' : 'Red vs Blue Siege (5v5)',
+    category: zh ? '团战场景' : 'Team Battle',
+    description: zh
+      ? '内置双方要塞城墙、中场掩体与 5v5 全职业编队（双骑士 + 弓箭手 + 牧师 + 投石车），载入即可开打并支持一键复原战场。'
+      : 'Destructible twin fortresses, central cover, and balanced 5v5 squads (2 Knights, Archer, Priest, Catapult) with one-click battle reset.',
+    plan,
+    world,
+  }
+}
+
 export const createDefaultWorldScenarios = (locale: Locale): WorldScenarioAsset[] => [
   createBorderTavernScenario(locale),
+  createSiegeTeamBattleScenario(locale),
 ]

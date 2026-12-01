@@ -189,7 +189,7 @@ const SublimatingDebrisPiece = ({ fragment }: { fragment: DebrisFragment }) => {
 
 export type SkillVfxEvent = {
   id: number
-  kind: 'blast' | 'cleave' | 'arrow-hit' | 'heal'
+  kind: 'blast' | 'cleave' | 'arrow-hit' | 'heal' | 'ping-move' | 'ping-attack'
   x: number
   y: number
   z: number
@@ -413,6 +413,34 @@ export const ThirdPersonSkillVfx = ({
                   <meshBasicMaterial color="#a7f3d0" transparent opacity={alpha} depthWrite={false} />
                 </mesh>
               ))}
+            </group>
+          )
+        }
+
+        if (fx.kind === 'ping-move' || fx.kind === 'ping-attack') {
+          const duration = 3.2
+          const t = Math.min(1, fx.age / duration)
+          const alpha = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.12) / 0.88)
+          const pulse = 1 + Math.sin(fx.age * 7) * 0.12
+          const color = fx.kind === 'ping-attack' ? '#ef4444' : '#38bdf8'
+          const accent = fx.kind === 'ping-attack' ? '#fecaca' : '#bae6fd'
+          return (
+            <group key={fx.id} position={[fx.x, fx.y, fx.z]}>
+              {/* Vertical tactical light beam */}
+              <mesh position={[0, 4.5, 0]} raycast={() => null}>
+                <cylinderGeometry args={[0.14, 0.28, 9, 12, 1, true]} />
+                <meshBasicMaterial color={color} transparent opacity={alpha * 0.42} side={DoubleSide} depthWrite={false} />
+              </mesh>
+              {/* Pulsing ground ring */}
+              <mesh position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[pulse, pulse, 1]} raycast={() => null}>
+                <ringGeometry args={[0.9, 1.32, 28]} />
+                <meshBasicMaterial color={color} transparent opacity={alpha * 0.9} side={DoubleSide} depthWrite={false} />
+              </mesh>
+              {/* Floating diamond beacon */}
+              <mesh position={[0, 3.2 + Math.sin(fx.age * 5) * 0.35, 0]} rotation={[0, fx.age * 2.4, 0]} raycast={() => null}>
+                <octahedronGeometry args={[0.45, 0]} />
+                <meshBasicMaterial color={accent} transparent opacity={alpha * 0.95} depthWrite={false} />
+              </mesh>
             </group>
           )
         }
