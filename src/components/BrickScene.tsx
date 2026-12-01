@@ -3293,7 +3293,7 @@ export const BrickScene = ({
       )}
       {controlledWorldEntityId && !firstPersonHeldBrick && (() => {
         const controlled = worldEntities.find((entity) => entity.id === controlledWorldEntityId)
-        return controlled ? <FirstPersonWeaponViewmodel roleId={controlled.definitionId} /> : null
+        return controlled ? <FirstPersonWeaponViewmodel roleId={controlled.definitionId} factionId={controlled.factionId} /> : null
       })()}
       <CameraFrame
         centerX={gridFrame.modelCenterX}
