@@ -104,35 +104,38 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const capeSize = capeGeometry.boundingBox!.getSize(new Vector3())
   const cape = native(root, '50231c01', priest ? '#243952' : archer ? '#344f42' : '#57212b', 0, 2.2, -.48)
   cape.scale.set(2.45 / capeSize.x, 2.55 / capeSize.y, 1)
-  for (const [side, x, part] of [['left', -1.11, '3819'], ['right', 1.11, '3818']] as const) {
+  // Minifigure faces +Z: character's right side is -X (holds weapon), left side is +X (holds shield).
+  for (const [side, x, part] of [['left', .98, '3818'], ['right', -.98, '3819']] as const) {
     const arm = new Group()
     arm.name = `${side}-arm`
-    arm.position.set(x, 3.2, 0)
+    arm.position.set(x, 3.28, 0)
     root.add(arm)
-    native(arm, part, shirt, 0, -.55)
-    native(arm, '3820', '#efc59c', 0, -1.22, .25)
+    native(arm, part, shirt, 0, -.5)
+    const hand = native(arm, '3820', '#efc59c', 0, -1.16, .52)
+    hand.rotation.order = 'YXZ'
+    hand.rotation.x = .72
     if (side === 'right') {
       if (archer) {
-        const bow = add(arm, new TorusGeometry(.68, .065, 6, 20, Math.PI), '#704325', .08, -1.1, .8)
+        const bow = add(arm, new TorusGeometry(.68, .065, 6, 20, Math.PI), '#704325', -.04, -1.1, .82)
         bow.rotation.y = Math.PI / 2
-        add(arm, new CylinderGeometry(.014, .014, 1.36, 5), '#e6d6b0', .08, -1.1, .8)
+        add(arm, new CylinderGeometry(.014, .014, 1.36, 5), '#e6d6b0', -.04, -1.1, .82)
       } else if (priest) {
-        add(arm, new CylinderGeometry(.07, .07, 3.1, 8), '#6c4025', .04, -.8, .75)
-        add(arm, new SphereGeometry(.24, 10, 8), '#70c7cf', .04, .8, .75)
-        add(arm, new CylinderGeometry(.17, .17, .1, 10), '#d3ad54', .04, .6, .75)
+        add(arm, new CylinderGeometry(.07, .07, 3.1, 8), '#6c4025', -.04, -.8, .78)
+        add(arm, new SphereGeometry(.24, 10, 8), '#70c7cf', -.04, .8, .78)
+        add(arm, new CylinderGeometry(.17, .17, .1, 10), '#d3ad54', -.04, .6, .78)
       } else {
-        add(arm, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', .04, -.35, .8)
-        add(arm, new BoxGeometry(.58, .12, .2), '#b9a06a', .04, -1.05, .8)
-        add(arm, new CylinderGeometry(.09, .09, .4, 8), '#493628', .04, -1.3, .8)
+        add(arm, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', -.04, -.35, .82)
+        add(arm, new BoxGeometry(.58, .12, .2), '#b9a06a', -.04, -1.05, .82)
+        add(arm, new CylinderGeometry(.09, .09, .4, 8), '#493628', -.04, -1.3, .82)
       }
     } else if (!archer && !priest) {
-      const shield = add(arm, new CylinderGeometry(.64, .64, .14, 32), '#b49657', -.12, -.8, .8)
+      const shield = add(arm, new CylinderGeometry(.64, .64, .14, 32), '#b49657', .12, -.85, .84)
       shield.rotation.x = Math.PI / 2
       if (!ghost) {
         const map = getMinifigurePrint(definitionId, 'shield', faction)
         if (map) {
           const crest = new Mesh(new CircleGeometry(.635, 40), new MeshStandardMaterial({ map, roughness: .4 }))
-          crest.position.set(-.12, -.8, .877)
+          crest.position.set(.12, -.85, .917)
           arm.add(crest)
         }
       }
