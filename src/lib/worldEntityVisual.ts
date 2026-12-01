@@ -105,15 +105,17 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const cape = native(root, '50231c01', priest ? '#243952' : archer ? '#344f42' : '#57212b', 0, 2.2, -.48)
   cape.scale.set(2.45 / capeSize.x, 2.55 / capeSize.y, 1)
   // Minifigure faces +Z: character's right side is -X (holds weapon), left side is +X (holds shield).
-  for (const [side, x, part] of [['left', .98, '3818'], ['right', -.98, '3819']] as const) {
+  for (const [side, x, part] of [['left', .96, '3818'], ['right', -.96, '3819']] as const) {
     const arm = new Group()
     arm.name = `${side}-arm`
     arm.position.set(x, 3.28, 0)
     root.add(arm)
-    native(arm, part, shirt, 0, -.5)
-    const hand = native(arm, '3820', '#efc59c', 0, -1.16, .52)
+    // Shift arm forward +0.22 so the shoulder cap sits flush over the torso socket (forearm sticks forward, so bbox-centering pushed the shoulder back)
+    native(arm, part, shirt, 0, -.48, .22)
+    // With rotation.order = 'YXZ' and rotation.y = PI, negative rotation.x tilts the wrist pin UPWARD (+45 deg) straight into the forearm cuff
+    const hand = native(arm, '3820', '#efc59c', 0, -1.04, .54)
     hand.rotation.order = 'YXZ'
-    hand.rotation.x = .72
+    hand.rotation.x = -.78
     if (side === 'right') {
       if (archer) {
         const bow = add(arm, new TorusGeometry(.68, .065, 6, 20, Math.PI), '#704325', -.04, -1.1, .82)
