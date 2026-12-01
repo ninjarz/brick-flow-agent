@@ -1222,6 +1222,20 @@ export const stepWorldSimulation = (
           entities[actorIndex] = { ...entities[actorIndex], activeCommand: undefined }
         }
       }
+      // Catapult stone skill splashes AoE damage to nearby hostile units around the blast point
+      if (impact.projectileKind === 'stone') {
+        const actorEntity = entities[actorIndex]
+        const splashDamage = Math.round(impact.damage * 0.6)
+        for (let otherIndex = 0; otherIndex < entities.length; otherIndex += 1) {
+          if (otherIndex === actorIndex || otherIndex === targetIndex) continue
+          const other = entities[otherIndex]
+          if (other.health <= 0 || hiddenEntityIds.has(other.id)) continue
+          if (actorEntity.factionId !== 'neutral' && other.factionId === actorEntity.factionId) continue
+          if (distance2d(other.transform, impact.impactPoint) <= 3.2) {
+            applyEntityDamage(actorIndex, otherIndex, splashDamage)
+          }
+        }
+      }
     } else if (impact.target.kind === 'brick') {
       if (targetLookup.brickById.has(impact.target.id)) {
         events.push(makeEvent(timeSeconds, 'brick-hit', impact.actorId, impact.target.id))
@@ -1659,8 +1673,8 @@ export const stepWorldSimulation = (
           },
           combat: { ...entity.combat, cooldownRemainingSeconds: definition.combat.cooldownSeconds },
         }
-        events.push(makeEvent(timeSeconds, 'attack', entity.id, target.id, definition.combat.damage, definition.combat.projectileKind ? {
-          projectileKind: definition.combat.projectileKind,
+        events.push(makeEvent(timeSeconds, 'attack', entity.id, target.id, definition.combat.damage, {
+          ...(definition.combat.projectileKind ? { projectileKind: definition.combat.projectileKind } : {}),
           origin: {
             x: entity.transform.x,
             y: entity.transform.y + definition.body.attackOriginHeightStuds,
@@ -1671,7 +1685,7 @@ export const stepWorldSimulation = (
             y: targetPoint.y + (worldEntityDefinitionById.get(targetEntity.definitionId)?.body.heightStuds ?? 2) * 0.55,
             z: targetPoint.z,
           } : { ...targetPoint },
-        } : {}))
+        }))
         if (definition.combat.projectileKind) {
           pendingImpacts.push(createPendingImpact(
             timeSeconds,
@@ -1686,6 +1700,42 @@ export const stepWorldSimulation = (
           if (targetIndex !== undefined) {
             entities[index] = entity
             const defeated = applyEntityDamage(index, targetIndex, definition.combat.damage)
+            // Knight sword cleave splashes 65% damage to adjacent hostile units in front
+            if (entity.definitionId === 'knight') {
+              const cleaveSplash = Math.round(definition.combat.damage * 0.65)
+              for (let otherIndex = 0; otherIndex < entities.length; otherIndex += 1) {
+                if (otherIndex === index || otherIndex === targetIndex) continue
+                const other = entities[otherIndex]
+                if (other.health <= 0 || hiddenEntityIds.has(other.id)) continue
+                if (entity.factionId !== 'neutral' && other.factionId === entity.factionId) continue
+                if (distance2d(other.transform, targetPoint) <= 2.4) {
+                  applyEntityDamage(index, otherIndex, cleaveSplash)
+                }
+              }
+            }
+            // Priest holy smite also mends the most injured nearby ally
+            if (entity.definitionId === 'priest' && entity.factionId !== 'neutral') {
+              let bestAllyIndex = -1
+              let lowestRatio = 1
+              for (let allyIndex = 0; allyIndex < entities.length; allyIndex += 1) {
+                const ally = entities[allyIndex]
+                if (ally.health <= 0 || ally.health >= ally.maxHealth || ally.factionId !== entity.factionId) continue
+                if (distance2d(ally.transform, entity.transform) <= 5.5) {
+                  const ratio = ally.health / Math.max(1, ally.maxHealth)
+                  if (ratio < lowestRatio) {
+                    lowestRatio = ratio
+                    bestAllyIndex = allyIndex
+                  }
+                }
+              }
+              if (bestAllyIndex >= 0) {
+                const ally = entities[bestAllyIndex]
+                entities[bestAllyIndex] = {
+                  ...ally,
+                  health: Math.min(ally.maxHealth, ally.health + 8),
+                }
+              }
+            }
             entity = entities[index]
             if (defeated) {
               if (activeCommand.type === 'attack') entity = { ...entity, activeCommand: undefined }

@@ -3,6 +3,7 @@ import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
 import { ThirdPersonCharacterController } from './scene/ThirdPersonCharacterController'
+import { WorldCombatSkillVfx } from './scene/WorldCombatSkillVfx'
 import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey, createCameraPeekStandardCompile } from '../lib/cameraPeekShader'
 import { ManualCameraFollow } from './scene/ManualCameraFollow'
 import { getSceneGridFade } from '../lib/sceneGridFade'
@@ -2552,19 +2553,29 @@ const WorldProjectileMesh = ({ projectile, elapsedSeconds, paused }: {
       {projectile.kind === 'arrow' ? (
         <group rotation={[Math.PI / 2, 0, 0]}>
           <mesh>
-            <cylinderGeometry args={[0.035, 0.035, 0.65, 8]} />
-            <meshStandardMaterial color="#713f12" roughness={0.8} />
+            <cylinderGeometry args={[0.035, 0.035, 1.05, 8]} />
+            <meshStandardMaterial color="#92400e" roughness={0.65} />
           </mesh>
-          <mesh position={[0, 0.37, 0]}>
-            <coneGeometry args={[0.09, 0.18, 8]} />
-            <meshStandardMaterial color="#94a3b8" metalness={0.35} roughness={0.45} />
+          <mesh position={[0, 0.58, 0]}>
+            <coneGeometry args={[0.085, 0.22, 6]} />
+            <meshStandardMaterial color="#e2e8f0" metalness={0.6} roughness={0.25} />
+          </mesh>
+          <mesh position={[0, -0.44, 0]}>
+            <coneGeometry args={[0.12, 0.26, 4]} />
+            <meshBasicMaterial color="#34d399" transparent opacity={0.92} />
           </mesh>
         </group>
       ) : (
-        <mesh castShadow>
-          <sphereGeometry args={[0.28, 14, 10]} />
-          <meshStandardMaterial color="#57534e" roughness={0.95} />
-        </mesh>
+        <group>
+          <mesh castShadow>
+            <dodecahedronGeometry args={[0.48, 1]} />
+            <meshStandardMaterial color="#57534e" roughness={0.9} metalness={0.05} />
+          </mesh>
+          <mesh position={[0, 0, -0.52]}>
+            <sphereGeometry args={[0.28, 8, 6]} />
+            <meshBasicMaterial color="#fb923c" transparent opacity={0.55} depthWrite={false} />
+          </mesh>
+        </group>
       )}
     </group>
   )
@@ -2615,6 +2626,12 @@ const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, s
         paused={paused}
       />
     ))}
+    <WorldCombatSkillVfx
+      events={events}
+      entities={renderedEntities}
+      elapsedSeconds={elapsedSeconds}
+      paused={paused}
+    />
     </group>
   )
 }
