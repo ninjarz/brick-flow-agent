@@ -2299,6 +2299,8 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
   if (!definition) return null
   const healthRatio = Math.max(0, Math.min(1, entity.health / Math.max(1, entity.maxHealth)))
   const healthColor = healthRatio > 0.6 ? '#4ade80' : healthRatio > 0.3 ? '#facc15' : '#ff3b30'
+  const factionRingColor = entity.factionId === 'blue' ? '#2563eb' : entity.factionId === 'red' ? '#dc2626' : undefined
+  const nameColor = entity.factionId === 'blue' ? '#1d4ed8' : entity.factionId === 'red' ? '#b91c1c' : '#0f172a'
   const showDamage = !ghost
     && Boolean(entity.combat.lastDamageAmount)
     && (entity.combat.damageIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
@@ -2321,7 +2323,7 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
       {!ghost && (
         <Billboard position={[0, definition.visual.heightStuds + 0.65, 0]} follow>
           <Suspense fallback={null}>
-          <Text position={[0, 0.25, 0]} fontSize={0.3} color="#0f172a" anchorY="bottom">
+          <Text position={[0, 0.25, 0]} fontSize={0.3} color={nameColor} anchorY="bottom">
             {entity.name}
           </Text>
           </Suspense>
@@ -2344,6 +2346,12 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
         <Html position={[0, definition.visual.heightStuds + (showDamage ? 1.15 : 0.7), 0]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
           <div className="world-entity-heal-number">+{entity.combat.lastHealAmount}</div>
         </Html>
+      )}
+      {!ghost && entity.health > 0 && factionRingColor && !selected && (
+        <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+          <ringGeometry args={[0.74, 0.92, 28]} />
+          <meshBasicMaterial color={factionRingColor} transparent opacity={0.58} depthWrite={false} />
+        </mesh>
       )}
       {selected && (
         <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>

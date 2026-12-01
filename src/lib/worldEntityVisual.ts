@@ -62,8 +62,19 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   }
   const archer = definitionId === 'archer'
   const priest = definitionId === 'priest'
-  const faction = factionId === 'red' ? '#b52b24' : factionId === 'blue' ? '#245aa5' : '#536357'
-  const shirt = priest ? '#e7ddc1' : archer ? '#345745' : '#6b2330'
+  const isRed = factionId === 'red'
+  const isBlue = factionId === 'blue'
+  const faction = isRed ? '#b52b24' : isBlue ? '#245aa5' : '#536357'
+  const shirt = priest
+    ? '#e7ddc1'
+    : archer
+      ? (isRed ? '#7f1d1d' : isBlue ? '#1e4e6e' : '#345745')
+      : (isRed ? '#991b1b' : isBlue ? '#1d4ed8' : '#6b2330')
+  const capeColor = isRed
+    ? '#dc2626'
+    : isBlue
+      ? '#2563eb'
+      : (priest ? '#243952' : archer ? '#344f42' : '#57212b')
   const trousers = archer ? '#55402d' : '#293443'
   for (const [side, x, part] of [['left', -.45, '3817c'], ['right', .45, '3816c']] as const) {
     const leg = new Group()
@@ -102,7 +113,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const capeGeometry = moulds.get('50231c01')!
   capeGeometry.computeBoundingBox()
   const capeSize = capeGeometry.boundingBox!.getSize(new Vector3())
-  const cape = native(root, '50231c01', priest ? '#243952' : archer ? '#344f42' : '#57212b', 0, 2.2, -.48)
+  const cape = native(root, '50231c01', capeColor, 0, 2.2, -.48)
   cape.scale.set(2.45 / capeSize.x, 2.55 / capeSize.y, 1)
   // Minifigure faces +Z: character's right side is -X (holds weapon), left side is +X (holds shield).
   for (const [side, x, part] of [['left', .96, '3818'], ['right', -.96, '3819']] as const) {
