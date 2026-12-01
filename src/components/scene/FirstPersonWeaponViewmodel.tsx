@@ -77,13 +77,14 @@ export const FirstPersonWeaponViewmodel = ({
     let rightGroup: Group | undefined
     if (rightArm && rightArm.children.length > 2) {
       const weaponOnly = new Group()
-      const anchorY = roleId === 'priest' ? -0.35 : roleId === 'archer' ? -1.1 : -0.95
+      const anchorY = roleId === 'priest' ? -0.35 : roleId === 'archer' ? -1.1 : -1.1
       const anchorZ = roleId === 'priest' ? 0.78 : 0.82
       for (const child of rightArm.children.slice(2)) {
         const cloned = child.clone(true)
         cloned.position.x += 0.04
         cloned.position.y -= anchorY
         cloned.position.z -= anchorZ
+        if (roleId === 'knight') cloned.rotation.x = 0
         weaponOnly.add(cloned)
       }
       weaponOnly.rotation.y = Math.PI

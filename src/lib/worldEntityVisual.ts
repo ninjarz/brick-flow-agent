@@ -126,9 +126,14 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
         add(arm, new SphereGeometry(.24, 10, 8), '#70c7cf', -.04, .8, .78)
         add(arm, new CylinderGeometry(.17, .17, .1, 10), '#d3ad54', -.04, .6, .78)
       } else {
-        add(arm, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', -.04, -.35, .82)
-        add(arm, new BoxGeometry(.58, .12, .2), '#b9a06a', -.04, -1.05, .82)
-        add(arm, new CylinderGeometry(.09, .09, .4, 8), '#493628', -.04, -1.3, .82)
+        const sword = new Group()
+        sword.position.set(-.04, -1.1, .82)
+        // Pitch sword forward ~24 deg in the grip so raising the arm never points the blade back at the face
+        sword.rotation.x = .42
+        add(sword, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', 0, .75, 0)
+        add(sword, new BoxGeometry(.58, .12, .2), '#b9a06a', 0, .05, 0)
+        add(sword, new CylinderGeometry(.09, .09, .4, 8), '#493628', 0, -.2, 0)
+        arm.add(sword)
       }
     } else if (!archer && !priest) {
       const shield = add(arm, new CylinderGeometry(.64, .64, .14, 32), '#b49657', .12, -.85, .84)

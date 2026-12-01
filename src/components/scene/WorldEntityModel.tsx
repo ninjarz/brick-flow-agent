@@ -27,7 +27,32 @@ export const WorldEntityModel = ({ entity, ghost, paused }: { entity: WorldEntit
     joints[1].rotation.x = -swing
     joints[2].rotation.x = -swing * .65
     joints[3].rotation.x = swing * .65
-    if (entity.health > 0 && (entity.behaviorState === 'attacking' || entity.behaviorState === 'reviving')) joints[3].rotation.x = -.85 + Math.sin(time.current * 8) * .2
+    if (entity.health > 0 && (entity.behaviorState === 'attacking' || entity.behaviorState === 'reviving')) {
+      if (entity.definitionId === 'archer') {
+        // Hold bow steady forward with subtle draw/release recoil
+        joints[3].rotation.x = -.78 + Math.sin(time.current * 5) * .08
+      } else if (entity.definitionId === 'priest') {
+        // Raise holy staff forward-up gently
+        joints[3].rotation.x = -.52 + Math.sin(time.current * 4.5) * .14
+      } else {
+        // Knight: clear wind-up overhead -> fast forward downward slash toward opponent -> recovery
+        const phase = (time.current * 1.9) % 1
+        let slashAngle: number
+        if (phase < 0.35) {
+          const t = phase / 0.35
+          slashAngle = -.35 - t * .75 // wind up to -1.10
+        } else if (phase < 0.58) {
+          const t = (phase - 0.35) / 0.23
+          slashAngle = -1.1 + t * 1.48 // fast forward chop to +0.38
+        } else {
+          const t = (phase - 0.58) / 0.42
+          slashAngle = .38 - t * .73 // recover smoothly to -0.35
+        }
+        joints[3].rotation.x = slashAngle
+        // Hold shield arm defensively forward
+        joints[2].rotation.x = -.42 + Math.sin(time.current * 3.8) * .06
+      }
+    }
   })
   if (model) return <primitive object={model} dispose={null} />
   return <group>
