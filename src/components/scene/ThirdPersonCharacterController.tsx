@@ -85,13 +85,25 @@ const getEffectDuration = (kind: SkillVfxEvent['kind']) => {
   return 0.68
 }
 
+export type FirstPersonCombatHit = {
+  actorId: string
+  roleId: string
+  impact: { x: number; y: number; z: number }
+  radius: number
+  damage: number
+  splashRatio: number
+  healAllies?: boolean
+}
+
 export const ThirdPersonCharacterController = ({
   entity,
+  worldEntities = [],
   bricks,
   selectedId,
   isWeaponMode = true,
   onDeleteSelected,
   onDestroyBricks,
+  onCombatHit,
   onRepairBricks,
   onPlaceBrickAt,
   onPreviewSurfaceChange,
@@ -103,11 +115,13 @@ export const ThirdPersonCharacterController = ({
   onExit,
 }: {
   entity?: WorldEntity
+  worldEntities?: WorldEntity[]
   bricks: PlacedBrick[]
   selectedId?: string
   isWeaponMode?: boolean
   onDeleteSelected?: () => void
   onDestroyBricks?: (brickIds: Set<string>) => void
+  onCombatHit?: (hit: FirstPersonCombatHit) => void
   onRepairBricks?: () => boolean
   onPlaceBrickAt?: (point: { x: number; y: number; z: number }) => void
   onPreviewSurfaceChange?: (surface: VoxelPlacementSurface | undefined) => void
@@ -139,12 +153,14 @@ export const ThirdPersonCharacterController = ({
   })
   const stateRef = useRef<ThirdPersonState>()
   const entityRef = useRef<WorldEntity | undefined>(entity)
+  const worldEntitiesRef = useRef<WorldEntity[]>(worldEntities)
   const bricksRef = useRef<PlacedBrick[]>(bricks)
   const isWeaponModeRef = useRef(isWeaponMode)
   const onExitRef = useRef(onExit)
   const selectedIdRef = useRef(selectedId)
   const onDeleteSelectedRef = useRef(onDeleteSelected)
   const onDestroyBricksRef = useRef(onDestroyBricks)
+  const onCombatHitRef = useRef(onCombatHit)
   const onRepairBricksRef = useRef(onRepairBricks)
   const onPlaceBrickAtRef = useRef(onPlaceBrickAt)
   const onPreviewSurfaceChangeRef = useRef(onPreviewSurfaceChange)
@@ -158,6 +174,7 @@ export const ThirdPersonCharacterController = ({
   selectedIdRef.current = selectedId
   onDeleteSelectedRef.current = onDeleteSelected
   onDestroyBricksRef.current = onDestroyBricks
+  onCombatHitRef.current = onCombatHit
   onRepairBricksRef.current = onRepairBricks
   onPlaceBrickAtRef.current = onPlaceBrickAt
   onPreviewSurfaceChangeRef.current = onPreviewSurfaceChange
@@ -167,6 +184,7 @@ export const ThirdPersonCharacterController = ({
   onCycleHotbarSlotRef.current = onCycleHotbarSlot
   onPointerLockChangeRef.current = onPointerLockChange
   entityRef.current = entity
+  worldEntitiesRef.current = worldEntities
   bricksRef.current = bricks
 
   const forwardVec = useMemo(() => new Vector3(), [])
@@ -622,6 +640,19 @@ export const ThirdPersonCharacterController = ({
         debrisRef.current = [...debrisRef.current.slice(-24), ...newDebris]
         onDestroyBricksRef.current?.(destroyedIds)
       }
+      // Apply the exact same balanced class damage to characters in the skill radius
+      const combatDef = worldEntityDefinitionById.get(roleId)?.combat
+      if (entityId && combatDef) {
+        const splashRatio = vfxKind === 'blast' ? 0.6 : vfxKind === 'cleave' ? 0.65 : 0
+        onCombatHitRef.current?.({
+          actorId: entityId,
+          roleId,
+          impact,
+          radius: vfxKind === 'arrow-hit' ? 1.5 : blastRadius,
+          damage: combatDef.damage,
+          splashRatio,
+        })
+      }
     }
 
     // Primary left-click / F skill execution
@@ -666,6 +697,18 @@ export const ThirdPersonCharacterController = ({
           visualsDirty = true
         } else if (roleId === 'priest') {
           const repaired = onRepairBricksRef.current?.()
+          const priestDamage = worldEntityDefinitionById.get('priest')?.combat.damage ?? 8
+          if (entityId) {
+            onCombatHitRef.current?.({
+              actorId: entityId,
+              roleId: 'priest',
+              impact: { x: syncedNext.x + fx * 3.5, y: syncedNext.y + 1.5, z: syncedNext.z + fz * 3.5 },
+              radius: 5.0,
+              damage: priestDamage,
+              splashRatio: 0.75,
+              healAllies: true,
+            })
+          }
           effectsRef.current.push({
             id: nextProjectileIdRef.current++,
             kind: 'heal',
@@ -711,11 +754,32 @@ export const ThirdPersonCharacterController = ({
       }
     }
 
-    // Step flying projectiles (boulders & arrows)
+    // Step flying projectiles (boulders & arrows) against both bricks and characters
     if (bouldersRef.current.length > 0) {
       const surviving: ActiveBoulder[] = []
+      const others = worldEntitiesRef.current
       for (const projectile of bouldersRef.current) {
-        const { boulder: moved, impact } = stepCatapultBoulder(projectile, collider, deltaSeconds)
+        const { boulder: moved, impact: brickImpact } = stepCatapultBoulder(projectile, collider, deltaSeconds)
+        let impact = brickImpact
+        if (!impact && moved.age > 0.06) {
+          const hitPad = projectile.kind === 'stone' ? 1.15 : 0.85
+          for (let i = 0; i < others.length; i++) {
+            const other = others[i]
+            if (other.id === entityId || other.health <= 0) continue
+            const otherDef = worldEntityDefinitionById.get(other.definitionId)
+            const otherH = otherDef?.body.heightStuds ?? 4.8
+            const dx = moved.x - other.transform.x
+            const dz = moved.z - other.transform.z
+            if (
+              dx * dx + dz * dz <= hitPad * hitPad
+              && moved.y >= other.transform.y - 0.3
+              && moved.y <= other.transform.y + otherH + 0.4
+            ) {
+              impact = { x: moved.x, y: moved.y, z: moved.z }
+              break
+            }
+          }
+        }
         if (impact) {
           if (projectile.kind === 'stone') {
             playExplosionSound()

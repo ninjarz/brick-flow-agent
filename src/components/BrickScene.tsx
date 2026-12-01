@@ -2,7 +2,7 @@ import { WorldEntityModel } from './scene/WorldEntityModel'
 import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
-import { ThirdPersonCharacterController } from './scene/ThirdPersonCharacterController'
+import { ThirdPersonCharacterController, type FirstPersonCombatHit } from './scene/ThirdPersonCharacterController'
 import { WorldCombatSkillVfx } from './scene/WorldCombatSkillVfx'
 import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey, createCameraPeekStandardCompile } from '../lib/cameraPeekShader'
 import { ManualCameraFollow } from './scene/ManualCameraFollow'
@@ -35,7 +35,6 @@ import { getVisibleBricksDuringPlacement, getVisibleSceneBricks } from '../lib/b
 import { createBuildGraph, getBrickBounds } from '../lib/planUtils'
 import { getScenePerformanceSettings, getWorldAnimationFps, shouldInstanceVoxelGroup } from '../lib/scenePerformance'
 import { getSceneCameraFrameRequestKey } from '../lib/sceneCamera'
-import { getWorldProjectileVisuals, sampleWorldProjectilePosition, type WorldProjectileVisual } from '../lib/worldProjectiles'
 import { layoutWorldSpeechBubbles, selectWorldSpeechEntities } from '../lib/worldSpeechLayout'
 import { analyzeBuildStability, getStabilityRiskColor, type StabilityAnalysis } from '../lib/stabilityAnalysis'
 import { getBrickWorldRenderStructuralCellBoxes, type StructuralCellKind, type WorldStructuralCellBox } from '../lib/structuralGrid'
@@ -102,6 +101,7 @@ export type BrickSceneProps = {
   controlledWorldEntityId?: string
   firstPersonHeldBrick?: PlacedBrick
   onThirdPersonDestroyBricks?: (brickIds: Set<string>) => void
+  onThirdPersonCombatHit?: (hit: FirstPersonCombatHit) => void
   onThirdPersonRepair?: () => boolean
   onThirdPersonPlaceBrickAt?: (point: { x: number; y: number; z: number }) => void
   onFirstPersonPreviewSurfaceChange?: (surface: VoxelPlacementSurface | undefined) => void
@@ -2530,60 +2530,10 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   )
 }
 
-const WorldProjectileMesh = ({ projectile, elapsedSeconds, paused }: {
-  projectile: WorldProjectileVisual
-  elapsedSeconds: number
-  paused: boolean
-}) => {
-  const groupRef = useRef<Group>(null)
-  const visualTimeRef = useRef(Math.max(projectile.createdAtSeconds, elapsedSeconds))
-  useEffect(() => {
-    visualTimeRef.current = Math.max(visualTimeRef.current, elapsedSeconds)
-  }, [elapsedSeconds])
-  useFrame((_state, delta) => {
-    if (!groupRef.current) return
-    if (!paused) visualTimeRef.current += Math.min(delta, 0.05)
-    const position = sampleWorldProjectilePosition(projectile, visualTimeRef.current)
-    groupRef.current.position.set(position.x, position.y, position.z)
-    groupRef.current.lookAt(projectile.end.x, projectile.end.y, projectile.end.z)
-    groupRef.current.visible = position.progress < 1
-  })
-  return (
-    <group ref={groupRef}>
-      {projectile.kind === 'arrow' ? (
-        <group rotation={[Math.PI / 2, 0, 0]}>
-          <mesh>
-            <cylinderGeometry args={[0.035, 0.035, 1.05, 8]} />
-            <meshStandardMaterial color="#92400e" roughness={0.65} />
-          </mesh>
-          <mesh position={[0, 0.58, 0]}>
-            <coneGeometry args={[0.085, 0.22, 6]} />
-            <meshStandardMaterial color="#e2e8f0" metalness={0.6} roughness={0.25} />
-          </mesh>
-          <mesh position={[0, -0.44, 0]}>
-            <coneGeometry args={[0.12, 0.26, 4]} />
-            <meshBasicMaterial color="#34d399" transparent opacity={0.92} />
-          </mesh>
-        </group>
-      ) : (
-        <group>
-          <mesh castShadow>
-            <dodecahedronGeometry args={[0.48, 1]} />
-            <meshStandardMaterial color="#57534e" roughness={0.9} metalness={0.05} />
-          </mesh>
-          <mesh position={[0, 0, -0.52]}>
-            <sphereGeometry args={[0.28, 8, 6]} />
-            <meshBasicMaterial color="#fb923c" transparent opacity={0.55} depthWrite={false} />
-          </mesh>
-        </group>
-      )}
-    </group>
-  )
-}
-
-const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, onSelect }: {
+const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, onSelect, onDestroyBricks }: {
   entities: WorldEntity[]
   events: WorldEvent[]
+  bricks: PlacedBrick[]
   elapsedSeconds: number
   paused: boolean
   preview?: WorldEntity
@@ -2593,14 +2543,11 @@ const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, s
   hiddenEntityIdSet: Set<string>
   showHiddenObjects: boolean
   onSelect?: (id: string) => void
+  onDestroyBricks?: (brickIds: Set<string>) => void
 }) => {
   const renderedEntities = useMemo(
     () => entities.filter((entity) => entity.id !== controlledEntityId && (showHiddenObjects || !hiddenEntityIdSet.has(entity.id))),
     [controlledEntityId, entities, hiddenEntityIdSet, showHiddenObjects],
-  )
-  const projectiles = useMemo(
-    () => getWorldProjectileVisuals(events, renderedEntities, elapsedSeconds),
-    [elapsedSeconds, events, renderedEntities],
   )
   return (
     <group>
@@ -2618,19 +2565,13 @@ const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, s
     ))}
     <WorldEntitySpeechLayer selectedId={selectedId} entities={renderedEntities.filter((entity) => !hiddenEntityIdSet.has(entity.id))} />
     {preview && <WorldEntityMesh entity={preview} ghost />}
-    {projectiles.map((projectile) => (
-      <WorldProjectileMesh
-        key={projectile.id}
-        projectile={projectile}
-        elapsedSeconds={elapsedSeconds}
-        paused={paused}
-      />
-    ))}
     <WorldCombatSkillVfx
       events={events}
       entities={renderedEntities}
+      bricks={bricks}
       elapsedSeconds={elapsedSeconds}
       paused={paused}
+      onDestroyBricks={onDestroyBricks}
     />
     </group>
   )
@@ -2870,6 +2811,7 @@ export const BrickScene = ({
   controlledWorldEntityId,
   firstPersonHeldBrick,
   onThirdPersonDestroyBricks,
+  onThirdPersonCombatHit,
   onThirdPersonRepair,
   onThirdPersonPlaceBrickAt,
   onFirstPersonPreviewSurfaceChange,
@@ -3284,6 +3226,7 @@ export const BrickScene = ({
         <WorldEntityScene
           entities={worldEntities}
           events={worldEvents}
+          bricks={visibleBricks}
           elapsedSeconds={worldElapsedSeconds}
           paused={worldPaused}
           preview={worldEntityPlacementPreview}
@@ -3293,6 +3236,7 @@ export const BrickScene = ({
           hiddenEntityIdSet={hiddenWorldEntityIdSet}
           showHiddenObjects={showHiddenObjects}
           onSelect={sceneCallbacks.onSelectWorldEntity}
+          onDestroyBricks={onThirdPersonDestroyBricks}
         />
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}
         {bricks.length === 0 && (
@@ -3315,11 +3259,13 @@ export const BrickScene = ({
       {keyboardEnabled && !placementActive && !controlledWorldEntityId && <CameraKeyboardNavigation enabled={!selectedId && !selectedWorldEntityId} />}
       <ThirdPersonCharacterController
         entity={controlledWorldEntityId ? worldEntities.find((entity) => entity.id === controlledWorldEntityId) : undefined}
+        worldEntities={worldEntities}
         bricks={visibleBricks}
         selectedId={selectedId}
         isWeaponMode={!firstPersonHeldBrick}
         onDeleteSelected={sceneCallbacks.onDeleteSelected}
         onDestroyBricks={onThirdPersonDestroyBricks}
+        onCombatHit={onThirdPersonCombatHit}
         onRepairBricks={onThirdPersonRepair}
         onPlaceBrickAt={onThirdPersonPlaceBrickAt}
         onPreviewSurfaceChange={onFirstPersonPreviewSurfaceChange}

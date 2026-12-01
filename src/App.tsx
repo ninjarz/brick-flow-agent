@@ -23,6 +23,7 @@ import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { LazyBrickGlyph } from './components/LazyBrickGlyph'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
 import type { BrickSceneTransform, BrickSceneViewMode } from './components/BrickScene'
+import type { FirstPersonCombatHit } from './components/scene/ThirdPersonCharacterController'
 import { ControlPanel } from './components/ControlPanel'
 import type { AssetLibraryKind, LocalizedFinishedAsset } from './components/AssetLibraryModal'
 import { SceneErrorBoundary } from './components/SceneErrorBoundary'
@@ -1919,6 +1920,66 @@ function App() {
     })
   }, [planRef, setPlan])
 
+  const handleThirdPersonCombatHit = useCallback((hit: FirstPersonCombatHit) => {
+    setWorld((current) => {
+      const actor = current.entities.find((e) => e.id === hit.actorId)
+      if (!actor) return current
+      const timeSeconds = current.elapsedSeconds
+      // Find closest enemy within skill radius for full direct hit; others take splash
+      let closestId = ''
+      let closestDist = Infinity
+      const candidates: Array<{ entity: WorldEntity; dist: number; isAlly: boolean }> = []
+      for (const candidate of current.entities) {
+        if (candidate.id === actor.id || candidate.health <= 0) continue
+        const dx = candidate.transform.x - hit.impact.x
+        const dz = candidate.transform.z - hit.impact.z
+        const dist = Math.hypot(dx, dz)
+        if (dist > hit.radius + 0.9) continue
+        const isAlly = actor.factionId !== 'neutral' && candidate.factionId === actor.factionId
+        candidates.push({ entity: candidate, dist, isAlly })
+        if (!isAlly && dist < closestDist) {
+          closestDist = dist
+          closestId = candidate.id
+        }
+      }
+      if (candidates.length === 0) return current
+      let changed = false
+      const updatedEntities = current.entities.map((entity) => {
+        const entry = candidates.find((c) => c.entity.id === entity.id)
+        if (!entry) return entity
+        if (entry.isAlly) {
+          if (!hit.healAllies || entity.health >= entity.maxHealth) return entity
+          changed = true
+          return { ...entity, health: Math.min(entity.maxHealth, entity.health + 10) }
+        }
+        const amount = entity.id === closestId
+          ? hit.damage
+          : hit.splashRatio > 0
+            ? Math.round(hit.damage * hit.splashRatio)
+            : 0
+        if (amount <= 0) return entity
+        changed = true
+        const nextHealth = Math.max(0, entity.health - amount)
+        const defeated = nextHealth <= 0
+        return {
+          ...entity,
+          health: nextHealth,
+          behaviorState: defeated ? ('dead' as const) : entity.behaviorState,
+          activeCommand: defeated ? undefined : entity.activeCommand,
+          commandQueue: defeated ? [] : entity.commandQueue,
+          combat: {
+            ...entity.combat,
+            lastAttackerId: actor.id,
+            lastDamagedAtSeconds: timeSeconds,
+            lastDamageAmount: amount,
+            damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
+          },
+        }
+      })
+      return changed ? { ...current, entities: updatedEntities } : current
+    })
+  }, [setWorld])
+
   const handleThirdPersonRepair = useCallback(() => {
     const lastBatch = destroyedBricksHistoryRef.current.pop()
     if (!lastBatch || lastBatch.length === 0) return false
@@ -3726,6 +3787,7 @@ function App() {
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
               firstPersonHeldBrick={firstPersonHeldBrick}
               onThirdPersonDestroyBricks={handleThirdPersonDestroyBricks}
+              onThirdPersonCombatHit={handleThirdPersonCombatHit}
               onThirdPersonRepair={handleThirdPersonRepair}
               onThirdPersonPlaceBrickAt={handleThirdPersonPlaceBrickAt}
               onFirstPersonPreviewSurfaceChange={setFirstPersonPreviewSurface}

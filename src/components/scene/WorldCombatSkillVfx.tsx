@@ -1,11 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
-import { getWorldProjectileFlightSeconds } from '../../lib/worldProjectiles'
+import {
+  CATAPULT_BLAST_RADIUS,
+  computeDestructionWithCollapse,
+  spawnDebrisFromBricks,
+  stepDebrisFragments,
+  type ActiveBoulder,
+  type DebrisFragment,
+} from '../../lib/catapultBallistics'
+import { getWorldProjectileFlightSeconds, getWorldProjectileVisuals, sampleWorldProjectilePosition } from '../../lib/worldProjectiles'
+import type { PlacedBrick } from '../../types/bricks'
 import type { WorldEntity, WorldEvent } from '../../types/world'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
 type ScheduledWorldSkillFx = {
+  eventId: string
   id: number
   kind: SkillVfxEvent['kind']
   startTimeSeconds: number
@@ -15,6 +25,7 @@ type ScheduledWorldSkillFx = {
   z: number
   yaw: number
   radius: number
+  destroysBricks: boolean
 }
 
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
@@ -25,20 +36,35 @@ const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
 }
 
 /**
- * Renders multi-layered 3D class skill VFX (knight crescent slash, archer emerald arrow hit,
- * catapult shockwave & smoke blast, priest golden light pillar) for autonomous NPC-vs-NPC combat.
+ * Unified 3D skill VFX & projectile renderer for autonomous NPC combat:
+ * reuses the exact same `ThirdPersonSkillVfx` projectiles, impact effects, and
+ * sublimating LDraw brick debris as first-person player attacks.
  */
 export const WorldCombatSkillVfx = ({
   events,
   entities,
+  bricks,
   elapsedSeconds,
   paused,
+  onDestroyBricks,
 }: {
   events: WorldEvent[]
   entities: WorldEntity[]
+  bricks: PlacedBrick[]
   elapsedSeconds: number
   paused: boolean
+  onDestroyBricks?: (brickIds: Set<string>) => void
 }) => {
+  const bricksRef = useRef(bricks)
+  const onDestroyBricksRef = useRef(onDestroyBricks)
+  bricksRef.current = bricks
+  onDestroyBricksRef.current = onDestroyBricks
+
+  const projectiles = useMemo(
+    () => getWorldProjectileVisuals(events, entities, elapsedSeconds),
+    [elapsedSeconds, entities, events],
+  )
+
   const scheduled = useMemo(() => {
     const entityById = new Map(entities.map((entity) => [entity.id, entity]))
     const items: ScheduledWorldSkillFx[] = []
@@ -60,6 +86,7 @@ export const WorldCombatSkillVfx = ({
         const duration = getSkillDuration('heal')
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
         items.push({
+          eventId: ev.id,
           id: numericId,
           kind: 'heal',
           startTimeSeconds: ev.timeSeconds,
@@ -69,6 +96,7 @@ export const WorldCombatSkillVfx = ({
           z: pos.z,
           yaw: 0,
           radius: 3.2,
+          destroysBricks: false,
         })
         continue
       }
@@ -96,6 +124,7 @@ export const WorldCombatSkillVfx = ({
         const duration = getSkillDuration('blast')
         if (elapsedSeconds - startAt > duration + 0.2) continue
         items.push({
+          eventId: ev.id,
           id: numericId,
           kind: 'blast',
           startTimeSeconds: startAt,
@@ -104,7 +133,8 @@ export const WorldCombatSkillVfx = ({
           y: impact.y,
           z: impact.z,
           yaw,
-          radius: 3.2,
+          radius: CATAPULT_BLAST_RADIUS,
+          destroysBricks: true,
         })
       } else if (ev.projectileKind === 'arrow' || roleId === 'archer') {
         const flight = getWorldProjectileFlightSeconds('arrow', dist)
@@ -112,6 +142,7 @@ export const WorldCombatSkillVfx = ({
         const duration = getSkillDuration('arrow-hit')
         if (elapsedSeconds - startAt > duration + 0.2) continue
         items.push({
+          eventId: ev.id,
           id: numericId,
           kind: 'arrow-hit',
           startTimeSeconds: startAt,
@@ -121,11 +152,13 @@ export const WorldCombatSkillVfx = ({
           z: impact.z,
           yaw,
           radius: 1.4,
+          destroysBricks: false,
         })
       } else if (roleId === 'priest') {
         const duration = getSkillDuration('heal')
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
         items.push({
+          eventId: ev.id,
           id: numericId,
           kind: 'heal',
           startTimeSeconds: ev.timeSeconds,
@@ -135,12 +168,13 @@ export const WorldCombatSkillVfx = ({
           z: impact.z,
           yaw,
           radius: 2.6,
+          destroysBricks: false,
         })
       } else {
-        // Knight crescent sword slash
         const duration = getSkillDuration('cleave')
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
         items.push({
+          eventId: ev.id,
           id: numericId,
           kind: 'cleave',
           startTimeSeconds: ev.timeSeconds,
@@ -150,6 +184,7 @@ export const WorldCombatSkillVfx = ({
           z: origin.z,
           yaw,
           radius: 2.4,
+          destroysBricks: false,
         })
       }
     }
@@ -161,21 +196,68 @@ export const WorldCombatSkillVfx = ({
     visualTimeRef.current = Math.max(visualTimeRef.current, elapsedSeconds)
   }, [elapsedSeconds])
 
+  const triggeredDestructionIdsRef = useRef(new Set<string>())
+  const debrisRef = useRef<DebrisFragment[]>([])
+  const nextDebrisIdRef = useRef(50000)
+
+  const [renderProjectiles, setRenderProjectiles] = useState<ActiveBoulder[]>([])
   const [activeEffects, setActiveEffects] = useState<SkillVfxEvent[]>([])
+  const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
 
   useFrame((_state, delta) => {
-    if (scheduled.length === 0) {
-      if (activeEffects.length > 0) setActiveEffects([])
-      return
-    }
-    if (!paused) visualTimeRef.current += Math.min(delta, 0.05)
+    const dt = Math.min(delta, 0.05)
+    if (!paused) visualTimeRef.current += dt
     const tNow = visualTimeRef.current
-    const next: SkillVfxEvent[] = []
+
+    const nextProjectiles: ActiveBoulder[] = []
+    for (let i = 0; i < projectiles.length; i++) {
+      const p = projectiles[i]
+      const age = tNow - p.createdAtSeconds
+      if (age < 0 || age >= p.lifetimeSeconds) continue
+      const pos = sampleWorldProjectilePosition(p, tNow)
+      const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, tNow + 0.02))
+      const invStep = 1 / 0.02
+      let numericId = 0
+      for (let c = 0; c < p.id.length; c++) numericId = (numericId * 31 + p.id.charCodeAt(c)) | 0
+      nextProjectiles.push({
+        id: Math.abs(numericId) + 100000,
+        kind: p.kind,
+        x: pos.x,
+        y: pos.y,
+        z: pos.z,
+        vx: (nextPos.x - pos.x) * invStep,
+        vy: (nextPos.y - pos.y) * invStep,
+        vz: (nextPos.z - pos.z) * invStep,
+        age,
+      })
+    }
+
+    const nextEffects: SkillVfxEvent[] = []
     for (let i = 0; i < scheduled.length; i++) {
       const fx = scheduled[i]
       const age = tNow - fx.startTimeSeconds
       if (age >= 0 && age < fx.durationSeconds) {
-        next.push({
+        if (fx.destroysBricks && !triggeredDestructionIdsRef.current.has(fx.eventId)) {
+          triggeredDestructionIdsRef.current.add(fx.eventId)
+          if (triggeredDestructionIdsRef.current.size > 120) {
+            triggeredDestructionIdsRef.current.clear()
+            triggeredDestructionIdsRef.current.add(fx.eventId)
+          }
+          const impact = { x: fx.x, y: fx.y, z: fx.z }
+          const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, fx.radius, true)
+          if (destroyedIds.size > 0) {
+            const spawned = spawnDebrisFromBricks(
+              bricksRef.current,
+              destroyedIds,
+              impact,
+              () => nextDebrisIdRef.current++,
+              18,
+            )
+            debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
+            onDestroyBricksRef.current?.(destroyedIds)
+          }
+        }
+        nextEffects.push({
           id: fx.id,
           kind: fx.kind,
           x: fx.x,
@@ -187,11 +269,22 @@ export const WorldCombatSkillVfx = ({
         })
       }
     }
-    if (next.length > 0 || activeEffects.length > 0) {
-      setActiveEffects(next)
+
+    if (debrisRef.current.length > 0 && !paused) {
+      debrisRef.current = stepDebrisFragments(debrisRef.current, dt)
+    }
+
+    if (nextProjectiles.length > 0 || renderProjectiles.length > 0) {
+      setRenderProjectiles(nextProjectiles)
+    }
+    if (nextEffects.length > 0 || activeEffects.length > 0) {
+      setActiveEffects(nextEffects)
+    }
+    if (debrisRef.current.length > 0 || renderDebris.length > 0) {
+      setRenderDebris([...debrisRef.current])
     }
   })
 
-  if (activeEffects.length === 0) return null
-  return <ThirdPersonSkillVfx projectiles={[]} effects={activeEffects} debris={[]} />
+  if (renderProjectiles.length === 0 && activeEffects.length === 0 && renderDebris.length === 0) return null
+  return <ThirdPersonSkillVfx projectiles={renderProjectiles} effects={activeEffects} debris={renderDebris} />
 }
