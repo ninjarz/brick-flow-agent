@@ -522,6 +522,24 @@ const getTargetPoint = (
   return undefined
 }
 
+const getEntitySupportSurfaceY = (
+  x: number,
+  z: number,
+  currentY: number,
+  bricks: PlacedBrick[],
+) => {
+  let highest = 0
+  for (let i = 0; i < bricks.length; i += 1) {
+    const b = getBrickBounds(bricks[i])
+    if (!b) continue
+    if (b.maxY > currentY + 0.45) continue
+    if (x >= b.minX - 0.55 && x <= b.maxX + 0.55 && z >= b.minZ - 0.55 && z <= b.maxZ + 0.55) {
+      if (b.maxY > highest) highest = b.maxY
+    }
+  }
+  return highest
+}
+
 const findNearestEntity = (
   entity: WorldEntity,
   entities: WorldEntity[],
@@ -580,8 +598,11 @@ const findBestEnemy = (
     const threateningAlly = candidate.activeCommand?.type === 'attack'
       && threateningTarget?.factionId === entity.factionId
     const healthRatio = candidate.health / Math.max(1, candidate.maxHealth)
+    const isMelee = !worldEntityDefinitionById.get(entity.definitionId)?.combat.projectileKind
+    const unreachableOnWall = isMelee && candidate.transform.y - entity.transform.y >= 2.0
     const score = distance
       + healthRatio * 1.5
+      + (unreachableOnWall ? 60 : 0)
       - (threateningSelf ? detectionRange * 2 : 0)
       - (threateningAlly ? detectionRange : 0)
     if (score > bestScore || (score === bestScore && best && candidate.id.localeCompare(best.id) >= 0)) continue
@@ -1288,9 +1309,51 @@ export const stepWorldSimulation = (
       }
       continue
     }
+    // Gravity support check for elevated NPCs (e.g. archers standing on castle walls that get blasted out from under them)
+    if (entity.controller !== 'player' && entity.transform.y > 0.05) {
+      const supportY = getEntitySupportSurfaceY(entity.transform.x, entity.transform.z, entity.transform.y, bricks)
+      if (supportY < entity.transform.y - 0.05) {
+        const nextY = Math.max(supportY, entity.transform.y - deltaSeconds * 11)
+        const justLandedFromWall = nextY <= supportY + 0.01 && entity.transform.y - supportY >= 2.0
+        const fallDamage = justLandedFromWall ? 12 : 0
+        const nextHealth = Math.max(1, entity.health - fallDamage)
+        entity = {
+          ...entity,
+          health: nextHealth,
+          transform: { ...entity.transform, y: nextY },
+          combat: fallDamage > 0 ? {
+            ...entity.combat,
+            lastDamagedAtSeconds: timeSeconds,
+            lastDamageAmount: fallDamage,
+            damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
+          } : entity.combat,
+        }
+        entities[index] = entity
+      }
+    }
     let activeCommand = entity.activeCommand
     let commandQueue = entity.commandQueue
     let commandStarted = false
+    // Priests interrupt active attacks immediately if a fallen ally needs revival or a nearby ally is hurt (< 75% HP)
+    if (
+      activeCommand?.type === 'attack'
+      && entity.definitionId === 'priest'
+      && entity.controller !== 'player'
+      && entity.factionId !== 'neutral'
+    ) {
+      const needsRevive = Boolean(findNearestReviveTarget(entity, entities))
+      const needsHeal = entities.some((ally) => (
+        ally.id !== entity.id
+        && ally.health > 0
+        && ally.factionId === entity.factionId
+        && !hiddenEntityIds.has(ally.id)
+        && ally.health < ally.maxHealth * 0.75
+        && distance2d(entity.transform, ally.transform) <= 16
+      ))
+      if (needsRevive || needsHeal) {
+        activeCommand = undefined
+      }
+    }
     if (!activeCommand && commandQueue.length > 0) {
       activeCommand = commandQueue[0]
       commandQueue = commandQueue.slice(1)
@@ -1325,15 +1388,22 @@ export const stepWorldSimulation = (
         activeCommand = { type: 'revive', target: { kind: 'entity', id: reviveTarget.id } }
         commandStarted = true
       } else if (entity.definitionId === 'priest' && entity.factionId !== 'neutral') {
-        // Priest proactively supports injured same-faction allies instead of charging solo into melee
+        // Priest priority: (1) heal injured ally < 92% HP -> (2) escort frontline ally -> (3) self-defense / last-stand attack
         let injuredAllyIndex = -1
-        let lowestRatio = 0.78
-        const detectRange = definition?.perception.detectionRangeStuds ?? 12
+        let lowestRatio = 0.92
+        let nearestFrontlineAlly: WorldEntity | undefined
+        let nearestFrontlineDist = Infinity
+        const detectRange = Math.max(22, definition?.perception.detectionRangeStuds ?? 14)
         for (let allyIdx = 0; allyIdx < entities.length; allyIdx += 1) {
           if (allyIdx === index) continue
           const ally = entities[allyIdx]
           if (ally.health <= 0 || ally.factionId !== entity.factionId || hiddenEntityIds.has(ally.id)) continue
-          if (distance2d(entity.transform, ally.transform) > detectRange) continue
+          const d = distance2d(entity.transform, ally.transform)
+          if (ally.definitionId !== 'priest' && d < nearestFrontlineDist) {
+            nearestFrontlineDist = d
+            nearestFrontlineAlly = ally
+          }
+          if (d > detectRange) continue
           const ratio = ally.health / Math.max(1, ally.maxHealth)
           if (ratio < lowestRatio) {
             lowestRatio = ratio
@@ -1343,7 +1413,7 @@ export const stepWorldSimulation = (
         if (injuredAllyIndex >= 0) {
           const ally = entities[injuredAllyIndex]
           const allyDist = distance2d(entity.transform, ally.transform)
-          if (allyDist <= 6 && entity.combat.cooldownRemainingSeconds <= 0) {
+          if (allyDist <= 6.5 && entity.combat.cooldownRemainingSeconds <= 0) {
             const healAmount = Math.min(10, ally.maxHealth - ally.health)
             entities[injuredAllyIndex] = {
               ...ally,
@@ -1366,11 +1436,14 @@ export const stepWorldSimulation = (
           } else if (allyDist > 5.5) {
             activeCommand = { type: 'follow', target: { kind: 'entity', id: ally.id } }
             commandStarted = true
-          } else if (enemy) {
+          } else if (enemy && distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5)) {
             activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
             commandStarted = true
           }
-        } else if (enemy) {
+        } else if (nearestFrontlineAlly && nearestFrontlineDist > 4.2) {
+          activeCommand = { type: 'follow', target: { kind: 'entity', id: nearestFrontlineAlly.id } }
+          commandStarted = true
+        } else if (enemy && (!nearestFrontlineAlly || distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5))) {
           activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
           commandStarted = true
         }
@@ -1858,11 +1931,35 @@ export const stepWorldSimulation = (
       continue
     }
 
+    // Elevated wall defenders (e.g. archers on castle battlements) hold their high-ground post instead of walking off the wall
+    if (isAttack && entity.transform.y >= 1.5 && definition?.combat.projectileKind) {
+      const nextRotation = turnEntityToward(entity, targetPoint, definition.movement.turningRadiansPerSecond, deltaSeconds)
+      entities[index] = {
+        ...entity,
+        behaviorState: 'guarding',
+        transform: { ...entity.transform, rotationRadians: nextRotation },
+      }
+      updateWorldEntityOccupancy(entityOccupancy, entities[index])
+      continue
+    }
+
     const movementTargetPoint = isAttack && targetEntity && definition && !definition.combat.projectileKind
       ? getContactAttackApproachPoint(entity, targetEntity, entities, definition.combat.attackRangeStuds)
       : rangedAttackPoint ?? targetPoint
     const movement = moveEntityToward(entity, target, movementTargetPoint, bricks, entityOccupancy, deltaSeconds, groundBounds)
     entity = movement.entity
+    // If a ground melee unit is blocked trying to reach an enemy behind a gate or on a wall, release command so it can re-target cleanly
+    if (
+      isAttack
+      && entity.behaviorState === 'blocked'
+      && entity.controller !== 'player'
+      && definition
+      && !definition.combat.projectileKind
+      && targetEntity
+      && targetEntity.transform.y - entity.transform.y >= 2.0
+    ) {
+      entity = { ...entity, activeCommand: undefined, behaviorState: 'guarding' }
+    }
     if (movement.arrived && !isAttack) {
       if (activeCommand.type === 'follow') {
         entity = { ...entity, behaviorState: 'following' }

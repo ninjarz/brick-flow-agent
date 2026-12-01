@@ -5,7 +5,7 @@ import { createEmptyWorldState, createWorldEntity } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { addWorldScenario, startWorldScenario } from './worldScenarioImport'
 import { advanceWorldScenarios } from './worldScenarioRuntime'
-import { getBlockingBuildPlanIssues, makeBrick, validateBuildPlan } from './planUtils'
+import { createBuildGraph, getBlockingBuildPlanIssues, makeBrick, validateBuildPlan } from './planUtils'
 import { stepWorldSimulation } from './worldSimulation'
 
 const deterministicIds = () => {
@@ -281,5 +281,16 @@ describe('world scenario import', () => {
       type: 'attack',
       target: { kind: 'entity', id: envoyId },
     })
+  })
+
+  it('grounds every brick in the 5v5 team battle and grand castle siege scenarios with zero floating bricks', () => {
+    const scenarios = createDefaultWorldScenarios('zh-CN')
+    for (const id of ['scenario-siege-team-battle', 'scenario-castle-siege']) {
+      const asset = scenarios.find((item) => item.id === id)
+      expect(asset, `missing scenario ${id}`).toBeDefined()
+      const graph = createBuildGraph(asset!.plan.bricks)
+      const floating = asset!.plan.bricks.filter((brick) => !graph.groundedIds.has(brick.id))
+      expect(floating, `floating bricks in ${id}`).toHaveLength(0)
+    }
   })
 })

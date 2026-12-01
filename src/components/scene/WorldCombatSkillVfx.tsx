@@ -215,6 +215,31 @@ export const WorldCombatSkillVfx = ({
   const [activeEffects, setActiveEffects] = useState<SkillVfxEvent[]>([])
   const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
 
+  useEffect(() => {
+    const onCollapseDebris = (event: Event) => {
+      const falling = (event as CustomEvent<{ bricks?: PlacedBrick[] }>).detail?.bricks
+      if (!falling || falling.length === 0) return
+      const ids = new Set(falling.map((b) => b.id))
+      const first = falling[0]
+      const origin = {
+        x: first.pose.xStud,
+        y: Math.max(0.5, first.pose.yStud - 0.5),
+        z: first.pose.zStud,
+      }
+      const spawned = spawnDebrisFromBricks(
+        falling,
+        ids,
+        origin,
+        () => nextDebrisIdRef.current++,
+        24,
+      )
+      debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
+      invalidate()
+    }
+    window.addEventListener('brick-flow-spawn-collapse-debris', onCollapseDebris)
+    return () => window.removeEventListener('brick-flow-spawn-collapse-debris', onCollapseDebris)
+  }, [invalidate])
+
   useFrame((_state, delta) => {
     const dt = Math.min(delta, 0.05)
     if (!paused) visualTimeRef.current += dt

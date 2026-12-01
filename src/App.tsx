@@ -40,7 +40,7 @@ import { defaultFinishedAssets, getFinishedAssetCounts, hogwartsAssetId, isFinis
 import { preparePlanGeometry } from './lib/planGeometry'
 import { formatBuildManualMarkdown, getAssemblyGuide, type BuildManual } from './lib/manualSerializer'
 import { getManualStepPage } from './lib/manualPagination'
-import { createSingleBrickSteps, countBricks, createBrickCollisionIndex, createPlanSpatialState, duplicateBrick, findNearestOpenPoseAround, findSupportedOpenPose, getBlockingBuildPlanIssues, getBrickPlacementDiagnostics, getBrickRawOverlapScore, getCollidingBrickIds, hasBrickCollision, isBrickAboveGround, makeBrick, snapBrickToPlan, summarizeBuildPlanIssues, validateBuildPlan } from './lib/planUtils'
+import { createBuildGraph, createSingleBrickSteps, countBricks, createBrickCollisionIndex, createPlanSpatialState, duplicateBrick, findNearestOpenPoseAround, findSupportedOpenPose, getBlockingBuildPlanIssues, getBrickPlacementDiagnostics, getBrickRawOverlapScore, getCollidingBrickIds, hasBrickCollision, isBrickAboveGround, makeBrick, snapBrickToPlan, summarizeBuildPlanIssues, validateBuildPlan } from './lib/planUtils'
 import { loadCatalogPreferences, type CatalogPackPreference } from './lib/catalogPreferences'
 import { getBrickWorldFrame, normalizeHorizontalStud, normalizeYStud, roundToGrid, STUD_PITCH_WORLD, translateBrickPose } from './lib/brickUnits'
 import { useI18n } from './lib/i18n'
@@ -369,6 +369,7 @@ function App() {
   const [hitmarkerTone, setHitmarkerTone] = useState<'none' | 'brick' | 'enemy'>('none')
   const [weaponCooldown, setWeaponCooldown] = useState<{ key: number; durationSeconds: number }>({ key: 0, durationSeconds: 0 })
   const [isShieldBlocking, setIsShieldBlocking] = useState(false)
+  const [gravityCollapseEnabled, setGravityCollapseEnabled] = useState(false)
   const [squadCommandToast, setSquadCommandToast] = useState('')
   const [fpCompassPose, setFpCompassPose] = useState<{ yaw: number; x: number; z: number }>({ yaw: 0, x: 0, z: 0 })
   const lastBlockedDamageAtRef = useRef(-1)
@@ -2133,6 +2134,20 @@ function App() {
     })
   }, [planRef, setPlan])
 
+  // Optional gravity collapse: when enabled & world is running (never while paused/placing), unsupported red bricks detach and fall
+  useEffect(() => {
+    if (!gravityCollapseEnabled || world.paused || placementSession || world.entities.length === 0) return
+    if (plan.bricks.length === 0 || plan.bricks.length > 1200) return
+    const timer = window.setTimeout(() => {
+      const graph = createBuildGraph(plan.bricks)
+      const unsupported = plan.bricks.filter((brick) => !graph.groundedIds.has(brick.id))
+      if (unsupported.length === 0) return
+      window.dispatchEvent(new CustomEvent('brick-flow-spawn-collapse-debris', { detail: { bricks: unsupported } }))
+      handleThirdPersonDestroyBricks(new Set(unsupported.map((b) => b.id)))
+    }, 240)
+    return () => window.clearTimeout(timer)
+  }, [gravityCollapseEnabled, handleThirdPersonDestroyBricks, placementSession, plan.bricks, world.entities.length, world.paused])
+
   const handleThirdPersonCombatHit = useCallback((hit: FirstPersonCombatHit) => {
     setWorld((current) => {
       const actor = current.entities.find((e) => e.id === hit.actorId)
@@ -3831,6 +3846,17 @@ function App() {
                     >
                       <Globe2 size={14} />
                       {t('worldEntity.roster')}
+                    </button>
+                    <button
+                      type="button"
+                      className={gravityCollapseEnabled ? 'world-authoring-reveal active' : undefined}
+                      aria-pressed={gravityCollapseEnabled}
+                      aria-label={locale === 'zh-CN' ? '重力坍塌：未支撑砖块自动坠落' : 'Gravity collapse: unsupported bricks fall'}
+                      title={locale === 'zh-CN' ? '开启后，世界运行时未支撑的红色悬空砖块将自动坠落（暂停或搭建时不影响）' : 'When enabled and running, unsupported red bricks detach and fall'}
+                      onClick={() => setGravityCollapseEnabled((enabled) => !enabled)}
+                    >
+                      <Boxes size={14} />
+                      {locale === 'zh-CN' ? '重力坍塌' : 'Gravity'}
                     </button>
                     <button
                       type="button"
