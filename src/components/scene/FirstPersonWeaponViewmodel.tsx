@@ -74,26 +74,25 @@ export const FirstPersonWeaponViewmodel = ({
     const rightArm = entityVisual.getObjectByName('right-arm') as Group | null
     const leftArm = roleId === 'knight' ? (entityVisual.getObjectByName('left-arm') as Group | null) : null
 
-    // In worldEntityVisual, children[0] is arm (3818/3819), children[1] is hand (3820),
-    // and children[2] is the unified weapon mount group (sword / bow / staff).
+    // Extract the named 'weapon' and 'shield' groups directly from the merged arms
     let rightGroup: Group | undefined
-    if (rightArm && rightArm.children.length > 2) {
+    const weaponNode = rightArm?.getObjectByName('weapon')
+    if (weaponNode) {
       const weaponOnly = new Group()
-      for (const child of rightArm.children.slice(2)) {
-        const cloned = child.clone(true)
-        cloned.position.set(0, roleId === 'priest' ? -0.45 : 0, 0)
-        cloned.rotation.set(0, 0, 0)
-        weaponOnly.add(cloned)
-      }
+      const cloned = weaponNode.clone(true)
+      cloned.position.set(0, roleId === 'priest' ? -0.45 : 0, 0)
+      cloned.rotation.set(0, 0, 0)
+      weaponOnly.add(cloned)
       weaponOnly.rotation.y = Math.PI
       disableRaycastRecursive(weaponOnly)
       rightGroup = weaponOnly
     }
 
     let leftGroup: Group | undefined
-    if (leftArm && leftArm.children.length > 2) {
+    const shieldNode = leftArm?.getObjectByName('shield')
+    if (shieldNode) {
       const shieldOnly = new Group()
-      for (const child of leftArm.children.slice(2)) {
+      for (const child of shieldNode.children) {
         const cloned = child.clone(true)
         cloned.position.x -= 0.12
         cloned.position.y += 0.85

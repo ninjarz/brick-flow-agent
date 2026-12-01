@@ -265,6 +265,7 @@ export const findWorldPath = (
   start: Point,
   goal: Point,
   isBlocked: (x: number, z: number) => boolean,
+  maxNodes = maxNavigationNodes,
 ) => {
   const startNode = { x: toGrid(start.x), z: toGrid(start.z) }
   let goalNode = { x: toGrid(goal.x), z: toGrid(goal.z) }
@@ -351,7 +352,7 @@ export const findWorldPath = (
     const dirX = [1, -1, 0, 0, 1, 1, -1, -1]
     const dirZ = [0, 0, 1, -1, 1, -1, 1, -1]
 
-    for (let visited = 0; visited < maxNavigationNodes; visited += 1) {
+    for (let visited = 0; visited < maxNodes; visited += 1) {
       const entry = takeNext()
       if (!entry) break
       const currentIdx = entry.idx
@@ -909,6 +910,8 @@ const moveEntityToward = (
   entityOccupancy: WorldEntityOccupancyIndex,
   deltaSeconds: number,
   groundBounds: WorldGroundBounds,
+  maxPathNodes = maxNavigationNodes,
+  replanDistance = navigationGridStuds,
 ) => {
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   if (!definition) return { entity: { ...entity, behaviorState: 'blocked' as const }, arrived: false }
@@ -917,14 +920,14 @@ const moveEntityToward = (
   const plannedTargetPoint = entity.navigation.plannedTargetPoint
   const movingTargetChangedPosition = target.kind === 'entity' && (
     !plannedTargetPoint
-    || Math.hypot(boundedTargetPoint.x - plannedTargetPoint.x, boundedTargetPoint.z - plannedTargetPoint.z) >= navigationGridStuds
+    || Math.hypot(boundedTargetPoint.x - plannedTargetPoint.x, boundedTargetPoint.z - plannedTargetPoint.z) >= replanDistance
   )
   const shouldReplan = targetChanged || movingTargetChangedPosition
   let path = shouldReplan ? [] : entity.navigation.path
   let pathIndex = shouldReplan ? 0 : entity.navigation.pathIndex
   let nextPlannedTargetPoint = shouldReplan ? undefined : plannedTargetPoint
   if (path.length === 0 || pathIndex >= path.length) {
-    path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, entityOccupancy, groundBounds))
+    path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, entityOccupancy, groundBounds), maxPathNodes)
     pathIndex = 0
     nextPlannedTargetPoint = { x: boundedTargetPoint.x, z: boundedTargetPoint.z }
   }
@@ -1275,6 +1278,19 @@ export const stepWorldSimulation = (
     }
   }
 
+  const stepMaxPathNodes = entities.length > 24 ? Math.max(160, Math.floor(6400 / entities.length)) : maxNavigationNodes
+  const stepReplanDistance = entities.length > 24 ? 2.2 : navigationGridStuds
+  const activeCombatFactions = new Set<string>()
+  for (let i = 0; i < entities.length; i += 1) {
+    const e = entities[i]
+    if (e.factionId === 'neutral') continue
+    if (
+      (e.health > 0 && (e.activeCommand?.type === 'attack' || e.behaviorState === 'attacking'))
+      || (e.combat.lastDamagedAtSeconds !== undefined && e.combat.lastDamagedAtSeconds + 15 >= timeSeconds)
+    ) {
+      activeCombatFactions.add(e.factionId)
+    }
+  }
   for (let index = 0; index < entities.length; index += 1) {
     let entity = entities[index]
     if (entity.health <= 0) {
@@ -1368,14 +1384,7 @@ export const stepWorldSimulation = (
       // Once a faction battle is underway, idle units reinforce across the whole battlefield instead of freezing out of range
       const factionInCombat = !localEnemy && !reviveTarget && entity.factionId !== 'neutral' && (
         entity.combat.lastDamagedAtSeconds !== undefined
-        || entities.some((ally) => (
-          ally.id !== entity.id
-          && ally.factionId === entity.factionId
-          && (
-            (ally.health > 0 && (ally.activeCommand?.type === 'attack' || ally.behaviorState === 'attacking'))
-            || (ally.combat.lastDamagedAtSeconds !== undefined && ally.combat.lastDamagedAtSeconds + 15 >= timeSeconds)
-          )
-        ))
+        || activeCombatFactions.has(entity.factionId)
       )
       const enemy = localEnemy ?? (factionInCombat ? findNearestEntity(entity, entities, (candidate) => (
         candidate.id !== entity.id
@@ -1764,29 +1773,33 @@ export const stepWorldSimulation = (
       continue
     }
     const minimumRangeStuds = definition?.combat.minimumRangeStuds ?? 0
-    const rangedAttackPoint = isAttack && targetEntity && definition?.combat.projectileKind
-      ? getRangedAttackApproachPoint(
-          entity,
-          targetEntity,
-          entities,
-          minimumRangeStuds,
-          definition.combat.attackRangeStuds,
-          bricks,
-          entityOccupancy,
-          groundBounds,
-          definition.combat.projectileKind === 'arrow',
-          hasLineOfSight,
-        )
-      : undefined
+    const computeRangedApproach = () => (
+      isAttack && targetEntity && definition?.combat.projectileKind
+        ? getRangedAttackApproachPoint(
+            entity,
+            targetEntity,
+            entities,
+            minimumRangeStuds,
+            definition.combat.attackRangeStuds,
+            bricks,
+            entityOccupancy,
+            groundBounds,
+            definition.combat.projectileKind === 'arrow',
+            hasLineOfSight,
+          )
+        : undefined
+    )
     if (isAttack && targetEntity && minimumRangeStuds > 0 && targetDistance < minimumRangeStuds) {
       const retreat = moveEntityToward(
         entity,
         target,
-        rangedAttackPoint ?? getRetreatPoint(entity, targetPoint, minimumRangeStuds + combinedBodyRadius),
+        computeRangedApproach() ?? getRetreatPoint(entity, targetPoint, minimumRangeStuds + combinedBodyRadius),
         bricks,
         entityOccupancy,
         deltaSeconds,
         groundBounds,
+        stepMaxPathNodes,
+        stepReplanDistance,
       )
       entities[index] = retreat.entity
       updateWorldEntityOccupancy(entityOccupancy, retreat.entity)
@@ -1948,9 +1961,24 @@ export const stepWorldSimulation = (
     }
 
     const movementTargetPoint = isAttack && targetEntity && definition && !definition.combat.projectileKind
-      ? getContactAttackApproachPoint(entity, targetEntity, entities, definition.combat.attackRangeStuds)
-      : rangedAttackPoint ?? targetPoint
-    const movement = moveEntityToward(entity, target, movementTargetPoint, bricks, entityOccupancy, deltaSeconds, groundBounds)
+      ? getContactAttackApproachPoint(
+          entity,
+          targetEntity,
+          entities,
+          definition.combat.attackRangeStuds,
+        )
+      : computeRangedApproach() ?? targetPoint
+    const movement = moveEntityToward(
+      entity,
+      target,
+      movementTargetPoint,
+      bricks,
+      entityOccupancy,
+      deltaSeconds,
+      groundBounds,
+      stepMaxPathNodes,
+      stepReplanDistance,
+    )
     entity = movement.entity
     // If a ground melee unit is blocked trying to reach an enemy behind a corner/gate/wall, release command so it can re-target cleanly
     if (

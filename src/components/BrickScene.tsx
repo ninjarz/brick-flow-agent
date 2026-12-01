@@ -23,7 +23,7 @@ import { Billboard, Edges, Html, Line, OrbitControls, Text } from '@react-three/
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { Suspense, memo, type CSSProperties, type ReactNode, type RefCallback, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
+import { Box3, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
 import { brickById, colorHex, colorOpacity } from '../data/basicBricks'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { getWorldCombatPresentationPhase } from '../lib/worldCombatPresentation'
@@ -2250,10 +2250,11 @@ const VoxelOptimizedScene = memo(function VoxelOptimizedSceneLayer({
   )
 })
 
-const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementActive = false, paused = false, elapsedSeconds = 0, onSelect }: {
+const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplate = true, placementActive = false, paused = false, elapsedSeconds = 0, onSelect }: {
   entity: WorldEntity
   ghost?: boolean
   selected?: boolean
+  showNameplate?: boolean
   placementActive?: boolean
   paused?: boolean
   elapsedSeconds?: number
@@ -2297,9 +2298,6 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
     groupRef.current.position.z -= hitRecoil * Math.sin(groupRef.current.rotation.y)
   })
   if (!definition) return null
-  const healthRatio = Math.max(0, Math.min(1, entity.health / Math.max(1, entity.maxHealth)))
-  const healthColor = healthRatio > 0.6 ? '#4ade80' : healthRatio > 0.3 ? '#facc15' : '#ff3b30'
-  const factionRingColor = entity.factionId === 'blue' ? '#2563eb' : entity.factionId === 'red' ? '#dc2626' : undefined
   const nameColor = entity.factionId === 'blue' ? '#1d4ed8' : entity.factionId === 'red' ? '#b91c1c' : '#0f172a'
   const showDamage = !ghost
     && Boolean(entity.combat.lastDamageAmount)
@@ -2320,21 +2318,13 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
       }}
     >
       <WorldEntityModel entity={entity} ghost={ghost} paused={paused} />
-      {!ghost && (
-        <Billboard position={[0, definition.visual.heightStuds + 0.65, 0]} follow>
+      {!ghost && showNameplate && (
+        <Billboard position={[0, definition.visual.heightStuds + 0.9, 0]} follow>
           <Suspense fallback={null}>
-          <Text position={[0, 0.25, 0]} fontSize={0.3} color={nameColor} anchorY="bottom">
-            {entity.name}
-          </Text>
+            <Text position={[0, 0, 0]} fontSize={0.3} color={nameColor} anchorY="bottom">
+              {entity.name}
+            </Text>
           </Suspense>
-          <mesh position={[0, 0, 0]} renderOrder={10}>
-            <planeGeometry args={[1.65, 0.16]} />
-            <meshBasicMaterial color="#020617" transparent opacity={0.92} depthTest={false} depthWrite={false} />
-          </mesh>
-          <mesh position={[-0.8 + healthRatio * 0.8, 0, 0.006]} renderOrder={11}>
-            <planeGeometry args={[1.55 * healthRatio, 0.1]} />
-            <meshBasicMaterial color={healthColor} transparent opacity={1} depthTest={false} depthWrite={false} />
-          </mesh>
         </Billboard>
       )}
       {showDamage && (
@@ -2347,18 +2337,118 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
           <div className="world-entity-heal-number">+{entity.combat.lastHealAmount}</div>
         </Html>
       )}
-      {!ghost && entity.health > 0 && factionRingColor && !selected && (
-        <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-          <ringGeometry args={[0.74, 0.92, 28]} />
-          <meshBasicMaterial color={factionRingColor} transparent opacity={0.58} depthWrite={false} />
-        </mesh>
-      )}
       {selected && (
         <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
           <ringGeometry args={[0.9, 1.08, 28]} />
           <meshBasicMaterial color="#0ea5e9" transparent opacity={0.9} depthWrite={false} />
         </mesh>
       )}
+    </group>
+  )
+}
+
+const MAX_BATCHED_ENTITY_INDICATORS = 256
+const tempIndicatorDummy = new Object3D()
+const tempIndicatorRight = new Vector3()
+const tempIndicatorColor = new Color()
+
+/**
+ * Batches ALL world-entity health bars (background + fill) and faction ground rings
+ * into 3 single InstancedMesh draw calls total (instead of 3*N meshes + N Billboards).
+ */
+const WorldEntityIndicatorsBatch = ({ entities, selectedId }: { entities: WorldEntity[]; selectedId?: string }) => {
+  const bgRef = useRef<InstancedMesh>(null)
+  const fillRef = useRef<InstancedMesh>(null)
+  const ringRef = useRef<InstancedMesh>(null)
+  const smoothPosRef = useRef(new Map<string, { x: number; y: number; z: number }>())
+
+  useFrame(({ camera }, deltaSeconds) => {
+    const bgMesh = bgRef.current
+    const fillMesh = fillRef.current
+    const ringMesh = ringRef.current
+    if (!bgMesh || !fillMesh || !ringMesh) return
+
+    const interp = 1 - Math.exp(-Math.min(deltaSeconds, 0.05) * 18)
+    const count = Math.min(entities.length, MAX_BATCHED_ENTITY_INDICATORS)
+    tempIndicatorRight.set(1, 0, 0).applyQuaternion(camera.quaternion)
+
+    let barCount = 0
+    let ringCount = 0
+    for (let i = 0; i < count; i += 1) {
+      const entity = entities[i]
+      const def = worldEntityDefinitionById.get(entity.definitionId)
+      if (!def) continue
+      let pos = smoothPosRef.current.get(entity.id)
+      if (!pos) {
+        pos = { x: entity.transform.x, y: entity.transform.y, z: entity.transform.z }
+        smoothPosRef.current.set(entity.id, pos)
+      } else {
+        pos.x += (entity.transform.x - pos.x) * interp
+        pos.y += (entity.transform.y - pos.y) * interp
+        pos.z += (entity.transform.z - pos.z) * interp
+      }
+
+      const barY = pos.y + def.visual.heightStuds + 0.65
+      // Health bar background
+      tempIndicatorDummy.position.set(pos.x, barY, pos.z)
+      tempIndicatorDummy.quaternion.copy(camera.quaternion)
+      tempIndicatorDummy.scale.set(1.65, 0.16, 1)
+      tempIndicatorDummy.updateMatrix()
+      bgMesh.setMatrixAt(barCount, tempIndicatorDummy.matrix)
+
+      // Health bar fill
+      const ratio = Math.max(0, Math.min(1, entity.health / Math.max(1, entity.maxHealth)))
+      const offsetX = -0.8 + ratio * 0.8
+      tempIndicatorDummy.position.set(
+        pos.x + tempIndicatorRight.x * offsetX,
+        barY + tempIndicatorRight.y * offsetX,
+        pos.z + tempIndicatorRight.z * offsetX,
+      )
+      tempIndicatorDummy.quaternion.copy(camera.quaternion)
+      tempIndicatorDummy.scale.set(Math.max(0.001, 1.55 * ratio), 0.1, 1)
+      tempIndicatorDummy.updateMatrix()
+      fillMesh.setMatrixAt(barCount, tempIndicatorDummy.matrix)
+      tempIndicatorColor.set(ratio > 0.6 ? '#4ade80' : ratio > 0.3 ? '#facc15' : '#ff3b30')
+      fillMesh.setColorAt(barCount, tempIndicatorColor)
+      barCount += 1
+
+      // Faction ground ring for living blue/red units
+      if (entity.health > 0 && entity.id !== selectedId && (entity.factionId === 'blue' || entity.factionId === 'red')) {
+        tempIndicatorDummy.position.set(pos.x, pos.y + 0.03, pos.z)
+        tempIndicatorDummy.rotation.set(-Math.PI / 2, 0, 0)
+        tempIndicatorDummy.scale.set(1, 1, 1)
+        tempIndicatorDummy.updateMatrix()
+        ringMesh.setMatrixAt(ringCount, tempIndicatorDummy.matrix)
+        tempIndicatorColor.set(entity.factionId === 'blue' ? '#2563eb' : '#dc2626')
+        ringMesh.setColorAt(ringCount, tempIndicatorColor)
+        ringCount += 1
+      }
+    }
+
+    bgMesh.count = barCount
+    fillMesh.count = barCount
+    ringMesh.count = ringCount
+    bgMesh.instanceMatrix.needsUpdate = true
+    fillMesh.instanceMatrix.needsUpdate = true
+    if (fillMesh.instanceColor) fillMesh.instanceColor.needsUpdate = true
+    ringMesh.instanceMatrix.needsUpdate = true
+    if (ringMesh.instanceColor) ringMesh.instanceColor.needsUpdate = true
+  })
+
+  return (
+    <group>
+      <instancedMesh ref={bgRef} args={[undefined, undefined, MAX_BATCHED_ENTITY_INDICATORS]} frustumCulled={false} renderOrder={10} raycast={() => null}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial color="#020617" transparent opacity={0.92} depthTest={false} depthWrite={false} />
+      </instancedMesh>
+      <instancedMesh ref={fillRef} args={[undefined, undefined, MAX_BATCHED_ENTITY_INDICATORS]} frustumCulled={false} renderOrder={11} raycast={() => null}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={1} depthTest={false} depthWrite={false} />
+      </instancedMesh>
+      <instancedMesh ref={ringRef} args={[undefined, undefined, MAX_BATCHED_ENTITY_INDICATORS]} frustumCulled={false} raycast={() => null}>
+        <ringGeometry args={[0.74, 0.92, 24]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.58} depthWrite={false} />
+      </instancedMesh>
     </group>
   )
 }
@@ -2569,6 +2659,11 @@ const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, pr
     () => entities.filter((entity) => entity.id !== controlledEntityId && (showHiddenObjects || !hiddenEntityIdSet.has(entity.id))),
     [controlledEntityId, entities, hiddenEntityIdSet, showHiddenObjects],
   )
+  const solidRenderedEntities = useMemo(
+    () => renderedEntities.filter((entity) => !hiddenEntityIdSet.has(entity.id)),
+    [hiddenEntityIdSet, renderedEntities],
+  )
+  const showAllNameplates = solidRenderedEntities.length <= 24
   return (
     <group>
     {renderedEntities.map((entity) => (
@@ -2578,12 +2673,14 @@ const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, pr
         paused={paused}
         elapsedSeconds={elapsedSeconds}
         selected={entity.id === selectedId}
+        showNameplate={showAllNameplates || entity.id === selectedId}
         placementActive={placementActive}
         ghost={hiddenEntityIdSet.has(entity.id)}
         onSelect={onSelect}
       />
     ))}
-    <WorldEntitySpeechLayer selectedId={selectedId} entities={renderedEntities.filter((entity) => !hiddenEntityIdSet.has(entity.id))} />
+    <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
+    <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} />
     {preview && <WorldEntityMesh entity={preview} ghost />}
     <WorldCombatSkillVfx
       events={events}
