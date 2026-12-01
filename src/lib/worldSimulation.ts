@@ -1300,7 +1300,27 @@ export const stepWorldSimulation = (
       const definition = worldEntityDefinitionById.get(entity.definitionId)
       const reviveTarget = definition?.support ? findNearestReviveTarget(entity, entities) : undefined
       const partyTarget = reviveTarget ? undefined : findPartyCombatTarget(entity, entities, world.parties, timeSeconds)
-      const enemy = reviveTarget ? undefined : partyTarget ?? findBestEnemy(entity, nearbyEntities(entity.transform, (definition?.perception.detectionRangeStuds ?? 0) * 1.5), targetLookup.entityById, timeSeconds)
+      const localEnemy = reviveTarget ? undefined : partyTarget ?? findBestEnemy(entity, nearbyEntities(entity.transform, (definition?.perception.detectionRangeStuds ?? 0) * 1.5), targetLookup.entityById, timeSeconds)
+      // Once a faction battle is underway, idle units reinforce across the whole battlefield instead of freezing out of range
+      const factionInCombat = !localEnemy && !reviveTarget && entity.factionId !== 'neutral' && (
+        entity.combat.lastDamagedAtSeconds !== undefined
+        || entities.some((ally) => (
+          ally.id !== entity.id
+          && ally.factionId === entity.factionId
+          && (
+            (ally.health > 0 && (ally.activeCommand?.type === 'attack' || ally.behaviorState === 'attacking'))
+            || (ally.combat.lastDamagedAtSeconds !== undefined && ally.combat.lastDamagedAtSeconds + 15 >= timeSeconds)
+          )
+        ))
+      )
+      const enemy = localEnemy ?? (factionInCombat ? findNearestEntity(entity, entities, (candidate) => (
+        candidate.id !== entity.id
+        && candidate.health > 0
+        && !hiddenEntityIds.has(candidate.id)
+        && sharesAutonomousStoryline(entity, candidate)
+        && candidate.factionId !== 'neutral'
+        && candidate.factionId !== entity.factionId
+      )) : undefined)
       if (reviveTarget) {
         activeCommand = { type: 'revive', target: { kind: 'entity', id: reviveTarget.id } }
         commandStarted = true
