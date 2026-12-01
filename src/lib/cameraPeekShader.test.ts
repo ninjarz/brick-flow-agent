@@ -30,6 +30,7 @@ const createTestUniforms = (): CameraPeekUniforms => ({
   uReticleActive: { value: 0 },
   uReticleCenter: { value: new Vector3() },
   uReticleRadius: { value: 3.2 },
+  uReticleColor: { value: new Color('#ffad1f') },
 })
 
 describe('cameraPeekShader', () => {

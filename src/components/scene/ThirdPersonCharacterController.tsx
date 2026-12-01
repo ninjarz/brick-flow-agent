@@ -46,6 +46,8 @@ const MOUSE_LOOK_SENSITIVITY = 0.0024
 const MIN_PITCH_RAD = -Math.PI * 0.46
 const MAX_PITCH_RAD = Math.PI * 0.46
 const BUILD_REACH_STUDS = 14
+const PRIEST_CAST_RANGE_STUDS = 11
+const PRIEST_HOLY_RADIUS_STUDS = 2.4
 
 const CENTER_NDC = new Vector2(0, 0)
 const GROUND_PLANE = new Plane(new Vector3(0, 1, 0), 0)
@@ -93,6 +95,8 @@ export type FirstPersonCombatHit = {
   damage: number
   splashRatio: number
   healAllies?: boolean
+  healAmount?: number
+  canHealSelf?: boolean
 }
 
 export const ThirdPersonCharacterController = ({
@@ -210,10 +214,12 @@ export const ThirdPersonCharacterController = ({
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
   const groundReticleRef = useRef<Mesh>(null)
+  const priestTargetRef = useRef<CatapultVec3>({ x: 0, y: 0, z: 0 })
 
   const entityId = entity?.id
   const roleId = entity?.definitionId ?? 'knight'
   const isCatapult = roleId === 'catapult'
+  const isPriest = roleId === 'priest'
   const definition = entity ? worldEntityDefinitionById.get(entity.definitionId) : undefined
   const characterHeight = definition?.visual.heightStuds ?? 2.0
   const characterRadius = isCatapult ? 1.55 : THIRD_PERSON_RADIUS
@@ -564,7 +570,7 @@ export const ThirdPersonCharacterController = ({
       }
     }
 
-    // Catapult live parabolic aiming arc (only shown in weapon slot 0)
+    // Catapult & Priest live area preview (only shown in weapon slot 0)
     if (isCatapult && isWeaponModeRef.current) {
       const origin: CatapultVec3 = {
         x: next.x,
@@ -585,9 +591,7 @@ export const ThirdPersonCharacterController = ({
       aimingLine.geometry.setDrawRange(0, count)
       if (count > 0) {
         const last = arcPoints[count - 1]
-        // Paint pixel-accurate spherical blast projection directly onto all bricks in shader
-        updateBlastReticleUniforms(true, last[0], last[1], last[2], CATAPULT_BLAST_RADIUS)
-        // Seamlessly render the matching ground-plane intersection circle when sphere touches y=0
+        updateBlastReticleUniforms(true, last[0], last[1], last[2], CATAPULT_BLAST_RADIUS, '#ffad1f')
         if (groundReticleRef.current) {
           const groundRSq = CATAPULT_BLAST_RADIUS * CATAPULT_BLAST_RADIUS - last[1] * last[1]
           if (groundRSq > 0.04) {
@@ -602,6 +606,48 @@ export const ThirdPersonCharacterController = ({
       } else {
         updateBlastReticleUniforms(false)
         if (groundReticleRef.current) groundReticleRef.current.visible = false
+      }
+    } else if (isPriest && isWeaponModeRef.current) {
+      // Priest holy sanctuary ground/surface area preview (distinct 2.4-stud radius, supports casting at own feet)
+      raycaster.setFromCamera(CENTER_NDC, camera)
+      const priestHit = raycaster.intersectObjects(scene.children, true).find(
+        (hit) => hit.distance <= PRIEST_CAST_RANGE_STUDS && !shouldIgnoreRaycastObject(hit.object),
+      )
+      let target: CatapultVec3
+      if (priestHit) {
+        target = { x: priestHit.point.x, y: Math.max(0, priestHit.point.y), z: priestHit.point.z }
+      } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
+        const dx = tempGroundPoint.x - syncedNext.x
+        const dz = tempGroundPoint.z - syncedNext.z
+        const dist = Math.hypot(dx, dz)
+        if (dist <= PRIEST_CAST_RANGE_STUDS) {
+          target = { x: tempGroundPoint.x, y: 0, z: tempGroundPoint.z }
+        } else {
+          const inv = PRIEST_CAST_RANGE_STUDS / Math.max(1e-4, dist)
+          target = { x: syncedNext.x + dx * inv, y: 0, z: syncedNext.z + dz * inv }
+        }
+      } else {
+        const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
+        const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(syncedNext.rotationRadians)
+        const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(syncedNext.rotationRadians)
+        target = {
+          x: syncedNext.x + fx * PRIEST_CAST_RANGE_STUDS,
+          y: Math.max(0, syncedNext.y),
+          z: syncedNext.z + fz * PRIEST_CAST_RANGE_STUDS,
+        }
+      }
+      priestTargetRef.current = target
+      updateBlastReticleUniforms(true, target.x, target.y, target.z, PRIEST_HOLY_RADIUS_STUDS, '#fde047')
+      if (groundReticleRef.current) {
+        const groundRSq = PRIEST_HOLY_RADIUS_STUDS * PRIEST_HOLY_RADIUS_STUDS - target.y * target.y
+        if (groundRSq > 0.04) {
+          const groundR = Math.sqrt(groundRSq)
+          groundReticleRef.current.visible = true
+          groundReticleRef.current.position.set(target.x, 0.04, target.z)
+          groundReticleRef.current.scale.set(groundR, groundR, 1)
+        } else {
+          groundReticleRef.current.visible = false
+        }
       }
     } else {
       updateBlastReticleUniforms(false)
@@ -698,25 +744,28 @@ export const ThirdPersonCharacterController = ({
         } else if (roleId === 'priest') {
           const repaired = onRepairBricksRef.current?.()
           const priestDamage = worldEntityDefinitionById.get('priest')?.combat.damage ?? 8
+          const castTarget = priestTargetRef.current
           if (entityId) {
             onCombatHitRef.current?.({
               actorId: entityId,
               roleId: 'priest',
-              impact: { x: syncedNext.x + fx * 3.5, y: syncedNext.y + 1.5, z: syncedNext.z + fz * 3.5 },
-              radius: 5.0,
+              impact: { ...castTarget },
+              radius: PRIEST_HOLY_RADIUS_STUDS,
               damage: priestDamage,
-              splashRatio: 0.75,
+              splashRatio: 1,
               healAllies: true,
+              healAmount: 12,
+              canHealSelf: true,
             })
           }
           effectsRef.current.push({
             id: nextProjectileIdRef.current++,
             kind: 'heal',
-            x: next.x,
-            y: next.y,
-            z: next.z,
+            x: castTarget.x,
+            y: castTarget.y,
+            z: castTarget.z,
             yaw: facingYaw,
-            radius: 3.6,
+            radius: PRIEST_HOLY_RADIUS_STUDS,
             age: 0,
           })
           if (repaired !== false) playHealRepairSound()
@@ -836,13 +885,13 @@ export const ThirdPersonCharacterController = ({
   return (
     <group userData={{ ignoreFirstPersonRaycast: true }}>
       {isCatapult && isWeaponMode && (
-        <>
-          <primitive object={aimingLine} />
-          <mesh ref={groundReticleRef} rotation={[-Math.PI / 2, 0, 0]} visible={false} raycast={() => null}>
-            <ringGeometry args={[0.88, 1.0, 36]} />
-            <meshBasicMaterial color="#f59e0b" transparent opacity={0.62} depthWrite={false} />
-          </mesh>
-        </>
+        <primitive object={aimingLine} />
+      )}
+      {(isCatapult || isPriest) && isWeaponMode && (
+        <mesh ref={groundReticleRef} rotation={[-Math.PI / 2, 0, 0]} visible={false} raycast={() => null}>
+          <ringGeometry args={[0.88, 1.0, 36]} />
+          <meshBasicMaterial color={isPriest ? '#facc15' : '#f59e0b'} transparent opacity={0.65} depthWrite={false} />
+        </mesh>
       )}
       <ThirdPersonSkillVfx projectiles={renderBoulders} effects={renderEffects} debris={renderDebris} />
     </group>

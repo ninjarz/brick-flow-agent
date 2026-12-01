@@ -1930,12 +1930,14 @@ function App() {
       let closestDist = Infinity
       const candidates: Array<{ entity: WorldEntity; dist: number; isAlly: boolean }> = []
       for (const candidate of current.entities) {
-        if (candidate.id === actor.id || candidate.health <= 0) continue
+        if (candidate.health <= 0) continue
+        const isSelf = candidate.id === actor.id
+        if (isSelf && !hit.canHealSelf) continue
         const dx = candidate.transform.x - hit.impact.x
         const dz = candidate.transform.z - hit.impact.z
         const dist = Math.hypot(dx, dz)
         if (dist > hit.radius + 0.9) continue
-        const isAlly = actor.factionId !== 'neutral' && candidate.factionId === actor.factionId
+        const isAlly = isSelf || (actor.factionId !== 'neutral' && candidate.factionId === actor.factionId)
         candidates.push({ entity: candidate, dist, isAlly })
         if (!isAlly && dist < closestDist) {
           closestDist = dist
@@ -1944,13 +1946,14 @@ function App() {
       }
       if (candidates.length === 0) return current
       let changed = false
+      const healAmount = hit.healAmount ?? 10
       const updatedEntities = current.entities.map((entity) => {
         const entry = candidates.find((c) => c.entity.id === entity.id)
         if (!entry) return entity
         if (entry.isAlly) {
           if (!hit.healAllies || entity.health >= entity.maxHealth) return entity
           changed = true
-          return { ...entity, health: Math.min(entity.maxHealth, entity.health + 10) }
+          return { ...entity, health: Math.min(entity.maxHealth, entity.health + healAmount) }
         }
         const amount = entity.id === closestId
           ? hit.damage
