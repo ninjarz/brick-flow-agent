@@ -17,7 +17,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, ScanLine, Settings2, Swords, Trash2, Undo2, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Swords, Trash2, Undo2, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { LazyBrickGlyph } from './components/LazyBrickGlyph'
@@ -372,6 +372,7 @@ function App() {
   const [squadCommandToast, setSquadCommandToast] = useState('')
   const [fpCompassPose, setFpCompassPose] = useState<{ yaw: number; x: number; z: number }>({ yaw: 0, x: 0, z: 0 })
   const lastBlockedDamageAtRef = useRef(-1)
+  const worldResetSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
     () => (controlledWorldEntityId
@@ -509,6 +510,59 @@ function App() {
       window.removeEventListener('brick-flow-fp-squad-command', onSquadCommand)
     }
   }, [controlledWorldEntityId, locale, setWorld, worldRef])
+
+  // Capture initial world+bricks snapshot per plan so the Reset button restores everything cleanly
+  useEffect(() => {
+    if (world.entities.length === 0) return
+    if (worldResetSnapshotRef.current?.planId !== plan.id && world.entities.every((e) => e.health > 0)) {
+      worldResetSnapshotRef.current = {
+        planId: plan.id,
+        plan: JSON.parse(JSON.stringify(plan)) as BuildPlan,
+        world: JSON.parse(JSON.stringify(world)) as WorldState,
+      }
+    }
+  }, [plan, world])
+
+  const resetWorldScene = useCallback(() => {
+    setControlledWorldEntityId('')
+    setIsShieldBlocking(false)
+    const snap = worldResetSnapshotRef.current
+    if (snap && snap.planId === planRef.current.id) {
+      destroyedBricksHistoryRef.current = []
+      workspaceSession.replace({
+        plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
+        world: JSON.parse(JSON.stringify(snap.world)) as WorldState,
+        prompt: snap.plan.prompt,
+      })
+      return
+    }
+    // Fallback for custom scenes without a scenario snapshot: restore destroyed bricks & revive all entities
+    const allRemoved = destroyedBricksHistoryRef.current.flat()
+    destroyedBricksHistoryRef.current = []
+    if (allRemoved.length > 0) {
+      setPlan((current) => {
+        const existingIds = new Set(current.bricks.map((b) => b.id))
+        const toRestore = allRemoved.filter((b) => !existingIds.has(b.id))
+        return toRestore.length > 0 ? { ...current, bricks: [...current.bricks, ...toRestore] } : current
+      })
+    }
+    setWorld((current) => ({
+      ...current,
+      elapsedSeconds: 0,
+      pendingImpacts: [],
+      entities: current.entities.map((entity) => ({
+        ...entity,
+        health: entity.maxHealth,
+        behaviorState: 'idle',
+        activeCommand: undefined,
+        commandQueue: [],
+        speech: undefined,
+        transform: { ...entity.transform, x: entity.autonomy.home.x, z: entity.autonomy.home.z },
+        navigation: { status: 'idle', path: [], pathIndex: 0 },
+        combat: { cooldownRemainingSeconds: 0 },
+      })),
+    }))
+  }, [planRef, setPlan, setWorld, workspaceSession])
 
   // Play metallic shield block SFX when the controlled Knight blocks an incoming hit
   useEffect(() => {
@@ -3361,6 +3415,11 @@ function App() {
     }
 
     workspaceSession.replace({ plan: result.plan, world: result.world, prompt: mode === 'start' ? result.plan.prompt : promptRef.current })
+    worldResetSnapshotRef.current = {
+      planId: result.plan.id,
+      plan: JSON.parse(JSON.stringify(result.plan)) as BuildPlan,
+      world: JSON.parse(JSON.stringify(result.world)) as WorldState,
+    }
     setScenarioPlaytest(undefined)
     setSelectedId(mode === 'start' ? '' : result.importedBrickIds.at(-1) ?? '')
     setSelectedGroupIds(mode === 'add' && result.importedBrickIds.length > 1 ? result.importedBrickIds : [])
@@ -3761,6 +3820,15 @@ function App() {
                     >
                       {world.paused ? <Play size={14} /> : <Pause size={14} />}
                       {world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={locale === 'zh-CN' ? '重置世界与建筑' : 'Reset world and bricks'}
+                      title={locale === 'zh-CN' ? '重置角色状态并复原战损建筑' : 'Reset characters and restore destroyed bricks'}
+                      onClick={resetWorldScene}
+                    >
+                      <RotateCcw size={14} />
+                      {locale === 'zh-CN' ? '重置' : 'Reset'}
                     </button>
                   </>
                 )}
