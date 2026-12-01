@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import {
   CATAPULT_BLAST_RADIUS,
@@ -29,10 +29,10 @@ type ScheduledWorldSkillFx = {
 }
 
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
-  if (kind === 'cleave') return 0.36
-  if (kind === 'arrow-hit') return 0.36
-  if (kind === 'heal') return 0.85
-  return 0.68
+  if (kind === 'cleave') return 0.45
+  if (kind === 'arrow-hit') return 0.42
+  if (kind === 'heal') return 0.9
+  return 0.75
 }
 
 /**
@@ -191,9 +191,11 @@ export const WorldCombatSkillVfx = ({
     return items
   }, [elapsedSeconds, entities, events])
 
+  const { invalidate } = useThree()
   const visualTimeRef = useRef(elapsedSeconds)
   useEffect(() => {
-    visualTimeRef.current = Math.max(visualTimeRef.current, elapsedSeconds)
+    // Re-sync directly to authoritative simulation clock so drift or scene resets never hide VFX
+    visualTimeRef.current = elapsedSeconds
   }, [elapsedSeconds])
 
   const triggeredDestructionIdsRef = useRef(new Set<string>())
@@ -282,6 +284,9 @@ export const WorldCombatSkillVfx = ({
     }
     if (debrisRef.current.length > 0 || renderDebris.length > 0) {
       setRenderDebris([...debrisRef.current])
+    }
+    if (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0) {
+      invalidate()
     }
   })
 

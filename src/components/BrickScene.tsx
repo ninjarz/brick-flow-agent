@@ -2287,7 +2287,10 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, placementAct
         ? -Math.abs(Math.sin(animationTimeRef.current * 8)) * 0.04
         : Math.max(0, Math.sin(animationTimeRef.current * 18)) * 0.12
       : entity.behaviorState === 'reviving' ? Math.sin(animationTimeRef.current * 7) * 0.1 : 0
-    const hitRecoil = combatPhase === 'hurt' ? Math.sin(animationTimeRef.current * 28) * 0.08 : 0
+    const recentlyDamaged = entity.combat.lastDamagedAtSeconds !== undefined
+      && elapsedSeconds >= entity.combat.lastDamagedAtSeconds
+      && elapsedSeconds - entity.combat.lastDamagedAtSeconds < 0.22
+    const hitRecoil = combatPhase === 'hurt' && recentlyDamaged ? Math.sin(animationTimeRef.current * 28) * 0.05 : 0
     groupRef.current.position.y = entity.transform.y + movingBob + attackBob
     groupRef.current.position.x += hitRecoil * Math.cos(groupRef.current.rotation.y)
     groupRef.current.position.z -= hitRecoil * Math.sin(groupRef.current.rotation.y)
