@@ -117,24 +117,25 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     hand.rotation.order = 'YXZ'
     hand.rotation.x = -.78
     if (side === 'right') {
+      // Unified weapon grip mount anchored at the C-clamp palm center, pitched +0.65 rad
+      // so raising the arm to aim/cast holds bow, staff, and sword cleanly upright & forward.
+      const weapon = new Group()
+      weapon.position.set(-.04, -1.12, .8)
+      weapon.rotation.x = .65
       if (archer) {
-        const bow = add(arm, new TorusGeometry(.68, .065, 6, 20, Math.PI), '#704325', -.04, -1.1, .82)
+        const bow = add(weapon, new TorusGeometry(.68, .065, 6, 20, Math.PI), '#704325', 0, 0, 0)
         bow.rotation.y = Math.PI / 2
-        add(arm, new CylinderGeometry(.014, .014, 1.36, 5), '#e6d6b0', -.04, -1.1, .82)
+        add(weapon, new CylinderGeometry(.014, .014, 1.36, 5), '#e6d6b0', 0, 0, 0)
       } else if (priest) {
-        add(arm, new CylinderGeometry(.07, .07, 3.1, 8), '#6c4025', -.04, -.8, .78)
-        add(arm, new SphereGeometry(.24, 10, 8), '#70c7cf', -.04, .8, .78)
-        add(arm, new CylinderGeometry(.17, .17, .1, 10), '#d3ad54', -.04, .6, .78)
+        add(weapon, new CylinderGeometry(.07, .07, 3.1, 8), '#6c4025', 0, .25, 0)
+        add(weapon, new SphereGeometry(.24, 10, 8), '#70c7cf', 0, 1.85, 0)
+        add(weapon, new CylinderGeometry(.17, .17, .1, 10), '#d3ad54', 0, 1.65, 0)
       } else {
-        const sword = new Group()
-        sword.position.set(-.04, -1.1, .82)
-        // Pitch sword forward ~24 deg in the grip so raising the arm never points the blade back at the face
-        sword.rotation.x = .42
-        add(sword, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', 0, .75, 0)
-        add(sword, new BoxGeometry(.58, .12, .2), '#b9a06a', 0, .05, 0)
-        add(sword, new CylinderGeometry(.09, .09, .4, 8), '#493628', 0, -.2, 0)
-        arm.add(sword)
+        add(weapon, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', 0, .75, 0)
+        add(weapon, new BoxGeometry(.58, .12, .2), '#b9a06a', 0, .05, 0)
+        add(weapon, new CylinderGeometry(.09, .09, .4, 8), '#493628', 0, -.2, 0)
       }
+      arm.add(weapon)
     } else if (!archer && !priest) {
       const shield = add(arm, new CylinderGeometry(.64, .64, .14, 32), '#b49657', .12, -.85, .84)
       shield.rotation.x = Math.PI / 2

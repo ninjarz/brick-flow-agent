@@ -74,19 +74,15 @@ export const FirstPersonWeaponViewmodel = ({
     const rightArm = entityVisual.getObjectByName('right-arm') as Group | null
     const leftArm = roleId === 'knight' ? (entityVisual.getObjectByName('left-arm') as Group | null) : null
 
-    // In worldEntityVisual, children[0] is arm (3818/3819) and children[1] is hand (3820);
-    // children.slice(2) are strictly the weapon / shield meshes.
+    // In worldEntityVisual, children[0] is arm (3818/3819), children[1] is hand (3820),
+    // and children[2] is the unified weapon mount group (sword / bow / staff).
     let rightGroup: Group | undefined
     if (rightArm && rightArm.children.length > 2) {
       const weaponOnly = new Group()
-      const anchorY = roleId === 'priest' ? -0.35 : roleId === 'archer' ? -1.1 : -1.1
-      const anchorZ = roleId === 'priest' ? 0.78 : 0.82
       for (const child of rightArm.children.slice(2)) {
         const cloned = child.clone(true)
-        cloned.position.x += 0.04
-        cloned.position.y -= anchorY
-        cloned.position.z -= anchorZ
-        if (roleId === 'knight') cloned.rotation.x = 0
+        cloned.position.set(0, roleId === 'priest' ? -0.45 : 0, 0)
+        cloned.rotation.set(0, 0, 0)
         weaponOnly.add(cloned)
       }
       weaponOnly.rotation.y = Math.PI

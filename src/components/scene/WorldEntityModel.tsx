@@ -29,24 +29,24 @@ export const WorldEntityModel = ({ entity, ghost, paused }: { entity: WorldEntit
     joints[3].rotation.x = swing * .65
     if (entity.health > 0 && (entity.behaviorState === 'attacking' || entity.behaviorState === 'reviving')) {
       if (entity.definitionId === 'archer') {
-        // Hold bow steady forward with subtle draw/release recoil
-        joints[3].rotation.x = -.78 + Math.sin(time.current * 5) * .08
+        // Arm raised to -0.65 cancels weapon mount +0.65 so the bow stands cleanly vertical toward the target
+        joints[3].rotation.x = -.65 + Math.sin(time.current * 5) * .06
       } else if (entity.definitionId === 'priest') {
-        // Raise holy staff forward-up gently
-        joints[3].rotation.x = -.52 + Math.sin(time.current * 4.5) * .14
+        // Arm raised to -0.58 holds the staff upright & slightly forward while casting
+        joints[3].rotation.x = -.58 + Math.sin(time.current * 4.5) * .12
       } else {
-        // Knight: clear wind-up overhead -> fast forward downward slash toward opponent -> recovery
+        // Knight: clear wind-up -> fast forward downward slash toward opponent -> recovery
         const phase = (time.current * 1.9) % 1
         let slashAngle: number
         if (phase < 0.35) {
           const t = phase / 0.35
-          slashAngle = -.35 - t * .75 // wind up to -1.10
+          slashAngle = -.32 - t * .68 // wind up to -1.00
         } else if (phase < 0.58) {
           const t = (phase - 0.35) / 0.23
-          slashAngle = -1.1 + t * 1.48 // fast forward chop to +0.38
+          slashAngle = -1.0 + t * 1.36 // fast forward chop to +0.36
         } else {
           const t = (phase - 0.58) / 0.42
-          slashAngle = .38 - t * .73 // recover smoothly to -0.35
+          slashAngle = .36 - t * .68 // recover smoothly to -0.32
         }
         joints[3].rotation.x = slashAngle
         // Hold shield arm defensively forward
