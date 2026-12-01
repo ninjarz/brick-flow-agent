@@ -746,59 +746,72 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   const prompt = zh ? '大型城堡攻防战：蓝方守城与红方投石车攻城' : 'Grand Castle Siege: Blue defenders on battlements vs Red siege army'
 
   const castleWall: ReturnType<typeof makeBrick>[] = []
-  // 4-stud thick stone walls (x: -14..-10) on North (z: -12..-4) & South (z: 4..12), 4 courses tall (y = 0..4.8)
-  for (const zStart of [-12, -8, 4, 8]) {
-    for (let layer = 0; layer < 4; layer += 1) {
-      const y = layer * 1.2
-      castleWall.push(makeBrick('brick-2x4', 'gray', -14, y, zStart, 1))
-      castleWall.push(makeBrick('brick-2x4', 'gray', -12, y, zStart, 1))
-    }
-    // Front battlements (crenellations) along outer edge x = -12..-10 at y = 4.8
-    castleWall.push(makeBrick('brick-1x2', 'blue', -11, 4.8, zStart, 1))
-    castleWall.push(makeBrick('brick-1x2', 'gray', -11, 4.8, zStart + 2, 1))
-  }
-
-  // North & South flanking watchtowers (x: -16..-12, z: -16..-12 and z: 12..16), 5 courses tall (y = 0..6.0)
-  for (const zTower of [-16, 12]) {
+  // Grand 4-stud thick stone curtain walls (x: -20..-16) on North (z: -16..-4) & South (z: 4..16), 5 courses tall (y = 0..6.0)
+  for (const zStart of [-16, -12, -8, 4, 8, 12]) {
     for (let layer = 0; layer < 5; layer += 1) {
       const y = layer * 1.2
-      castleWall.push(makeBrick('brick-2x4', 'gray', -16, y, zTower, 1))
-      castleWall.push(makeBrick('brick-2x4', 'gray', -14, y, zTower, 1))
+      castleWall.push(makeBrick('brick-2x4', 'gray', -20, y, zStart, 1))
+      castleWall.push(makeBrick('brick-2x4', 'gray', -18, y, zStart, 1))
     }
-    castleWall.push(makeBrick('brick-2x2', 'blue', -16, 6.0, zTower))
-    castleWall.push(makeBrick('brick-2x2', 'blue', -14, 6.0, zTower + 2))
-    castleWall.push(makeBrick('round-1x1-plate', 'yellow', -14, 7.2, zTower + 2))
+    // Front battlements (crenellations) along outer edge x = -17..-16 at y = 6.0
+    castleWall.push(makeBrick('brick-1x2', 'blue', -17, 6.0, zStart, 1))
+    castleWall.push(makeBrick('brick-1x2', 'gray', -17, 6.0, zStart + 2, 1))
   }
 
-  // Destructible Central Castle Gate (x: -12..-10, z: -4..4, y = 0..3.6) + stone lintel arch (y = 3.6..4.8)
+  // Towering North & South Corner Watchtowers (x: -22..-16, z: -20..-16 and z: 16..20), 6 courses tall (y = 0..7.2)
+  for (const zTower of [-20, 16]) {
+    for (let layer = 0; layer < 6; layer += 1) {
+      const y = layer * 1.2
+      castleWall.push(makeBrick('brick-2x4', 'gray', -22, y, zTower, 1))
+      castleWall.push(makeBrick('brick-2x4', 'gray', -20, y, zTower, 1))
+      castleWall.push(makeBrick('brick-2x4', 'gray', -18, y, zTower, 1))
+    }
+    castleWall.push(makeBrick('brick-2x2', 'blue', -22, 7.2, zTower))
+    castleWall.push(makeBrick('brick-2x2', 'blue', -18, 7.2, zTower))
+    castleWall.push(makeBrick('brick-2x2', 'blue', -22, 7.2, zTower + 2))
+    castleWall.push(makeBrick('brick-2x2', 'blue', -18, 7.2, zTower + 2))
+    castleWall.push(makeBrick('round-1x1-plate', 'yellow', -18, 8.4, zTower + 2))
+  }
+
+  // Inner courtyard stone barricades & keep pillars (x: -28..-26)
+  for (const zKeep of [-10, 6]) {
+    castleWall.push(makeBrick('brick-2x4', 'gray', -28, 0, zKeep, 1))
+    castleWall.push(makeBrick('brick-2x4', 'gray', -28, 1.2, zKeep, 1))
+    castleWall.push(makeBrick('brick-2x2', 'blue', -28, 2.4, zKeep + 1))
+  }
+
+  // Destructible Central Castle Gate (x: -18..-16, z: -4..4, y = 0..4.8) + heavy stone arch lintel (y = 4.8..6.0)
   const castleGate: ReturnType<typeof makeBrick>[] = []
   for (const zGate of [-4, 0]) {
-    for (let layer = 0; layer < 3; layer += 1) {
-      castleGate.push(makeBrick('brick-2x4', layer === 1 ? 'black' : 'brown', -12, layer * 1.2, zGate, 1))
+    for (let layer = 0; layer < 4; layer += 1) {
+      castleGate.push(makeBrick('brick-2x4', layer % 2 === 1 ? 'black' : 'brown', -18, layer * 1.2, zGate, 1))
     }
-    // Stone lintel above the gate
-    castleGate.push(makeBrick('brick-2x4', 'gray', -12, 3.6, zGate, 1))
-    castleGate.push(makeBrick('brick-1x2', 'blue', -11, 4.8, zGate + 1, 1))
+    castleGate.push(makeBrick('brick-2x4', 'gray', -18, 4.8, zGate, 1))
+    castleGate.push(makeBrick('brick-1x2', 'blue', -17, 6.0, zGate + 1, 1))
   }
 
-  // Outer battlefield cover boulders & Red siege camp barricades on flanks (leaving wide clear lane for catapults)
+  // Wide siege field cover & Red siege camp flank fortifications (leaving wide clear highway for 3 catapults)
   const battlefieldCover: ReturnType<typeof makeBrick>[] = [
     // Midfield low stone cover on north/south flanks
-    makeBrick('brick-2x4', 'gray', 0, 0, -11),
-    makeBrick('brick-2x2', 'gray', 1, 1.2, -11),
-    makeBrick('brick-2x4', 'gray', 0, 0, 9),
-    makeBrick('brick-2x2', 'gray', 1, 1.2, 9),
-    // Red siege camp flank mantlets & braziers (z = -14 and z = 12, well clear of catapult lanes at z = ±4.5)
-    makeBrick('brick-2x4', 'black', 11, 0, -14, 1),
-    makeBrick('brick-2x4', 'red', 11, 1.2, -14, 1),
-    makeBrick('brick-2x4', 'black', 11, 0, 10, 1),
-    makeBrick('brick-2x4', 'red', 11, 1.2, 10, 1),
-    makeBrick('brick-1x1', 'red', 14, 0, -12),
-    makeBrick('brick-1x1', 'red', 14, 1.2, -12),
-    makeBrick('round-1x1-plate', 'orange', 14, 2.4, -12),
-    makeBrick('brick-1x1', 'red', 14, 0, 12),
-    makeBrick('brick-1x1', 'red', 14, 1.2, 12),
-    makeBrick('round-1x1-plate', 'orange', 14, 2.4, 12),
+    makeBrick('brick-2x4', 'gray', -6, 0, -15),
+    makeBrick('brick-2x2', 'gray', -5, 1.2, -15),
+    makeBrick('brick-2x4', 'gray', -6, 0, 13),
+    makeBrick('brick-2x2', 'gray', -5, 1.2, 13),
+    makeBrick('brick-2x4', 'gray', 2, 0, -17),
+    makeBrick('brick-2x4', 'gray', 2, 0, 15),
+    // Red siege camp flank mantlets & flaming braziers (well clear of catapult lanes at z = -10, 0, +10)
+    makeBrick('brick-2x4', 'black', 10, 0, -18, 1),
+    makeBrick('brick-2x4', 'red', 10, 1.2, -18, 1),
+    makeBrick('brick-2x2', 'red', 10, 2.4, -17),
+    makeBrick('brick-2x4', 'black', 10, 0, 14, 1),
+    makeBrick('brick-2x4', 'red', 10, 1.2, 14, 1),
+    makeBrick('brick-2x2', 'red', 10, 2.4, 15),
+    makeBrick('brick-1x1', 'red', 14, 0, -16),
+    makeBrick('brick-1x1', 'red', 14, 1.2, -16),
+    makeBrick('round-1x1-plate', 'orange', 14, 2.4, -16),
+    makeBrick('brick-1x1', 'red', 14, 0, 16),
+    makeBrick('brick-1x1', 'red', 14, 1.2, 16),
+    makeBrick('round-1x1-plate', 'orange', 14, 2.4, 16),
   ]
 
   const bricks = [...castleWall, ...castleGate, ...battlefieldCover]
@@ -831,20 +844,34 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     ],
   }
 
-  // Blue Defenders (守城方): 2 Wall Archers on top of y=4.8 battlements (clear of x=-11 crenellations)
-  const blueWallArcherNorth = createWorldEntityDefinition('archer', {
-    id: 'siege-blue-archer-north',
-    name: zh ? '城墙北哨·艾琳' : 'Wall Archer Eileen',
+  // Blue Defenders (守城方 9 人): 4 Wall Archers on y=6.0 battlements, 3 Knights, 1 Priest, 1 Courtyard Catapult
+  const blueWallArcherN1 = createWorldEntityDefinition('archer', {
+    id: 'siege-blue-archer-n1',
+    name: zh ? '北塔弓手·艾琳' : 'North Wall Eileen',
     description: zh ? '驻守北侧城墙高台的蓝方神射手。' : 'Blue archer holding the northern battlement.',
     factionId: 'blue',
-    transform: { x: -13.1, y: 4.8, z: -8, rotationRadians: Math.PI / 2 },
+    transform: { x: -19.1, y: 6.0, z: -13.5, rotationRadians: Math.PI / 2 },
   })
-  const blueWallArcherSouth = createWorldEntityDefinition('archer', {
-    id: 'siege-blue-archer-south',
-    name: zh ? '城墙南哨·罗宾' : 'Wall Archer Robin',
-    description: zh ? '驻守南侧城墙高台的蓝方神射手。' : 'Blue archer holding the southern battlement.',
+  const blueWallArcherN2 = createWorldEntityDefinition('archer', {
+    id: 'siege-blue-archer-n2',
+    name: zh ? '北门弓手·梅芙' : 'North Gate Maeve',
+    description: zh ? '驻守城门北翼高台的蓝方射手。' : 'Blue archer guarding the north gatehouse wall.',
     factionId: 'blue',
-    transform: { x: -13.1, y: 4.8, z: 8, rotationRadians: Math.PI / 2 },
+    transform: { x: -19.1, y: 6.0, z: -6.8, rotationRadians: Math.PI / 2 },
+  })
+  const blueWallArcherS1 = createWorldEntityDefinition('archer', {
+    id: 'siege-blue-archer-s1',
+    name: zh ? '南门弓手·罗宾' : 'South Gate Robin',
+    description: zh ? '驻守城门南翼高台的蓝方神射手。' : 'Blue archer guarding the south gatehouse wall.',
+    factionId: 'blue',
+    transform: { x: -19.1, y: 6.0, z: 6.8, rotationRadians: Math.PI / 2 },
+  })
+  const blueWallArcherS2 = createWorldEntityDefinition('archer', {
+    id: 'siege-blue-archer-s2',
+    name: zh ? '南塔弓手·芬恩' : 'South Wall Finn',
+    description: zh ? '驻守南侧城墙高台的蓝方射手。' : 'Blue archer holding the southern battlement.',
+    factionId: 'blue',
+    transform: { x: -19.1, y: 6.0, z: 13.5, rotationRadians: Math.PI / 2 },
   })
   const blueKnight1 = createWorldEntityDefinition('knight', {
     id: 'siege-blue-knight-1',
@@ -852,108 +879,159 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     description: zh ? '镇守城门内侧的蓝方主将。' : 'Blue gatehouse commander.',
     factionId: 'blue',
     controller: 'player',
-    transform: { x: -17, z: -2.2, rotationRadians: Math.PI / 2 },
+    transform: { x: -23, z: -2.8, rotationRadians: Math.PI / 2 },
   })
   const blueKnight2 = createWorldEntityDefinition('knight', {
     id: 'siege-blue-knight-2',
     name: zh ? '守城卫士·盖文' : 'Garrison Knight Gawain',
     description: zh ? '城门内侧重盾守军。' : 'Blue garrison shield knight.',
     factionId: 'blue',
-    transform: { x: -17, z: 2.2, rotationRadians: Math.PI / 2 },
+    transform: { x: -23, z: 0, rotationRadians: Math.PI / 2 },
+  })
+  const blueKnight3 = createWorldEntityDefinition('knight', {
+    id: 'siege-blue-knight-3',
+    name: zh ? '铁壁骑士·莱昂' : 'Bulwark Knight Leon',
+    description: zh ? '守卫城门南侧的蓝方骑士。' : 'Blue southern gate knight.',
+    factionId: 'blue',
+    transform: { x: -23, z: 2.8, rotationRadians: Math.PI / 2 },
   })
   const bluePriest = createWorldEntityDefinition('priest', {
     id: 'siege-blue-priest',
     name: zh ? '圣堂牧师·玛拉' : 'Sanctuary Priest Mara',
     description: zh ? '在城内后方支援守军的牧师。' : 'Blue priest healing defenders from behind the gate.',
     factionId: 'blue',
-    transform: { x: -21, z: 0, rotationRadians: Math.PI / 2 },
+    transform: { x: -26.5, z: 0, rotationRadians: Math.PI / 2 },
+  })
+  const blueCatapult = createWorldEntityDefinition('catapult', {
+    id: 'siege-blue-catapult',
+    name: zh ? '守城投石车' : 'Keep Catapult',
+    description: zh ? '从内城越墙反击攻城军的重型投石车。' : 'Blue defense catapult firing over the castle walls.',
+    factionId: 'blue',
+    transform: { x: -31, z: -2, rotationRadians: Math.PI / 2 },
   })
 
-  // Red Besiegers (攻城方): 2 Siege Catapults positioned just outside firing range so siege bombardment begins within 2s
+  // Red Besiegers (攻城方 11 人): 3 Siege Catapults, 5 Assault Knights, 2 Archers, 1 Priest
+  const redCatapultCenter = createWorldEntityDefinition('catapult', {
+    id: 'siege-red-catapult-center',
+    name: zh ? '破门投石车' : 'Gatebreaker Catapult',
+    description: zh ? '正对城堡主门的重型攻城投石车。' : 'Heavy siege catapult targeting the main gate.',
+    factionId: 'red',
+    transform: { x: 2, z: 0, rotationRadians: -Math.PI / 2 },
+  })
   const redCatapultNorth = createWorldEntityDefinition('catapult', {
     id: 'siege-red-catapult-north',
-    name: zh ? '破门投石车' : 'Gatebreaker Catapult',
-    description: zh ? '瞄准城堡主门与城墙的重型攻城投石车。' : 'Heavy siege catapult targeting the castle gate and walls.',
+    name: zh ? '北翼投石车' : 'North Wallbreaker',
+    description: zh ? '轰击北侧城墙与城垛弓箭手的重型投石车。' : 'Heavy siege catapult bombarding the northern wall.',
     factionId: 'red',
-    transform: { x: 7.5, z: -4.5, rotationRadians: -Math.PI / 2 },
+    transform: { x: 2, z: -10, rotationRadians: -Math.PI / 2 },
   })
   const redCatapultSouth = createWorldEntityDefinition('catapult', {
     id: 'siege-red-catapult-south',
-    name: zh ? '裂墙投石车' : 'Wallbreaker Catapult',
-    description: zh ? '轰击南侧城墙与城垛弓箭手的重型投石车。' : 'Heavy siege catapult bombarding the southern battlements.',
+    name: zh ? '南翼投石车' : 'South Wallbreaker',
+    description: zh ? '轰击南侧城墙与城垛弓箭手的重型投石车。' : 'Heavy siege catapult bombarding the southern wall.',
     factionId: 'red',
-    transform: { x: 7.5, z: 5.5, rotationRadians: -Math.PI / 2 },
+    transform: { x: 2, z: 10, rotationRadians: -Math.PI / 2 },
   })
   const redKnight1 = createWorldEntityDefinition('knight', {
     id: 'siege-red-knight-1',
     name: zh ? '攻城队长·黑岩' : 'Siege Captain Blackrock',
     description: zh ? '红方攻城先锋队长。' : 'Red siege vanguard captain.',
     factionId: 'red',
-    transform: { x: -1, z: -2.4, rotationRadians: -Math.PI / 2 },
+    transform: { x: -7.5, z: -5, rotationRadians: -Math.PI / 2 },
   })
   const redKnight2 = createWorldEntityDefinition('knight', {
     id: 'siege-red-knight-2',
     name: zh ? '破阵骑士' : 'Breach Knight',
-    description: zh ? '等待城门轰开后突入城内的红方骑士。' : 'Red assault knight ready to rush the breached gate.',
+    description: zh ? '主门突击骑士。' : 'Red main-gate assault knight.',
     factionId: 'red',
-    transform: { x: -1, z: 0, rotationRadians: -Math.PI / 2 },
+    transform: { x: -7.5, z: -2.4, rotationRadians: -Math.PI / 2 },
   })
   const redKnight3 = createWorldEntityDefinition('knight', {
     id: 'siege-red-knight-3',
-    name: zh ? '赤铁卫士' : 'Crimson Vanguard',
-    description: zh ? '红方南翼攻城骑士。' : 'Red southern flank knight.',
+    name: zh ? '赤铁先锋' : 'Crimson Vanguard',
+    description: zh ? '中路突击骑士。' : 'Red center assault knight.',
     factionId: 'red',
-    transform: { x: -1, z: 2.4, rotationRadians: -Math.PI / 2 },
+    transform: { x: -7.5, z: 0, rotationRadians: -Math.PI / 2 },
   })
-  const redArcher = createWorldEntityDefinition('archer', {
-    id: 'siege-red-archer',
-    name: zh ? '攻城射手' : 'Siege Marksman',
-    description: zh ? '压制城墙蓝方弓箭手的红方射手。' : 'Red marksman suppressing defenders on the walls.',
+  const redKnight4 = createWorldEntityDefinition('knight', {
+    id: 'siege-red-knight-4',
+    name: zh ? '暗红卫士' : 'Scarlet Guard',
+    description: zh ? '南门突击骑士。' : 'Red southern gate knight.',
     factionId: 'red',
-    transform: { x: 3.5, z: 0, rotationRadians: -Math.PI / 2 },
+    transform: { x: -7.5, z: 2.4, rotationRadians: -Math.PI / 2 },
+  })
+  const redKnight5 = createWorldEntityDefinition('knight', {
+    id: 'siege-red-knight-5',
+    name: zh ? '黑铁重骑' : 'Iron Raider',
+    description: zh ? '南翼包抄骑士。' : 'Red southern flank knight.',
+    factionId: 'red',
+    transform: { x: -7.5, z: 5, rotationRadians: -Math.PI / 2 },
+  })
+  const redArcher1 = createWorldEntityDefinition('archer', {
+    id: 'siege-red-archer-1',
+    name: zh ? '攻城射手·影' : 'Siege Marksman North',
+    description: zh ? '压制北墙蓝方弓箭手的红方射手。' : 'Red marksman suppressing the northern wall.',
+    factionId: 'red',
+    transform: { x: -3.5, z: -8, rotationRadians: -Math.PI / 2 },
+  })
+  const redArcher2 = createWorldEntityDefinition('archer', {
+    id: 'siege-red-archer-2',
+    name: zh ? '攻城射手·枭' : 'Siege Marksman South',
+    description: zh ? '压制南墙蓝方弓箭手的红方射手。' : 'Red marksman suppressing the southern wall.',
+    factionId: 'red',
+    transform: { x: -3.5, z: 8, rotationRadians: -Math.PI / 2 },
   })
   const redPriest = createWorldEntityDefinition('priest', {
     id: 'siege-red-priest',
     name: zh ? '红衣祭司' : 'Crimson Priest',
     description: zh ? '随攻城先锋推进的红方战地祭司。' : 'Red field priest supporting the siege vanguard.',
     factionId: 'red',
-    transform: { x: 4.2, z: 2.4, rotationRadians: -Math.PI / 2 },
+    transform: { x: -3.5, z: 2.4, rotationRadians: -Math.PI / 2 },
   })
 
-  // Opening siege orders: catapults smash gate & wall; knights assault the main gate
-  redCatapultNorth.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
-  redCatapultSouth.commandQueue = [{ type: 'attack', target: { kind: 'entity', id: blueWallArcherSouth.id } }]
-  redKnight1.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
-  redKnight2.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
-  redKnight3.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
+  // Opening siege orders: 3 catapults smash gate & both wall wings; knights rush the main gate
+  redCatapultCenter.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
+  redCatapultNorth.commandQueue = [{ type: 'attack', target: { kind: 'entity', id: blueWallArcherN2.id } }]
+  redCatapultSouth.commandQueue = [{ type: 'attack', target: { kind: 'entity', id: blueWallArcherS1.id } }]
+  for (const rk of [redKnight1, redKnight2, redKnight3, redKnight4, redKnight5]) {
+    rk.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-gate' } }]
+  }
 
   const world: WorldState = {
     ...createEmptyWorldState(plan.id),
     paused: false,
     randomSeed: 77123,
     entities: [
-      blueWallArcherNorth,
-      blueWallArcherSouth,
+      blueWallArcherN1,
+      blueWallArcherN2,
+      blueWallArcherS1,
+      blueWallArcherS2,
       blueKnight1,
       blueKnight2,
+      blueKnight3,
       bluePriest,
+      blueCatapult,
+      redCatapultCenter,
       redCatapultNorth,
       redCatapultSouth,
       redKnight1,
       redKnight2,
       redKnight3,
-      redArcher,
+      redKnight4,
+      redKnight5,
+      redArcher1,
+      redArcher2,
       redPriest,
     ],
   }
 
   return {
     id: 'scenario-castle-siege',
-    title: zh ? '大型城堡攻防战' : 'Grand Castle Siege',
+    title: zh ? '大型城堡攻防战 (20人)' : 'Grand Castle Siege (20 Units)',
     category: zh ? '攻城场景' : 'Castle Siege',
     description: zh
-      ? '大型攻防战场：蓝方双弓箭手居高驻守厚重城墙与主门，红方双投石车可轰开城门或炸塌城墙震落弓箭手，骑士与牧师协同攻防。'
-      : 'Large-scale siege: Blue archers man elevated castle battlements behind a destructible gate while Red siege catapults smash the gate and collapse walls.',
+      ? '超大型要塞攻城战场（200+ 零悬空积木、20 人同屏）：6 格高城墙上 4 名蓝方弓箭手居高防守，红方 3 台重型投石车齐射破门炸墙，9v11 大混战。'
+      : 'Large-scale 20-unit fortress siege (200+ grounded bricks): 4 Blue archers hold 6-stud battlements against 3 Red siege catapults and assault squads.',
     plan,
     world,
   }
