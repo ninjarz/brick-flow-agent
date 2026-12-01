@@ -2951,7 +2951,12 @@ export const BrickScene = ({
   const displayedBricks = scenePreparationBricks ? displayedSceneRef.current.bricks : visibleBricks
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry }
-  const useSimplifiedInteractionView = performanceSettings.useSimplifiedView && !showHiddenObjects && !visibleBricks.every(brick => brickById.get(brick.brickId)?.pack === 'lego')
+  const useSimplifiedInteractionView = performanceSettings.useSimplifiedView
+    && !showHiddenObjects
+    && !visibleBricks.every((brick) => {
+      const pack = brickById.get(brick.brickId)?.pack
+      return pack === 'lego' || pack === 'minecraft'
+    })
   const resolvedCameraFrameKey = useMemo(
     () => getSceneCameraFrameRequestKey(deferredCameraFrameKey, frameBricks.map((brick) => brick.id)),
     [deferredCameraFrameKey, frameBricks],
