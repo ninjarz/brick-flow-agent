@@ -567,6 +567,7 @@ export const ThirdPersonCharacterController = ({
       vfxKind: SkillVfxEvent['kind'],
       yaw = 0,
       vfxOrigin: CatapultVec3 = impact,
+      pitch = 0,
     ) => {
       const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, blastRadius, enableCollapse)
       effectsRef.current.push({
@@ -576,6 +577,7 @@ export const ThirdPersonCharacterController = ({
         y: vfxOrigin.y,
         z: vfxOrigin.z,
         yaw,
+        pitch,
         radius: blastRadius,
         age: 0,
       })
@@ -647,21 +649,33 @@ export const ThirdPersonCharacterController = ({
           if (repaired !== false) playHealRepairSound()
           visualsDirty = true
         } else {
-          // Knight sweeping crescent sword cleave + crosshair mining
+          // Knight sweeping 3D crescent sword cleave following full camera pitch (up/down/ground)
           activeEntity.transform.rotationRadians = facingYaw
-          stateRef.current = { ...next, rotationRadians: facingYaw }
+          stateRef.current = { ...syncedNext, rotationRadians: facingYaw }
           playSwordSwingSound()
-          const cleaveCenter: CatapultVec3 = {
-            x: next.x + fx * KNIGHT_CLEAVE_RANGE,
-            y: next.y + characterHeight * 0.55,
-            z: next.z + fz * KNIGHT_CLEAVE_RANGE,
-          }
+          const eyeY = syncedNext.y + eyeOffsetY
+          const meleeReach = KNIGHT_CLEAVE_RANGE + KNIGHT_CLEAVE_RADIUS
+          raycaster.setFromCamera(CENTER_NDC, camera)
+          const meleeHit = raycaster.intersectObjects(scene.children, true).find(
+            (hit) => hit.distance <= meleeReach && !shouldIgnoreRaycastObject(hit.object),
+          )
+          const cleaveCenter: CatapultVec3 = meleeHit
+            ? {
+                x: meleeHit.point.x,
+                y: Math.max(0.05, meleeHit.point.y),
+                z: meleeHit.point.z,
+              }
+            : {
+                x: syncedNext.x + forwardVec.x * KNIGHT_CLEAVE_RANGE,
+                y: Math.max(0.05, eyeY + forwardVec.y * KNIGHT_CLEAVE_RANGE),
+                z: syncedNext.z + forwardVec.z * KNIGHT_CLEAVE_RANGE,
+              }
           const slashOrigin: CatapultVec3 = {
-            x: next.x,
-            y: next.y + characterHeight * 0.56,
-            z: next.z,
+            x: syncedNext.x,
+            y: Math.max(0.25, eyeY - 0.22),
+            z: syncedNext.z,
           }
-          triggerImpactDestruction(cleaveCenter, KNIGHT_CLEAVE_RADIUS, false, 'cleave', facingYaw, slashOrigin)
+          triggerImpactDestruction(cleaveCenter, KNIGHT_CLEAVE_RADIUS, false, 'cleave', facingYaw, slashOrigin, pitchRef.current)
           visualsDirty = true
         }
       }

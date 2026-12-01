@@ -172,6 +172,7 @@ export type SkillVfxEvent = {
   y: number
   z: number
   yaw: number
+  pitch?: number
   radius: number
   age: number
 }
@@ -299,34 +300,36 @@ export const ThirdPersonSkillVfx = ({
       {/* Multi-layered class skill impact effects */}
       {effects.map((fx) => {
         if (fx.kind === 'cleave') {
-          // Knight sweeping crescent sword slash arc + flying cyan sparks
+          // Knight sweeping crescent sword slash arc tilted along 3D look pitch + flying cyan sparks
           const duration = 0.34
           const t = Math.min(1, fx.age / duration)
-          const sweepYaw = fx.yaw - 0.95 + t * 1.9
+          const sweepOffset = -0.95 + t * 1.9
           const alpha = Math.pow(1 - t, 1.3)
           return (
-            <group key={fx.id} position={[fx.x, fx.y, fx.z]}>
-              <group rotation={[0, sweepYaw, 0]}>
-                <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-                  <ringGeometry args={[1.05, 2.35, 24, 1, -Math.PI * 0.44, Math.PI * 0.88]} />
-                  <meshBasicMaterial color="#38bdf8" transparent opacity={alpha * 0.82} side={DoubleSide} depthWrite={false} />
-                </mesh>
-                <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]} raycast={() => null}>
-                  <ringGeometry args={[1.55, 2.15, 24, 1, -Math.PI * 0.36, Math.PI * 0.72]} />
-                  <meshBasicMaterial color="#f0f9ff" transparent opacity={alpha * 0.95} side={DoubleSide} depthWrite={false} />
-                </mesh>
+            <group key={fx.id} position={[fx.x, fx.y, fx.z]} rotation={[0, fx.yaw, 0]}>
+              <group rotation={[-(fx.pitch ?? 0), 0, 0]}>
+                <group rotation={[0, sweepOffset, 0]}>
+                  <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+                    <ringGeometry args={[1.05, 2.35, 24, 1, -Math.PI * 0.44, Math.PI * 0.88]} />
+                    <meshBasicMaterial color="#38bdf8" transparent opacity={alpha * 0.82} side={DoubleSide} depthWrite={false} />
+                  </mesh>
+                  <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]} raycast={() => null}>
+                    <ringGeometry args={[1.55, 2.15, 24, 1, -Math.PI * 0.36, Math.PI * 0.72]} />
+                    <meshBasicMaterial color="#f0f9ff" transparent opacity={alpha * 0.95} side={DoubleSide} depthWrite={false} />
+                  </mesh>
+                </group>
+                {SPARK_OFFSETS.slice(0, 6).map(([sx, sy, sz], idx) => (
+                  <mesh
+                    key={idx}
+                    position={[sx * (0.6 + t * 1.7), sy * (0.4 + t * 1.1), Math.abs(sz) * (0.6 + t * 1.7)]}
+                    scale={[0.14 * (1 - t), 0.14 * (1 - t), 0.14 * (1 - t)]}
+                    raycast={() => null}
+                  >
+                    <octahedronGeometry args={[1, 0]} />
+                    <meshBasicMaterial color="#bae6fd" transparent opacity={alpha} depthWrite={false} />
+                  </mesh>
+                ))}
               </group>
-              {SPARK_OFFSETS.slice(0, 6).map(([sx, sy, sz], idx) => (
-                <mesh
-                  key={idx}
-                  position={[sx * (0.6 + t * 1.7), sy * (0.4 + t * 1.1), sz * (0.6 + t * 1.7)]}
-                  scale={[0.14 * (1 - t), 0.14 * (1 - t), 0.14 * (1 - t)]}
-                  raycast={() => null}
-                >
-                  <octahedronGeometry args={[1, 0]} />
-                  <meshBasicMaterial color="#bae6fd" transparent opacity={alpha} depthWrite={false} />
-                </mesh>
-              ))}
             </group>
           )
         }
