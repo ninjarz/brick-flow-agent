@@ -2620,12 +2620,15 @@ const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, s
 }
 
 
+const HELD_BRICK_TARGET_SIZE = 0.28
+
 const FirstPersonHeldBrick = ({ brick }: { brick?: PlacedBrick }) => {
   const rootRef = useRef<Group>(null)
   const handRef = useRef<Group>(null)
   const prevCamPosRef = useRef<Vector3>()
   const walkPhaseRef = useRef(0)
   const swingProgressRef = useRef(1)
+  const [geometryVersion, setGeometryVersion] = useState(0)
   const { invalidate } = useThree()
 
   useEffect(() => {
@@ -2638,15 +2641,40 @@ const FirstPersonHeldBrick = ({ brick }: { brick?: PlacedBrick }) => {
   }, [invalidate])
 
   const definition = brick ? brickById.get(brick.brickId) : undefined
+
+  // Ensure LDraw geometry is loaded even for freshly dragged catalog bricks not yet in the scene
+  useEffect(() => {
+    if (!definition || definition.pack !== 'lego') return
+    if (createLoadedLDrawBodyGeometry(definition.partNumber, definition.footprint)) return
+    let cancelled = false
+    void prepareBrickDefinitionsGeometry([definition]).then(() => {
+      if (!cancelled) {
+        setGeometryVersion((v) => v + 1)
+        invalidate()
+      }
+    })
+    return () => { cancelled = true }
+  }, [definition, invalidate])
+
   const frame = useMemo(
-    () => (brick && definition ? getBrickWorldFrame(definition, brick.pose) : undefined),
-    [brick, definition],
+    () => {
+      void geometryVersion
+      return brick && definition ? getBrickWorldFrame(definition, brick.pose) : undefined
+    },
+    [brick, definition, geometryVersion],
   )
   const scale = useMemo(() => {
-    if (!frame) return 0.22
-    const maxDim = Math.max(frame.width, frame.height, frame.depth, 1)
-    return Math.min(0.22, 0.34 / maxDim)
-  }, [frame])
+    void geometryVersion
+    if (!definition) return HELD_BRICK_TARGET_SIZE
+    const bounds = getBrickLocalBounds(definition)
+    const maxDim = Math.max(
+      bounds.maxX - bounds.minX,
+      bounds.maxY - bounds.minY,
+      bounds.maxZ - bounds.minZ,
+      0.2,
+    )
+    return HELD_BRICK_TARGET_SIZE / maxDim
+  }, [definition, geometryVersion])
 
   useFrame(({ camera }, deltaSeconds) => {
     const root = rootRef.current
@@ -2700,6 +2728,7 @@ const FirstPersonHeldBrick = ({ brick }: { brick?: PlacedBrick }) => {
       <group ref={handRef} position={[0.44, -0.31, -0.86]} rotation={[0.24, -0.62, 0.12]} scale={[scale, scale, scale]}>
         <group position={[-frame.x, -frame.y, -frame.z]}>
           <BrickMesh
+            key={`${brick.brickId}:${brick.color}:${geometryVersion}`}
             brick={brick}
             selected={false}
             highlighted={false}
