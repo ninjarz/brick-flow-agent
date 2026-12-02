@@ -21,11 +21,23 @@ export const WorldEntityModel = ({ entity, ghost, paused }: { entity: WorldEntit
   useFrame((_state, delta) => {
     if (!model || entity.definitionId === 'catapult' || paused || ghost) return
     time.current += Math.min(delta, .05)
+    const isTumbling = Boolean(entity.physics && (Math.abs(entity.physics.vy) > 1.5 || entity.physics.tumbleUntilSeconds))
+    if (isTumbling && entity.health > 0) {
+      // TABS-style airborne flail while blasted through the air
+      const flail = Math.sin(time.current * 24) * 1.05
+      joints[0].rotation.x = flail
+      joints[1].rotation.x = -flail
+      joints[2].rotation.x = -1.35 + flail * 0.5
+      joints[3].rotation.x = -1.35 - flail * 0.5
+      return
+    }
     const walking = entity.health > 0 && entity.behaviorState === 'moving'
     const swing = walking ? Math.sin(time.current * 9) * .38 : 0
     joints[0].rotation.x = swing
     joints[1].rotation.x = -swing
-    joints[2].rotation.x = -swing * .65
+    joints[2].rotation.x = entity.definitionId === 'knight' && entity.combat.isBlocking
+      ? -.85 + Math.sin(time.current * 6) * .05
+      : -swing * .65
     joints[3].rotation.x = swing * .65
     if (entity.health > 0 && (entity.behaviorState === 'attacking' || entity.behaviorState === 'reviving')) {
       if (entity.definitionId === 'archer') {

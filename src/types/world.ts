@@ -97,6 +97,12 @@ export type WorldEntity = {
     nextDecisionAtSeconds: number
     home: { x: number; z: number }
   }
+  physics?: {
+    vx: number
+    vy: number
+    vz: number
+    tumbleUntilSeconds?: number
+  }
   mind: {
     spark: WorldCharacterSpark
     /** Ordered short-term agenda. Index 0 is the only active goal; the rest are queued. */

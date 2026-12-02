@@ -2281,19 +2281,27 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
       Math.cos(entity.transform.rotationRadians - groupRef.current.rotation.y),
     )
     groupRef.current.rotation.y += yawDelta * interpolation
-    groupRef.current.rotation.z += ((entity.health <= 0 ? Math.PI / 2 : 0) - groupRef.current.rotation.z) * interpolation
-    const movingBob = entity.behaviorState === 'moving' ? Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 : 0
+    const isTumbling = Boolean(entity.physics?.tumbleUntilSeconds && elapsedSeconds < entity.physics.tumbleUntilSeconds)
+    if (isTumbling) {
+      groupRef.current.rotation.x += Math.min(deltaSeconds, 0.05) * 9.5
+      groupRef.current.rotation.z += (0.45 - groupRef.current.rotation.z) * interpolation
+    } else {
+      groupRef.current.rotation.x += (0 - groupRef.current.rotation.x) * interpolation
+      groupRef.current.rotation.z += ((entity.health <= 0 ? Math.PI / 2 : 0) - groupRef.current.rotation.z) * interpolation
+    }
+    const movingBob = !isTumbling && entity.behaviorState === 'moving' ? Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 : 0
     const combatPhase = getWorldCombatPresentationPhase(entity, definition, elapsedSeconds)
-    const attackBob = entity.behaviorState === 'attacking'
+    const attackBob = !isTumbling && entity.behaviorState === 'attacking'
       ? combatPhase === 'windup'
         ? -Math.abs(Math.sin(animationTimeRef.current * 8)) * 0.04
         : Math.max(0, Math.sin(animationTimeRef.current * 18)) * 0.12
-      : entity.behaviorState === 'reviving' ? Math.sin(animationTimeRef.current * 7) * 0.1 : 0
+      : !isTumbling && entity.behaviorState === 'reviving' ? Math.sin(animationTimeRef.current * 7) * 0.1 : 0
     const recentlyDamaged = entity.combat.lastDamagedAtSeconds !== undefined
       && elapsedSeconds >= entity.combat.lastDamagedAtSeconds
       && elapsedSeconds - entity.combat.lastDamagedAtSeconds < 0.22
     const hitRecoil = combatPhase === 'hurt' && recentlyDamaged ? Math.sin(animationTimeRef.current * 28) * 0.05 : 0
-    groupRef.current.position.y = entity.transform.y + movingBob + attackBob
+    const targetY = entity.transform.y + movingBob + attackBob
+    groupRef.current.position.y += (targetY - groupRef.current.position.y) * Math.min(1, interpolation * 1.35)
     groupRef.current.position.x += hitRecoil * Math.cos(groupRef.current.rotation.y)
     groupRef.current.position.z -= hitRecoil * Math.sin(groupRef.current.rotation.y)
   })

@@ -1136,4 +1136,78 @@ describe('WorldEntity simulation', () => {
       getWorldEntityCollisionRadius(first) + getWorldEntityCollisionRadius(second) - 0.021,
     )
   })
+
+  it('launches nearby minifigures into an airborne tumble when a catapult stone impacts', () => {
+    const catapult = worldEntityDefinitionById.get('catapult')!
+    const archer = worldEntityDefinitionById.get('archer')!
+    const attacker = createWorldEntity(catapult, { id: 'red-cat', factionId: 'red', transform: { x: -12, z: 0 } })
+    const target = createWorldEntity(archer, { id: 'blue-arch', factionId: 'blue', transform: { x: 0, z: 0 } })
+    const bystander = createWorldEntity(archer, { id: 'blue-bystander', factionId: 'blue', transform: { x: 2, z: 0 } })
+    let world = {
+      ...createEmptyWorldState('plan-1'),
+      entities: [attacker, target, bystander],
+      pendingImpacts: [{
+        id: 'stone-blast',
+        actorId: attacker.id,
+        target: { kind: 'entity' as const, id: target.id },
+        damage: 25,
+        projectileKind: 'stone' as const,
+        impactAtSeconds: 0.1,
+        impactPoint: { x: 0, y: 0, z: 0 },
+      }],
+    }
+
+    world = stepWorldSimulation(world, [], 0.1)
+    const launchedBystander = world.entities.find((e) => e.id === bystander.id)!
+    expect(launchedBystander.physics).toBeDefined()
+    expect(launchedBystander.transform.y).toBeGreaterThan(0.2)
+    expect(launchedBystander.transform.x).toBeGreaterThan(2)
+  })
+
+  it('reduces frontal arrow damage for knights facing the shooter', () => {
+    const archer = worldEntityDefinitionById.get('archer')!
+    const knight = worldEntityDefinitionById.get('knight')!
+    const shooter = createWorldEntity(archer, { id: 'red-archer', factionId: 'red', transform: { x: 0, z: 10 } })
+    const facingKnight = createWorldEntity(knight, {
+      id: 'blue-knight-front',
+      factionId: 'blue',
+      transform: { x: 0, z: 0, rotationRadians: 0 }, // facing +Z toward shooter
+    })
+    const backKnight = createWorldEntity(knight, {
+      id: 'blue-knight-back',
+      factionId: 'blue',
+      transform: { x: 4, z: 0, rotationRadians: Math.PI }, // facing -Z away from shooter
+    })
+    const world = {
+      ...createEmptyWorldState('plan-1'),
+      entities: [shooter, facingKnight, backKnight],
+      pendingImpacts: [
+        {
+          id: 'arrow-front',
+          actorId: shooter.id,
+          target: { kind: 'entity' as const, id: facingKnight.id },
+          damage: 20,
+          projectileKind: 'arrow' as const,
+          impactAtSeconds: 0.1,
+          impactPoint: { x: 0, y: 0, z: 0 },
+        },
+        {
+          id: 'arrow-back',
+          actorId: shooter.id,
+          target: { kind: 'entity' as const, id: backKnight.id },
+          damage: 20,
+          projectileKind: 'arrow' as const,
+          impactAtSeconds: 0.1,
+          impactPoint: { x: 4, y: 0, z: 0 },
+        },
+      ],
+    }
+
+    const next = stepWorldSimulation(world, [], 0.1)
+    const frontDmg = facingKnight.maxHealth - next.entities.find((e) => e.id === facingKnight.id)!.health
+    const backDmg = backKnight.maxHealth - next.entities.find((e) => e.id === backKnight.id)!.health
+    expect(frontDmg).toBeLessThan(backDmg)
+    expect(frontDmg).toBe(9)
+    expect(backDmg).toBe(20)
+  })
 })
