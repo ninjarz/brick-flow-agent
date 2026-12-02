@@ -1096,7 +1096,8 @@ const applyKnockbackImpulse = (
   }
 }
 
-const tabsSteeringProbeAngles = [0, 0.55, -0.55, 1.05, -1.05] as const
+const tabsSteeringProbeAnglesLeft = [0, 0.55, 1.05, -0.55, -1.05] as const
+const tabsSteeringProbeAnglesRight = [0, -0.55, -1.05, 0.55, 1.05] as const
 
 const tryTabsSteeringMove = (
   entity: WorldEntity,
@@ -1109,6 +1110,8 @@ const tryTabsSteeringMove = (
   groundBounds: WorldGroundBounds,
   allowWallSlide: boolean,
 ) => {
+  // Slow-turning vehicles (catapults) use clean pathing instead of Boids steering so they never spin in place
+  if (entity.definitionId === 'catapult') return undefined
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   if (!definition) return undefined
   const rawDx = boundedTargetPoint.x - entity.transform.x
@@ -1127,7 +1130,7 @@ const tryTabsSteeringMove = (
   const directBrickBlocked = isWorldEntityGroundPointBlockedByBricks(entity, directLookaheadPoint, bricks)
   if (directBrickBlocked && !allowWallSlide) return undefined
 
-  // Boids separation from nearby living entities so crowds fan out organically
+  // Boids separation from nearby living entities, clamped so seek ALWAYS dominates forward progress (never walks outward)
   const myRadius = getWorldEntityCollisionRadius(entity)
   const neighborIds = queryWorldEntityOccupantIds(entityOccupancy, entity.transform, myRadius * 2 + 1.5)
   let sepX = 0
@@ -1148,18 +1151,29 @@ const tryTabsSteeringMove = (
       sepZ += (oz / d) * weight
     }
   }
-  const blendX = seekX + sepX * 0.85
-  const blendZ = seekZ + sepZ * 0.85
+  const sepMag = Math.hypot(sepX, sepZ)
+  if (sepMag > 0.45) {
+    const clampScale = 0.45 / sepMag
+    sepX *= clampScale
+    sepZ *= clampScale
+  }
+  const blendX = seekX + sepX
+  const blendZ = seekZ + sepZ
   const blendLen = Math.hypot(blendX, blendZ)
   const baseDirX = blendLen > 0.05 ? blendX / blendLen : seekX
   const baseDirZ = blendLen > 0.05 ? blendZ / blendLen : seekZ
+  const probeAngles = stableDirectionRadians(entity.id) >= Math.PI
+    ? tabsSteeringProbeAnglesLeft
+    : tabsSteeringProbeAnglesRight
 
-  for (let i = 0; i < tabsSteeringProbeAngles.length; i += 1) {
-    const angle = tabsSteeringProbeAngles[i]
+  for (let i = 0; i < probeAngles.length; i += 1) {
+    const angle = probeAngles[i]
     const cosA = Math.cos(angle)
     const sinA = Math.sin(angle)
     const dirX = baseDirX * cosA - baseDirZ * sinA
     const dirZ = baseDirX * sinA + baseDirZ * cosA
+    // Never steer backward/outward away from the goal
+    if (dirX * seekX + dirZ * seekZ < 0.2) continue
     const desiredRotation = Math.atan2(dirX, dirZ)
     const nextRotation = turnEntityToward(
       entity,
@@ -1842,6 +1856,44 @@ export const stepWorldSimulation = (
       && (activeCommand?.type === 'wander' || (activeCommand?.type === 'interact' && !activeCommand.speechText))) {
       activeCommand = undefined
     }
+    // Close-quarters self-defense: autonomous ground melee units immediately fight a hostile standing right next to them
+    // instead of staring past them at a distant or unreachable target
+    if (
+      entity.controller === 'rule'
+      && !options.suspendAutomaticControllers
+      && entity.factionId !== 'neutral'
+      && entity.definitionId !== 'priest'
+      && unitDefinition
+      && !unitDefinition.combat.projectileKind
+      && activeCommand?.type === 'attack'
+      && (activeCommand.autonomous || activeCommand.target.kind !== 'entity')
+    ) {
+      const currentAttackEntity = activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
+        ? targetLookup.entityById.get(activeCommand.target.id)
+        : undefined
+      const currentTargetInMeleeReach = currentAttackEntity
+        && currentAttackEntity.health > 0
+        && Math.abs(currentAttackEntity.transform.y - entity.transform.y) < 2.2
+        && distance2d(entity.transform, currentAttackEntity.transform)
+          <= getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(currentAttackEntity) + unitDefinition.combat.attackRangeStuds + 0.35
+      if (!currentTargetInMeleeReach) {
+        const closeHostile = findNearestEntity(entity, nearbyEntities(entity.transform, 4.2), (candidate) => (
+          candidate.id !== entity.id
+          && candidate.health > 0
+          && !hiddenEntityIds.has(candidate.id)
+          && sharesAutonomousStoryline(entity, candidate)
+          && candidate.factionId !== 'neutral'
+          && candidate.factionId !== entity.factionId
+          && Math.abs(candidate.transform.y - entity.transform.y) < 2.2
+          && distance2d(entity.transform, candidate.transform)
+            <= getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(candidate) + 2.2
+        ))
+        if (closeHostile) {
+          activeCommand = { type: 'attack', target: { kind: 'entity', id: closeHostile.id }, autonomous: true }
+          commandStarted = true
+        }
+      }
+    }
     // Priests interrupt active attacks immediately if a fallen ally needs revival or a nearby ally is hurt (< 75% HP)
     if (
       activeCommand?.type === 'attack'
@@ -2333,6 +2385,18 @@ export const stepWorldSimulation = (
       ? { entityById: targetLookup.entityById, allowWallSlide: entities.length > 16 }
       : undefined
     if (isAttack && targetEntity && entity.transform.y < 1.5 && minimumRangeStuds > 0 && targetDistance < minimumRangeStuds) {
+      // Autonomous catapults switch to another target at proper siege range instead of turning 180° and driving outward
+      if (ruleRanged && entity.definitionId === 'catapult') {
+        const rangedAlt = findShootableEnemy()
+        if (rangedAlt && rangedAlt.id !== targetEntity.id) {
+          entities[index] = {
+            ...entity,
+            activeCommand: { type: 'attack', target: { kind: 'entity', id: rangedAlt.id }, autonomous: true },
+          }
+          updateWorldEntityOccupancy(entityOccupancy, entities[index])
+          continue
+        }
+      }
       const retreat = moveEntityToward(
         entity,
         target,

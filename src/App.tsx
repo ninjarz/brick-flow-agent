@@ -2189,19 +2189,25 @@ function App() {
     })
   }, [planRef, setPlan])
 
-  // Optional gravity collapse: when enabled & world is running (never while paused/placing), unsupported red bricks detach and fall
+  // Optional gravity collapse: steady periodic check (never starved by rapid siege impacts, never runs while paused/placing)
+  const lastGravityCheckedBricksRef = useRef<PlacedBrick[] | null>(null)
   useEffect(() => {
     if (!gravityCollapseEnabled || world.paused || placementSession || world.entities.length === 0) return
-    if (plan.bricks.length === 0 || plan.bricks.length > 1200) return
-    const timer = window.setTimeout(() => {
-      const graph = createBuildGraph(plan.bricks)
-      const unsupported = plan.bricks.filter((brick) => !graph.groundedIds.has(brick.id))
+    const runCheck = () => {
+      const currentBricks = planRef.current.bricks
+      if (currentBricks === lastGravityCheckedBricksRef.current) return
+      lastGravityCheckedBricksRef.current = currentBricks
+      if (currentBricks.length === 0 || currentBricks.length > 3500) return
+      const graph = createBuildGraph(currentBricks)
+      const unsupported = currentBricks.filter((brick) => !graph.groundedIds.has(brick.id))
       if (unsupported.length === 0) return
       window.dispatchEvent(new CustomEvent('brick-flow-spawn-collapse-debris', { detail: { bricks: unsupported } }))
       handleThirdPersonDestroyBricks(new Set(unsupported.map((b) => b.id)))
-    }, 240)
-    return () => window.clearTimeout(timer)
-  }, [gravityCollapseEnabled, handleThirdPersonDestroyBricks, placementSession, plan.bricks, world.entities.length, world.paused])
+    }
+    runCheck()
+    const interval = window.setInterval(runCheck, 280)
+    return () => window.clearInterval(interval)
+  }, [gravityCollapseEnabled, handleThirdPersonDestroyBricks, placementSession, planRef, world.entities.length, world.paused])
 
   const handleThirdPersonCombatHit = useCallback((hit: FirstPersonCombatHit) => {
     setWorld((current) => {
