@@ -8,6 +8,85 @@ import { makeBrick } from './planUtils'
 import { advanceWorldScenarios } from './worldScenarioRuntime'
 
 describe('WorldEntity simulation', () => {
+  it('lets a catapult fire at an exposed wall face while its center is out of range', () => {
+    const actor = createWorldEntity(worldEntityDefinitionById.get('catapult')!, {
+      id: 'siege-battery', transform: { x: 21, z: 1, rotationRadians: -Math.PI / 2 },
+    })
+    const brick = makeBrick('brick-2x4', 'gray', 0, 0, 0)
+    const structure = { id: 'curtain-wall', name: 'Curtain wall', description: '', brickIds: [brick.id] }
+    actor.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: structure.id } }]
+    const bricks = [brick, makeBrick('brick-1x1', 'gray', 25, 0, 10)]
+    let world = { ...createEmptyWorldState('siege-range'), entities: [actor] }
+    for (let step = 0; step < 17; step += 1) world = stepWorldSimulation(world, bricks, 0.1, [structure])
+    expect(world.entities[0].transform.x).toBeCloseTo(21)
+    expect(world.pendingImpacts).toContainEqual(expect.objectContaining({
+      target: { kind: 'structure', id: structure.id },
+      impactPoint: { x: 4, y: 0, z: 1 },
+    }))
+  })
+
+  it('chips the stone impact surface under a wall archer without targeting the bricks below it', () => {
+    const definition = worldEntityDefinitionById.get('catapult')!
+    const catapult = createWorldEntity(definition, { id: 'catapult', factionId: 'red', transform: { x: 8, z: 1 } })
+    const archer = createWorldEntity(worldEntityDefinitionById.get('archer')!, {
+      id: 'archer', factionId: 'blue', transform: { x: 1, y: 4.8, z: 1 },
+    })
+    const wall = Array.from({ length: 4 }, (_, course) => makeBrick('brick-2x2', 'gray', 0, course * 1.2, 0))
+    const nearbyDeck = makeBrick('brick-2x2', 'gray', 2, 3.6, 0)
+    const initial = {
+      ...createEmptyWorldState('stone-on-deck'),
+      entities: [catapult, archer],
+      pendingImpacts: [{
+        id: 'stone',
+        actorId: catapult.id,
+        target: { kind: 'entity' as const, id: archer.id },
+        damage: 30,
+        projectileKind: 'stone' as const,
+        impactAtSeconds: 0.1,
+        impactPoint: { x: 1, y: 4.8, z: 1 },
+      }],
+    }
+    const step = stepWorldSimulation(initial, [...wall, nearbyDeck])
+    expect(step.events.filter(({ type }) => type === 'brick-hit')).toEqual([
+      expect.objectContaining({ targetId: wall[3].id, projectileKind: 'stone' }),
+    ])
+    const groundShot = { ...initial.pendingImpacts[0], impactPoint: { x: 3, y: 0, z: 1 } }
+    const groundStep = stepWorldSimulation({ ...initial, pendingImpacts: [groundShot] }, [...wall, nearbyDeck])
+    expect(groundStep.events.some(({ type }) => type === 'brick-hit')).toBe(false)
+  })
+
+  it('interrupts an assault move for a nearby defender, then resumes the route', () => {
+    const knight = worldEntityDefinitionById.get('knight')!
+    const attacker = createWorldEntity(knight, {
+      id: 'assault', factionId: 'red', transform: { x: 0, z: 0 },
+    })
+    const defender = {
+      ...createWorldEntity(knight, {
+        id: 'defender', factionId: 'blue', controller: 'player', transform: { x: 0, z: 2.8 },
+      }),
+      health: 1,
+    }
+    const command = { type: 'move' as const, target: { kind: 'waypoint' as const, id: 'point:0,0,9' }, engage: true }
+    let world = { ...createEmptyWorldState('assault-lane'), entities: [{ ...attacker, commandQueue: [command] }, defender] }
+    for (let step = 0; step < 50; step += 1) world = stepWorldSimulation(world, [])
+    expect(world.entities[1].health).toBe(0)
+    expect(world.entities[0].transform.z).toBeGreaterThan(5)
+  })
+
+  it('prevents a ground knight from attacking an archer high above it', () => {
+    const knight = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'knight', factionId: 'red', transform: { x: 2.8, z: 1 },
+    })
+    const archer = createWorldEntity(worldEntityDefinitionById.get('archer')!, {
+      id: 'rampart', factionId: 'blue', controller: 'player', transform: { x: 1, y: 6, z: 1 },
+    })
+    const bricks = Array.from({ length: 5 }, (_, course) => makeBrick('brick-2x2', 'gray', 0, course * 1.2, 0))
+    const attack = { type: 'attack' as const, target: { kind: 'entity' as const, id: archer.id } }
+    let world = { ...createEmptyWorldState('rampart-reach'), entities: [{ ...knight, commandQueue: [attack] }, archer] }
+    for (let step = 0; step < 20; step += 1) world = stepWorldSimulation(world, bricks)
+    expect(world.entities[1].health).toBe(archer.maxHealth)
+  })
+
   it('matches full-scan targeting through movement, attacks and revival', () => {
     const definitions = ['knight', 'archer', 'priest']
     const initial = {
@@ -90,7 +169,7 @@ describe('WorldEntity simulation', () => {
     world = joinWorldParty(world, archer.id, knight.id)
     world = stepWorldSimulation(world, [], 0.1)
 
-    expect(world.entities.find((entity) => entity.id === archer.id)?.activeCommand).toEqual({
+    expect(world.entities.find((entity) => entity.id === archer.id)?.activeCommand).toMatchObject({
       type: 'attack',
       target: { kind: 'entity', id: enemy.id },
     })
@@ -556,7 +635,7 @@ describe('WorldEntity simulation', () => {
     const next = stepWorldSimulation({
       ...createEmptyWorldState('plan-1'), entities: [defender, ally, idleEnemy, threat],
     }, [], 0.1)
-    expect(next.entities[0].activeCommand).toEqual({ type: 'attack', target: { kind: 'entity', id: threat.id } })
+    expect(next.entities[0].activeCommand).toMatchObject({ type: 'attack', target: { kind: 'entity', id: threat.id } })
   })
 
   it('makes ranged units retreat before firing at a target that is too close', () => {
@@ -1028,7 +1107,7 @@ describe('WorldEntity simulation', () => {
     }
 
     expect(world.entities[1].combat.lastAttackerId).toBe(aggressor.id)
-    expect(world.entities[1].activeCommand).toEqual({ type: 'attack', target: { kind: 'entity', id: aggressor.id } })
+    expect(world.entities[1].activeCommand).toMatchObject({ type: 'attack', target: { kind: 'entity', id: aggressor.id } })
     expect(world.entities[1].speech?.message).toBe('combat-hurt')
   })
 
@@ -1209,5 +1288,35 @@ describe('WorldEntity simulation', () => {
     expect(frontDmg).toBeLessThan(backDmg)
     expect(frontDmg).toBe(9)
     expect(backDmg).toBe(20)
+  })
+
+  it('intercepts a catapult boulder on a tall intervening wall instead of phasing through it', () => {
+    const catapult = worldEntityDefinitionById.get('catapult')!
+    const knight = worldEntityDefinitionById.get('knight')!
+    const shooter = createWorldEntity(catapult, {
+      id: 'red-catapult',
+      factionId: 'red',
+      controller: 'player',
+      transform: { x: 8, z: 0, rotationRadians: -Math.PI / 2 },
+    })
+    const target = createWorldEntity(knight, {
+      id: 'blue-knight-behind-wall',
+      factionId: 'blue',
+      controller: 'player',
+      transform: { x: -6, z: 0 },
+    })
+    shooter.activeCommand = { type: 'attack', target: { kind: 'entity', id: target.id } }
+    // Tall 12-course stone wall standing at x = 0..2 directly across the boulder's parabolic arc
+    const wallBricks = Array.from({ length: 12 }, (_, layer) => makeBrick('brick-2x4', 'gray', 0, layer * 1.2, -2, 1))
+    let world = { ...createEmptyWorldState('wall-block-test'), entities: [shooter, target] }
+    for (let step = 0; step < 30 && world.pendingImpacts.length === 0; step += 1) {
+      world = stepWorldSimulation(world, wallBricks, 0.1)
+    }
+
+    expect(world.pendingImpacts.length).toBeGreaterThan(0)
+    const stoneImpact = world.pendingImpacts[0]
+    expect(stoneImpact.target.kind).toBe('brick')
+    expect(wallBricks.some((brick) => brick.id === stoneImpact.target.id)).toBe(true)
+    expect(stoneImpact.impactPoint.x).toBeGreaterThanOrEqual(-0.5)
   })
 })

@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import {
   CATAPULT_BLAST_RADIUS,
-  computeDestructionWithCollapse,
+  getBrickIdsInBlastRadius,
   spawnDebrisFromBricks,
   stepDebrisFragments,
   type ActiveBoulder,
@@ -18,7 +18,7 @@ import {
   playHealRepairSound,
   playSwordSwingSound,
 } from '../../lib/soundEffects'
-import type { PlacedBrick } from '../../types/bricks'
+import type { BrickStructure, PlacedBrick } from '../../types/bricks'
 import type { WorldEntity, WorldEvent } from '../../types/world'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
@@ -33,7 +33,6 @@ type ScheduledWorldSkillFx = {
   z: number
   yaw: number
   radius: number
-  destroysBricks: boolean
 }
 
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
@@ -52,6 +51,7 @@ export const WorldCombatSkillVfx = ({
   events,
   entities,
   bricks,
+  structures,
   elapsedSeconds,
   paused,
   onDestroyBricks,
@@ -59,6 +59,7 @@ export const WorldCombatSkillVfx = ({
   events: WorldEvent[]
   entities: WorldEntity[]
   bricks: PlacedBrick[]
+  structures: BrickStructure[]
   elapsedSeconds: number
   paused: boolean
   onDestroyBricks?: (brickIds: Set<string>) => void
@@ -72,6 +73,14 @@ export const WorldCombatSkillVfx = ({
     () => getWorldProjectileVisuals(events, entities, elapsedSeconds),
     [elapsedSeconds, entities, events],
   )
+
+  const structureById = useMemo(() => new Map(structures.map(structure => [structure.id, structure])), [structures])
+  const structuralHits = useMemo(() => events.flatMap(event => {
+    const { id, type, targetId, impactPoint, projectileKind, timeSeconds } = event
+    return (type === 'brick-hit' || type === 'structure-hit') && projectileKind !== 'arrow'
+      && impactPoint && targetId && elapsedSeconds - timeSeconds <= 0.75
+      ? [{ id, type, targetId, impactPoint, projectileKind }] : []
+  }), [events, elapsedSeconds])
 
   const scheduled = useMemo(() => {
     const entityById = new Map(entities.map((entity) => [entity.id, entity]))
@@ -104,7 +113,6 @@ export const WorldCombatSkillVfx = ({
           z: pos.z,
           yaw: 0,
           radius: 3.2,
-          destroysBricks: false,
         })
         continue
       }
@@ -142,7 +150,6 @@ export const WorldCombatSkillVfx = ({
           z: impact.z,
           yaw,
           radius: CATAPULT_BLAST_RADIUS + 0.6,
-          destroysBricks: true,
         })
       } else if (ev.projectileKind === 'arrow' || roleId === 'archer') {
         const flight = getWorldProjectileFlightSeconds('arrow', dist)
@@ -160,7 +167,6 @@ export const WorldCombatSkillVfx = ({
           z: impact.z,
           yaw,
           radius: 1.4,
-          destroysBricks: false,
         })
       } else if (roleId === 'priest') {
         const duration = getSkillDuration('heal')
@@ -176,7 +182,6 @@ export const WorldCombatSkillVfx = ({
           z: impact.z,
           yaw,
           radius: 2.6,
-          destroysBricks: false,
         })
       } else {
         const duration = getSkillDuration('cleave')
@@ -193,7 +198,6 @@ export const WorldCombatSkillVfx = ({
           z: isStructuralStrike ? impact.z : origin.z,
           yaw,
           radius: isStructuralStrike ? 2.2 : 2.4,
-          destroysBricks: isStructuralStrike,
         })
       }
     }
@@ -208,6 +212,12 @@ export const WorldCombatSkillVfx = ({
   }, [elapsedSeconds])
 
   const triggeredDestructionIdsRef = useRef(new Set<string>())
+  useEffect(() => {
+    const recentIds = new Set(structuralHits.map(hit => hit.id))
+    for (const id of triggeredDestructionIdsRef.current) {
+      if (!recentIds.has(id)) triggeredDestructionIdsRef.current.delete(id)
+    }
+  }, [structuralHits])
   const playedAudioIdsRef = useRef(new Set<string>())
   const debrisRef = useRef<DebrisFragment[]>([])
   const nextDebrisIdRef = useRef(50000)
@@ -245,6 +255,26 @@ export const WorldCombatSkillVfx = ({
     const dt = Math.min(delta, 0.05)
     if (!paused) visualTimeRef.current += dt
     const tNow = visualTimeRef.current
+
+    // Only confirmed hits on bricks or structures remove masonry. The blast
+    // animation for a shot at a character has no authority over the build.
+    if (!paused && structuralHits.length > 0) {
+      const destroyedIds = new Set<string>()
+      for (const hit of structuralHits) {
+        if (triggeredDestructionIdsRef.current.has(hit.id)) continue
+        triggeredDestructionIdsRef.current.add(hit.id)
+        const impact = hit.impactPoint
+        const targetIds = new Set(hit.type === 'structure-hit' ? structureById.get(hit.targetId)?.brickIds : [hit.targetId])
+        if (targetIds.size === 0) continue
+        const targetBricks = bricksRef.current.filter(brick => targetIds.has(brick.id) && !destroyedIds.has(brick.id))
+        const hitIds = getBrickIdsInBlastRadius(targetBricks, impact, hit.projectileKind === 'stone' ? CATAPULT_BLAST_RADIUS : 2.2)
+        for (const id of hitIds) destroyedIds.add(id)
+        if (hitIds.size === 0) continue
+        const spawned = spawnDebrisFromBricks(targetBricks, hitIds, impact, () => nextDebrisIdRef.current++, 18)
+        debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
+      }
+      if (destroyedIds.size > 0) onDestroyBricksRef.current?.(destroyedIds)
+    }
 
     const nextProjectiles: ActiveBoulder[] = []
     for (let i = 0; i < projectiles.length; i++) {
@@ -313,26 +343,6 @@ export const WorldCombatSkillVfx = ({
               else if (fx.kind === 'cleave') playSwordSwingSound(gain)
               else if (fx.kind === 'heal') playHealRepairSound(gain)
             }
-          }
-        }
-        if (fx.destroysBricks && !triggeredDestructionIdsRef.current.has(fx.eventId)) {
-          triggeredDestructionIdsRef.current.add(fx.eventId)
-          if (triggeredDestructionIdsRef.current.size > 120) {
-            triggeredDestructionIdsRef.current.clear()
-            triggeredDestructionIdsRef.current.add(fx.eventId)
-          }
-          const impact = { x: fx.x, y: fx.y, z: fx.z }
-          const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, fx.radius, true)
-          if (destroyedIds.size > 0) {
-            const spawned = spawnDebrisFromBricks(
-              bricksRef.current,
-              destroyedIds,
-              impact,
-              () => nextDebrisIdRef.current++,
-              18,
-            )
-            debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
-            onDestroyBricksRef.current?.(destroyedIds)
           }
         }
         nextEffects.push({

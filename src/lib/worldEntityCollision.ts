@@ -101,8 +101,15 @@ export const isWorldEntityPositionOccupied = (
   point: WorldEntityGroundPoint,
   options: { allowSeparatingFromCurrent?: boolean } = {},
 ) => {
+  if (entity.health <= 0) return false
   const radius = getWorldEntityCollisionRadius(entity)
+  const feet = entity.transform.y
+  const head = feet + (worldEntityDefinitionById.get(entity.definitionId)?.body.heightStuds ?? 4.8)
   return queryNearbyEntities(index, entity, point).some((candidate) => {
+    if (candidate.health <= 0 || candidate.transform.y >= head) return false
+    const candidateHead = candidate.transform.y
+      + (worldEntityDefinitionById.get(candidate.definitionId)?.body.heightStuds ?? 4.8)
+    if (candidateHead <= feet) return false
     const minimumDistance = radius + getWorldEntityCollisionRadius(candidate) - overlapToleranceStuds
     const nextDistance = Math.hypot(point.x - candidate.transform.x, point.z - candidate.transform.z)
     if (nextDistance >= minimumDistance) return false

@@ -4107,6 +4107,7 @@ function App() {
               blockedCollisionIds={blockedCollisionIds}
               worldEntities={generationPreview ? [] : world.entities}
               worldEvents={world.events}
+              worldStructures={plan.structures}
               worldElapsedSeconds={world.elapsedSeconds}
               worldPaused={world.paused}
               hiddenBrickIds={hiddenScenarioBrickIds}

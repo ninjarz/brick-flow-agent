@@ -13,7 +13,26 @@ export type WorldProjectileVisual = {
 
 export const getWorldProjectileFlightSeconds = (kind: 'arrow' | 'stone', distanceStuds: number) => kind === 'arrow'
   ? Math.max(0.22, Math.min(0.75, distanceStuds / 18))
-  : Math.max(0.55, Math.min(1.35, distanceStuds / 10))
+  : Math.max(0.55, Math.min(1.45, distanceStuds / 10))
+
+export const getWorldProjectileArcHeight = (kind: 'arrow' | 'stone', distanceStuds: number) => (
+  kind === 'stone' ? Math.max(4.8, distanceStuds * 0.36) : Math.min(0.45, distanceStuds * 0.03)
+)
+
+export const sampleWorldProjectileArc = (
+  start: { x: number; y: number; z: number },
+  end: { x: number; y: number; z: number },
+  arcHeightStuds: number,
+  progress: number,
+) => {
+  const clamped = Math.max(0, Math.min(1, progress))
+  return {
+    x: start.x + (end.x - start.x) * clamped,
+    y: start.y + (end.y - start.y) * clamped + Math.sin(Math.PI * clamped) * arcHeightStuds,
+    z: start.z + (end.z - start.z) * clamped,
+    progress: clamped,
+  }
+}
 
 export const getWorldProjectileVisuals = (
   events: WorldEvent[],
@@ -49,17 +68,16 @@ export const getWorldProjectileVisuals = (
       lifetimeSeconds,
       start,
       end,
-      arcHeightStuds: kind === 'stone' ? Math.max(2.2, distance * 0.28) : Math.min(0.45, distance * 0.03),
+      arcHeightStuds: getWorldProjectileArcHeight(kind, distance),
     }]
   })
 }
 
-export const sampleWorldProjectilePosition = (projectile: WorldProjectileVisual, elapsedSeconds: number) => {
-  const progress = Math.max(0, Math.min(1, (elapsedSeconds - projectile.createdAtSeconds) / projectile.lifetimeSeconds))
-  return {
-    x: projectile.start.x + (projectile.end.x - projectile.start.x) * progress,
-    y: projectile.start.y + (projectile.end.y - projectile.start.y) * progress + Math.sin(Math.PI * progress) * projectile.arcHeightStuds,
-    z: projectile.start.z + (projectile.end.z - projectile.start.z) * progress,
-    progress,
-  }
-}
+export const sampleWorldProjectilePosition = (projectile: WorldProjectileVisual, elapsedSeconds: number) => (
+  sampleWorldProjectileArc(
+    projectile.start,
+    projectile.end,
+    projectile.arcHeightStuds,
+    (elapsedSeconds - projectile.createdAtSeconds) / projectile.lifetimeSeconds,
+  )
+)

@@ -1,8 +1,10 @@
 import { gridCellIndices } from './worldCoordinates'
 import type { PlacedBrick } from '../types/bricks'
 import { getBrickBounds } from './planUtils'
+import { brickById } from '../data/basicBricks'
+import { getBrickFootprintWorldBounds } from './ldrawBounds'
 
-export type WorldObstacleBounds = NonNullable<ReturnType<typeof getBrickBounds>>
+export type WorldObstacleBounds = NonNullable<ReturnType<typeof getBrickBounds>> & { brickId?: string }
 
 export type WorldObstacleIndex = {
   bounds: WorldObstacleBounds[]
@@ -12,13 +14,26 @@ export type WorldObstacleIndex = {
 const cellSizeStuds = 2
 const cellKey = (x: number, z: number) => `${x}:${z}`
 
+export const getWorldBrickBodyBounds = (brick: PlacedBrick) => {
+  const definition = brickById.get(brick.brickId)
+  // Minifigures stand on the deck height. Decorative studs above it are not
+  // obstacles, even when the renderer has loaded detailed LDraw meshes.
+  if (definition?.pack === 'lego' && /^(brick|plate)-\d+x\d+$/.test(brick.brickId)) {
+    return getBrickFootprintWorldBounds(definition, brick.pose)
+  }
+  return getBrickBounds(brick)
+}
+
 export const createWorldObstacleIndex = (bricks: PlacedBrick[]): WorldObstacleIndex => {
   // An open door remains editable and visible, but no longer blocks the world
   // navigation lane through its original closed plane.
-  const bounds = bricks
+  const bounds: WorldObstacleBounds[] = bricks
     .filter((brick) => !(brick.brickId === 'minecraft-oak-door' && brick.voxelState?.open))
-    .map(getBrickBounds)
-    .filter((item): item is WorldObstacleBounds => Boolean(item))
+    .map((brick) => {
+      const item = getWorldBrickBodyBounds(brick)
+      return item ? { ...item, brickId: brick.id } : undefined
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item))
   const cells = new Map<string, number[]>()
   bounds.forEach((item, index) => {
     for (const x of gridCellIndices(item.minX, item.maxX, cellSizeStuds)) {

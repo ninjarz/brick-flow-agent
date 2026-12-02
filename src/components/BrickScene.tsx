@@ -51,7 +51,7 @@ import {
   createInvertedSlope45Geometry,
   createSlope45Geometry,
 } from '../lib/slopeGeometries'
-import type { BrickDefinition, BrickPose, PlacedBrick } from '../types/bricks'
+import type { BrickDefinition, BrickPose, BrickStructure, PlacedBrick } from '../types/bricks'
 import type { WorldEntity, WorldEvent } from '../types/world'
 
 export type BrickSceneViewMode = 'border' | 'borderless' | 'xray' | 'voxel'
@@ -91,6 +91,7 @@ export type BrickSceneProps = {
   displayColorByBrickId?: Map<string, string>
   transformsByBrickId?: Map<string, BrickSceneTransform>
   worldEntities?: WorldEntity[]
+  worldStructures?: BrickStructure[]
   worldEvents?: WorldEvent[]
   worldElapsedSeconds?: number
   worldPaused?: boolean
@@ -2650,10 +2651,11 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   )
 }
 
-const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, onSelect, onDestroyBricks }: {
+const WorldEntityScene = ({ entities, events, bricks, structures, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, onSelect, onDestroyBricks }: {
   entities: WorldEntity[]
   events: WorldEvent[]
   bricks: PlacedBrick[]
+  structures: BrickStructure[]
   elapsedSeconds: number
   paused: boolean
   preview?: WorldEntity
@@ -2698,6 +2700,7 @@ const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, pr
       events={events}
       entities={renderedEntities}
       bricks={bricks}
+      structures={structures}
       elapsedSeconds={elapsedSeconds}
       paused={paused}
       onDestroyBricks={onDestroyBricks}
@@ -2905,6 +2908,7 @@ const StabilityOverlay = ({ analysis }: { analysis: StabilityAnalysis }) => {
 const emptySceneIds: string[] = []
 const emptySceneBricks: PlacedBrick[] = []
 const emptySceneEntities: WorldEntity[] = []
+const emptySceneStructures: BrickStructure[] = []
 const emptySceneEvents: NonNullable<BrickSceneProps['worldEvents']> = []
 
 export const BrickScene = ({
@@ -2929,6 +2933,7 @@ export const BrickScene = ({
   displayColorByBrickId,
   transformsByBrickId,
   worldEntities = emptySceneEntities,
+  worldStructures = emptySceneStructures,
   worldEvents = emptySceneEvents,
   worldElapsedSeconds = 0,
   worldPaused = false,
@@ -3357,6 +3362,7 @@ export const BrickScene = ({
         <WorldEntityScene
           entities={worldEntities}
           events={worldEvents}
+          structures={worldStructures}
           bricks={visibleBricks}
           elapsedSeconds={worldElapsedSeconds}
           paused={worldPaused}

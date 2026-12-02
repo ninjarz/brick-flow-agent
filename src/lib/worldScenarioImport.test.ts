@@ -6,7 +6,9 @@ import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { addWorldScenario, startWorldScenario } from './worldScenarioImport'
 import { advanceWorldScenarios } from './worldScenarioRuntime'
 import { createBuildGraph, getBlockingBuildPlanIssues, makeBrick, validateBuildPlan } from './planUtils'
-import { stepWorldSimulation } from './worldSimulation'
+import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
+import { createWorldObstacleIndex } from './worldObstacleIndex'
+import { hasWorldLineOfSight, isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from './worldSimulation'
 
 const deterministicIds = () => {
   let index = 0
@@ -292,5 +294,111 @@ describe('world scenario import', () => {
       const floating = asset!.plan.bricks.filter((brick) => !graph.groundedIds.has(brick.id))
       expect(floating, `floating bricks in ${id}`).toHaveLength(0)
     }
+  })
+
+  it('keeps the castle rampart grounded when its three independently targeted gates are breached', () => {
+    const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const { plan } = asset
+    expect(validateBuildPlan(plan).filter(({ type }) => type !== 'disconnected-island')).toEqual([])
+    const gates = plan.structures!.filter(({ id }) => id.endsWith('-gate'))
+    expect(gates).toHaveLength(3)
+    for (const gate of gates) {
+      expect(asset.world.entities.some(({ commandQueue }) => commandQueue.some((command) =>
+        command.type === 'attack' && command.target.kind === 'structure' && command.target.id === gate.id,
+      ))).toBe(true)
+    }
+    const gateBrickIds = new Set(gates.flatMap(({ brickIds }) => brickIds))
+    const breached = plan.bricks.filter(({ id }) => !gateBrickIds.has(id))
+    expect(createBuildGraph(breached).groundedIds.size).toBe(breached.length)
+
+    const knight = asset.world.entities.find(({ definitionId, factionId }) => definitionId === 'knight' && factionId === 'red')!
+    for (const z of [-24, 0, 24]) {
+      expect(isWorldEntityGroundPointBlockedByBricks(knight, { x: -23, z }, plan.bricks)).toBe(true)
+      expect(isWorldEntityGroundPointBlockedByBricks(knight, { x: -23, z }, breached)).toBe(false)
+    }
+    expect(isWorldEntityGroundPointBlockedByBricks(knight, { x: -44, z: 0 }, breached)).toBe(true)
+    expect(isWorldEntityGroundPointBlockedByBricks(knight, { x: -44, z: 10 }, breached)).toBe(false)
+  })
+
+  it('gives the siege batteries two separate wall objectives that open routes into the courtyard', () => {
+    const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const { plan, world } = asset
+    const curtains = plan.structures!.filter(({ id }) => id.endsWith('-curtain'))
+    expect(curtains).toHaveLength(2)
+    const redUnits = world.entities.filter(({ factionId }) => factionId === 'red')
+    for (const curtain of curtains) {
+      expect(redUnits.some(({ definitionId, commandQueue }) => definitionId === 'catapult' &&
+        commandQueue.some(command => command.type === 'attack' && command.target.id === curtain.id))).toBe(true)
+      const center = Math.min(...plan.bricks.filter(brick => curtain.brickIds.includes(brick.id)).map(brick => brick.pose.zStud)) + 4
+      expect(redUnits.some(({ definitionId, commandQueue }) => definitionId === 'knight' &&
+        commandQueue.some(command => command.type === 'move' && command.engage &&
+          Math.abs(Number(command.target.id.split(',')[2]) - center) < 1))).toBe(true)
+    }
+    const removed = new Set(curtains.flatMap(({ brickIds }) => brickIds))
+    const breached = plan.bricks.filter(({ id }) => !removed.has(id))
+    expect(createBuildGraph(breached).groundedIds.size).toBe(breached.length)
+    const knight = redUnits.find(({ definitionId }) => definitionId === 'knight')!
+    for (const z of [-16, 16]) {
+      expect(isWorldEntityGroundPointBlockedByBricks(knight, { x: -24, z }, plan.bricks)).toBe(true)
+      for (const x of [-28, -26, -24, -22, -20, -18]) {
+        expect(isWorldEntityGroundPointBlockedByBricks(knight, { x, z }, breached)).toBe(false)
+      }
+    }
+  })
+
+  it('places all defending archers on clear platforms with detailed geometry loaded', async () => {
+    await loadLDrawGeneratedVisual(['3001', '3002', '3003', '3004', '3007'])
+    const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const { plan, world } = startWorldScenario(asset, deterministicIds())!
+    const archers = world.entities.filter(({ definitionId, factionId }) => definitionId === 'archer' && factionId === 'blue')
+    expect(world.entities).toHaveLength(118)
+    expect(archers).toHaveLength(26)
+    const bounds = createWorldObstacleIndex(plan.bricks).bounds
+    const { body } = worldEntityDefinitionById.get('archer')!
+    if (body.shape !== 'capsule') throw new Error('Expected a capsule-shaped archer')
+    const epsilon = 0.001
+    for (const { name, transform: { x, y, z } } of archers) {
+      for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const footX = x + dx * body.radiusStuds
+        const footZ = z + dz * body.radiusStuds
+        const column = bounds.filter(({ minX, maxX, minZ, maxZ }) =>
+          minX <= footX && footX <= maxX && minZ <= footZ && footZ <= maxZ)
+        expect(column.some(({ maxY }) => Math.abs(maxY - y) < epsilon), name).toBe(true)
+        expect(column.some(({ minY, maxY }) => maxY > y + epsilon && minY < y + body.heightStuds), name).toBe(false)
+      }
+    }
+    const guard = archers.find(({ name }) => name === '城墙弓手6')!
+    const knight = world.entities.find(({ factionId, definitionId }) => factionId === 'blue' && definitionId === 'knight')!
+    expect(knight.commandQueue[0]).toEqual({
+      type: 'guard',
+      target: { kind: 'waypoint', id: `point:${knight.transform.x},0,${knight.transform.z}` },
+    })
+    const opponent = {
+      ...world.entities.find(({ factionId, definitionId }) => factionId === 'red' && definitionId === 'knight')!,
+      transform: { x: guard.transform.x + 10, z: guard.transform.z, y: 0, rotationRadians: -Math.PI / 2 },
+      commandQueue: [{ type: 'stop' as const }],
+    }
+    const outOfRangeOpponent = {
+      ...opponent,
+      id: 'distant-siege-unit',
+      transform: { ...opponent.transform, x: opponent.transform.x + 11 },
+    }
+    expect(hasWorldLineOfSight(guard, opponent, plan.bricks)).toBe(true)
+    let combat = {
+      ...world,
+      entities: [...archers.map(archer => archer.id === guard.id ? {
+        ...archer,
+        activeCommand: { type: 'attack' as const, target: { kind: 'entity' as const, id: outOfRangeOpponent.id } },
+      } : archer), opponent, outOfRangeOpponent],
+    }
+    let firedFromRampart = false
+    for (let step = 0; step < 24; step += 1) {
+      combat = stepWorldSimulation(combat, plan.bricks, 0.1, plan.structures)
+      firedFromRampart ||= combat.events.some(({ type, actorId, targetId }) => type === 'attack' && actorId === guard.id && targetId === opponent.id)
+    }
+    for (const [index, archer] of archers.entries()) {
+      expect(combat.entities[index].transform.y, archer.name).toBeCloseTo(archer.transform.y)
+    }
+    expect(firedFromRampart).toBe(true)
   })
 })

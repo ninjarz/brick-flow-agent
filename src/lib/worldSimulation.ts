@@ -6,8 +6,8 @@ import { getBrickBounds } from './planUtils'
 import { propagateWorldClueFromDialogue } from './worldClues'
 import { reconcileWorldEntityGoals } from './worldCharacter'
 import { ingestWorldEvents } from './worldNarrative'
-import { getWorldProjectileFlightSeconds } from './worldProjectiles'
-import { createWorldObstacleIndex, queryWorldObstacleBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
+import { getWorldProjectileArcHeight, getWorldProjectileFlightSeconds, sampleWorldProjectileArc } from './worldProjectiles'
+import { createWorldObstacleIndex, getWorldBrickBodyBounds, queryWorldObstacleBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
 import { createWorldVisibilityIndex } from './worldVisibility'
 import {
   createWorldEntityOccupancyIndex,
@@ -28,6 +28,7 @@ const maxNavigationNodes = 3_000
 const maxEventHistory = 500
 const arrivalDistanceStuds = 0.35
 const guardDetectionRadiusStuds = 8
+const advanceEngagementRadiusStuds = 3.6
 const commandSpeechDurationSeconds = 3
 const conversationSpeechDurationSeconds = 4
 const minimumWanderRadiusStuds = 3
@@ -140,7 +141,7 @@ export const isWorldEntityGroundPointBlockedByBricks = (
 const createObstacleTest = (
   bricks: PlacedBrick[],
   entity: WorldEntity,
-  entityOccupancy: WorldEntityOccupancyIndex,
+  entityOccupancy: WorldEntityOccupancyIndex | undefined,
   groundBounds: WorldGroundBounds,
 ) => {
   const resultCache = new Map<string, boolean>()
@@ -150,36 +151,88 @@ const createObstacleTest = (
     if (cached !== undefined) return cached
     const blockedByBrick = !isEntityPointInsideGround(entity, { x, z }, groundBounds)
       || isWorldEntityGroundPointBlockedByBricks(entity, { x, z }, bricks)
-    const blocked = blockedByBrick || isWorldEntityPositionOccupied(
+    const blocked = blockedByBrick || (entityOccupancy !== undefined && isWorldEntityPositionOccupied(
       entityOccupancy,
       entity,
       { x, z },
       { allowSeparatingFromCurrent: true },
-    )
+    ))
     resultCache.set(key, blocked)
     return blocked
   }
 }
 
-const segmentIntersectsBounds = (start: Point, end: Point, bounds: BrickBounds) => {
+const segmentHitFraction = (start: Point, end: Point, bounds: BrickBounds, margin = 0) => {
   const direction = { x: end.x - start.x, y: end.y - start.y, z: end.z - start.z }
   let near = 0
   let far = 1
   for (const axis of ['x', 'y', 'z'] as const) {
-    const min = bounds[`min${axis.toUpperCase()}` as 'minX' | 'minY' | 'minZ']
-    const max = bounds[`max${axis.toUpperCase()}` as 'maxX' | 'maxY' | 'maxZ']
+    const min = bounds[`min${axis.toUpperCase()}` as 'minX' | 'minY' | 'minZ'] - margin
+    const max = bounds[`max${axis.toUpperCase()}` as 'maxX' | 'maxY' | 'maxZ'] + margin
     if (Math.abs(direction[axis]) < 1e-8) {
-      if (start[axis] < min || start[axis] > max) return false
+      if (start[axis] < min || start[axis] > max) return undefined
       continue
     }
     const first = (min - start[axis]) / direction[axis]
     const second = (max - start[axis]) / direction[axis]
     near = Math.max(near, Math.min(first, second))
     far = Math.min(far, Math.max(first, second))
-    if (near > far) return false
+    if (near > far) return undefined
   }
-  return far > 0.015 && near < 0.985
+  return far > 0.015 && near < 0.985 ? Math.max(0, near) : undefined
 }
+
+const findProjectileArcBrickImpact = (
+  start: Point,
+  end: Point,
+  arcHeightStuds: number,
+  bricks: PlacedBrick[],
+): { brickId: string; point: Point } | undefined => {
+  if (bricks.length === 0) return undefined
+  const obstacleIndex = getCachedObstacleIndex(bricks)
+  const candidates = queryWorldObstacleBounds(obstacleIndex, {
+    minX: Math.min(start.x, end.x) - 0.5,
+    maxX: Math.max(start.x, end.x) + 0.5,
+    minZ: Math.min(start.z, end.z) - 0.5,
+    maxZ: Math.max(start.z, end.z) + 0.5,
+  })
+  if (candidates.length === 0) return undefined
+  const steps = 24
+  const startProgress = 0.08
+  const endProgress = 0.96
+  let prev = sampleWorldProjectileArc(start, end, arcHeightStuds, startProgress)
+  for (let i = 1; i <= steps; i += 1) {
+    const progress = startProgress + ((endProgress - startProgress) * i) / steps
+    const next = sampleWorldProjectileArc(start, end, arcHeightStuds, progress)
+    let bestT = Infinity
+    let bestBrickId: string | undefined
+    for (let c = 0; c < candidates.length; c += 1) {
+      const candidate = candidates[c]
+      if (!candidate.brickId) continue
+      const hitT = segmentHitFraction(prev, next, candidate, 0.18)
+      if (hitT !== undefined && hitT < bestT) {
+        bestT = hitT
+        bestBrickId = candidate.brickId
+      }
+    }
+    if (bestBrickId) {
+      return {
+        brickId: bestBrickId,
+        point: {
+          x: prev.x + (next.x - prev.x) * bestT,
+          y: prev.y + (next.y - prev.y) * bestT,
+          z: prev.z + (next.z - prev.z) * bestT,
+        },
+      }
+    }
+    prev = next
+  }
+  return undefined
+}
+
+const segmentIntersectsBounds = (start: Point, end: Point, bounds: BrickBounds) => (
+  segmentHitFraction(start, end, bounds) !== undefined
+)
 
 const createWorldLineOfSightTest = (bricks: PlacedBrick[]) => {
   const obstacleIndex = getCachedObstacleIndex(bricks)
@@ -480,6 +533,33 @@ export const findWorldPath = (
   return []
 }
 
+const getTargetStructureBounds = (id: string, lookup: WorldTargetLookup) =>
+  (lookup.structureById.get(id)?.brickIds ?? [])
+    .map((brickId) => lookup.brickById.get(brickId))
+    .filter((brick): brick is PlacedBrick => Boolean(brick))
+    .map(getBrickBounds)
+    .filter((bounds): bounds is BrickBounds => bounds !== undefined)
+
+const getSiegeImpactPoint = (id: string, origin: Point, lookup: WorldTargetLookup) => {
+  const bounds = getTargetStructureBounds(id, lookup)
+  const baseY = Math.min(...bounds.map(brick => brick.minY))
+  let nearest: Point | undefined
+  let distance = Infinity
+  for (const brick of bounds) {
+    if (brick.minY > baseY + 0.4) continue
+    const point = {
+      x: Math.max(brick.minX, Math.min(origin.x, brick.maxX)),
+      y: brick.minY,
+      z: Math.max(brick.minZ, Math.min(origin.z, brick.maxZ)),
+    }
+    const gap = distance2d(origin, point)
+    if (gap >= distance) continue
+    nearest = point
+    distance = gap
+  }
+  return nearest
+}
+
 const getTargetPoint = (
   target: WorldTargetRef,
   entities: WorldEntity[],
@@ -507,16 +587,11 @@ const getTargetPoint = (
   }
   if (target.kind === 'structure') {
     if (lookup.structurePointById.has(target.id)) return lookup.structurePointById.get(target.id)
-    const structure = lookup.structureById.get(target.id)
-    const bounds = (structure?.brickIds ?? [])
-      .map((brickId) => lookup.brickById.get(brickId))
-      .filter((brick): brick is PlacedBrick => Boolean(brick))
-      .map(getBrickBounds)
-      .filter((item) => Boolean(item))
+    const bounds = getTargetStructureBounds(target.id, lookup)
     const point = bounds.length > 0 ? {
-      x: (Math.min(...bounds.map((item) => item!.minX)) + Math.max(...bounds.map((item) => item!.maxX))) / 2,
-      y: Math.min(...bounds.map((item) => item!.minY)),
-      z: (Math.min(...bounds.map((item) => item!.minZ)) + Math.max(...bounds.map((item) => item!.maxZ))) / 2,
+      x: (Math.min(...bounds.map((item) => item.minX)) + Math.max(...bounds.map((item) => item.maxX))) / 2,
+      y: Math.min(...bounds.map((item) => item.minY)),
+      z: (Math.min(...bounds.map((item) => item.minZ)) + Math.max(...bounds.map((item) => item.maxZ))) / 2,
     } : undefined
     lookup.structurePointById.set(target.id, point)
     return point
@@ -531,15 +606,30 @@ const getEntitySupportSurfaceY = (
   bricks: PlacedBrick[],
 ) => {
   let highest = 0
-  for (let i = 0; i < bricks.length; i += 1) {
-    const b = getBrickBounds(bricks[i])
-    if (!b) continue
+  const tolerance = 0.55
+  for (const b of queryWorldObstacleBounds(getCachedObstacleIndex(bricks), {
+    minX: x - tolerance, maxX: x + tolerance, minZ: z - tolerance, maxZ: z + tolerance,
+  })) {
     if (b.maxY > currentY + 0.45) continue
-    if (x >= b.minX - 0.55 && x <= b.maxX + 0.55 && z >= b.minZ - 0.55 && z <= b.maxZ + 0.55) {
+    if (x >= b.minX - tolerance && x <= b.maxX + tolerance && z >= b.minZ - tolerance && z <= b.maxZ + tolerance) {
       if (b.maxY > highest) highest = b.maxY
     }
   }
   return highest
+}
+
+const findMasonryUnderStoneImpact = (point: Point, bricks: PlacedBrick[]) => {
+  if (point.y < 1.5) return undefined
+  let struck: PlacedBrick | undefined
+  let highest = point.y - 0.65
+  for (const brick of bricks) {
+    const bounds = getWorldBrickBodyBounds(brick)
+    if (!bounds || bounds.maxY < highest || bounds.maxY > point.y + 0.25
+      || point.x < bounds.minX || point.x > bounds.maxX || point.z < bounds.minZ || point.z > bounds.maxZ) continue
+    highest = bounds.maxY
+    struck = brick
+  }
+  return struck
 }
 
 const findNearestEntity = (
@@ -566,6 +656,7 @@ const findBestEnemy = (
   timeSeconds: number,
   meleeAttackersByTargetId?: ReadonlyMap<string, number>,
   allEntities?: WorldEntity[],
+  canTarget?: (candidate: WorldEntity) => boolean,
 ) => {
   const entityDef = worldEntityDefinitionById.get(entity.definitionId)
   const detectionRange = entityDef?.perception.detectionRangeStuds ?? 0
@@ -576,6 +667,7 @@ const findBestEnemy = (
     ? entities.find((candidate) => (
         candidate.id === entity.combat.lastAttackerId
         && candidate.health > 0
+        && (!canTarget || canTarget(candidate))
         && distance2d(entity.transform, candidate.transform) <= detectionRange * 1.5
       ))
     : undefined
@@ -591,6 +683,7 @@ const findBestEnemy = (
       || !sharesAutonomousStoryline(entity, candidate)
       || candidate.factionId === 'neutral'
       || candidate.factionId === entity.factionId
+      || (canTarget && !canTarget(candidate))
     ) continue
     const distance = distance2d(entity.transform, candidate.transform)
     if (distance > detectionRange) continue
@@ -607,7 +700,7 @@ const findBestEnemy = (
       && threateningTarget?.factionId === entity.factionId
     const healthRatio = candidate.health / Math.max(1, candidate.maxHealth)
     const isMelee = !entityDef?.combat.projectileKind
-    const unreachableOnWall = isMelee && candidate.transform.y - entity.transform.y >= 2.0
+    if (isMelee && Math.abs(candidate.transform.y - entity.transform.y) >= 3.2) continue
     // TABS anti-clumping: outer melee units peel off to flank/engage less-crowded enemies
     const crowdingCount = isMelee && meleeAttackersByTargetId
       ? (meleeAttackersByTargetId.get(candidate.id) ?? 0)
@@ -633,7 +726,6 @@ const findBestEnemy = (
       : 0
     const score = distance
       + healthRatio * 1.5
-      + (unreachableOnWall ? 60 : 0)
       + crowdingPenalty
       - clusterBonus
       - highValueBonus
@@ -685,16 +777,26 @@ const findPartyCombatTarget = (
     : undefined
 }
 
-const findNearestGuardEnemy = (entity: WorldEntity, entities: WorldEntity[], guardPoint: Point) => {
+const findNearestGuardEnemy = (
+  entity: WorldEntity,
+  entities: WorldEntity[],
+  guardPoint: Point,
+  hasLineOfSight: (actor: WorldEntity, target: WorldEntity) => boolean,
+  radius: number,
+) => {
   if (entity.factionId === 'neutral') return undefined
-  return findNearestEntity(entity, entities, (candidate) => (
+  const canEngage = (candidate: WorldEntity) => (
     candidate.id !== entity.id
     && candidate.health > 0
     && sharesAutonomousStoryline(entity, candidate)
     && candidate.factionId !== 'neutral'
     && candidate.factionId !== entity.factionId
-    && distance2d(candidate.transform, guardPoint) <= guardDetectionRadiusStuds
-  ))
+    && distance2d(candidate.transform, guardPoint) <= radius
+    && Math.abs(candidate.transform.y - guardPoint.y) < 3.2
+    && hasLineOfSight(entity, candidate)
+  )
+  const previous = entities.find(candidate => candidate.id === entity.combat.attackTargetId)
+  return previous && canEngage(previous) ? previous : findNearestEntity(entity, entities, canEngage)
 }
 
 const findNearestSocialTarget = (entity: WorldEntity, entities: WorldEntity[]) => findNearestEntity(
@@ -752,6 +854,7 @@ const turnEntityToward = (
   turningRadiansPerSecond: number,
   deltaSeconds: number,
 ) => {
+  if (distance2d(entity.transform, targetPoint) < 0.001) return entity.transform.rotationRadians
   const desiredRotation = Math.atan2(
     targetPoint.x - entity.transform.x,
     targetPoint.z - entity.transform.z,
@@ -829,6 +932,21 @@ const getRangedAttackApproachPoint = (
   requiresLineOfSight: boolean,
   hasLineOfSight: (actor: WorldEntity, target: WorldEntity) => boolean,
 ): Point => {
+  const canStandAndShoot = (point: Point) => {
+    if (!isEntityPointInsideGround(entity, point, groundBounds)
+      || isWorldEntityGroundPointBlockedByBricks(entity, point, bricks)
+      || isWorldEntityPositionOccupied(entityOccupancy, entity, point)) return false
+    return !requiresLineOfSight || hasLineOfSight({
+      ...entity, transform: { ...entity.transform, x: point.x, z: point.z },
+    }, targetEntity)
+  }
+  const planned = entity.navigation.plannedTargetPoint
+  if (planned && entity.navigation.status !== 'blocked' && entity.navigation.target?.kind === 'entity'
+    && entity.navigation.target.id === targetEntity.id) {
+    const point = { ...planned, y: entity.transform.y }
+    const range = distance2d(point, targetEntity.transform)
+    if (range >= minimumRangeStuds && range <= maximumRangeStuds && canStandAndShoot(point)) return point
+  }
   const rangedAttackers = entities
     .filter((candidate) => {
       const definition = worldEntityDefinitionById.get(candidate.definitionId)
@@ -872,17 +990,7 @@ const getRangedAttackApproachPoint = (
       y: targetEntity.transform.y,
       z: targetEntity.transform.z + Math.cos(angle) * preferredRange,
     }
-    if (!isEntityPointInsideGround(entity, point, groundBounds)) continue
-    if (isWorldEntityGroundPointBlockedByBricks(entity, point, bricks)) continue
-    if (isWorldEntityPositionOccupied(entityOccupancy, entity, point)) continue
-    if (requiresLineOfSight) {
-      const positionedEntity = {
-        ...entity,
-        transform: { ...entity.transform, x: point.x, z: point.z },
-      }
-      if (!hasLineOfSight(positionedEntity, targetEntity)) continue
-    }
-    return point
+    if (canStandAndShoot(point)) return point
   }
   return getRetreatPoint(entity, targetEntity.transform, preferredRange)
 }
@@ -1112,7 +1220,7 @@ const moveEntityToward = (
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   if (!definition) return { entity: { ...entity, behaviorState: 'blocked' as const }, arrived: false }
   const boundedTargetPoint = { ...targetPoint, ...clampEntityPointToGround(entity, targetPoint, groundBounds) }
-  if (steeringContext) {
+  if (steeringContext && entity.navigation.path.length === 0) {
     const steered = tryTabsSteeringMove(
       entity,
       target,
@@ -1138,6 +1246,12 @@ const moveEntityToward = (
   let nextPlannedTargetPoint = shouldReplan ? undefined : plannedTargetPoint
   if (path.length === 0 || pathIndex >= path.length) {
     path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, entityOccupancy, groundBounds), maxPathNodes)
+    if (path.length === 0 && entity.activeCommand?.type === 'move' && steeringContext?.allowWallSlide) {
+      // Moving units can briefly fill a gate. Plan for the permanent geometry
+      // and let local movement yield to the units currently in the lane.
+      path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, undefined, groundBounds),
+        Math.max(maxPathNodes, 360))
+    }
     pathIndex = 0
     nextPlannedTargetPoint = { x: boundedTargetPoint.x, z: boundedTargetPoint.z }
   }
@@ -1185,12 +1299,22 @@ const moveEntityToward = (
     z: entity.transform.z + dz / Math.max(distance, 0.0001) * step,
   }
   const nextPoint = clampEntityPointToGround(entity, unboundedNextPoint, groundBounds)
-  if (isWorldEntityPositionOccupied(
+  if (isWorldEntityGroundPointBlockedByBricks(entity, nextPoint, bricks) || isWorldEntityPositionOccupied(
     entityOccupancy,
     entity,
     nextPoint,
     { allowSeparatingFromCurrent: true },
   )) {
+    const steeredAround = steeringContext && tryTabsSteeringMove(entity, target, destination, bricks, entityOccupancy,
+      steeringContext.entityById, deltaSeconds, groundBounds, steeringContext.allowWallSlide)
+    if (steeredAround) {
+      return {
+        ...steeredAround,
+        entity: { ...steeredAround.entity, navigation: {
+          ...steeredAround.entity.navigation, plannedTargetPoint: nextPlannedTargetPoint, path, pathIndex,
+        } },
+      }
+    }
     return {
       entity: {
         ...entity,
@@ -1482,7 +1606,7 @@ export const stepWorldSimulation = (
       if (hiddenEntityIds.has(other.id)) continue
       const dx = other.transform.x - impactPoint.x
       const dz = other.transform.z - impactPoint.z
-      const dist = Math.hypot(dx, dz)
+      const dist = Math.hypot(dx, other.transform.y - impactPoint.y, dz)
       if (dist > shockwaveRadius) continue
       const isHostile = actorEntity.factionId === 'neutral' || other.factionId !== actorEntity.factionId
       if (other.health > 0 && otherIndex !== primaryTargetIndex && isHostile && dist <= damageRadius) {
@@ -1510,6 +1634,14 @@ export const stepWorldSimulation = (
     const actorIndex = targetLookup.entityIndexById.get(impact.actorId)
     if (actorIndex === undefined) continue
     if (impact.target.kind === 'entity') {
+      // A stone aimed at a unit on a roof still strikes the deck if the unit
+      // moves away. Chip one surface brick, without blasting the wall below.
+      if (impact.projectileKind === 'stone') {
+        const struck = findMasonryUnderStoneImpact(impact.impactPoint, bricks)
+        if (struck) events.push(makeEvent(timeSeconds, 'brick-hit', impact.actorId, struck.id, impact.damage, {
+          impactPoint: impact.impactPoint, projectileKind: 'stone',
+        }))
+      }
       const targetIndex = targetLookup.entityIndexById.get(impact.target.id)
       if (targetIndex === undefined || entities[targetIndex].health <= 0) continue
       const victim = entities[targetIndex]
@@ -1527,13 +1659,17 @@ export const stepWorldSimulation = (
       }
     } else if (impact.target.kind === 'brick') {
       if (targetLookup.brickById.has(impact.target.id)) {
-        events.push(makeEvent(timeSeconds, 'brick-hit', impact.actorId, impact.target.id))
+        events.push(makeEvent(timeSeconds, 'brick-hit', impact.actorId, impact.target.id, impact.damage, {
+          impactPoint: impact.impactPoint, projectileKind: impact.projectileKind,
+        }))
       }
       if (impact.projectileKind === 'stone') {
         applyStoneShockwave(actorIndex, impact.impactPoint, impact.damage)
       }
     } else if (targetLookup.structureById.has(impact.target.id)) {
-      events.push(makeEvent(timeSeconds, 'structure-hit', impact.actorId, impact.target.id))
+      events.push(makeEvent(timeSeconds, 'structure-hit', impact.actorId, impact.target.id, impact.damage, {
+        impactPoint: impact.impactPoint, projectileKind: impact.projectileKind,
+      }))
       if (impact.projectileKind === 'stone') {
         applyStoneShockwave(actorIndex, impact.impactPoint, impact.damage)
       }
@@ -1674,6 +1810,38 @@ export const stepWorldSimulation = (
     let activeCommand = entity.activeCommand
     let commandQueue = entity.commandQueue
     let commandStarted = false
+    const unitDefinition = worldEntityDefinitionById.get(entity.definitionId)
+    const ruleRanged = entity.controller === 'rule' && Boolean(unitDefinition?.combat.projectileKind)
+    const holdingWallPost = ruleRanged && entity.definitionId === 'archer' && entity.transform.y >= 1.5
+    const canShootNow = (candidate: WorldEntity) => {
+      if (!unitDefinition) return false
+      const highGroundBonus = entity.transform.y - candidate.transform.y >= 1.2 ? 2 : 0
+      const range = distance2d(entity.transform, candidate.transform)
+      const stone = unitDefinition.combat.projectileKind === 'stone'
+      return range <= unitDefinition.combat.attackRangeStuds + highGroundBonus
+        && (stone ? range >= (unitDefinition.combat.minimumRangeStuds ?? 0) : hasLineOfSight(entity, candidate))
+    }
+    const findShootableEnemy = () => findBestEnemy(entity,
+      nearbyEntities(entity.transform, (unitDefinition?.combat.attackRangeStuds ?? 0) + 2),
+      targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow)
+    if (ruleRanged && activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
+      && (activeCommand.autonomous || !entity.mind.goals[0])) {
+      const targetIndex = targetLookup.entityIndexById.get(activeCommand.target.id)
+      const enemy = targetIndex === undefined ? undefined : entities[targetIndex]
+      if (!enemy || enemy.health <= 0 || !canShootNow(enemy)) {
+        const alternative = findShootableEnemy()
+        if (alternative) {
+          activeCommand = { type: 'attack', target: { kind: 'entity', id: alternative.id }, autonomous: true }
+          commandStarted = true
+        } else if (holdingWallPost) {
+          activeCommand = undefined
+        }
+      }
+    }
+    if (entity.controller === 'rule' && !options.suspendAutomaticControllers && activeCombatFactions.has(entity.factionId)
+      && (activeCommand?.type === 'wander' || (activeCommand?.type === 'interact' && !activeCommand.speechText))) {
+      activeCommand = undefined
+    }
     // Priests interrupt active attacks immediately if a fallen ally needs revival or a nearby ally is hurt (< 75% HP)
     if (
       activeCommand?.type === 'attack'
@@ -1700,19 +1868,20 @@ export const stepWorldSimulation = (
       commandStarted = true
     }
     if (!activeCommand && entity.controller !== 'player' && !options.suspendAutomaticControllers) {
-      const definition = worldEntityDefinitionById.get(entity.definitionId)
+      const definition = unitDefinition
       const reviveTarget = definition?.support ? findNearestReviveTarget(entity, entities) : undefined
-      const partyTarget = reviveTarget ? undefined : findPartyCombatTarget(entity, entities, world.parties, timeSeconds)
-      const localEnemy = reviveTarget ? undefined : partyTarget ?? findBestEnemy(
+      const partyTarget = reviveTarget || holdingWallPost ? undefined : findPartyCombatTarget(entity, entities, world.parties, timeSeconds)
+      const localEnemy = reviveTarget ? undefined : partyTarget ?? (ruleRanged ? findShootableEnemy() : undefined)
+        ?? (holdingWallPost ? undefined : findBestEnemy(
         entity,
         nearbyEntities(entity.transform, (definition?.perception.detectionRangeStuds ?? 0) * 1.5),
         targetLookup.entityById,
         timeSeconds,
         meleeAttackersByTargetId,
         entities,
-      )
+      ))
       // Once a faction battle is underway, idle units reinforce across the whole battlefield instead of freezing out of range
-      const factionInCombat = !localEnemy && !reviveTarget && entity.factionId !== 'neutral' && (
+      const factionInCombat = !localEnemy && !reviveTarget && !holdingWallPost && entity.factionId !== 'neutral' && (
         entity.combat.lastDamagedAtSeconds !== undefined
         || activeCombatFactions.has(entity.factionId)
       )
@@ -1723,6 +1892,7 @@ export const stepWorldSimulation = (
         && sharesAutonomousStoryline(entity, candidate)
         && candidate.factionId !== 'neutral'
         && candidate.factionId !== entity.factionId
+        && (Boolean(definition?.combat.projectileKind) || Math.abs(candidate.transform.y - entity.transform.y) < 3.2)
       )) : undefined)
       if (reviveTarget) {
         activeCommand = { type: 'revive', target: { kind: 'entity', id: reviveTarget.id } }
@@ -1785,7 +1955,7 @@ export const stepWorldSimulation = (
             activeCommand = { type: 'follow', target: { kind: 'entity', id: ally.id } }
             commandStarted = true
           } else if (enemy && distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5)) {
-            activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
+            activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
             commandStarted = true
           }
         } else if (knightCount > 0 && enemy) {
@@ -1802,23 +1972,23 @@ export const stepWorldSimulation = (
             activeCommand = { type: 'move', target: { kind: 'waypoint', id: `point:${safePoint.x.toFixed(2)},0,${safePoint.z.toFixed(2)}` } }
             commandStarted = true
           } else if (distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5)) {
-            activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
+            activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
             commandStarted = true
           }
         } else if (nearestFrontlineAlly && nearestFrontlineDist > 4.2) {
           activeCommand = { type: 'follow', target: { kind: 'entity', id: nearestFrontlineAlly.id } }
           commandStarted = true
         } else if (enemy && (!nearestFrontlineAlly || distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5))) {
-          activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
+          activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
           commandStarted = true
         }
       } else if (enemy) {
-        activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
+        activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
         commandStarted = true
       } else if (entity.transform.y >= 1.5) {
         // Elevated wall defenders hold their battlement post instead of wandering off the wall
         entity = { ...entity, behaviorState: 'guarding' }
-      } else if (timeSeconds >= entity.autonomy.nextDecisionAtSeconds) {
+      } else if (!activeCombatFactions.has(entity.factionId) && timeSeconds >= entity.autonomy.nextDecisionAtSeconds) {
         const socialTarget = findNearestSocialTarget(entity, entities)
         const decisionSeed = Math.floor(timeSeconds * 10)
         const socialTargetIsClose = socialTarget && distance2d(entity.transform, socialTarget.transform)
@@ -1877,7 +2047,7 @@ export const stepWorldSimulation = (
       entities[index] = {
         ...entity,
         activeCommand: undefined,
-        behaviorState: 'idle',
+        behaviorState: !activeCommand && holdingWallPost ? 'guarding' : 'idle',
         combat: { ...entity.combat, attackTargetId: undefined },
       }
       continue
@@ -2049,7 +2219,11 @@ export const stepWorldSimulation = (
       entities[index] = entity
       continue
     }
-    const assignedTargetPoint = getTargetPoint(assignedTarget, entities, targetLookup)
+    // Aim siege weapons at the exposed brick face. The center of the
+    // remaining masonry can move out of range after a piece breaks off.
+    const assignedTargetPoint = activeCommand.type === 'attack' && assignedTarget.kind === 'structure' && entity.definitionId === 'catapult'
+      ? getSiegeImpactPoint(assignedTarget.id, entity.transform, targetLookup)
+      : getTargetPoint(assignedTarget, entities, targetLookup)
     if (!assignedTargetPoint) {
       entities[index] = {
         ...entity,
@@ -2059,15 +2233,20 @@ export const stepWorldSimulation = (
       }
       continue
     }
-    const guardEnemy = activeCommand.type === 'guard'
-      ? findNearestGuardEnemy(entity, nearbyEntities(assignedTargetPoint, guardDetectionRadiusStuds), assignedTargetPoint)
+    const selfDefense = entity.controller === 'rule' && entity.definitionId === 'knight'
+      && (activeCommand.type === 'move' || (activeCommand.type === 'attack' && assignedTarget.kind !== 'entity'))
+    const engagementPoint = activeCommand.type === 'guard' ? assignedTargetPoint
+      : selfDefense || (activeCommand.type === 'move' && activeCommand.engage) ? entity.transform : undefined
+    const engagementRadius = activeCommand.type === 'guard' ? guardDetectionRadiusStuds : advanceEngagementRadiusStuds
+    const nearbyEnemy = engagementPoint
+      ? findNearestGuardEnemy(entity, nearbyEntities(engagementPoint, engagementRadius), engagementPoint, hasLineOfSight, engagementRadius)
       : undefined
-    const target: WorldTargetRef = guardEnemy
-      ? { kind: 'entity', id: guardEnemy.id }
+    const target: WorldTargetRef = nearbyEnemy
+      ? { kind: 'entity', id: nearbyEnemy.id }
       : assignedTarget
-    const targetPoint = guardEnemy?.transform ?? assignedTargetPoint
+    const targetPoint = nearbyEnemy?.transform ?? assignedTargetPoint
     const definition = worldEntityDefinitionById.get(entity.definitionId)
-    const isAttack = activeCommand.type === 'attack' || Boolean(guardEnemy)
+    const isAttack = activeCommand.type === 'attack' || Boolean(nearbyEnemy)
     const targetEntityIndex = target.kind === 'entity' ? targetLookup.entityIndexById.get(target.id) : undefined
     const targetEntity = targetEntityIndex === undefined ? undefined : entities[targetEntityIndex]
     const centerDistance = distance2d(entity.transform, targetPoint)
@@ -2127,7 +2306,9 @@ export const stepWorldSimulation = (
       }
       continue
     }
-    const minimumRangeStuds = definition?.combat.minimumRangeStuds ?? 0
+    // An autonomous archer can take a close shot. Insisting on a full retreat
+    // while melee units follow it can keep it from ever releasing an arrow.
+    const minimumRangeStuds = ruleRanged && entity.definitionId === 'archer' ? 0 : definition?.combat.minimumRangeStuds ?? 0
     const computeRangedApproach = () => (
       isAttack && targetEntity && definition?.combat.projectileKind
         ? getRangedAttackApproachPoint(
@@ -2146,6 +2327,7 @@ export const stepWorldSimulation = (
     )
     const steeringContext = (
       isAttack
+      || (activeCommand.type === 'move' && assignedTarget.kind === 'waypoint' && entities.length > 16 && entity.controller === 'rule')
       || (activeCommand.type === 'follow' && centerDistance > combinedBodyRadius + arrivalDistanceStuds + 0.5)
     )
       ? { entityById: targetLookup.entityById, allowWallSlide: entities.length > 16 }
@@ -2154,7 +2336,8 @@ export const stepWorldSimulation = (
       const retreat = moveEntityToward(
         entity,
         target,
-        computeRangedApproach() ?? getRetreatPoint(entity, targetPoint, minimumRangeStuds + combinedBodyRadius),
+        ruleRanged ? getRetreatPoint(entity, targetPoint, minimumRangeStuds)
+          : computeRangedApproach() ?? getRetreatPoint(entity, targetPoint, minimumRangeStuds + combinedBodyRadius),
         bricks,
         entityOccupancy,
         deltaSeconds,
@@ -2167,36 +2350,13 @@ export const stepWorldSimulation = (
       updateWorldEntityOccupancy(entityOccupancy, retreat.entity)
       continue
     }
-    // Ground archer cooldown kiting: step back smoothly while reloading (wall archers hold their battlements)
-    if (
-      isAttack
-      && targetEntity
-      && entity.definitionId === 'archer'
-      && entity.transform.y < 1.5
-      && targetDistance < 5.5
-      && entity.combat.cooldownRemainingSeconds > 0.15
-    ) {
-      const kite = moveEntityToward(
-        entity,
-        target,
-        getRetreatPoint(entity, targetPoint, 7.0 + combinedBodyRadius),
-        bricks,
-        entityOccupancy,
-        deltaSeconds,
-        groundBounds,
-        stepMaxPathNodes,
-        stepReplanDistance,
-        steeringContext,
-      )
-      entities[index] = kite.entity
-      updateWorldEntityOccupancy(entityOccupancy, kite.entity)
-      continue
-    }
-    const hasAttackLineOfSight = definition?.combat.projectileKind !== 'arrow' || !targetEntity || hasLineOfSight(entity, targetEntity)
+    const hasAttackLineOfSight = definition?.combat.projectileKind === 'stone' || !targetEntity || Boolean(nearbyEnemy)
+      || hasLineOfSight(entity, targetEntity)
+    const inVerticalReach = definition?.combat.projectileKind || !targetEntity || Math.abs(targetPoint.y - entity.transform.y) < 3.2
     // High-ground range bonus for ranged units firing from elevated bricks; structural reach allowance for hacking wide bricks/gates
     const highGroundRangeBonus = definition?.combat.projectileKind && entity.transform.y - targetPoint.y >= 1.2 ? 2.0 : 0
     const structuralReachBonus = !definition?.combat.projectileKind && (target.kind === 'brick' || target.kind === 'structure') ? 2.2 : 0
-    if (isAttack && definition && targetDistance <= definition.combat.attackRangeStuds + highGroundRangeBonus + structuralReachBonus && hasAttackLineOfSight) {
+    if (isAttack && definition && inVerticalReach && targetDistance <= definition.combat.attackRangeStuds + highGroundRangeBonus + structuralReachBonus && hasAttackLineOfSight) {
       const attackTargetChanged = entity.combat.attackTargetId !== target.id
       const aimPoint = definition.combat.projectileKind
         ? computeLeadAimPoint(entity, targetEntity, targetPoint, definition.combat.projectileKind, groundBounds)
@@ -2235,27 +2395,46 @@ export const stepWorldSimulation = (
           },
           combat: { ...entity.combat, cooldownRemainingSeconds: definition.combat.cooldownSeconds },
         }
-        events.push(makeEvent(timeSeconds, 'attack', entity.id, target.id, definition.combat.damage, {
+        const attackOrigin = {
+          x: entity.transform.x,
+          y: entity.transform.y + definition.body.attackOriginHeightStuds,
+          z: entity.transform.z,
+        }
+        const intendedImpactPoint = targetEntity ? {
+          x: aimPoint.x,
+          y: aimPoint.y + (worldEntityDefinitionById.get(targetEntity.definitionId)?.body.heightStuds ?? 2) * 0.55,
+          z: aimPoint.z,
+        } : { ...aimPoint }
+        let resolvedTarget = target as Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>
+        let resolvedImpactPoint = intendedImpactPoint
+        let resolvedPendingPoint = aimPoint
+        if (definition.combat.projectileKind === 'stone') {
+          const arcDistance = distance2d(attackOrigin, intendedImpactPoint)
+          const arcHeight = getWorldProjectileArcHeight('stone', arcDistance)
+          const intercepted = findProjectileArcBrickImpact(attackOrigin, intendedImpactPoint, arcHeight, bricks)
+          if (intercepted) {
+            const belongsToTargetStructure = resolvedTarget.kind === 'structure'
+              && Boolean(targetLookup.structureById.get(resolvedTarget.id)?.brickIds.includes(intercepted.brickId))
+            if (!belongsToTargetStructure) {
+              resolvedTarget = { kind: 'brick', id: intercepted.brickId }
+            }
+            resolvedImpactPoint = intercepted.point
+            resolvedPendingPoint = intercepted.point
+          }
+        }
+        events.push(makeEvent(timeSeconds, 'attack', entity.id, resolvedTarget.id, definition.combat.damage, {
           ...(definition.combat.projectileKind ? { projectileKind: definition.combat.projectileKind } : {}),
-          origin: {
-            x: entity.transform.x,
-            y: entity.transform.y + definition.body.attackOriginHeightStuds,
-            z: entity.transform.z,
-          },
-          impactPoint: targetEntity ? {
-            x: aimPoint.x,
-            y: aimPoint.y + (worldEntityDefinitionById.get(targetEntity.definitionId)?.body.heightStuds ?? 2) * 0.55,
-            z: aimPoint.z,
-          } : { ...aimPoint },
+          origin: attackOrigin,
+          impactPoint: resolvedImpactPoint,
         }))
         if (definition.combat.projectileKind) {
           pendingImpacts.push(createPendingImpact(
             timeSeconds,
             entity,
-            target as Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>,
+            resolvedTarget,
             definition.combat.damage,
             definition.combat.projectileKind,
-            aimPoint,
+            resolvedPendingPoint,
           ))
         } else if (target.kind === 'entity') {
           const targetIndex = targetLookup.entityIndexById.get(target.id)
@@ -2285,7 +2464,8 @@ export const stepWorldSimulation = (
                 const other = entities[otherIndex]
                 if (other.health <= 0 || hiddenEntityIds.has(other.id)) continue
                 if (entity.factionId !== 'neutral' && other.factionId === entity.factionId) continue
-                if (distance2d(other.transform, targetPoint) <= 2.4) {
+                if (Math.hypot(other.transform.x - targetPoint.x, other.transform.y - targetPoint.y,
+                  other.transform.z - targetPoint.z) <= 2.4) {
                   applyEntityDamage(index, otherIndex, cleaveSplash)
                 }
               }
@@ -2321,13 +2501,15 @@ export const stepWorldSimulation = (
             }
             entity = entities[index]
             if (defeated) {
-              if (activeCommand.type === 'attack') entity = { ...entity, activeCommand: undefined }
+              if (activeCommand.type === 'attack' && activeCommand.target.id === target.id) {
+                entity = { ...entity, activeCommand: undefined }
+              }
             }
           }
         } else if (target.kind === 'brick') {
-          events.push(makeEvent(timeSeconds, 'brick-hit', entity.id, target.id))
+          events.push(makeEvent(timeSeconds, 'brick-hit', entity.id, target.id, definition.combat.damage, { impactPoint: aimPoint }))
         } else if (target.kind === 'structure') {
-          events.push(makeEvent(timeSeconds, 'structure-hit', entity.id, target.id))
+          events.push(makeEvent(timeSeconds, 'structure-hit', entity.id, target.id, definition.combat.damage, { impactPoint: aimPoint }))
         }
       }
       entities[index] = entity
@@ -2374,44 +2556,17 @@ export const stepWorldSimulation = (
         entity = { ...entity, combat: { ...entity.combat, isBlocking: shouldRaiseShield } }
       }
     }
-    // If a ground melee unit is blocked by a gate/barricade/wall trying to reach an enemy, hack through the blocking brick!
+    // A blocked pursuit can pick another enemy. Masonry needs a direct attack order.
     if (
-      isAttack
+      activeCommand.type === 'attack'
+      && target.kind === 'entity'
       && entity.behaviorState === 'blocked'
-      && entity.controller !== 'player'
+      && entity.controller === 'rule'
+      && (activeCommand.autonomous || entity.mind.goals[0]?.target?.id !== target.id)
       && definition
       && !definition.combat.projectileKind
     ) {
-      let blockingBrickId: string | undefined
-      if (target.kind === 'entity' && bricks.length > 0) {
-        const toTargetX = targetPoint.x - entity.transform.x
-        const toTargetZ = targetPoint.z - entity.transform.z
-        const toTargetDist = Math.hypot(toTargetX, toTargetZ)
-        if (toTargetDist > 0.1) {
-          const dirX = toTargetX / toTargetDist
-          const dirZ = toTargetZ / toTargetDist
-          let bestBrickDist = 3.6
-          for (let bIdx = 0; bIdx < bricks.length; bIdx += 1) {
-            const brick = bricks[bIdx]
-            const bounds = getBrickBounds(brick)
-            if (!bounds || bounds.minY > entity.transform.y + 3.2 || bounds.maxY < entity.transform.y + 0.1) continue
-            const bx = (bounds.minX + bounds.maxX) / 2
-            const bz = (bounds.minZ + bounds.maxZ) / 2
-            const dx = bx - entity.transform.x
-            const dz = bz - entity.transform.z
-            const dist = Math.hypot(dx, dz)
-            if (dist >= bestBrickDist) continue
-            const forwardDot = dist > 0.01 ? (dx / dist) * dirX + (dz / dist) * dirZ : 1
-            if (forwardDot >= 0.25) {
-              bestBrickDist = dist
-              blockingBrickId = brick.id
-            }
-          }
-        }
-      }
-      entity = blockingBrickId
-        ? { ...entity, activeCommand: { type: 'attack', target: { kind: 'brick', id: blockingBrickId } }, behaviorState: 'attacking' }
-        : { ...entity, activeCommand: undefined, behaviorState: 'idle' }
+      entity = { ...entity, activeCommand: undefined, combat: { ...entity.combat, attackTargetId: undefined } }
     }
     if (movement.arrived && !isAttack) {
       if (activeCommand.type === 'follow') {

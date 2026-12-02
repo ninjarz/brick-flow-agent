@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeBrick } from './planUtils'
+import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
 import {
   THIRD_PERSON_JUMP_VELOCITY,
   createThirdPersonCollider,
@@ -30,6 +31,17 @@ const createGroundedState = (x = 0, y = 0, z = 0): ThirdPersonState => ({
 })
 
 describe('thirdPersonPhysics', () => {
+  it('keeps a controlled archer on a raised deck after stud geometry loads', async () => {
+    await loadLDrawGeneratedVisual(['3001'])
+    const collider = createThirdPersonCollider([makeBrick('brick-2x4', 'gray', 0, 10.8, 0)])
+    let state = createGroundedState(2, 12, 1)
+    for (let frame = 0; frame < 70; frame += 1) {
+      state = stepThirdPersonPhysics(state, idleInput, collider, 1 / 60)
+    }
+    expect(state.grounded).toBe(true)
+    expect(state.y).toBeCloseTo(12)
+  })
+
   it('moves forward relative to camera direction and faces the movement heading', () => {
     const collider = createThirdPersonCollider([])
     const next = stepThirdPersonPhysics(

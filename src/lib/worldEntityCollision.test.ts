@@ -38,4 +38,13 @@ describe('WorldEntity collision', () => {
     expect(point).toBeDefined()
     expect(Math.abs(point!.x) > 1 || Math.abs(point!.z) > 1).toBe(true)
   })
+
+  it('allows passage beneath a rampart defender and past a fallen unit', () => {
+    const definition = worldEntityDefinitionById.get('knight')!
+    const below = createWorldEntity(definition, { id: 'below', transform: { x: 3, z: 2 } })
+    const above = createWorldEntity(definition, { id: 'above', transform: { x: 3, y: 7.2, z: 2 } })
+    const fallen = { ...below, id: 'fallen', health: 0 }
+    expect(findNearestAvailableWorldEntityPoint(below, below.transform, [above, fallen]))
+      .toMatchObject({ x: 3, z: 2 })
+  })
 })

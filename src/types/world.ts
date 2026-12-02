@@ -13,8 +13,8 @@ export type WorldTargetRef =
 export type WorldEntityCommand =
   | { type: 'stop' }
   | { type: 'wander'; seed?: number }
-  | { type: 'move'; target: WorldTargetRef }
-  | { type: 'attack'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }> }
+  | { type: 'move'; target: WorldTargetRef; engage?: boolean }
+  | { type: 'attack'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; autonomous?: boolean }
   | { type: 'revive'; target: WorldTargetRef & { kind: 'entity' } }
   | { type: 'guard'; target: WorldTargetRef }
   | { type: 'follow'; target: WorldTargetRef & { kind: 'entity' } }

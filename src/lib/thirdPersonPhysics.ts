@@ -2,7 +2,7 @@ import { brickById } from '../data/basicBricks'
 import type { PlacedBrick } from '../types/bricks'
 import { getBrickLocalBounds } from './ldrawBounds'
 import { getLDrawSceneMatrix } from './ldrawSceneBatches'
-import { getBrickBounds } from './planUtils'
+import { getWorldBrickBodyBounds } from './worldObstacleIndex'
 
 export type ThirdPersonObb = {
   ox: number; oy: number; oz: number
@@ -118,7 +118,7 @@ const insertBrickIntoCollider = (
   entriesByBrickId: Map<string, { box: ThirdPersonBox; keys: string[]; brick: PlacedBrick }>,
   brick: PlacedBrick,
 ) => {
-  const b = getBrickBounds(brick)
+  const b = getWorldBrickBodyBounds(brick)
   if (!b) return
   const obb = buildBrickObb(brick)
   const entry: ThirdPersonBox = obb ? { brickId: brick.id, ...b, obb } : { brickId: brick.id, ...b }

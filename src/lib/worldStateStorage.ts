@@ -101,6 +101,10 @@ const parseStoredCommand = (value: unknown): WorldEntityCommand | undefined => {
   if (value.type === 'attack' && !['entity', 'brick', 'structure'].includes(target.kind)) return undefined
   if (value.type === 'revive' && target.kind !== 'entity') return undefined
   if (value.type === 'follow' && target.kind !== 'entity') return undefined
+  if (value.type === 'attack' && target.kind !== 'waypoint') {
+    return { type: 'attack', target, ...(value.autonomous === true ? { autonomous: true } : {}) }
+  }
+  if (value.type === 'move') return { type: 'move', target, ...(value.engage === true ? { engage: true } : {}) }
   if (value.type === 'interact') {
     const speechText = typeof value.speechText === 'string' ? value.speechText.trim().slice(0, 180) : ''
     return { type: value.type, target, ...(speechText ? { speechText } : {}) }

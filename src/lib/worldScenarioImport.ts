@@ -46,9 +46,17 @@ const remapCommand = (
   entityIdMap: Record<string, string>,
   brickIdMap: Record<string, string>,
   structureIdMap: Record<string, string>,
+  offset: { x: number; y: number; z: number },
 ): WorldEntityCommand | undefined => {
   if (command.type === 'stop' || command.type === 'wander') return { ...command }
   if (command.type === 'patrol') return undefined
+  if ((command.type === 'move' || command.type === 'guard') && command.target.kind === 'waypoint' &&
+    command.target.id.startsWith('point:')) {
+    const coordinates = command.target.id.slice(6).split(',').map(Number)
+    if (coordinates.length !== 3 || !coordinates.every(Number.isFinite)) return undefined
+    const [x, y, z] = coordinates
+    return { ...command, target: { kind: 'waypoint', id: `point:${x + offset.x},${y + offset.y},${z + offset.z}` } }
+  }
   const target = remapTarget(command.target, entityIdMap, brickIdMap, structureIdMap)
   if (!target) return undefined
   if (command.type === 'attack' && target.kind !== 'entity' && target.kind !== 'brick' && target.kind !== 'structure') return undefined
@@ -157,7 +165,7 @@ const remapScenarioWorld = (
       ...(importedStorylineId ? { storylineId: importedStorylineId } : {}),
       transform: { ...entity.transform, ...availablePoint },
       commandQueue: template.commandQueue
-        .map((command) => remapCommand(command, entityIdMap, maps.brickIdMap, maps.structureIdMap))
+        .map((command) => remapCommand(command, entityIdMap, maps.brickIdMap, maps.structureIdMap, maps.placementOffset))
         .filter((command): command is WorldEntityCommand => Boolean(command)),
       autonomy: {
         ...entity.autonomy,
@@ -271,7 +279,7 @@ const remapScenarioWorld = (
         }
         if (action.type === 'issue-command') {
           const entityId = entityIdMap[action.entityId]
-          const command = remapCommand(action.command, entityIdMap, maps.brickIdMap, maps.structureIdMap)
+          const command = remapCommand(action.command, entityIdMap, maps.brickIdMap, maps.structureIdMap, maps.placementOffset)
           return entityId && command ? [{ ...action, entityId, command }] : []
         }
         if (action.type === 'set-visibility') {
@@ -318,7 +326,7 @@ const remapScenarioWorld = (
           }
           if (action.type === 'issue-command') {
             const entityId = entityIdMap[action.entityId]
-            const command = remapCommand(action.command, entityIdMap, maps.brickIdMap, maps.structureIdMap)
+            const command = remapCommand(action.command, entityIdMap, maps.brickIdMap, maps.structureIdMap, maps.placementOffset)
             return entityId && command ? [{ ...action, entityId, command }] : []
           }
           if (action.type === 'set-visibility') {
