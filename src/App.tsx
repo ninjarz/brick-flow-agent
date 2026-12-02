@@ -40,7 +40,7 @@ import { defaultFinishedAssets, getFinishedAssetCounts, hogwartsAssetId, isFinis
 import { preparePlanGeometry } from './lib/planGeometry'
 import { formatBuildManualMarkdown, getAssemblyGuide, type BuildManual } from './lib/manualSerializer'
 import { getManualStepPage } from './lib/manualPagination'
-import { createBuildGraph, createSingleBrickSteps, countBricks, createBrickCollisionIndex, createPlanSpatialState, duplicateBrick, findNearestOpenPoseAround, findSupportedOpenPose, getBlockingBuildPlanIssues, getBrickPlacementDiagnostics, getBrickRawOverlapScore, getCollidingBrickIds, hasBrickCollision, isBrickAboveGround, makeBrick, snapBrickToPlan, summarizeBuildPlanIssues, validateBuildPlan } from './lib/planUtils'
+import { createSingleBrickSteps, countBricks, createBrickCollisionIndex, createPlanSpatialState, duplicateBrick, findNearestOpenPoseAround, findSupportedOpenPose, getBlockingBuildPlanIssues, getBrickPlacementDiagnostics, getBrickRawOverlapScore, getCollidingBrickIds, hasBrickCollision, isBrickAboveGround, makeBrick, snapBrickToPlan, summarizeBuildPlanIssues, validateBuildPlan } from './lib/planUtils'
 import { loadCatalogPreferences, type CatalogPackPreference } from './lib/catalogPreferences'
 import { getBrickWorldFrame, normalizeHorizontalStud, normalizeYStud, roundToGrid, STUD_PITCH_WORLD, translateBrickPose } from './lib/brickUnits'
 import { useI18n } from './lib/i18n'
@@ -2189,24 +2189,15 @@ function App() {
     })
   }, [planRef, setPlan])
 
-  // Optional gravity collapse: steady periodic check (never starved by rapid siege impacts, never runs while paused/placing)
-  const lastGravityCheckedBricksRef = useRef<PlacedBrick[] | null>(null)
-  useEffect(() => {
+  // Single-source-of-truth gravity collapse: directly consumes BrickScene's computed red-wireframe unsupported bricks
+  const handleUnsupportedBricksDetected = useCallback((unsupportedIds: string[]) => {
     if (!gravityCollapseEnabled || world.paused || placementSession || world.entities.length === 0) return
-    const runCheck = () => {
-      const currentBricks = planRef.current.bricks
-      if (currentBricks === lastGravityCheckedBricksRef.current) return
-      lastGravityCheckedBricksRef.current = currentBricks
-      if (currentBricks.length === 0 || currentBricks.length > 3500) return
-      const graph = createBuildGraph(currentBricks)
-      const unsupported = currentBricks.filter((brick) => !graph.groundedIds.has(brick.id))
-      if (unsupported.length === 0) return
-      window.dispatchEvent(new CustomEvent('brick-flow-spawn-collapse-debris', { detail: { bricks: unsupported } }))
-      handleThirdPersonDestroyBricks(new Set(unsupported.map((b) => b.id)))
-    }
-    runCheck()
-    const interval = window.setInterval(runCheck, 280)
-    return () => window.clearInterval(interval)
+    if (unsupportedIds.length === 0) return
+    const idSet = new Set(unsupportedIds)
+    const unsupported = planRef.current.bricks.filter((brick) => idSet.has(brick.id))
+    if (unsupported.length === 0) return
+    window.dispatchEvent(new CustomEvent('brick-flow-spawn-collapse-debris', { detail: { bricks: unsupported } }))
+    handleThirdPersonDestroyBricks(idSet)
   }, [gravityCollapseEnabled, handleThirdPersonDestroyBricks, placementSession, planRef, world.entities.length, world.paused])
 
   const handleThirdPersonCombatHit = useCallback((hit: FirstPersonCombatHit) => {
@@ -4121,6 +4112,7 @@ function App() {
               showHiddenObjects={showHiddenScenarioObjects}
               showWorldSpeechBubbles={worldSettings.showSpeechBubbles}
               showWorldNameplates={worldSettings.showNameplates}
+              onUnsupportedBricksChange={gravityCollapseEnabled && !world.paused && !placementSession && world.entities.length > 0 ? handleUnsupportedBricksDetected : undefined}
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}

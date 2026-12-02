@@ -88,6 +88,7 @@ export type BrickSceneProps = {
   cameraPeekEnabled?: boolean
   stabilityAnalysis?: StabilityAnalysis
   showSupportWarnings?: boolean
+  onUnsupportedBricksChange?: (unsupportedIds: string[]) => void
   displayColorByBrickId?: Map<string, string>
   transformsByBrickId?: Map<string, BrickSceneTransform>
   worldEntities?: WorldEntity[]
@@ -2930,6 +2931,7 @@ export const BrickScene = ({
   cameraPeekEnabled = true,
   stabilityAnalysis,
   showSupportWarnings = true,
+  onUnsupportedBricksChange,
   displayColorByBrickId,
   transformsByBrickId,
   worldEntities = emptySceneEntities,
@@ -3196,14 +3198,24 @@ export const BrickScene = ({
   }, [resolvedStabilityAnalysis, xrayDebug])
   const resolvedDisplayColorByBrickId = xrayColorByBrickId ?? displayColorByBrickId
   const [backgroundSupport, setBackgroundSupport] = useState<{ bricks: PlacedBrick[]; supported: Map<string, boolean> }>()
+  const latestSupportBricksRef = useRef(deferredSupportBricks)
+  const lastRequestedSupportBricksRef = useRef<PlacedBrick[] | null>(null)
+  latestSupportBricksRef.current = deferredSupportBricks
   useEffect(() => {
-    if (!showSupportWarnings || analysisPaused || deferredSupportBricks.length < backgroundAnalysisThreshold || resolvedStabilityAnalysis) return
+    if (!showSupportWarnings || analysisPaused || resolvedStabilityAnalysis) return
     let canceled = false
-    const timer = window.setTimeout(() => { void getEditorSupport(deferredSupportBricks).then(supported => {
-      if (!canceled) setBackgroundSupport({ bricks: deferredSupportBricks, supported })
-    }).catch(() => { /* Validation UI reports analysis failures; keep pending colours neutral. */ }) }, 300)
-    return () => { canceled = true; window.clearTimeout(timer) }
-  }, [deferredSupportBricks, resolvedStabilityAnalysis, analysisPaused, showSupportWarnings])
+    const runSupport = () => {
+      const targetBricks = latestSupportBricksRef.current
+      if (targetBricks.length < backgroundAnalysisThreshold || targetBricks === lastRequestedSupportBricksRef.current) return
+      lastRequestedSupportBricksRef.current = targetBricks
+      void getEditorSupport(targetBricks).then((supported) => {
+        if (!canceled) setBackgroundSupport({ bricks: targetBricks, supported })
+      }).catch(() => { /* Validation UI reports analysis failures; keep pending colours neutral. */ })
+    }
+    runSupport()
+    const interval = window.setInterval(runSupport, 280)
+    return () => { canceled = true; window.clearInterval(interval) }
+  }, [resolvedStabilityAnalysis, analysisPaused, showSupportWarnings])
   const supportedByBrickId = useMemo(() => {
     void ldrawBoundsVersion
     if (!showSupportWarnings) return new Map<string, boolean>()
@@ -3221,6 +3233,17 @@ export const BrickScene = ({
       buildGraph.groundedIds.has(brick.id) && isVoxelPlantSupported(brick, deferredSupportBricks),
     ]))
   }, [backgroundSupport, deferredSupportBricks, ldrawBoundsVersion, resolvedStabilityAnalysis, showSupportWarnings])
+
+  useEffect(() => {
+    if (!onUnsupportedBricksChange) return
+    const unsupportedIds: string[] = []
+    for (const [brickId, supported] of supportedByBrickId) {
+      if (supported === false) unsupportedIds.push(brickId)
+    }
+    if (unsupportedIds.length > 0) {
+      onUnsupportedBricksChange(unsupportedIds)
+    }
+  }, [onUnsupportedBricksChange, supportedByBrickId])
 
   const effectiveSupportedByBrickId = useMemo(() => {
     if (!blockedCollisionIds?.length) return supportedByBrickId
