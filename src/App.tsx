@@ -81,7 +81,19 @@ import { loadImportDiagnostics, saveImportDiagnostic, type ImportDiagnostic } fr
 import type { BrickColor, BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
 import type { AssemblyIssue, AssemblyModuleProgress } from './lib/llmAssembly'
 import type { AgenticStatus } from './lib/agenticBuild/loop'
-import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from './types/world'
+import { defaultWorldSettings, type WorldDirectorTurn, type WorldEntity, type WorldEntityCommand, type WorldEntityControllerKind, type WorldSettings, type WorldState } from './types/world'
+
+const WORLD_SETTINGS_STORAGE_KEY = 'brick-flow-world-settings'
+const loadWorldSettings = (): WorldSettings => {
+  try {
+    const raw = window.localStorage.getItem(WORLD_SETTINGS_STORAGE_KEY)
+    if (!raw) return defaultWorldSettings
+    const parsed = JSON.parse(raw) as Partial<WorldSettings>
+    return { ...defaultWorldSettings, ...parsed }
+  } catch {
+    return defaultWorldSettings
+  }
+}
 import './App.css'
 
 const BrickScene = lazy(() => import('./components/BrickScene').then((module) => ({ default: module.BrickScene })))
@@ -302,8 +314,20 @@ function App() {
   const [isFileDragActive, setIsFileDragActive] = useState(false)
   const fileDragDepthRef = useRef(0)
   const [isStabilityLabOpen, setIsStabilityLabOpen] = useState(false)
+  const [worldSettings, setWorldSettings] = useState<WorldSettings>(loadWorldSettings)
+  const updateWorldSettings = useCallback((patch: Partial<WorldSettings>) => {
+    setWorldSettings((current) => {
+      const next = { ...current, ...patch }
+      try {
+        window.localStorage.setItem(WORLD_SETTINGS_STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
+      return next
+    })
+  }, [])
   const [isTavernOpen, setIsTavernOpen] = useState(false)
-  const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(true)
+  const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => loadWorldSettings().autoOpenStoryDock)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
   const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
@@ -369,7 +393,19 @@ function App() {
   const [hitmarkerTone, setHitmarkerTone] = useState<'none' | 'brick' | 'enemy'>('none')
   const [weaponCooldown, setWeaponCooldown] = useState<{ key: number; durationSeconds: number }>({ key: 0, durationSeconds: 0 })
   const [isShieldBlocking, setIsShieldBlocking] = useState(false)
-  const [gravityCollapseEnabled, setGravityCollapseEnabled] = useState(false)
+  const gravityCollapseEnabled = worldSettings.gravityCollapseEnabled
+  const setGravityCollapseEnabled = useCallback((value: boolean | ((current: boolean) => boolean)) => {
+    setWorldSettings((current) => {
+      const nextEnabled = typeof value === 'function' ? value(current.gravityCollapseEnabled) : value
+      const next = { ...current, gravityCollapseEnabled: nextEnabled }
+      try {
+        window.localStorage.setItem(WORLD_SETTINGS_STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+      return next
+    })
+  }, [])
   const [squadCommandToast, setSquadCommandToast] = useState('')
   const [fpCompassPose, setFpCompassPose] = useState<{ yaw: number; x: number; z: number }>({ yaw: 0, x: 0, z: 0 })
   const lastBlockedDamageAtRef = useRef(-1)
@@ -3463,7 +3499,7 @@ function App() {
     setWorldEntityPlacement(undefined)
     setAssetImportFrameVersion((version) => version + 1)
     setIsAssetLibraryOpen(false)
-    if (mode === 'start' && Boolean(scenario.scenario)) {
+    if (mode === 'start' && worldSettings.autoOpenStoryDock && Boolean(scenario.scenario)) {
       setIsWorldStoryDockOpen(true)
       setStoryDockOpenRequest(request => request + 1)
     } else if (mode === 'start') {
@@ -4057,6 +4093,8 @@ function App() {
               hiddenBrickIds={hiddenScenarioBrickIds}
               hiddenWorldEntityIds={hiddenScenarioEntityIds}
               showHiddenObjects={showHiddenScenarioObjects}
+              showWorldSpeechBubbles={worldSettings.showSpeechBubbles}
+              showWorldNameplates={worldSettings.showNameplates}
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
@@ -4510,6 +4548,8 @@ function App() {
           <WorldTavern
             world={world}
             llmConfigured={llmConfigComplete}
+            worldSettings={worldSettings}
+            onUpdateWorldSettings={updateWorldSettings}
             onContinueStory={() => {
               setStoryDockOpenRequest(request => request + 1)
               setIsTavernOpen(false)

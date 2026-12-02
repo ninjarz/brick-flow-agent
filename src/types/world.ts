@@ -493,3 +493,17 @@ export type WorldDirectorCheckpoint = Omit<WorldState, 'narrative'> & {
   narrative: Omit<WorldNarrativeState, 'directorTurns'>
   directorTurnIds: string[]
 }
+
+export type WorldSettings = {
+  autoOpenStoryDock: boolean
+  gravityCollapseEnabled: boolean
+  showSpeechBubbles: boolean
+  showNameplates: boolean
+}
+
+export const defaultWorldSettings: WorldSettings = {
+  autoOpenStoryDock: false,
+  gravityCollapseEnabled: false,
+  showSpeechBubbles: true,
+  showNameplates: true,
+}

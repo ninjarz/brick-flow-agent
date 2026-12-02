@@ -97,6 +97,8 @@ export type BrickSceneProps = {
   hiddenBrickIds?: string[]
   hiddenWorldEntityIds?: string[]
   showHiddenObjects?: boolean
+  showWorldSpeechBubbles?: boolean
+  showWorldNameplates?: boolean
   worldEntityPlacementPreview?: WorldEntity
   selectedWorldEntityId?: string
   controlledWorldEntityId?: string
@@ -2648,7 +2650,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   )
 }
 
-const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, onSelect, onDestroyBricks }: {
+const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, onSelect, onDestroyBricks }: {
   entities: WorldEntity[]
   events: WorldEvent[]
   bricks: PlacedBrick[]
@@ -2660,6 +2662,8 @@ const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, pr
   placementActive: boolean
   hiddenEntityIdSet: Set<string>
   showHiddenObjects: boolean
+  showSpeechBubbles?: boolean
+  showNameplates?: boolean
   onSelect?: (id: string) => void
   onDestroyBricks?: (brickIds: Set<string>) => void
 }) => {
@@ -2671,7 +2675,7 @@ const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, pr
     () => renderedEntities.filter((entity) => !hiddenEntityIdSet.has(entity.id)),
     [hiddenEntityIdSet, renderedEntities],
   )
-  const showAllNameplates = solidRenderedEntities.length <= 24
+  const showAllNameplates = showNameplates && solidRenderedEntities.length <= 24
   return (
     <group>
     {renderedEntities.map((entity) => (
@@ -2681,14 +2685,14 @@ const WorldEntityScene = ({ entities, events, bricks, elapsedSeconds, paused, pr
         paused={paused}
         elapsedSeconds={elapsedSeconds}
         selected={entity.id === selectedId}
-        showNameplate={showAllNameplates || entity.id === selectedId}
+        showNameplate={showAllNameplates || (showNameplates && entity.id === selectedId)}
         placementActive={placementActive}
         ghost={hiddenEntityIdSet.has(entity.id)}
         onSelect={onSelect}
       />
     ))}
     <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
-    <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} />
+    {showSpeechBubbles && <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} />}
     {preview && <WorldEntityMesh entity={preview} ghost />}
     <WorldCombatSkillVfx
       events={events}
@@ -2931,6 +2935,8 @@ export const BrickScene = ({
   hiddenBrickIds = emptySceneIds,
   hiddenWorldEntityIds = emptySceneIds,
   showHiddenObjects = false,
+  showWorldSpeechBubbles = true,
+  showWorldNameplates = true,
   worldEntityPlacementPreview,
   selectedWorldEntityId,
   controlledWorldEntityId,
@@ -3360,6 +3366,8 @@ export const BrickScene = ({
           placementActive={placementActive}
           hiddenEntityIdSet={hiddenWorldEntityIdSet}
           showHiddenObjects={showHiddenObjects}
+          showSpeechBubbles={showWorldSpeechBubbles}
+          showNameplates={showWorldNameplates}
           onSelect={sceneCallbacks.onSelectWorldEntity}
           onDestroyBricks={onThirdPersonDestroyBricks}
         />

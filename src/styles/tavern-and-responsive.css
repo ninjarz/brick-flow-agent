@@ -214,8 +214,64 @@
 }
 
 .tavern-content > .tavern-memory-panel,
-.tavern-content > .tavern-chronicle {
+.tavern-content > .tavern-chronicle,
+.tavern-content > .tavern-settings {
   min-height: 220px;
+}
+
+.tavern-settings {
+  grid-column: 1 / -1;
+}
+
+.tavern-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.tavern-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid #eadfc9;
+  border-radius: 10px;
+  background: #fffdf8;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.tavern-setting-row:hover {
+  border-color: #d8be8d;
+  background: #fff9ed;
+}
+
+.tavern-setting-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tavern-setting-row strong {
+  color: #451a03;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tavern-setting-row small {
+  color: #785f42;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.tavern-setting-row input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  accent-color: #0284c7;
+  cursor: pointer;
 }
 
 .tavern-content > .tavern-quest {

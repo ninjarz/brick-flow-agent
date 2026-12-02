@@ -1143,7 +1143,7 @@ describe('WorldEntity simulation', () => {
     const attacker = createWorldEntity(catapult, { id: 'red-cat', factionId: 'red', transform: { x: -12, z: 0 } })
     const target = createWorldEntity(archer, { id: 'blue-arch', factionId: 'blue', transform: { x: 0, z: 0 } })
     const bystander = createWorldEntity(archer, { id: 'blue-bystander', factionId: 'blue', transform: { x: 2, z: 0 } })
-    let world = {
+    const world = {
       ...createEmptyWorldState('plan-1'),
       entities: [attacker, target, bystander],
       pendingImpacts: [{
@@ -1157,8 +1157,8 @@ describe('WorldEntity simulation', () => {
       }],
     }
 
-    world = stepWorldSimulation(world, [], 0.1)
-    const launchedBystander = world.entities.find((e) => e.id === bystander.id)!
+    const next = stepWorldSimulation(world, [], 0.1)
+    const launchedBystander = next.entities.find((e) => e.id === bystander.id)!
     expect(launchedBystander.physics).toBeDefined()
     expect(launchedBystander.transform.y).toBeGreaterThan(0.2)
     expect(launchedBystander.transform.x).toBeGreaterThan(2)

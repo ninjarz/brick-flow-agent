@@ -1,17 +1,19 @@
-import { Activity, Beer, BookOpen, CheckCircle2, Circle, Copy, LockKeyhole, Pause, Pencil, Play, Plus, RotateCcw, Save, Trash2, Users, X } from 'lucide-react'
+import { Activity, Beer, BookOpen, CheckCircle2, Circle, Copy, LockKeyhole, Pause, Pencil, Play, Plus, RotateCcw, Save, Settings, Trash2, Users, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useI18n } from '../lib/i18n'
 import { formatWorldEvent } from '../lib/worldNarrative'
 import { createWorldScenarioFlow, duplicateWorldScenarioFlow, resetWorldScenarioFlow } from '../lib/worldScenarioAuthoring'
 import { getWorldScenarioPlaybackLane, getWorldScenarioRuntimeStatus } from '../lib/worldScenarioScheduler'
 import { validateWorldScenario } from '../lib/worldScenarioValidation'
-import type { WorldScenarioRuntime, WorldState } from '../types/world'
+import { defaultWorldSettings, type WorldScenarioRuntime, type WorldSettings, type WorldState } from '../types/world'
 import { WorldScenarioEditor } from './WorldScenarioEditor'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 
 type WorldTavernProps = {
   world: WorldState
   llmConfigured: boolean
+  worldSettings: WorldSettings
+  onUpdateWorldSettings: (patch: Partial<WorldSettings>) => void
   onClearHistory: () => void
   onUpdateScenario: (scenario: WorldScenarioRuntime) => void
   onAddScenario: (scenario: WorldScenarioRuntime) => void
@@ -35,6 +37,8 @@ type ScenarioEditSession = {
 export const WorldTavern = ({
   world,
   llmConfigured,
+  worldSettings,
+  onUpdateWorldSettings,
   onClearHistory,
   onUpdateScenario,
   onAddScenario,
@@ -48,7 +52,7 @@ export const WorldTavern = ({
 }: WorldTavernProps) => {
   const { locale, t } = useI18n()
   const [selectedEntityId, setSelectedEntityId] = useState(world.entities[0]?.id ?? '')
-  const [view, setView] = useState<'story' | 'character' | 'history' | 'author'>('story')
+  const [view, setView] = useState<'story' | 'character' | 'history' | 'author' | 'settings'>('story')
   const [confirmClear, setConfirmClear] = useState(false)
   const [chronicleScope, setChronicleScope] = useState<'world' | 'character'>('world')
   const [scenarioEditSession, setScenarioEditSession] = useState<ScenarioEditSession | null>(null)
@@ -208,6 +212,7 @@ export const WorldTavern = ({
                 ['character', '角色档案', 'Characters'],
                 ['history', '事件记录', 'History'],
                 ['author', '编辑剧情', 'Author'],
+                ['settings', '世界设置', 'Settings'],
               ] as const).map(([id, zh, en]) => (
                 <button key={id} type="button" aria-pressed={view === id}
                   onClick={() => { setView(id); setConfirmClear(false) }}>{locale === 'zh-CN' ? zh : en}</button>
@@ -575,6 +580,73 @@ export const WorldTavern = ({
                 ))}
               </ol>
               {visibleEvents.length === 0 && <p className="muted">{t('tavern.noEvents')}</p>}
+            </section>}
+
+            {view === 'settings' && <section className="tavern-settings">
+              <header className="tavern-section-header">
+                <h3><Settings size={16} />{locale === 'zh-CN' ? '世界设置' : 'World Settings'}</h3>
+                <button
+                  type="button"
+                  onClick={() => onUpdateWorldSettings(defaultWorldSettings)}
+                >
+                  <RotateCcw size={13} />
+                  {locale === 'zh-CN' ? '恢复默认' : 'Reset defaults'}
+                </button>
+              </header>
+              <div className="tavern-settings-list">
+                <label className="tavern-setting-row">
+                  <div>
+                    <strong>{locale === 'zh-CN' ? '自动弹出剧情对话框' : 'Auto-open story dialogue'}</strong>
+                    <small>{locale === 'zh-CN'
+                      ? '关闭后，刷新页面或切换世界场景时不会自动弹出底部「剧情对话」窗口，需手动点击「剧情」打开。'
+                      : 'When off, refreshing or switching world scenarios will not auto-open the bottom story dialogue dock.'}</small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={worldSettings.autoOpenStoryDock}
+                    onChange={(event) => onUpdateWorldSettings({ autoOpenStoryDock: event.target.checked })}
+                  />
+                </label>
+                <label className="tavern-setting-row">
+                  <div>
+                    <strong>{locale === 'zh-CN' ? '结构重力坍塌' : 'Structural gravity collapse'}</strong>
+                    <small>{locale === 'zh-CN'
+                      ? '开启后，战斗中被破坏而失去支撑的悬空砖块会自动判定为坠落碎裂（仅影响世界模拟，不影响搭建模式）。'
+                      : 'When on, bricks that lose structural support during world battles automatically collapse (does not affect building).'}</small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={worldSettings.gravityCollapseEnabled}
+                    onChange={(event) => onUpdateWorldSettings({ gravityCollapseEnabled: event.target.checked })}
+                  />
+                </label>
+                <label className="tavern-setting-row">
+                  <div>
+                    <strong>{locale === 'zh-CN' ? '显示 3D 角色对话气泡' : 'Show 3D character speech bubbles'}</strong>
+                    <small>{locale === 'zh-CN'
+                      ? '控制 3D 战场中角色头顶的对话与战斗台词气泡；大规模 50 人混战时关闭可获得更清爽的视野。'
+                      : 'Show floating dialogue and combat speech bubbles above characters in 3D view.'}</small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={worldSettings.showSpeechBubbles}
+                    onChange={(event) => onUpdateWorldSettings({ showSpeechBubbles: event.target.checked })}
+                  />
+                </label>
+                <label className="tavern-setting-row">
+                  <div>
+                    <strong>{locale === 'zh-CN' ? '显示 3D 角色姓名牌' : 'Show 3D character nameplates'}</strong>
+                    <small>{locale === 'zh-CN'
+                      ? '关闭后隐藏 3D 场景中的悬浮姓名文字，保留阵营光环与血条。'
+                      : 'Hide floating character name labels in the 3D scene while keeping faction rings and health bars.'}</small>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={worldSettings.showNameplates}
+                    onChange={(event) => onUpdateWorldSettings({ showNameplates: event.target.checked })}
+                  />
+                </label>
+              </div>
             </section>}
 
           </div>
