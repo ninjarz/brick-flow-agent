@@ -1,0 +1,111 @@
+import { useSyncExternalStore } from 'react'
+import type { PlacedBrick } from '../types/bricks'
+
+export type FirstPersonCompassPose = { yaw: number; x: number; z: number }
+export type FirstPersonHitmarkerTone = 'none' | 'brick' | 'enemy'
+export type FirstPersonWeaponCooldown = { key: number; durationSeconds: number }
+
+export type DebrisBurstCue = {
+  bricks: PlacedBrick[]
+  destroyedIds: Set<string>
+  impact: { x: number; y: number; z: number }
+  maxDebris: number
+}
+
+export type FirstPersonHudState = {
+  compassPose: FirstPersonCompassPose
+  hitmarkerTone: FirstPersonHitmarkerTone
+  weaponCooldown: FirstPersonWeaponCooldown
+  isShieldBlocking: boolean
+  squadCommandToast: string
+}
+
+const initialState: FirstPersonHudState = {
+  compassPose: { yaw: 0, x: 0, z: 0 },
+  hitmarkerTone: 'none',
+  weaponCooldown: { key: 0, durationSeconds: 0 },
+  isShieldBlocking: false,
+  squadCommandToast: '',
+}
+
+let state: FirstPersonHudState = initialState
+const listeners = new Set<() => void>()
+const debrisListeners = new Set<(cue: DebrisBurstCue) => void>()
+
+let hitmarkerTimer: number | undefined
+let toastTimer: number | undefined
+
+const emit = () => {
+  for (const listener of listeners) listener()
+}
+
+export const firstPersonHudStore = {
+  getState: () => state,
+  subscribe: (listener: () => void) => {
+    listeners.add(listener)
+    return () => { listeners.delete(listener) }
+  },
+  setCompassPose: (pose: FirstPersonCompassPose) => {
+    if (
+      Math.abs(state.compassPose.yaw - pose.yaw) < 0.004
+      && Math.abs(state.compassPose.x - pose.x) < 0.05
+      && Math.abs(state.compassPose.z - pose.z) < 0.05
+    ) return
+    state = { ...state, compassPose: pose }
+    emit()
+  },
+  triggerHitmarker: (enemy: boolean) => {
+    state = { ...state, hitmarkerTone: enemy ? 'enemy' : 'brick' }
+    emit()
+    if (typeof window !== 'undefined') {
+      window.clearTimeout(hitmarkerTimer)
+      hitmarkerTimer = window.setTimeout(() => {
+        state = { ...state, hitmarkerTone: 'none' }
+        emit()
+      }, 180)
+    }
+  },
+  triggerWeaponCooldown: (durationSeconds: number) => {
+    if (durationSeconds <= 0) return
+    state = {
+      ...state,
+      weaponCooldown: { key: state.weaponCooldown.key + 1, durationSeconds },
+    }
+    emit()
+  },
+  setShieldBlocking: (blocking: boolean) => {
+    if (state.isShieldBlocking === blocking) return
+    state = { ...state, isShieldBlocking: blocking }
+    emit()
+  },
+  showSquadToast: (message: string) => {
+    state = { ...state, squadCommandToast: message }
+    emit()
+    if (typeof window !== 'undefined') {
+      window.clearTimeout(toastTimer)
+      toastTimer = window.setTimeout(() => {
+        state = { ...state, squadCommandToast: '' }
+        emit()
+      }, 2400)
+    }
+  },
+  reset: () => {
+    state = initialState
+    emit()
+  },
+  emitDebrisBurst: (cue: DebrisBurstCue) => {
+    for (const listener of debrisListeners) listener(cue)
+  },
+  subscribeDebrisBurst: (listener: (cue: DebrisBurstCue) => void) => {
+    debrisListeners.add(listener)
+    return () => { debrisListeners.delete(listener) }
+  },
+}
+
+export const useFirstPersonHudSelector = <T,>(selector: (hud: FirstPersonHudState) => T): T => (
+  useSyncExternalStore(
+    firstPersonHudStore.subscribe,
+    () => selector(firstPersonHudStore.getState()),
+    () => selector(initialState),
+  )
+)

@@ -17,10 +17,9 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gamepad2, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Swords, Trash2, Undo2, Unlink2, Volume2, VolumeX, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
-import { LazyBrickGlyph } from './components/LazyBrickGlyph'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
 import type { BrickSceneTransform, BrickSceneViewMode } from './components/BrickScene'
 import type { FirstPersonCombatHit } from './components/scene/ThirdPersonCharacterController'
@@ -81,8 +80,11 @@ import { loadImportDiagnostics, saveImportDiagnostic, type ImportDiagnostic } fr
 import type { BrickColor, BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
 import type { AssemblyIssue, AssemblyModuleProgress } from './lib/llmAssembly'
 import type { AgenticStatus } from './lib/agenticBuild/loop'
-import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldSettings, WorldState } from './types/world'
-import { loadWorldSettings, saveWorldSettings } from './lib/worldSettings'
+import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from './types/world'
+import { FirstPersonHudOverlay } from './components/FirstPersonHudOverlay'
+import { useWorldSettings } from './hooks/useWorldSettings'
+import { resolveStructuralHitDestruction } from './lib/worldDestruction'
+import { firstPersonHudStore } from './stores/firstPersonHudStore'
 import './App.css'
 
 const BrickScene = lazy(() => import('./components/BrickScene').then((module) => ({ default: module.BrickScene })))
@@ -303,16 +305,9 @@ function App() {
   const [isFileDragActive, setIsFileDragActive] = useState(false)
   const fileDragDepthRef = useRef(0)
   const [isStabilityLabOpen, setIsStabilityLabOpen] = useState(false)
-  const [worldSettings, setWorldSettings] = useState<WorldSettings>(loadWorldSettings)
-  const updateWorldSettings = useCallback((patch: Partial<WorldSettings>) => {
-    setWorldSettings((current) => {
-      const next = { ...current, ...patch }
-      saveWorldSettings(next)
-      return next
-    })
-  }, [])
+  const { worldSettings, updateWorldSettings, gravityCollapseEnabled, setGravityCollapseEnabled } = useWorldSettings()
   const [isTavernOpen, setIsTavernOpen] = useState(false)
-  const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => loadWorldSettings().autoOpenStoryDock)
+  const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => worldSettings.autoOpenStoryDock)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
   const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
@@ -376,21 +371,8 @@ function App() {
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
-  const [hitmarkerTone, setHitmarkerTone] = useState<'none' | 'brick' | 'enemy'>('none')
-  const [weaponCooldown, setWeaponCooldown] = useState<{ key: number; durationSeconds: number }>({ key: 0, durationSeconds: 0 })
-  const [isShieldBlocking, setIsShieldBlocking] = useState(false)
-  const gravityCollapseEnabled = worldSettings.gravityCollapseEnabled
-  const setGravityCollapseEnabled = useCallback((value: boolean | ((current: boolean) => boolean)) => {
-    setWorldSettings((current) => {
-      const nextEnabled = typeof value === 'function' ? value(current.gravityCollapseEnabled) : value
-      const next = { ...current, gravityCollapseEnabled: nextEnabled }
-      saveWorldSettings(next)
-      return next
-    })
-  }, [])
-  const [squadCommandToast, setSquadCommandToast] = useState('')
-  const [fpCompassPose, setFpCompassPose] = useState<{ yaw: number; x: number; z: number }>({ yaw: 0, x: 0, z: 0 })
   const lastBlockedDamageAtRef = useRef(-1)
+  const processedDestructionEventIdsRef = useRef(new Set<string>())
   const worldResetSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const controlledWorldEntity = useMemo(
@@ -407,32 +389,6 @@ function App() {
     }
   }, [controlledWorldEntity, controlledWorldEntityId])
   useEffect(() => {
-    let hitTimer: number | undefined
-    let toastTimer: number | undefined
-    const showToast = (msg: string) => {
-      setSquadCommandToast(msg)
-      if (toastTimer !== undefined) window.clearTimeout(toastTimer)
-      toastTimer = window.setTimeout(() => setSquadCommandToast(''), 2200)
-    }
-    const onHitmarker = (event: Event) => {
-      const enemy = Boolean((event as CustomEvent<{ enemy?: boolean }>).detail?.enemy)
-      setHitmarkerTone((prev) => (prev === 'enemy' && !enemy ? 'enemy' : enemy ? 'enemy' : 'brick'))
-      if (hitTimer !== undefined) window.clearTimeout(hitTimer)
-      hitTimer = window.setTimeout(() => setHitmarkerTone('none'), 180)
-    }
-    const onCooldown = (event: Event) => {
-      const durationSeconds = Number((event as CustomEvent<{ durationSeconds?: number }>).detail?.durationSeconds ?? 0.5)
-      setWeaponCooldown((prev) => ({ key: prev.key + 1, durationSeconds }))
-    }
-    const onShieldBlock = (event: Event) => {
-      setIsShieldBlocking(Boolean((event as CustomEvent<{ blocking?: boolean }>).detail?.blocking))
-    }
-    const onCompass = (event: Event) => {
-      const detail = (event as CustomEvent<{ yaw?: number; x?: number; z?: number }>).detail
-      if (detail && typeof detail.yaw === 'number') {
-        setFpCompassPose({ yaw: detail.yaw, x: detail.x ?? 0, z: detail.z ?? 0 })
-      }
-    }
     const onSwitchAlly = () => {
       const currentId = controlledWorldEntityId
       if (!currentId) return
@@ -463,8 +419,8 @@ function App() {
         }),
       }))
       setControlledWorldEntityId(nextAlly.id)
-      setIsShieldBlocking(false)
-      showToast(locale === 'zh-CN' ? `已切换操控：${nextAlly.name}` : `Switched to: ${nextAlly.name}`)
+      firstPersonHudStore.setShieldBlocking(false)
+      firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `已切换操控：${nextAlly.name}` : `Switched to: ${nextAlly.name}`)
     }
     const onSquadCommand = (event: Event) => {
       const detail = (event as CustomEvent<{
@@ -507,29 +463,19 @@ function App() {
         })
         if (orderedCount > 0) {
           if (detail.kind === 'rally') {
-            showToast(locale === 'zh-CN' ? `${orderedCount} 名友军正在集结跟随` : `${orderedCount} allies rallying to you`)
+            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `${orderedCount} 名友军正在集结跟随` : `${orderedCount} allies rallying to you`)
           } else if (detail.kind === 'attack') {
-            showToast(locale === 'zh-CN' ? `全队集火：${detail.targetName ?? ''}` : `Squad focusing: ${detail.targetName ?? ''}`)
+            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `全队集火：${detail.targetName ?? ''}` : `Squad focusing: ${detail.targetName ?? ''}`)
           } else {
-            showToast(locale === 'zh-CN' ? `${orderedCount} 名友军向标记点推进` : `${orderedCount} allies advancing to ping`)
+            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `${orderedCount} 名友军向标记点推进` : `${orderedCount} allies advancing to ping`)
           }
         }
         return { ...prev, entities: nextEntities }
       })
     }
-    window.addEventListener('brick-flow-fp-hitmarker', onHitmarker)
-    window.addEventListener('brick-flow-fp-cooldown', onCooldown)
-    window.addEventListener('brick-flow-fp-shield-block', onShieldBlock)
-    window.addEventListener('brick-flow-fp-compass', onCompass)
     window.addEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
     window.addEventListener('brick-flow-fp-squad-command', onSquadCommand)
     return () => {
-      if (hitTimer !== undefined) window.clearTimeout(hitTimer)
-      if (toastTimer !== undefined) window.clearTimeout(toastTimer)
-      window.removeEventListener('brick-flow-fp-hitmarker', onHitmarker)
-      window.removeEventListener('brick-flow-fp-cooldown', onCooldown)
-      window.removeEventListener('brick-flow-fp-shield-block', onShieldBlock)
-      window.removeEventListener('brick-flow-fp-compass', onCompass)
       window.removeEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
       window.removeEventListener('brick-flow-fp-squad-command', onSquadCommand)
     }
@@ -549,7 +495,7 @@ function App() {
 
   const resetWorldScene = useCallback(() => {
     setControlledWorldEntityId('')
-    setIsShieldBlocking(false)
+    firstPersonHudStore.reset()
     destroyedBricksHistoryRef.current = []
 
     // 1. If this is a built-in world scenario (even after page reload), rebuild it fresh so all buildings & units restore 100%
@@ -610,13 +556,13 @@ function App() {
 
   // Play metallic shield block SFX when the controlled Knight blocks an incoming hit
   useEffect(() => {
-    if (!controlledWorldEntity || !isShieldBlocking) return
+    if (!controlledWorldEntity || !firstPersonHudStore.getState().isShieldBlocking) return
     const lastHitAt = controlledWorldEntity.combat.lastDamagedAtSeconds
     if (lastHitAt !== undefined && lastHitAt !== lastBlockedDamageAtRef.current && world.elapsedSeconds - lastHitAt < 0.3) {
       lastBlockedDamageAtRef.current = lastHitAt
       playShieldBlockSound()
     }
-  }, [controlledWorldEntity, isShieldBlocking, world.elapsedSeconds])
+  }, [controlledWorldEntity, world.elapsedSeconds])
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -2089,7 +2035,7 @@ function App() {
       }))
     }
     setControlledWorldEntityId('')
-    setIsShieldBlocking(false)
+    firstPersonHudStore.setShieldBlocking(false)
   }, [controlledWorldEntityId, setWorld])
 
   // Populate default 1-9 hotbar slots once per plan so building/breaking never reshuffles slots
@@ -2170,6 +2116,27 @@ function App() {
     })
   }, [planRef, setPlan])
 
+  // Authoritative structural destruction from simulation events (decoupled from 3D VFX rendering)
+  useEffect(() => {
+    if (world.paused || world.events.length === 0) return
+    const { destroyedIds, bursts } = resolveStructuralHitDestruction(
+      planRef.current.bricks,
+      planRef.current.structures ?? [],
+      world.events,
+      processedDestructionEventIdsRef.current,
+      world.elapsedSeconds,
+    )
+    if (processedDestructionEventIdsRef.current.size > 600) {
+      const recentEventIds = new Set(world.events.map((ev) => ev.id))
+      for (const id of processedDestructionEventIdsRef.current) {
+        if (!recentEventIds.has(id)) processedDestructionEventIdsRef.current.delete(id)
+      }
+    }
+    if (destroyedIds.size === 0) return
+    for (const burst of bursts) firstPersonHudStore.emitDebrisBurst(burst)
+    handleThirdPersonDestroyBricks(destroyedIds)
+  }, [handleThirdPersonDestroyBricks, planRef, world.elapsedSeconds, world.events, world.paused])
+
   // Single-source-of-truth gravity collapse: directly consumes BrickScene's computed red-wireframe unsupported bricks
   const handleUnsupportedBricksDetected = useCallback((unsupportedIds: string[]) => {
     if (!gravityCollapseEnabled || world.paused || placementSession || world.entities.length === 0) return
@@ -2177,7 +2144,13 @@ function App() {
     const idSet = new Set(unsupportedIds)
     const unsupported = planRef.current.bricks.filter((brick) => idSet.has(brick.id))
     if (unsupported.length === 0) return
-    window.dispatchEvent(new CustomEvent('brick-flow-spawn-collapse-debris', { detail: { bricks: unsupported } }))
+    const first = unsupported[0]
+    firstPersonHudStore.emitDebrisBurst({
+      bricks: unsupported,
+      destroyedIds: idSet,
+      impact: { x: first.pose.xStud, y: Math.max(0.5, first.pose.yStud - 0.5), z: first.pose.zStud },
+      maxDebris: 24,
+    })
     handleThirdPersonDestroyBricks(idSet)
   }, [gravityCollapseEnabled, handleThirdPersonDestroyBricks, placementSession, planRef, world.entities.length, world.paused])
 
@@ -2254,7 +2227,7 @@ function App() {
       })
       if (hitEnemy) {
         queueMicrotask(() => {
-          window.dispatchEvent(new CustomEvent('brick-flow-fp-hitmarker', { detail: { enemy: true } }))
+          firstPersonHudStore.triggerHitmarker(true)
         })
       }
       return changed ? { ...current, entities: updatedEntities } : current
@@ -4193,188 +4166,24 @@ function App() {
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
           />
-          {controlledWorldEntity && (() => {
-            const cardinals: Array<{ label: string; angle: number }> = [
-              { label: 'N', angle: Math.PI },
-              { label: 'NE', angle: Math.PI * 0.75 },
-              { label: 'E', angle: Math.PI * 0.5 },
-              { label: 'SE', angle: Math.PI * 0.25 },
-              { label: 'S', angle: 0 },
-              { label: 'SW', angle: -Math.PI * 0.25 },
-              { label: 'W', angle: -Math.PI * 0.5 },
-              { label: 'NW', angle: -Math.PI * 0.75 },
-            ]
-            const relPercent = (angle: number) => {
-              const delta = Math.atan2(Math.sin(angle - fpCompassPose.yaw), Math.cos(angle - fpCompassPose.yaw))
-              return 50 - (delta / (Math.PI * 0.65)) * 50
-            }
-            return (
-              <div className="fp-compass-bar" aria-hidden="true">
-                {cardinals.map((c) => {
-                  const left = relPercent(c.angle)
-                  if (left < 4 || left > 96) return null
-                  return (
-                    <span key={c.label} className="fp-compass-tick" style={{ left: `${left.toFixed(1)}%` }}>
-                      {c.label}
-                    </span>
-                  )
-                })}
-                {world.entities.map((other) => {
-                  if (other.id === controlledWorldEntity.id || other.health <= 0) return null
-                  const dx = other.transform.x - fpCompassPose.x
-                  const dz = other.transform.z - fpCompassPose.z
-                  if (dx * dx + dz * dz > 36 * 36) return null
-                  const bearing = Math.atan2(dx, dz)
-                  const left = relPercent(bearing)
-                  if (left < 3 || left > 97) return null
-                  const isAlly = controlledWorldEntity.factionId !== 'neutral' && other.factionId === controlledWorldEntity.factionId
-                  return (
-                    <span
-                      key={other.id}
-                      className={`fp-compass-blip ${isAlly ? 'ally' : 'enemy'}`}
-                      style={{ left: `${left.toFixed(1)}%` }}
-                    />
-                  )
-                })}
-              </div>
-            )
-          })()}
-          {controlledWorldEntity && squadCommandToast && (
-            <div className="fp-squad-toast" role="status">{squadCommandToast}</div>
+          {controlledWorldEntity && (
+            <FirstPersonHudOverlay
+              controlledEntity={controlledWorldEntity}
+              entities={world.entities}
+              elapsedSeconds={world.elapsedSeconds}
+              isPointerLocked={isThirdPersonPointerLocked}
+              sfxMuted={sfxMuted}
+              hotbarIndex={thirdPersonHotbarIndex}
+              hotbar={thirdPersonHotbar}
+              onToggleSfxMute={() => {
+                const next = !sfxMuted
+                setSfxMuted(next)
+                setSoundMuted(next)
+              }}
+              onSelectHotbarIndex={setThirdPersonHotbarIndex}
+              onExit={() => exitThirdPersonControl(controlledWorldEntity.id, controlledWorldEntity.transform)}
+            />
           )}
-          {controlledWorldEntity && controlledWorldEntity.combat.lastDamagedAtSeconds !== undefined
-            && world.elapsedSeconds >= controlledWorldEntity.combat.lastDamagedAtSeconds
-            && world.elapsedSeconds - controlledWorldEntity.combat.lastDamagedAtSeconds < 0.45 && (
-              <div className="first-person-damage-vignette" aria-hidden="true" />
-            )}
-          {controlledWorldEntity && isThirdPersonPointerLocked && (
-            <div className="third-person-crosshair" aria-hidden="true">
-              {hitmarkerTone !== 'none' && (
-                <span className={`third-person-hitmarker tone-${hitmarkerTone}`} />
-              )}
-            </div>
-          )}
-          {controlledWorldEntity && !isThirdPersonPointerLocked && (
-            <button
-              type="button"
-              className="third-person-relock-banner"
-              onClick={() => window.dispatchEvent(new Event('brick-flow-third-person-relock'))}
-            >
-              {t('worldEntity.clickToLockMouse')}
-            </button>
-          )}
-          {controlledWorldEntity && (() => {
-            const controlledDef = worldEntityDefinitionById.get(controlledWorldEntity.definitionId)
-            const hpRatio = Math.max(0, Math.min(1, controlledWorldEntity.health / Math.max(1, controlledWorldEntity.maxHealth)))
-            const hpTone = hpRatio > 0.6 ? 'healthy' : hpRatio > 0.3 ? 'warning' : 'critical'
-            const isRecentlyHit = controlledWorldEntity.combat.lastDamagedAtSeconds !== undefined
-              && world.elapsedSeconds >= controlledWorldEntity.combat.lastDamagedAtSeconds
-              && world.elapsedSeconds - controlledWorldEntity.combat.lastDamagedAtSeconds < 0.45
-            const showSelfHeal = Boolean(controlledWorldEntity.combat.lastHealAmount)
-              && (controlledWorldEntity.combat.healIndicatorExpiresAtSeconds ?? 0) > world.elapsedSeconds
-            return (
-            <div className="third-person-hud-stack">
-              <div className="third-person-hud" role="status">
-                <Gamepad2 size={16} />
-                <strong>{controlledWorldEntity.name}</strong>
-                <span>
-                  {locale === 'zh-CN'
-                    ? `0 武器 · 1-9 搭砖 · Tab 切人 · Q/E 指挥${controlledWorldEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
-                    : `0 Weapon · 1-9 Build · Tab Switch · Q/E Squad${controlledWorldEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
-                </span>
-                <button
-                  type="button"
-                  className="third-person-mute-button"
-                  aria-label={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
-                  title={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
-                  onClick={() => {
-                    const next = !sfxMuted
-                    setSfxMuted(next)
-                    setSoundMuted(next)
-                  }}
-                >
-                  {sfxMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                </button>
-                <button
-                  type="button"
-                  className="third-person-exit-button"
-                  onClick={() => exitThirdPersonControl(controlledWorldEntity.id, controlledWorldEntity.transform)}
-                >
-                  {t('worldEntity.exitThirdPerson')}
-                </button>
-              </div>
-              <div className={`first-person-status-bar${isRecentlyHit ? ' damaged' : ''}`} aria-label={locale === 'zh-CN' ? '角色状态与数值' : 'Character health and stats'}>
-                <div className="fp-health-group">
-                  <span className="fp-health-label">HP</span>
-                  <div className="fp-health-track">
-                    <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
-                  </div>
-                  <strong className="fp-health-value">{Math.ceil(controlledWorldEntity.health)} / {controlledWorldEntity.maxHealth}</strong>
-                  {showSelfHeal && (
-                    <span className="fp-self-heal-badge">+{controlledWorldEntity.combat.lastHealAmount}</span>
-                  )}
-                  {isShieldBlocking && (
-                    <span className="fp-block-badge">{locale === 'zh-CN' ? '举盾 -50%' : 'BLOCK -50%'}</span>
-                  )}
-                </div>
-                {controlledDef && (
-                  <div className="fp-stats-group">
-                    <span className="fp-stat-chip role-chip">
-                      <i className={`faction-${controlledWorldEntity.factionId}`} />
-                      {controlledDef.displayName}
-                    </span>
-                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>
-                    {controlledWorldEntity.definitionId === 'priest' && (
-                      <span className="fp-stat-chip heal-chip">{locale === 'zh-CN' ? '治疗' : 'HEAL'} <strong>+12</strong></span>
-                    )}
-                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '射程' : 'RNG'} <strong>{controlledWorldEntity.definitionId === 'priest' ? 11 : controlledDef.combat.attackRangeStuds}</strong></span>
-                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '冷却' : 'CD'} <strong>{controlledDef.combat.cooldownSeconds}s</strong></span>
-                    <span className="fp-stat-chip">{locale === 'zh-CN' ? '移速' : 'SPD'} <strong>{controlledDef.movement.speedStudsPerSecond}</strong></span>
-                  </div>
-                )}
-              </div>
-              <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
-                <button
-                  type="button"
-                  className={`third-person-hotbar-slot weapon-slot${thirdPersonHotbarIndex === 0 ? ' active' : ''}`}
-                  title={`0: ${t(`worldEntity.skill.${controlledWorldEntity.definitionId}`)}`}
-                  onClick={() => setThirdPersonHotbarIndex(0)}
-                >
-                  <span className="hotbar-index">0</span>
-                  <Swords size={18} />
-                  {weaponCooldown.key > 0 && (
-                    <span
-                      key={weaponCooldown.key}
-                      className="hotbar-cooldown-sweep"
-                      style={{ animationDuration: `${weaponCooldown.durationSeconds}s` }}
-                      aria-hidden="true"
-                    />
-                  )}
-                </button>
-                {thirdPersonHotbar.length > 0 && <span className="third-person-hotbar-divider" aria-hidden="true" />}
-                {thirdPersonHotbar.map((slot, index) => (
-                  <button
-                    key={`${index}:${slot.brickId}`}
-                    type="button"
-                    data-hotbar-brick-slot={index}
-                    className={`third-person-hotbar-slot${thirdPersonHotbarIndex === index + 1 ? ' active' : ''}`}
-                    title={`${index + 1}: ${slot.name}`}
-                    onClick={() => setThirdPersonHotbarIndex(index + 1)}
-                  >
-                    <span className="hotbar-index">{index + 1}</span>
-                    <LazyBrickGlyph
-                      brickId={slot.brickId}
-                      kind={slot.kind}
-                      footprint={slot.footprint}
-                      color={slot.color}
-                      className="hotbar-glyph"
-                    />
-                  </button>
-                ))}
-              </div>
-            </div>
-            )
-          })()}
           {selectedWorldEntity && !activeControlledWorldEntityId && (
             <Suspense fallback={null}>
               <WorldEntityEditorPanel

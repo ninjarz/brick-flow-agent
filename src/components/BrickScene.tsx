@@ -2654,11 +2654,9 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   )
 }
 
-const WorldEntityScene = ({ entities, events, bricks, structures, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, onSelect, onDestroyBricks }: {
+const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, onSelect }: {
   entities: WorldEntity[]
   events: WorldEvent[]
-  bricks: PlacedBrick[]
-  structures: BrickStructure[]
   elapsedSeconds: number
   paused: boolean
   preview?: WorldEntity
@@ -2670,7 +2668,6 @@ const WorldEntityScene = ({ entities, events, bricks, structures, elapsedSeconds
   showSpeechBubbles?: boolean
   showNameplates?: boolean
   onSelect?: (id: string) => void
-  onDestroyBricks?: (brickIds: Set<string>) => void
 }) => {
   const renderedEntities = useMemo(
     () => entities.filter((entity) => entity.id !== controlledEntityId && (showHiddenObjects || !hiddenEntityIdSet.has(entity.id))),
@@ -2702,11 +2699,8 @@ const WorldEntityScene = ({ entities, events, bricks, structures, elapsedSeconds
     <WorldCombatSkillVfx
       events={events}
       entities={renderedEntities}
-      bricks={bricks}
-      structures={structures}
       elapsedSeconds={elapsedSeconds}
       paused={paused}
-      onDestroyBricks={onDestroyBricks}
     />
     </group>
   )
@@ -2911,7 +2905,6 @@ const StabilityOverlay = ({ analysis }: { analysis: StabilityAnalysis }) => {
 const emptySceneIds: string[] = []
 const emptySceneBricks: PlacedBrick[] = []
 const emptySceneEntities: WorldEntity[] = []
-const emptySceneStructures: BrickStructure[] = []
 const emptySceneEvents: NonNullable<BrickSceneProps['worldEvents']> = []
 
 export const BrickScene = ({
@@ -2937,7 +2930,6 @@ export const BrickScene = ({
   displayColorByBrickId,
   transformsByBrickId,
   worldEntities = emptySceneEntities,
-  worldStructures = emptySceneStructures,
   worldEvents = emptySceneEvents,
   worldElapsedSeconds = 0,
   worldPaused = false,
@@ -3387,8 +3379,6 @@ export const BrickScene = ({
         <WorldEntityScene
           entities={worldEntities}
           events={worldEvents}
-          structures={worldStructures}
-          bricks={visibleBricks}
           elapsedSeconds={worldElapsedSeconds}
           paused={worldPaused}
           preview={worldEntityPlacementPreview}
@@ -3400,7 +3390,6 @@ export const BrickScene = ({
           showSpeechBubbles={showWorldSpeechBubbles}
           showNameplates={showWorldNameplates}
           onSelect={sceneCallbacks.onSelectWorldEntity}
-          onDestroyBricks={onThirdPersonDestroyBricks}
         />
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}
         {bricks.length === 0 && (

@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { updateBlastReticleUniforms } from '../../lib/cameraPeekShader'
 import {
   CATAPULT_BLAST_RADIUS,
@@ -337,6 +338,7 @@ export const ThirdPersonCharacterController = ({
         } else if (roleId === 'knight') {
           isBlockingRef.current = true
           if (entityRef.current) entityRef.current.combat.isBlocking = true
+          firstPersonHudStore.setShieldBlocking(true)
           window.dispatchEvent(new CustomEvent('brick-flow-fp-shield-block', { detail: { blocking: true } }))
           invalidate()
         }
@@ -347,6 +349,7 @@ export const ThirdPersonCharacterController = ({
       if (!isBlockingRef.current) return
       isBlockingRef.current = false
       if (entityRef.current) entityRef.current.combat.isBlocking = false
+      firstPersonHudStore.setShieldBlocking(false)
       window.dispatchEvent(new CustomEvent('brick-flow-fp-shield-block', { detail: { blocking: false } }))
       invalidate()
     }
@@ -575,9 +578,7 @@ export const ThirdPersonCharacterController = ({
     const perfNow = performance.now()
     if (perfNow - lastCompassEmitRef.current >= 66) {
       lastCompassEmitRef.current = perfNow
-      window.dispatchEvent(new CustomEvent('brick-flow-fp-compass', {
-        detail: { yaw: lookYaw, x: syncedNext.x, z: syncedNext.z },
-      }))
+      firstPersonHudStore.setCompassPose({ yaw: lookYaw, x: syncedNext.x, z: syncedNext.z })
     }
 
     // Continuous center-crosshair raycast only while holding a brick (slots 1-9)
@@ -755,7 +756,7 @@ export const ThirdPersonCharacterController = ({
         )
         debrisRef.current = [...debrisRef.current.slice(-24), ...newDebris]
         onDestroyBricksRef.current?.(destroyedIds)
-        window.dispatchEvent(new CustomEvent('brick-flow-fp-hitmarker', { detail: { enemy: false } }))
+        firstPersonHudStore.triggerHitmarker(false)
       }
       // Apply the exact same balanced class damage to characters in the skill radius
       const combatDef = worldEntityDefinitionById.get(roleId)?.combat
@@ -842,7 +843,7 @@ export const ThirdPersonCharacterController = ({
       const now = performance.now() / 1000
       if (now - lastSkillTimeRef.current >= CATAPULT_COOLDOWN_SECONDS) {
         lastSkillTimeRef.current = now
-        window.dispatchEvent(new CustomEvent('brick-flow-fp-cooldown', { detail: { durationSeconds: CATAPULT_COOLDOWN_SECONDS } }))
+        firstPersonHudStore.triggerWeaponCooldown(CATAPULT_COOLDOWN_SECONDS)
         const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
         const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
         const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)

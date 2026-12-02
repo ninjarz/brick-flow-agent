@@ -1,0 +1,234 @@
+import { Gamepad2, Swords, Volume2, VolumeX } from 'lucide-react'
+import { memo } from 'react'
+import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { useI18n } from '../lib/i18n'
+import { useFirstPersonHudSelector } from '../stores/firstPersonHudStore'
+import type { BrickColor, BrickDefinition } from '../types/bricks'
+import type { WorldEntity } from '../types/world'
+import { LazyBrickGlyph } from './LazyBrickGlyph'
+
+export type FirstPersonHotbarSlot = {
+  brickId: string
+  name: string
+  kind: BrickDefinition['kind']
+  footprint: BrickDefinition['footprint']
+  color: BrickColor
+}
+
+type FirstPersonHudOverlayProps = {
+  controlledEntity: WorldEntity
+  entities: WorldEntity[]
+  elapsedSeconds: number
+  isPointerLocked: boolean
+  sfxMuted: boolean
+  hotbarIndex: number
+  hotbar: FirstPersonHotbarSlot[]
+  onToggleSfxMute: () => void
+  onSelectHotbarIndex: (index: number) => void
+  onExit: () => void
+}
+
+const COMPASS_CARDINALS: ReadonlyArray<{ label: string; angle: number }> = [
+  { label: 'N', angle: Math.PI },
+  { label: 'NE', angle: Math.PI * 0.75 },
+  { label: 'E', angle: Math.PI * 0.5 },
+  { label: 'SE', angle: Math.PI * 0.25 },
+  { label: 'S', angle: 0 },
+  { label: 'SW', angle: -Math.PI * 0.25 },
+  { label: 'W', angle: -Math.PI * 0.5 },
+  { label: 'NW', angle: -Math.PI * 0.75 },
+]
+
+export const FirstPersonHudOverlay = memo(({
+  controlledEntity,
+  entities,
+  elapsedSeconds,
+  isPointerLocked,
+  sfxMuted,
+  hotbarIndex,
+  hotbar,
+  onToggleSfxMute,
+  onSelectHotbarIndex,
+  onExit,
+}: FirstPersonHudOverlayProps) => {
+  const { locale, t } = useI18n()
+  const compassPose = useFirstPersonHudSelector((hud) => hud.compassPose)
+  const hitmarkerTone = useFirstPersonHudSelector((hud) => hud.hitmarkerTone)
+  const weaponCooldown = useFirstPersonHudSelector((hud) => hud.weaponCooldown)
+  const isShieldBlocking = useFirstPersonHudSelector((hud) => hud.isShieldBlocking)
+  const squadCommandToast = useFirstPersonHudSelector((hud) => hud.squadCommandToast)
+
+  const relPercent = (angle: number) => {
+    const delta = Math.atan2(Math.sin(angle - compassPose.yaw), Math.cos(angle - compassPose.yaw))
+    return 50 - (delta / (Math.PI * 0.65)) * 50
+  }
+
+  const controlledDef = worldEntityDefinitionById.get(controlledEntity.definitionId)
+  const hpRatio = Math.max(0, Math.min(1, controlledEntity.health / Math.max(1, controlledEntity.maxHealth)))
+  const hpTone = hpRatio > 0.6 ? 'healthy' : hpRatio > 0.3 ? 'warning' : 'critical'
+  const isRecentlyHit = controlledEntity.combat.lastDamagedAtSeconds !== undefined
+    && elapsedSeconds >= controlledEntity.combat.lastDamagedAtSeconds
+    && elapsedSeconds - controlledEntity.combat.lastDamagedAtSeconds < 0.45
+  const showSelfHeal = Boolean(controlledEntity.combat.lastHealAmount)
+    && (controlledEntity.combat.healIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
+
+  return (
+    <>
+      <div className="fp-compass-bar" aria-hidden="true">
+        {COMPASS_CARDINALS.map((c) => {
+          const left = relPercent(c.angle)
+          if (left < 4 || left > 96) return null
+          return (
+            <span key={c.label} className="fp-compass-tick" style={{ left: `${left.toFixed(1)}%` }}>
+              {c.label}
+            </span>
+          )
+        })}
+        {entities.map((other) => {
+          if (other.id === controlledEntity.id || other.health <= 0) return null
+          const dx = other.transform.x - compassPose.x
+          const dz = other.transform.z - compassPose.z
+          if (dx * dx + dz * dz > 36 * 36) return null
+          const bearing = Math.atan2(dx, dz)
+          const left = relPercent(bearing)
+          if (left < 3 || left > 97) return null
+          const isAlly = controlledEntity.factionId !== 'neutral' && other.factionId === controlledEntity.factionId
+          return (
+            <span
+              key={other.id}
+              className={`fp-compass-blip ${isAlly ? 'ally' : 'enemy'}`}
+              style={{ left: `${left.toFixed(1)}%` }}
+            />
+          )
+        })}
+      </div>
+
+      {squadCommandToast && (
+        <div className="fp-squad-toast" role="status">{squadCommandToast}</div>
+      )}
+
+      {isRecentlyHit && (
+        <div className="first-person-damage-vignette" aria-hidden="true" />
+      )}
+
+      {isPointerLocked && (
+        <div className="third-person-crosshair" aria-hidden="true">
+          {hitmarkerTone !== 'none' && (
+            <span className={`third-person-hitmarker tone-${hitmarkerTone}`} />
+          )}
+        </div>
+      )}
+
+      {!isPointerLocked && (
+        <button
+          type="button"
+          className="third-person-relock-banner"
+          onClick={() => window.dispatchEvent(new Event('brick-flow-third-person-relock'))}
+        >
+          {t('worldEntity.clickToLockMouse')}
+        </button>
+      )}
+
+      <div className="third-person-hud-stack">
+        <div className="third-person-hud" role="status">
+          <Gamepad2 size={16} />
+          <strong>{controlledEntity.name}</strong>
+          <span>
+            {locale === 'zh-CN'
+              ? `0 武器 · 1-9 搭砖 · Tab 切人 · Q/E 指挥${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
+              : `0 Weapon · 1-9 Build · Tab Switch · Q/E Squad${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
+          </span>
+          <button
+            type="button"
+            className="third-person-mute-button"
+            aria-label={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
+            title={sfxMuted ? t('worldEntity.unmuteSfx') : t('worldEntity.muteSfx')}
+            onClick={onToggleSfxMute}
+          >
+            {sfxMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
+          <button
+            type="button"
+            className="third-person-exit-button"
+            onClick={onExit}
+          >
+            {t('worldEntity.exitThirdPerson')}
+          </button>
+        </div>
+
+        <div className={`first-person-status-bar${isRecentlyHit ? ' damaged' : ''}`} aria-label={locale === 'zh-CN' ? '角色状态与数值' : 'Character health and stats'}>
+          <div className="fp-health-group">
+            <span className="fp-health-label">HP</span>
+            <div className="fp-health-track">
+              <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
+            </div>
+            <strong className="fp-health-value">{Math.ceil(controlledEntity.health)} / {controlledEntity.maxHealth}</strong>
+            {showSelfHeal && (
+              <span className="fp-self-heal-badge">+{controlledEntity.combat.lastHealAmount}</span>
+            )}
+            {isShieldBlocking && (
+              <span className="fp-block-badge">{locale === 'zh-CN' ? '举盾 -50%' : 'BLOCK -50%'}</span>
+            )}
+          </div>
+          {controlledDef && (
+            <div className="fp-stats-group">
+              <span className="fp-stat-chip role-chip">
+                <i className={`faction-${controlledEntity.factionId}`} />
+                {controlledDef.displayName}
+              </span>
+              <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>
+              {controlledEntity.definitionId === 'priest' && (
+                <span className="fp-stat-chip heal-chip">{locale === 'zh-CN' ? '治疗' : 'HEAL'} <strong>+12</strong></span>
+              )}
+              <span className="fp-stat-chip">{locale === 'zh-CN' ? '射程' : 'RNG'} <strong>{controlledEntity.definitionId === 'priest' ? 11 : controlledDef.combat.attackRangeStuds}</strong></span>
+              <span className="fp-stat-chip">{locale === 'zh-CN' ? '冷却' : 'CD'} <strong>{controlledDef.combat.cooldownSeconds}s</strong></span>
+              <span className="fp-stat-chip">{locale === 'zh-CN' ? '移速' : 'SPD'} <strong>{controlledDef.movement.speedStudsPerSecond}</strong></span>
+            </div>
+          )}
+        </div>
+
+        <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
+          <button
+            type="button"
+            className={`third-person-hotbar-slot weapon-slot${hotbarIndex === 0 ? ' active' : ''}`}
+            title={`0: ${t(`worldEntity.skill.${controlledEntity.definitionId}`)}`}
+            onClick={() => onSelectHotbarIndex(0)}
+          >
+            <span className="hotbar-index">0</span>
+            <Swords size={18} />
+            {weaponCooldown.key > 0 && (
+              <span
+                key={weaponCooldown.key}
+                className="hotbar-cooldown-sweep"
+                style={{ animationDuration: `${weaponCooldown.durationSeconds}s` }}
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          {hotbar.length > 0 && <span className="third-person-hotbar-divider" aria-hidden="true" />}
+          {hotbar.map((slot, index) => (
+            <button
+              key={`${index}:${slot.brickId}`}
+              type="button"
+              data-hotbar-brick-slot={index}
+              className={`third-person-hotbar-slot${hotbarIndex === index + 1 ? ' active' : ''}`}
+              title={`${index + 1}: ${slot.name}`}
+              onClick={() => onSelectHotbarIndex(index + 1)}
+            >
+              <span className="hotbar-index">{index + 1}</span>
+              <LazyBrickGlyph
+                brickId={slot.brickId}
+                kind={slot.kind}
+                footprint={slot.footprint}
+                color={slot.color}
+                className="hotbar-glyph"
+              />
+            </button>
+          ))}
+        </div>
+      </div>
+    </>
+  )
+})
+
+FirstPersonHudOverlay.displayName = 'FirstPersonHudOverlay'

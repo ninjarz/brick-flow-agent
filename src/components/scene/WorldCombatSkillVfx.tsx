@@ -3,7 +3,6 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import {
   CATAPULT_BLAST_RADIUS,
-  getBrickIdsInBlastRadius,
   spawnDebrisFromBricks,
   stepDebrisFragments,
   type ActiveBoulder,
@@ -18,7 +17,7 @@ import {
   playHealRepairSound,
   playSwordSwingSound,
 } from '../../lib/soundEffects'
-import type { BrickStructure, PlacedBrick } from '../../types/bricks'
+import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import type { WorldEntity, WorldEvent } from '../../types/world'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
@@ -50,37 +49,18 @@ const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
 export const WorldCombatSkillVfx = ({
   events,
   entities,
-  bricks,
-  structures,
   elapsedSeconds,
   paused,
-  onDestroyBricks,
 }: {
   events: WorldEvent[]
   entities: WorldEntity[]
-  bricks: PlacedBrick[]
-  structures: BrickStructure[]
   elapsedSeconds: number
   paused: boolean
-  onDestroyBricks?: (brickIds: Set<string>) => void
 }) => {
-  const bricksRef = useRef(bricks)
-  const onDestroyBricksRef = useRef(onDestroyBricks)
-  bricksRef.current = bricks
-  onDestroyBricksRef.current = onDestroyBricks
-
   const projectiles = useMemo(
     () => getWorldProjectileVisuals(events, entities, elapsedSeconds),
     [elapsedSeconds, entities, events],
   )
-
-  const structureById = useMemo(() => new Map(structures.map(structure => [structure.id, structure])), [structures])
-  const structuralHits = useMemo(() => events.flatMap(event => {
-    const { id, type, targetId, impactPoint, projectileKind, timeSeconds } = event
-    return (type === 'brick-hit' || type === 'structure-hit') && projectileKind !== 'arrow'
-      && impactPoint && targetId && elapsedSeconds - timeSeconds <= 0.75
-      ? [{ id, type, targetId, impactPoint, projectileKind }] : []
-  }), [events, elapsedSeconds])
 
   const scheduled = useMemo(() => {
     const entityById = new Map(entities.map((entity) => [entity.id, entity]))
@@ -211,13 +191,6 @@ export const WorldCombatSkillVfx = ({
     visualTimeRef.current = elapsedSeconds
   }, [elapsedSeconds])
 
-  const triggeredDestructionIdsRef = useRef(new Set<string>())
-  useEffect(() => {
-    const recentIds = new Set(structuralHits.map(hit => hit.id))
-    for (const id of triggeredDestructionIdsRef.current) {
-      if (!recentIds.has(id)) triggeredDestructionIdsRef.current.delete(id)
-    }
-  }, [structuralHits])
   const playedAudioIdsRef = useRef(new Set<string>())
   const debrisRef = useRef<DebrisFragment[]>([])
   const nextDebrisIdRef = useRef(50000)
@@ -226,64 +199,23 @@ export const WorldCombatSkillVfx = ({
   const [activeEffects, setActiveEffects] = useState<SkillVfxEvent[]>([])
   const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
 
-  useEffect(() => {
-    const onCollapseDebris = (event: Event) => {
-      const falling = (event as CustomEvent<{ bricks?: PlacedBrick[] }>).detail?.bricks
-      if (!falling || falling.length === 0) return
-      const ids = new Set(falling.map((b) => b.id))
-      const first = falling[0]
-      const origin = {
-        x: first.pose.xStud,
-        y: Math.max(0.5, first.pose.yStud - 0.5),
-        z: first.pose.zStud,
-      }
-      const spawned = spawnDebrisFromBricks(
-        falling,
-        ids,
-        origin,
-        () => nextDebrisIdRef.current++,
-        24,
-      )
-      debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
-      invalidate()
-    }
-    window.addEventListener('brick-flow-spawn-collapse-debris', onCollapseDebris)
-    return () => window.removeEventListener('brick-flow-spawn-collapse-debris', onCollapseDebris)
-  }, [invalidate])
+  useEffect(() => firstPersonHudStore.subscribeDebrisBurst((cue) => {
+    if (cue.bricks.length === 0 || cue.destroyedIds.size === 0) return
+    const spawned = spawnDebrisFromBricks(
+      cue.bricks,
+      cue.destroyedIds,
+      cue.impact,
+      () => nextDebrisIdRef.current++,
+      cue.maxDebris,
+    )
+    debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
+    invalidate()
+  }), [invalidate])
 
   useFrame((_state, delta) => {
     const dt = Math.min(delta, 0.05)
     if (!paused) visualTimeRef.current += dt
     const tNow = visualTimeRef.current
-
-    // Confirmed structural hits remove masonry: stone boulders blast all nearby bricks
-    // within CATAPULT_BLAST_RADIUS (matching first-person catapult destruction).
-    if (!paused && structuralHits.length > 0) {
-      const destroyedIds = new Set<string>()
-      for (const hit of structuralHits) {
-        if (triggeredDestructionIdsRef.current.has(hit.id)) continue
-        triggeredDestructionIdsRef.current.add(hit.id)
-        const impact = hit.impactPoint
-        const isStone = hit.projectileKind === 'stone'
-        const candidateBricks = isStone
-          ? bricksRef.current.filter((brick) => !destroyedIds.has(brick.id))
-          : (() => {
-              const targetIds = new Set(hit.type === 'structure-hit' ? structureById.get(hit.targetId)?.brickIds : [hit.targetId])
-              return targetIds.size > 0
-                ? bricksRef.current.filter((brick) => targetIds.has(brick.id) && !destroyedIds.has(brick.id))
-                : []
-            })()
-        if (candidateBricks.length === 0) continue
-        const blastRadius = isStone ? CATAPULT_BLAST_RADIUS : 2.2
-        const hitIds = getBrickIdsInBlastRadius(candidateBricks, impact, blastRadius)
-        if (hit.type === 'brick-hit' && !destroyedIds.has(hit.targetId)) hitIds.add(hit.targetId)
-        for (const id of hitIds) destroyedIds.add(id)
-        if (hitIds.size === 0) continue
-        const spawned = spawnDebrisFromBricks(candidateBricks, hitIds, impact, () => nextDebrisIdRef.current++, isStone ? 24 : 14)
-        debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
-      }
-      if (destroyedIds.size > 0) onDestroyBricksRef.current?.(destroyedIds)
-    }
 
     const nextProjectiles: ActiveBoulder[] = []
     for (let i = 0; i < projectiles.length; i++) {
