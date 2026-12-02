@@ -256,21 +256,30 @@ export const WorldCombatSkillVfx = ({
     if (!paused) visualTimeRef.current += dt
     const tNow = visualTimeRef.current
 
-    // Only confirmed hits on bricks or structures remove masonry. The blast
-    // animation for a shot at a character has no authority over the build.
+    // Confirmed structural hits remove masonry: stone boulders blast all nearby bricks
+    // within CATAPULT_BLAST_RADIUS (matching first-person catapult destruction).
     if (!paused && structuralHits.length > 0) {
       const destroyedIds = new Set<string>()
       for (const hit of structuralHits) {
         if (triggeredDestructionIdsRef.current.has(hit.id)) continue
         triggeredDestructionIdsRef.current.add(hit.id)
         const impact = hit.impactPoint
-        const targetIds = new Set(hit.type === 'structure-hit' ? structureById.get(hit.targetId)?.brickIds : [hit.targetId])
-        if (targetIds.size === 0) continue
-        const targetBricks = bricksRef.current.filter(brick => targetIds.has(brick.id) && !destroyedIds.has(brick.id))
-        const hitIds = getBrickIdsInBlastRadius(targetBricks, impact, hit.projectileKind === 'stone' ? CATAPULT_BLAST_RADIUS : 2.2)
+        const isStone = hit.projectileKind === 'stone'
+        const candidateBricks = isStone
+          ? bricksRef.current.filter((brick) => !destroyedIds.has(brick.id))
+          : (() => {
+              const targetIds = new Set(hit.type === 'structure-hit' ? structureById.get(hit.targetId)?.brickIds : [hit.targetId])
+              return targetIds.size > 0
+                ? bricksRef.current.filter((brick) => targetIds.has(brick.id) && !destroyedIds.has(brick.id))
+                : []
+            })()
+        if (candidateBricks.length === 0) continue
+        const blastRadius = isStone ? CATAPULT_BLAST_RADIUS : 2.2
+        const hitIds = getBrickIdsInBlastRadius(candidateBricks, impact, blastRadius)
+        if (hit.type === 'brick-hit' && !destroyedIds.has(hit.targetId)) hitIds.add(hit.targetId)
         for (const id of hitIds) destroyedIds.add(id)
         if (hitIds.size === 0) continue
-        const spawned = spawnDebrisFromBricks(targetBricks, hitIds, impact, () => nextDebrisIdRef.current++, 18)
+        const spawned = spawnDebrisFromBricks(candidateBricks, hitIds, impact, () => nextDebrisIdRef.current++, isStone ? 24 : 14)
         debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
       }
       if (destroyedIds.size > 0) onDestroyBricksRef.current?.(destroyedIds)
