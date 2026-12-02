@@ -141,7 +141,7 @@ export const WorldCombatSkillVfx = ({
           y: impact.y,
           z: impact.z,
           yaw,
-          radius: CATAPULT_BLAST_RADIUS,
+          radius: CATAPULT_BLAST_RADIUS + 0.6,
           destroysBricks: true,
         })
       } else if (ev.projectileKind === 'arrow' || roleId === 'archer') {
@@ -181,18 +181,19 @@ export const WorldCombatSkillVfx = ({
       } else {
         const duration = getSkillDuration('cleave')
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
+        const isStructuralStrike = Boolean(ev.targetId && !target)
         items.push({
           eventId: ev.id,
           id: numericId,
           kind: 'cleave',
           startTimeSeconds: ev.timeSeconds,
           durationSeconds: duration,
-          x: origin.x,
-          y: Math.max(0.8, origin.y - 0.5),
-          z: origin.z,
+          x: isStructuralStrike ? impact.x : origin.x,
+          y: isStructuralStrike ? Math.max(0.6, impact.y) : Math.max(0.8, origin.y - 0.5),
+          z: isStructuralStrike ? impact.z : origin.z,
           yaw,
-          radius: 2.4,
-          destroysBricks: false,
+          radius: isStructuralStrike ? 2.2 : 2.4,
+          destroysBricks: isStructuralStrike,
         })
       }
     }

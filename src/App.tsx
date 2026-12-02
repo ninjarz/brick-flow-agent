@@ -383,6 +383,7 @@ function App() {
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
+  const previousControlledControllerRef = useRef<Map<string, WorldEntityControllerKind>>(new Map())
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
   const [thirdPersonHotbarSlots, setThirdPersonHotbarSlots] = useState<Array<{ brickId: string; color: BrickColor }>>([])
   const hotbarInitializedPlanIdRef = useRef('')
@@ -463,11 +464,16 @@ function App() {
       if (allies.length <= 1) return
       const currentIdx = allies.findIndex((e) => e.id === currentId)
       const nextAlly = allies[(currentIdx + 1) % allies.length]
+      const restoredController = previousControlledControllerRef.current.get(currentId) ?? 'rule'
+      previousControlledControllerRef.current.delete(currentId)
+      if (!previousControlledControllerRef.current.has(nextAlly.id)) {
+        previousControlledControllerRef.current.set(nextAlly.id, nextAlly.controller)
+      }
       setWorld((prev) => ({
         ...prev,
         entities: prev.entities.map((entity) => {
           if (entity.id === currentId) {
-            return { ...entity, controller: 'rule', behaviorState: 'idle', combat: { ...entity.combat, isBlocking: false } }
+            return { ...entity, controller: restoredController, behaviorState: 'idle', combat: { ...entity.combat, isBlocking: false } }
           }
           if (entity.id === nextAlly.id) {
             return { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
@@ -2054,14 +2060,20 @@ function App() {
   const backgroundDropAnchor = placementSession?.anchorBrickId
   const backgroundDropPoint = placementSession?.backgroundDropPoint
   const enterThirdPersonControl = useCallback((entityId: string) => {
-    setWorld((current) => ({
-      ...current,
-      entities: current.entities.map((entity) => (
-        entity.id === entityId
-          ? { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
-          : entity
-      )),
-    }))
+    setWorld((current) => {
+      const targetEntity = current.entities.find((entity) => entity.id === entityId)
+      if (targetEntity && !previousControlledControllerRef.current.has(entityId)) {
+        previousControlledControllerRef.current.set(entityId, targetEntity.controller)
+      }
+      return {
+        ...current,
+        entities: current.entities.map((entity) => (
+          entity.id === entityId
+            ? { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
+            : entity
+        )),
+      }
+    })
     setControlledWorldEntityId(entityId)
     setSelectedWorldEntityId('')
     selectBrick('')
@@ -2069,27 +2081,34 @@ function App() {
 
   const exitThirdPersonControl = useCallback((entityId?: string, finalTransform?: { x: number; y: number; z: number; rotationRadians: number }) => {
     const targetId = entityId || controlledWorldEntityId
-    if (targetId && finalTransform) {
+    if (targetId) {
+      const restoredController = previousControlledControllerRef.current.get(targetId)
+      previousControlledControllerRef.current.delete(targetId)
       setWorld((current) => ({
         ...current,
         entities: current.entities.map((entity) => (
           entity.id === targetId
             ? {
                 ...entity,
+                ...(restoredController ? { controller: restoredController } : {}),
                 behaviorState: 'idle',
-                transform: {
-                  ...entity.transform,
-                  x: finalTransform.x,
-                  y: finalTransform.y,
-                  z: finalTransform.z,
-                  rotationRadians: finalTransform.rotationRadians,
-                },
+                combat: { ...entity.combat, isBlocking: false },
+                ...(finalTransform ? {
+                  transform: {
+                    ...entity.transform,
+                    x: finalTransform.x,
+                    y: finalTransform.y,
+                    z: finalTransform.z,
+                    rotationRadians: finalTransform.rotationRadians,
+                  },
+                } : {}),
               }
             : entity
         )),
       }))
     }
     setControlledWorldEntityId('')
+    setIsShieldBlocking(false)
   }, [controlledWorldEntityId, setWorld])
 
   // Populate default 1-9 hotbar slots once per plan so building/breaking never reshuffles slots

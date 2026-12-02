@@ -503,7 +503,7 @@ export type WorldSettings = {
 
 export const defaultWorldSettings: WorldSettings = {
   autoOpenStoryDock: false,
-  gravityCollapseEnabled: false,
+  gravityCollapseEnabled: true,
   showSpeechBubbles: true,
   showNameplates: true,
 }

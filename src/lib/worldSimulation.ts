@@ -2193,9 +2193,10 @@ export const stepWorldSimulation = (
       continue
     }
     const hasAttackLineOfSight = definition?.combat.projectileKind !== 'arrow' || !targetEntity || hasLineOfSight(entity, targetEntity)
-    // High-ground range bonus for ranged units firing from elevated bricks
+    // High-ground range bonus for ranged units firing from elevated bricks; structural reach allowance for hacking wide bricks/gates
     const highGroundRangeBonus = definition?.combat.projectileKind && entity.transform.y - targetPoint.y >= 1.2 ? 2.0 : 0
-    if (isAttack && definition && targetDistance <= definition.combat.attackRangeStuds + highGroundRangeBonus && hasAttackLineOfSight) {
+    const structuralReachBonus = !definition?.combat.projectileKind && (target.kind === 'brick' || target.kind === 'structure') ? 2.2 : 0
+    if (isAttack && definition && targetDistance <= definition.combat.attackRangeStuds + highGroundRangeBonus + structuralReachBonus && hasAttackLineOfSight) {
       const attackTargetChanged = entity.combat.attackTargetId !== target.id
       const aimPoint = definition.combat.projectileKind
         ? computeLeadAimPoint(entity, targetEntity, targetPoint, definition.combat.projectileKind, groundBounds)
@@ -2373,7 +2374,7 @@ export const stepWorldSimulation = (
         entity = { ...entity, combat: { ...entity.combat, isBlocking: shouldRaiseShield } }
       }
     }
-    // If a ground melee unit is blocked trying to reach an enemy behind a corner/gate/wall, release command so it can re-target cleanly
+    // If a ground melee unit is blocked by a gate/barricade/wall trying to reach an enemy, hack through the blocking brick!
     if (
       isAttack
       && entity.behaviorState === 'blocked'
@@ -2381,7 +2382,36 @@ export const stepWorldSimulation = (
       && definition
       && !definition.combat.projectileKind
     ) {
-      entity = { ...entity, activeCommand: undefined, behaviorState: 'idle' }
+      let blockingBrickId: string | undefined
+      if (target.kind === 'entity' && bricks.length > 0) {
+        const toTargetX = targetPoint.x - entity.transform.x
+        const toTargetZ = targetPoint.z - entity.transform.z
+        const toTargetDist = Math.hypot(toTargetX, toTargetZ)
+        if (toTargetDist > 0.1) {
+          const dirX = toTargetX / toTargetDist
+          const dirZ = toTargetZ / toTargetDist
+          let bestBrickDist = 3.6
+          for (let bIdx = 0; bIdx < bricks.length; bIdx += 1) {
+            const brick = bricks[bIdx]
+            const bounds = getBrickBounds(brick)
+            if (!bounds || bounds.minY > entity.transform.y + 3.2 || bounds.maxY < entity.transform.y + 0.1) continue
+            const bx = (bounds.minX + bounds.maxX) / 2
+            const bz = (bounds.minZ + bounds.maxZ) / 2
+            const dx = bx - entity.transform.x
+            const dz = bz - entity.transform.z
+            const dist = Math.hypot(dx, dz)
+            if (dist >= bestBrickDist) continue
+            const forwardDot = dist > 0.01 ? (dx / dist) * dirX + (dz / dist) * dirZ : 1
+            if (forwardDot >= 0.25) {
+              bestBrickDist = dist
+              blockingBrickId = brick.id
+            }
+          }
+        }
+      }
+      entity = blockingBrickId
+        ? { ...entity, activeCommand: { type: 'attack', target: { kind: 'brick', id: blockingBrickId } }, behaviorState: 'attacking' }
+        : { ...entity, activeCommand: undefined, behaviorState: 'idle' }
     }
     if (movement.arrived && !isAttack) {
       if (activeCommand.type === 'follow') {
