@@ -22,13 +22,12 @@ import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
 import type { BrickSceneTransform, BrickSceneViewMode } from './components/BrickScene'
-import type { FirstPersonCombatHit } from './components/scene/ThirdPersonCharacterController'
 import { ControlPanel } from './components/ControlPanel'
 import type { AssetLibraryKind, LocalizedFinishedAsset } from './components/AssetLibraryModal'
 import { SceneErrorBoundary } from './components/SceneErrorBoundary'
 import { useWorkspace } from './hooks/useWorkspace'
 import { useWorldSimulationLoop } from './hooks/useWorldSimulationLoop'
-import { brickById, brickDefinitions, getDefaultBrickColor } from './data/basicBricks'
+import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './data/worldScenarios'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
@@ -47,7 +46,7 @@ import type { ObjImportResult } from './lib/objImport'
 import { parseImportedProject, type ImportText } from './lib/planFileIO'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
-import { isSoundMuted, playBrickPlaceSound, playShieldBlockSound, setSoundMuted } from './lib/soundEffects'
+import { playBrickPlaceSound, setSoundMuted } from './lib/soundEffects'
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
 import { isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
@@ -82,8 +81,9 @@ import type { AssemblyIssue, AssemblyModuleProgress } from './lib/llmAssembly'
 import type { AgenticStatus } from './lib/agenticBuild/loop'
 import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from './types/world'
 import { FirstPersonHudOverlay } from './components/FirstPersonHudOverlay'
+import { useFirstPersonSession } from './hooks/useFirstPersonSession'
+import { useWorldDestruction } from './hooks/useWorldDestruction'
 import { useWorldSettings } from './hooks/useWorldSettings'
-import { resolveStructuralHitDestruction } from './lib/worldDestruction'
 import { firstPersonHudStore } from './stores/firstPersonHudStore'
 import './App.css'
 
@@ -362,124 +362,50 @@ function App() {
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
-  const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
-  const previousControlledControllerRef = useRef<Map<string, WorldEntityControllerKind>>(new Map())
-  const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
-  const [thirdPersonHotbarSlots, setThirdPersonHotbarSlots] = useState<Array<{ brickId: string; color: BrickColor }>>([])
-  const hotbarInitializedPlanIdRef = useRef('')
-  const [isThirdPersonPointerLocked, setIsThirdPersonPointerLocked] = useState(false)
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
-  const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
-  const lastBlockedDamageAtRef = useRef(-1)
-  const processedDestructionEventIdsRef = useRef(new Set<string>())
   const worldResetSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
-  const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
-  const controlledWorldEntity = useMemo(
-    () => (controlledWorldEntityId
-      ? world.entities.find((entity) => entity.id === controlledWorldEntityId && entity.health > 0)
-      : undefined),
-    [controlledWorldEntityId, world.entities],
-  )
-  const activeControlledWorldEntityId = controlledWorldEntity?.id ?? ''
-
-  useEffect(() => {
-    if (controlledWorldEntityId && !controlledWorldEntity) {
-      setControlledWorldEntityId('')
-    }
-  }, [controlledWorldEntity, controlledWorldEntityId])
-  useEffect(() => {
-    const onSwitchAlly = () => {
-      const currentId = controlledWorldEntityId
-      if (!currentId) return
-      const currentWorld = worldRef.current
-      const active = currentWorld.entities.find((e) => e.id === currentId)
-      if (!active) return
-      const allies = currentWorld.entities.filter(
-        (e) => e.health > 0 && e.factionId === active.factionId,
-      )
-      if (allies.length <= 1) return
-      const currentIdx = allies.findIndex((e) => e.id === currentId)
-      const nextAlly = allies[(currentIdx + 1) % allies.length]
-      const restoredController = previousControlledControllerRef.current.get(currentId) ?? 'rule'
-      previousControlledControllerRef.current.delete(currentId)
-      if (!previousControlledControllerRef.current.has(nextAlly.id)) {
-        previousControlledControllerRef.current.set(nextAlly.id, nextAlly.controller)
-      }
-      setWorld((prev) => ({
-        ...prev,
-        entities: prev.entities.map((entity) => {
-          if (entity.id === currentId) {
-            return { ...entity, controller: restoredController, behaviorState: 'idle', combat: { ...entity.combat, isBlocking: false } }
-          }
-          if (entity.id === nextAlly.id) {
-            return { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
-          }
-          return entity
-        }),
-      }))
-      setControlledWorldEntityId(nextAlly.id)
-      firstPersonHudStore.setShieldBlocking(false)
-      firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `已切换操控：${nextAlly.name}` : `Switched to: ${nextAlly.name}`)
-    }
-    const onSquadCommand = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        kind?: 'rally' | 'attack' | 'move'
-        targetEntityId?: string
-        targetName?: string
-        x?: number
-        y?: number
-        z?: number
-      }>).detail
-      const currentId = controlledWorldEntityId
-      if (!currentId || !detail?.kind) return
-      setWorld((prev) => {
-        const leader = prev.entities.find((e) => e.id === currentId && e.health > 0)
-        if (!leader) return prev
-        let command: WorldEntityCommand
-        if (detail.kind === 'rally') {
-          command = { type: 'follow', target: { kind: 'entity', id: leader.id } }
-        } else if (detail.kind === 'attack' && detail.targetEntityId) {
-          command = { type: 'attack', target: { kind: 'entity', id: detail.targetEntityId } }
-        } else if (detail.kind === 'move' && typeof detail.x === 'number' && typeof detail.z === 'number') {
-          const wpId = `point:${detail.x.toFixed(2)},${(detail.y ?? 0).toFixed(2)},${detail.z.toFixed(2)}`
-          command = { type: 'move', target: { kind: 'waypoint', id: wpId } }
-        } else {
-          return prev
-        }
-        let orderedCount = 0
-        const nextEntities = prev.entities.map((entity) => {
-          if (entity.id === leader.id || entity.health <= 0) return entity
-          if (leader.factionId !== 'neutral' && entity.factionId !== leader.factionId) return entity
-          const dist = Math.hypot(entity.transform.x - leader.transform.x, entity.transform.z - leader.transform.z)
-          if (dist > 34) return entity
-          orderedCount += 1
-          return {
-            ...entity,
-            activeCommand: command,
-            commandQueue: [],
-            navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
-          }
-        })
-        if (orderedCount > 0) {
-          if (detail.kind === 'rally') {
-            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `${orderedCount} 名友军正在集结跟随` : `${orderedCount} allies rallying to you`)
-          } else if (detail.kind === 'attack') {
-            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `全队集火：${detail.targetName ?? ''}` : `Squad focusing: ${detail.targetName ?? ''}`)
-          } else {
-            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `${orderedCount} 名友军向标记点推进` : `${orderedCount} allies advancing to ping`)
-          }
-        }
-        return { ...prev, entities: nextEntities }
-      })
-    }
-    window.addEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
-    window.addEventListener('brick-flow-fp-squad-command', onSquadCommand)
-    return () => {
-      window.removeEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
-      window.removeEventListener('brick-flow-fp-squad-command', onSquadCommand)
-    }
-  }, [controlledWorldEntityId, locale, setWorld, worldRef])
+  const clearFirstPersonSelections = useCallback(() => {
+    setSelectedWorldEntityId('')
+    setSelectedId('')
+    setSelectedGroupIds([])
+  }, [setSelectedGroupIds, setSelectedId])
+  const {
+    setControlledWorldEntityId,
+    controlledWorldEntity,
+    activeControlledWorldEntityId,
+    thirdPersonHotbarIndex,
+    setThirdPersonHotbarIndex,
+    thirdPersonHotbar,
+    isThirdPersonPointerLocked,
+    setIsThirdPersonPointerLocked,
+    sfxMuted,
+    setSfxMuted,
+    enterThirdPersonControl,
+    exitThirdPersonControl,
+    handleAssignHotbarSlot,
+    handleThirdPersonCombatHit,
+  } = useFirstPersonSession({
+    world,
+    worldRef,
+    setWorld,
+    planId: plan.id,
+    planRef,
+    locale,
+    onClearSelections: clearFirstPersonSelections,
+  })
+  const {
+    destroyBricks: handleThirdPersonDestroyBricks,
+    repairLastDestroyedBatch: handleThirdPersonRepair,
+    clearDestructionHistory,
+    handleUnsupportedBricksDetected,
+  } = useWorldDestruction({
+    planRef,
+    setPlan,
+    world,
+    gravityCollapseEnabled,
+    isPlacing: Boolean(placementSession),
+  })
 
   // Capture initial world+bricks snapshot per plan so the Reset button restores custom scenes too
   useEffect(() => {
@@ -496,7 +422,7 @@ function App() {
   const resetWorldScene = useCallback(() => {
     setControlledWorldEntityId('')
     firstPersonHudStore.reset()
-    destroyedBricksHistoryRef.current = []
+    clearDestructionHistory()
 
     // 1. If this is a built-in world scenario (even after page reload), rebuild it fresh so all buildings & units restore 100%
     const currentPlanId = planRef.current.id
@@ -552,17 +478,8 @@ function App() {
         combat: { cooldownRemainingSeconds: 0 },
       })),
     }))
-  }, [locale, planRef, setWorld, worldRef, workspaceSession])
+  }, [clearDestructionHistory, locale, planRef, setControlledWorldEntityId, setWorld, worldRef, workspaceSession])
 
-  // Play metallic shield block SFX when the controlled Knight blocks an incoming hit
-  useEffect(() => {
-    if (!controlledWorldEntity || !firstPersonHudStore.getState().isShieldBlocking) return
-    const lastHitAt = controlledWorldEntity.combat.lastDamagedAtSeconds
-    if (lastHitAt !== undefined && lastHitAt !== lastBlockedDamageAtRef.current && world.elapsedSeconds - lastHitAt < 0.3) {
-      lastBlockedDamageAtRef.current = lastHitAt
-      playShieldBlockSound()
-    }
-  }, [controlledWorldEntity, world.elapsedSeconds])
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
   }, [world.hiddenTargets.length])
@@ -1986,268 +1903,6 @@ function App() {
   const backgroundDropSource = placementSession?.sourceBricks
   const backgroundDropAnchor = placementSession?.anchorBrickId
   const backgroundDropPoint = placementSession?.backgroundDropPoint
-  const enterThirdPersonControl = useCallback((entityId: string) => {
-    setWorld((current) => {
-      const targetEntity = current.entities.find((entity) => entity.id === entityId)
-      if (targetEntity && !previousControlledControllerRef.current.has(entityId)) {
-        previousControlledControllerRef.current.set(entityId, targetEntity.controller)
-      }
-      return {
-        ...current,
-        entities: current.entities.map((entity) => (
-          entity.id === entityId
-            ? { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
-            : entity
-        )),
-      }
-    })
-    setControlledWorldEntityId(entityId)
-    setSelectedWorldEntityId('')
-    selectBrick('')
-  }, [selectBrick, setWorld])
-
-  const exitThirdPersonControl = useCallback((entityId?: string, finalTransform?: { x: number; y: number; z: number; rotationRadians: number }) => {
-    const targetId = entityId || controlledWorldEntityId
-    if (targetId) {
-      const restoredController = previousControlledControllerRef.current.get(targetId)
-      previousControlledControllerRef.current.delete(targetId)
-      setWorld((current) => ({
-        ...current,
-        entities: current.entities.map((entity) => (
-          entity.id === targetId
-            ? {
-                ...entity,
-                ...(restoredController ? { controller: restoredController } : {}),
-                behaviorState: 'idle',
-                combat: { ...entity.combat, isBlocking: false },
-                ...(finalTransform ? {
-                  transform: {
-                    ...entity.transform,
-                    x: finalTransform.x,
-                    y: finalTransform.y,
-                    z: finalTransform.z,
-                    rotationRadians: finalTransform.rotationRadians,
-                  },
-                } : {}),
-              }
-            : entity
-        )),
-      }))
-    }
-    setControlledWorldEntityId('')
-    firstPersonHudStore.setShieldBlocking(false)
-  }, [controlledWorldEntityId, setWorld])
-
-  // Populate default 1-9 hotbar slots once per plan so building/breaking never reshuffles slots
-  useEffect(() => {
-    if (!activeControlledWorldEntityId) return
-    if (thirdPersonHotbarSlots.length === 9 && hotbarInitializedPlanIdRef.current === plan.id) return
-    const currentBricks = planRef.current.bricks
-    const colorById = new Map<string, BrickColor>()
-    const countsById: Record<string, number> = {}
-    for (const brick of currentBricks) {
-      if (!colorById.has(brick.brickId)) colorById.set(brick.brickId, brick.color)
-      countsById[brick.brickId] = (countsById[brick.brickId] ?? 0) + 1
-    }
-    const used = brickDefinitions
-      .filter((def) => (countsById[def.id] ?? 0) > 0)
-      .sort((a, b) => (countsById[b.id] ?? 0) - (countsById[a.id] ?? 0))
-      .slice(0, 9)
-    const fallbackList = brickDefinitions.filter((def) => def.pack === 'lego')
-    const baseDefs = used.length >= 9
-      ? used
-      : [...used, ...fallbackList.filter((def) => !used.some((d) => d.id === def.id))].slice(0, 9)
-    hotbarInitializedPlanIdRef.current = plan.id
-    setThirdPersonHotbarSlots(
-      baseDefs.map((def) => ({
-        brickId: def.id,
-        color: colorById.get(def.id) ?? getDefaultBrickColor(def),
-      })),
-    )
-  }, [activeControlledWorldEntityId, plan.id, planRef, thirdPersonHotbarSlots.length])
-
-  const thirdPersonHotbar = useMemo(() => (
-    thirdPersonHotbarSlots.flatMap((slot) => {
-      const def = brickById.get(slot.brickId)
-      if (!def) return []
-      return [{
-        brickId: def.id,
-        name: def.name,
-        kind: def.kind,
-        footprint: def.footprint,
-        color: slot.color,
-      }]
-    })
-  ), [thirdPersonHotbarSlots])
-
-  const handleAssignHotbarSlot = useCallback((slotIndex: number, brickId: string, color?: BrickColor) => {
-    if (slotIndex < 0 || slotIndex > 8) return
-    const def = brickById.get(brickId)
-    if (!def) return
-    setThirdPersonHotbarSlots((current) => {
-      const next = [...current]
-      if (slotIndex >= next.length) return current
-      next[slotIndex] = {
-        brickId,
-        color: color ?? getDefaultBrickColor(def),
-      }
-      return next
-    })
-    setThirdPersonHotbarIndex(slotIndex + 1)
-  }, [])
-
-  const handleThirdPersonDestroyBricks = useCallback((destroyedIds: Set<string>) => {
-    if (destroyedIds.size === 0) return
-    const removed = planRef.current.bricks.filter((brick) => destroyedIds.has(brick.id))
-    if (removed.length > 0) {
-      destroyedBricksHistoryRef.current = [...destroyedBricksHistoryRef.current.slice(-11), removed]
-    }
-    setPlan((current) => {
-      const remaining = current.bricks.filter((brick) => !destroyedIds.has(brick.id))
-      if (remaining.length === current.bricks.length) return current
-      const remainingIds = new Set(remaining.map((brick) => brick.id))
-      return pruneBrickStructures({
-        ...current,
-        bricks: remaining,
-        steps: current.steps
-          .map((step) => ({ ...step, brickIds: step.brickIds.filter((id) => remainingIds.has(id)) }))
-          .filter((step) => step.brickIds.length > 0),
-      })
-    })
-  }, [planRef, setPlan])
-
-  // Authoritative structural destruction from simulation events (decoupled from 3D VFX rendering)
-  useEffect(() => {
-    if (world.paused || world.events.length === 0) return
-    const { destroyedIds, bursts } = resolveStructuralHitDestruction(
-      planRef.current.bricks,
-      planRef.current.structures ?? [],
-      world.events,
-      processedDestructionEventIdsRef.current,
-      world.elapsedSeconds,
-    )
-    if (processedDestructionEventIdsRef.current.size > 600) {
-      const recentEventIds = new Set(world.events.map((ev) => ev.id))
-      for (const id of processedDestructionEventIdsRef.current) {
-        if (!recentEventIds.has(id)) processedDestructionEventIdsRef.current.delete(id)
-      }
-    }
-    if (destroyedIds.size === 0) return
-    for (const burst of bursts) firstPersonHudStore.emitDebrisBurst(burst)
-    handleThirdPersonDestroyBricks(destroyedIds)
-  }, [handleThirdPersonDestroyBricks, planRef, world.elapsedSeconds, world.events, world.paused])
-
-  // Single-source-of-truth gravity collapse: directly consumes BrickScene's computed red-wireframe unsupported bricks
-  const handleUnsupportedBricksDetected = useCallback((unsupportedIds: string[]) => {
-    if (!gravityCollapseEnabled || world.paused || placementSession || world.entities.length === 0) return
-    if (unsupportedIds.length === 0) return
-    const idSet = new Set(unsupportedIds)
-    const unsupported = planRef.current.bricks.filter((brick) => idSet.has(brick.id))
-    if (unsupported.length === 0) return
-    const first = unsupported[0]
-    firstPersonHudStore.emitDebrisBurst({
-      bricks: unsupported,
-      destroyedIds: idSet,
-      impact: { x: first.pose.xStud, y: Math.max(0.5, first.pose.yStud - 0.5), z: first.pose.zStud },
-      maxDebris: 24,
-    })
-    handleThirdPersonDestroyBricks(idSet)
-  }, [gravityCollapseEnabled, handleThirdPersonDestroyBricks, placementSession, planRef, world.entities.length, world.paused])
-
-  const handleThirdPersonCombatHit = useCallback((hit: FirstPersonCombatHit) => {
-    setWorld((current) => {
-      const actor = current.entities.find((e) => e.id === hit.actorId)
-      if (!actor) return current
-      const timeSeconds = current.elapsedSeconds
-      // Find closest enemy within skill radius for full direct hit; others take splash
-      let closestId = ''
-      let closestDist = Infinity
-      const candidates: Array<{ entity: WorldEntity; dist: number; isAlly: boolean }> = []
-      for (const candidate of current.entities) {
-        if (candidate.health <= 0) continue
-        const isSelf = candidate.id === actor.id
-        if (isSelf && !hit.canHealSelf) continue
-        const dx = candidate.transform.x - hit.impact.x
-        const dz = candidate.transform.z - hit.impact.z
-        const dist = Math.hypot(dx, dz)
-        if (dist > hit.radius + 0.9) continue
-        const isAlly = isSelf || (actor.factionId !== 'neutral' && candidate.factionId === actor.factionId)
-        candidates.push({ entity: candidate, dist, isAlly })
-        if (!isAlly && dist < closestDist) {
-          closestDist = dist
-          closestId = candidate.id
-        }
-      }
-      if (candidates.length === 0) return current
-      let changed = false
-      let hitEnemy = false
-      const healAmount = hit.healAmount ?? 10
-      const updatedEntities = current.entities.map((entity) => {
-        const entry = candidates.find((c) => c.entity.id === entity.id)
-        if (!entry) return entity
-        if (entry.isAlly) {
-          if (!hit.healAllies || entity.health >= entity.maxHealth) return entity
-          changed = true
-          const nextHealth = Math.min(entity.maxHealth, entity.health + healAmount)
-          const healed = Math.max(1, Math.round(nextHealth - entity.health))
-          return {
-            ...entity,
-            health: nextHealth,
-            combat: {
-              ...entity.combat,
-              lastHealAmount: healed,
-              healIndicatorExpiresAtSeconds: timeSeconds + 1.1,
-            },
-          }
-        }
-        const amount = entity.id === closestId
-          ? hit.damage
-          : hit.splashRatio > 0
-            ? Math.round(hit.damage * hit.splashRatio)
-            : 0
-        if (amount <= 0) return entity
-        changed = true
-        hitEnemy = true
-        const nextHealth = Math.max(0, entity.health - amount)
-        const defeated = nextHealth <= 0
-        return {
-          ...entity,
-          health: nextHealth,
-          behaviorState: defeated ? ('dead' as const) : entity.behaviorState,
-          activeCommand: defeated ? undefined : entity.activeCommand,
-          commandQueue: defeated ? [] : entity.commandQueue,
-          combat: {
-            ...entity.combat,
-            lastAttackerId: actor.id,
-            lastDamagedAtSeconds: timeSeconds,
-            lastDamageAmount: amount,
-            damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
-          },
-        }
-      })
-      if (hitEnemy) {
-        queueMicrotask(() => {
-          firstPersonHudStore.triggerHitmarker(true)
-        })
-      }
-      return changed ? { ...current, entities: updatedEntities } : current
-    })
-  }, [setWorld])
-
-  const handleThirdPersonRepair = useCallback(() => {
-    const lastBatch = destroyedBricksHistoryRef.current.pop()
-    if (!lastBatch || lastBatch.length === 0) return false
-    setPlan((current) => {
-      const existingIds = new Set(current.bricks.map((b) => b.id))
-      const toRestore = lastBatch.filter((b) => !existingIds.has(b.id))
-      if (toRestore.length === 0) return current
-      return {
-        ...current,
-        bricks: [...current.bricks, ...toRestore],
-      }
-    })
-    return true
-  }, [setPlan])
 
   const activeHotbarSlot = thirdPersonHotbarIndex > 0
     ? thirdPersonHotbar[Math.min(thirdPersonHotbarIndex - 1, Math.max(0, thirdPersonHotbar.length - 1))]
@@ -2562,7 +2217,7 @@ function App() {
     })
     setSelectedWorldEntityId((current) => current === entityId ? '' : current)
     setControlledWorldEntityId((current) => current === entityId ? '' : current)
-  }, [editWorld])
+  }, [editWorld, setControlledWorldEntityId])
 
   const issuePlayerWorldCommand = useCallback((entityId: string, command: WorldEntityCommand) => {
     const currentWorld = worldRef.current
