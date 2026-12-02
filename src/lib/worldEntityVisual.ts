@@ -1,5 +1,6 @@
 import { BufferAttribute, BufferGeometry, CircleGeometry, Color, BoxGeometry, CylinderGeometry, Group, Matrix3, Mesh, MeshStandardMaterial, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { getMinifigurePrint } from './minifigurePrints'
+import { getWorldFactionPalette } from './worldFactionStyle'
 import { loadLDrawPartGeometry } from './ldrawVisualGeometry'
 
 const sharedVertexColorMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: .32, metalness: .02 })
@@ -127,8 +128,8 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
       wheel.rotation.z = Math.PI / 2
       bodyMeshes.push(wheel)
     }
-    const faction = factionId === 'red' ? '#b91c1c' : factionId === 'blue' ? '#1d4ed8' : '#92400e'
-    bodyMeshes.push(add(root, new BoxGeometry(3.2, .72, 4.7), faction, 0, 1.15, 0))
+    const palette = getWorldFactionPalette(factionId)
+    bodyMeshes.push(add(root, new BoxGeometry(3.2, .72, 4.7), palette.catapultHull, 0, 1.15, 0))
     for (const m of bodyMeshes) m.removeFromParent()
     root.add(mergeColoredMeshes(bodyMeshes, ghost))
     // Keep throwing arm & stone as the last 2 children for first-person viewmodel reuse
@@ -144,19 +145,12 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   }
   const archer = definitionId === 'archer'
   const priest = definitionId === 'priest'
-  const isRed = factionId === 'red'
-  const isBlue = factionId === 'blue'
-  const faction = isRed ? '#b52b24' : isBlue ? '#245aa5' : '#536357'
-  const shirt = priest
-    ? '#e7ddc1'
-    : archer
-      ? (isRed ? '#7f1d1d' : isBlue ? '#1e4e6e' : '#345745')
-      : (isRed ? '#991b1b' : isBlue ? '#1d4ed8' : '#6b2330')
-  const capeColor = isRed
-    ? '#dc2626'
-    : isBlue
-      ? '#2563eb'
-      : (priest ? '#243952' : archer ? '#344f42' : '#57212b')
+  const palette = getWorldFactionPalette(factionId)
+  const faction = palette.printAccent
+  const shirt = priest ? '#e7ddc1' : archer ? palette.archerTunic : palette.knightTunic
+  const capeColor = factionId === 'red' || factionId === 'blue'
+    ? palette.cape
+    : (priest ? '#243952' : archer ? '#344f42' : palette.cape)
   const trousers = archer ? '#55402d' : '#293443'
   for (const [side, x, part] of [['left', -.45, '3817c'], ['right', .45, '3816c']] as const) {
     const leg = new Group()

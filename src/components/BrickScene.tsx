@@ -36,6 +36,7 @@ import { getVisibleBricksDuringPlacement, getVisibleSceneBricks } from '../lib/b
 import { createBuildGraph, getBrickBounds } from '../lib/planUtils'
 import { getScenePerformanceSettings, getWorldAnimationFps, shouldInstanceVoxelGroup } from '../lib/scenePerformance'
 import { getSceneCameraFrameRequestKey } from '../lib/sceneCamera'
+import { getWorldFactionPalette } from '../lib/worldFactionStyle'
 import { layoutWorldSpeechBubbles, selectWorldSpeechEntities } from '../lib/worldSpeechLayout'
 import { analyzeBuildStability, getStabilityRiskColor, type StabilityAnalysis } from '../lib/stabilityAnalysis'
 import { getBrickWorldRenderStructuralCellBoxes, type StructuralCellKind, type WorldStructuralCellBox } from '../lib/structuralGrid'
@@ -2310,7 +2311,7 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
     groupRef.current.position.z -= hitRecoil * Math.sin(groupRef.current.rotation.y)
   })
   if (!definition) return null
-  const nameColor = entity.factionId === 'blue' ? '#1d4ed8' : entity.factionId === 'red' ? '#b91c1c' : '#0f172a'
+  const nameColor = getWorldFactionPalette(entity.factionId).nameplate
   const showDamage = !ghost
     && Boolean(entity.combat.lastDamageAmount)
     && (entity.combat.damageIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
@@ -2425,13 +2426,14 @@ const WorldEntityIndicatorsBatch = ({ entities, selectedId }: { entities: WorldE
       barCount += 1
 
       // Faction ground ring for living blue/red units
-      if (entity.health > 0 && entity.id !== selectedId && (entity.factionId === 'blue' || entity.factionId === 'red')) {
+      const ringColor = getWorldFactionPalette(entity.factionId).groundRing
+      if (entity.health > 0 && entity.id !== selectedId && ringColor) {
         tempIndicatorDummy.position.set(pos.x, pos.y + 0.03, pos.z)
         tempIndicatorDummy.rotation.set(-Math.PI / 2, 0, 0)
         tempIndicatorDummy.scale.set(1, 1, 1)
         tempIndicatorDummy.updateMatrix()
         ringMesh.setMatrixAt(ringCount, tempIndicatorDummy.matrix)
-        tempIndicatorColor.set(entity.factionId === 'blue' ? '#2563eb' : '#dc2626')
+        tempIndicatorColor.set(ringColor)
         ringMesh.setColorAt(ringCount, tempIndicatorColor)
         ringCount += 1
       }

@@ -81,19 +81,8 @@ import { loadImportDiagnostics, saveImportDiagnostic, type ImportDiagnostic } fr
 import type { BrickColor, BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
 import type { AssemblyIssue, AssemblyModuleProgress } from './lib/llmAssembly'
 import type { AgenticStatus } from './lib/agenticBuild/loop'
-import { defaultWorldSettings, type WorldDirectorTurn, type WorldEntity, type WorldEntityCommand, type WorldEntityControllerKind, type WorldSettings, type WorldState } from './types/world'
-
-const WORLD_SETTINGS_STORAGE_KEY = 'brick-flow-world-settings'
-const loadWorldSettings = (): WorldSettings => {
-  try {
-    const raw = window.localStorage.getItem(WORLD_SETTINGS_STORAGE_KEY)
-    if (!raw) return defaultWorldSettings
-    const parsed = JSON.parse(raw) as Partial<WorldSettings>
-    return { ...defaultWorldSettings, ...parsed }
-  } catch {
-    return defaultWorldSettings
-  }
-}
+import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldSettings, WorldState } from './types/world'
+import { loadWorldSettings, saveWorldSettings } from './lib/worldSettings'
 import './App.css'
 
 const BrickScene = lazy(() => import('./components/BrickScene').then((module) => ({ default: module.BrickScene })))
@@ -318,11 +307,7 @@ function App() {
   const updateWorldSettings = useCallback((patch: Partial<WorldSettings>) => {
     setWorldSettings((current) => {
       const next = { ...current, ...patch }
-      try {
-        window.localStorage.setItem(WORLD_SETTINGS_STORAGE_KEY, JSON.stringify(next))
-      } catch {
-        // Ignore storage quota / privacy mode errors
-      }
+      saveWorldSettings(next)
       return next
     })
   }, [])
@@ -399,11 +384,7 @@ function App() {
     setWorldSettings((current) => {
       const nextEnabled = typeof value === 'function' ? value(current.gravityCollapseEnabled) : value
       const next = { ...current, gravityCollapseEnabled: nextEnabled }
-      try {
-        window.localStorage.setItem(WORLD_SETTINGS_STORAGE_KEY, JSON.stringify(next))
-      } catch {
-        // Ignore storage errors
-      }
+      saveWorldSettings(next)
       return next
     })
   }, [])
