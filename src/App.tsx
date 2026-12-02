@@ -3463,9 +3463,11 @@ function App() {
     setWorldEntityPlacement(undefined)
     setAssetImportFrameVersion((version) => version + 1)
     setIsAssetLibraryOpen(false)
-    if (mode === 'start') {
+    if (mode === 'start' && Boolean(scenario.scenario)) {
       setIsWorldStoryDockOpen(true)
       setStoryDockOpenRequest(request => request + 1)
+    } else if (mode === 'start') {
+      setIsWorldStoryDockOpen(false)
     }
     clearGenerationFeedback()
   }
