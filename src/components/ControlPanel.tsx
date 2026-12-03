@@ -2,7 +2,7 @@ import { WorldEntityGlyph } from './WorldEntityGlyph'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box, ChevronLeft, ChevronRight, ImageUp, Plus, RotateCcw, Sparkles, X } from 'lucide-react'
 import { brickDefinitions, getDefaultBrickColor } from '../data/basicBricks'
-import { worldEntityDefinitions } from '../data/worldEntityDefinitions'
+import { localizeWorldEntityDefinition, worldEntityDefinitions } from '../data/worldEntityDefinitions'
 import { PLATE_HEIGHT_WORLD } from '../lib/brickUnits'
 import { getBrickCatalogName, getBrickCatalogSearchTerms } from '../lib/brickCatalog'
 import { loadCatalogPreferences, saveCatalogPreferences, type CatalogPackPreference } from '../lib/catalogPreferences'
@@ -99,7 +99,7 @@ export const ControlPanel = ({
   const visibleWorldEntityDefinitions = useMemo(() => {
     if (partPackFilter !== 'npc') return []
     const query = partQuery.trim().toLowerCase()
-    return worldEntityDefinitions.filter((definition) => {
+    return worldEntityDefinitions.map(definition => localizeWorldEntityDefinition(definition, locale)).filter((definition) => {
       const matchesKind = partKindFilter === 'all' || definition.role === partKindFilter
       const matchesQuery = !query || [
         definition.id,
@@ -109,7 +109,7 @@ export const ControlPanel = ({
       ].some((value) => value.toLowerCase().includes(query))
       return matchesKind && matchesQuery
     })
-  }, [partKindFilter, partPackFilter, partQuery])
+  }, [locale, partKindFilter, partPackFilter, partQuery])
   const partKindOptions = useMemo(
     () => [
       { value: 'all', label: t('common.all') },

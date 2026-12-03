@@ -972,7 +972,7 @@
   width: min(290px, calc(100% - 24px));
   max-height: min(420px, calc(100% - 70px));
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid rgba(14, 116, 144, 0.28);
   border-radius: 14px;
@@ -989,27 +989,86 @@
   border-bottom: 1px solid #e2e8f0;
 }
 
+.world-entity-roster-body {
+  overflow-y: auto;
+}
+
+.world-roster-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  background: #fff;
+}
+
+.world-roster-filters {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.world-roster-filters select {
+  min-width: 0;
+  min-height: 30px;
+  padding-block: 2px;
+  font-size: 12px;
+}
+
+.world-roster-toolbar small,
+.world-roster-options > summary,
+.world-roster-empty {
+  color: #475569;
+  font-size: 12px;
+}
+
+.world-roster-options > summary {
+  padding: 5px 9px;
+  cursor: pointer;
+}
+
+.world-roster-empty { margin: 0; padding: 12px; }
+
 .world-entity-roster-list {
   display: grid;
   gap: 5px;
-  overflow-y: auto;
+  margin: 0;
   padding: 7px;
+  list-style: none;
 }
 
-.world-entity-roster-list > button {
-  min-height: 48px;
+.world-entity-roster-list button {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: 100%;
+  min-height: 45px;
   display: grid;
-  grid-template-columns: 10px minmax(0, 1fr);
+  grid-template-columns: 9px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 9px;
-  padding: 7px 9px;
-  text-align: left;
+  gap: 8px;
+  padding: 5px 8px;
+  text-align: start;
   background: #f8fafc;
 }
 
-.world-entity-roster-list > button.active {
-  border-color: #0ea5e9;
-  background: #ecfeff;
+.world-entity-roster-list button.active { border-color: #0891b2; }
+.world-entity-roster-list button:hover { border-color: #0891b2; }
+
+.world-roster-score-fill {
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  inset-inline-start: 0;
+  background: #d5eaf5;
+  pointer-events: none;
+}
+
+.world-roster-score {
+  color: #07536d;
+  font-variant-numeric: tabular-nums;
 }
 
 .world-entity-roster-controls {

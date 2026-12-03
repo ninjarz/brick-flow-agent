@@ -10,6 +10,7 @@ export type DebrisBurstCue = {
   destroyedIds: Set<string>
   impact: { x: number; y: number; z: number }
   maxDebris: number
+  collapse?: boolean
 }
 
 export type FirstPersonHudState = {
@@ -66,7 +67,7 @@ export const firstPersonHudStore = {
     }
   },
   triggerWeaponCooldown: (durationSeconds: number) => {
-    if (durationSeconds <= 0) return
+    if (durationSeconds === 0 && state.weaponCooldown.durationSeconds === 0) return
     state = {
       ...state,
       weaponCooldown: { key: state.weaponCooldown.key + 1, durationSeconds },

@@ -4,9 +4,19 @@ import { createWorldEntity } from './worldEntity'
 import {
   findNearestAvailableWorldEntityPoint,
   getWorldEntityCollisionRadius,
+  resolveOverlappingWorldEntities,
 } from './worldEntityCollision'
 
 describe('WorldEntity collision', () => {
+  it('separates a crowd onto clear ground without moving the guard post', () => {
+    const definition = worldEntityDefinitionById.get('knight')!
+    const first = createWorldEntity(definition, { id: 'first', transform: { x: 0, z: 0 } })
+    const guard = createWorldEntity(definition, { id: 'guard', transform: { x: 0, z: 0 } })
+    const [, separated] = resolveOverlappingWorldEntities([first, guard], (_entity, point) => point.x < 0.5)
+    expect(separated.transform.x).toBeGreaterThanOrEqual(0.5)
+    expect(separated.autonomy.home).toEqual(guard.autonomy.home)
+  })
+
   it('uses the full box footprint when reserving vehicle space', () => {
     const catapult = createWorldEntity(worldEntityDefinitionById.get('catapult')!)
     expect(getWorldEntityCollisionRadius(catapult)).toBeCloseTo(Math.hypot(3.6, 5.6) / 2)

@@ -17,9 +17,10 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, MessageCircle, MessageSquareText, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
+import { WorldUnitRoster } from './components/WorldUnitRoster'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
 import type { BrickSceneTransform, BrickSceneViewMode } from './components/BrickScene'
 import { ControlPanel } from './components/ControlPanel'
@@ -28,7 +29,7 @@ import { SceneErrorBoundary } from './components/SceneErrorBoundary'
 import { useWorkspace } from './hooks/useWorkspace'
 import { useWorldSimulationLoop } from './hooks/useWorldSimulationLoop'
 import { brickById, getDefaultBrickColor } from './data/basicBricks'
-import { worldEntityDefinitionById } from './data/worldEntityDefinitions'
+import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './data/worldScenarios'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
 import { createEmptyBuildPlan, generateBuildPlan, robotTemplateTitle } from './lib/localGenerator'
@@ -358,6 +359,18 @@ function App() {
   const [assetLibraryKind, setAssetLibraryKind] = useState<AssetLibraryKind>('current')
   const [scenarioQuery, setScenarioQuery] = useState('')
   const viewerRef = useRef<HTMLDivElement>(null)
+  const [viewerFullscreen, setViewerFullscreen] = useState(false)
+  useEffect(() => {
+    const onChange = () => setViewerFullscreen(document.fullscreenElement === viewerRef.current)
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [])
+  const toggleViewerFullscreen = () => {
+    const viewer = viewerRef.current
+    if (!viewer) return
+    const request = document.fullscreenElement === viewer ? document.exitFullscreen() : viewer.requestFullscreen()
+    void request.catch(() => {})
+  }
   const [sceneViewMode, setSceneViewMode] = useState<BrickSceneViewMode>('border')
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
@@ -398,6 +411,7 @@ function App() {
     destroyBricks: handleThirdPersonDestroyBricks,
     repairLastDestroyedBatch: handleThirdPersonRepair,
     clearDestructionHistory,
+    hitWeakBrick,
     handleUnsupportedBricksDetected,
   } = useWorldDestruction({
     planRef,
@@ -406,6 +420,10 @@ function App() {
     gravityCollapseEnabled,
     isPlacing: Boolean(placementSession),
   })
+  const handleThirdPersonSceneCombatHit = useCallback((hit: Parameters<typeof handleThirdPersonCombatHit>[0]) => {
+    if (hit.brickId) hitWeakBrick(hit.brickId, hit.impact, hit.damage, worldEntityDefinitionById.get(hit.roleId)?.combat.projectileKind)
+    handleThirdPersonCombatHit(hit)
+  }, [handleThirdPersonCombatHit, hitWeakBrick])
 
   // Capture initial world+bricks snapshot per plan so the Reset button restores custom scenes too
   useEffect(() => {
@@ -427,7 +445,7 @@ function App() {
     // 1. If this is a built-in world scenario (even after page reload), rebuild it fresh so all buildings & units restore 100%
     const currentPlanId = planRef.current.id
     const currentPlanTitle = planRef.current.title
-    const activeScenarioAssetId = worldRef.current.scenarios[0]?.assetId
+    const activeScenarioAssetId = worldRef.current.scenarioAssetId ?? worldRef.current.scenarios[0]?.assetId
     const matchedScenario = createDefaultWorldScenarios(locale).find((scenario) => (
       scenario.id === activeScenarioAssetId
       || scenario.plan.id === currentPlanId
@@ -453,9 +471,14 @@ function App() {
     // 2. Otherwise restore the in-session pre-battle snapshot if available
     const snap = worldResetSnapshotRef.current
     if (snap && snap.planId === currentPlanId) {
+      const restoredWorld = JSON.parse(JSON.stringify(snap.world)) as WorldState
+      restoredWorld.entities = restoredWorld.entities.map((entity) => ({
+        ...entity,
+        combat: { ...entity.combat, totals: undefined },
+      }))
       workspaceSession.replace({
         plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
-        world: JSON.parse(JSON.stringify(snap.world)) as WorldState,
+        world: restoredWorld,
         prompt: snap.plan.prompt,
       })
       return
@@ -1790,7 +1813,7 @@ function App() {
   const beginWorldEntityPlacement = (definitionId: string) => {
     const definition = worldEntityDefinitionById.get(definitionId)
     if (!definition) return
-    const entity = createWorldEntity(definition, {
+    const entity = createWorldEntity(localizeWorldEntityDefinition(definition, locale), {
       existingNames: world.entities.map((candidate) => candidate.name),
     })
     const initialPoint = findNearestAvailableWorldEntityPoint(entity, entity.transform, world.entities, {
@@ -3473,7 +3496,7 @@ function App() {
                 <span>{t('worldEntity.worldCount', { count: visibleWorldEntities.length })}</span>
                 {world.entities.length > 0 && (
                   <>
-                    {visibleWorldEntities.length > 0 && (
+                    {visibleWorldEntities.length > 0 && !viewerFullscreen && (
                       <>
                         <button
                           type="button"
@@ -3567,6 +3590,16 @@ function App() {
                       : (locale === 'zh-CN' ? `${activeWorldScenarios.length} 条剧情可探索` : `${activeWorldScenarios.length} story flows`)}</span>
                   </button>
                 )}
+                {world.entities.length > 0 && document.fullscreenEnabled && (
+                  <button
+                    type="button"
+                    aria-label={t(viewerFullscreen ? 'worldEntity.exitFullscreen' : 'worldEntity.fullscreen')}
+                    title={t(viewerFullscreen ? 'worldEntity.exitFullscreen' : 'worldEntity.fullscreen')}
+                    onClick={toggleViewerFullscreen}
+                  >
+                    {viewerFullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
+                  </button>
+                )}
               </div>
               {isWorldRosterOpen && (
                 <section id="world-entity-roster" className="world-entity-roster" aria-label={t('worldEntity.roster')}>
@@ -3576,96 +3609,85 @@ function App() {
                       <X size={14} />
                     </button>
                   </header>
-                  <div className="world-entity-roster-controls">
-                    <span>
-                      <strong>{t('worldEntity.globalController')}</strong>
-                      <small>{t(`worldEntity.controller.${globalWorldController}`)}</small>
-                    </span>
-                    <div role="group" aria-label={t('worldEntity.globalController')}>
-                      {(['rule', 'player'] as const).map((controller) => (
-                        <button
-                          key={controller}
-                          type="button"
-                          className={globalWorldController === controller ? 'active' : ''}
-                          aria-pressed={globalWorldController === controller}
-                          title={t(`worldEntity.controller.${controller}`)}
-                          onClick={() => updateAllWorldEntityControllers(controller)}
-                        >
-                          {t(`worldEntity.controllerShort.${controller}`)}
-                        </button>
-                      ))}
+                  <WorldUnitRoster
+                    entities={visibleWorldEntities}
+                    parties={world.parties}
+                    selectedId={selectedWorldEntityId}
+                    onSelect={(id) => {
+                      selectWorldEntity(id)
+                      setIsWorldRosterOpen(false)
+                    }}
+                  >
+                    <div className="world-entity-roster-controls">
+                      <span>
+                        <strong>{t('worldEntity.globalController')}</strong>
+                        <small>{t(`worldEntity.controller.${globalWorldController}`)}</small>
+                      </span>
+                      <div role="group" aria-label={t('worldEntity.globalController')}>
+                        {(['rule', 'player'] as const).map((controller) => (
+                          <button
+                            key={controller}
+                            type="button"
+                            className={globalWorldController === controller ? 'active' : ''}
+                            aria-pressed={globalWorldController === controller}
+                            title={t(`worldEntity.controller.${controller}`)}
+                            onClick={() => updateAllWorldEntityControllers(controller)}
+                          >
+                            {t(`worldEntity.controllerShort.${controller}`)}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                  {world.parties.length > 0 && (
-                    <div className="world-party-list">
-                      {world.parties.map((party) => (
-                        <section key={party.id}>
-                          <header>
-                            <span>
-                              <strong>{party.name}</strong>
-                              <small>{locale === 'zh-CN'
-                                ? `${party.members.filter((member) => member.status === 'active').length} 名正式成员`
-                                : `${party.members.filter((member) => member.status === 'active').length} active members`}</small>
-                            </span>
+                    {world.parties.length > 0 && (
+                      <div className="world-party-list">
+                        {world.parties.map((party) => (
+                          <section key={party.id}>
+                            <header>
+                              <span>
+                                <strong>{party.name}</strong>
+                                <small>{locale === 'zh-CN'
+                                  ? `${party.members.filter((member) => member.status === 'active').length} 名正式成员`
+                                  : `${party.members.filter((member) => member.status === 'active').length} active members`}</small>
+                              </span>
+                              <div>
+                                <button type="button" onClick={() => setWorld((current) => issueWorldPartyOrder(current, party.id, 'follow-leader'))}>{locale === 'zh-CN' ? '集合' : 'Follow'}</button>
+                                <button type="button" onClick={() => setWorld((current) => issueWorldPartyOrder(current, party.id, 'hold'))}>{locale === 'zh-CN' ? '原地' : 'Hold'}</button>
+                              </div>
+                            </header>
                             <div>
-                              <button type="button" onClick={() => setWorld((current) => issueWorldPartyOrder(current, party.id, 'follow-leader'))}>{locale === 'zh-CN' ? '集合' : 'Follow'}</button>
-                              <button type="button" onClick={() => setWorld((current) => issueWorldPartyOrder(current, party.id, 'hold'))}>{locale === 'zh-CN' ? '原地' : 'Hold'}</button>
+                              {party.members.map((member) => {
+                                const entity = world.entities.find((candidate) => candidate.id === member.entityId)
+                                if (!entity) return null
+                                const isLeader = member.entityId === party.leaderId
+                                return (
+                                  <button
+                                    type="button"
+                                    key={member.entityId}
+                                    disabled={isLeader}
+                                    className={member.status}
+                                    title={isLeader
+                                      ? (locale === 'zh-CN' ? '队长始终为正式成员' : 'The leader is always active')
+                                      : (locale === 'zh-CN' ? '切换正式/候补' : 'Toggle active/reserve')}
+                                    onClick={() => setWorld((current) => setWorldPartyMemberStatus(
+                                      current,
+                                      party.id,
+                                      member.entityId,
+                                      member.status === 'active' ? 'reserve' : 'active',
+                                    ))}
+                                  >
+                                    {isLeader ? '★ ' : ''}{entity.name}
+                                    <small>{member.status === 'active'
+                                      ? (locale === 'zh-CN' ? '正式' : 'Active')
+                                      : (locale === 'zh-CN' ? '候补' : 'Reserve')}</small>
+                                  </button>
+                                )
+                              })}
                             </div>
-                          </header>
-                          <div>
-                            {party.members.map((member) => {
-                              const entity = world.entities.find((candidate) => candidate.id === member.entityId)
-                              if (!entity) return null
-                              const isLeader = member.entityId === party.leaderId
-                              return (
-                                <button
-                                  type="button"
-                                  key={member.entityId}
-                                  disabled={isLeader}
-                                  className={member.status}
-                                  title={isLeader
-                                    ? (locale === 'zh-CN' ? '队长始终为正式成员' : 'The leader is always active')
-                                    : (locale === 'zh-CN' ? '切换正式/候补' : 'Toggle active/reserve')}
-                                  onClick={() => setWorld((current) => setWorldPartyMemberStatus(
-                                    current,
-                                    party.id,
-                                    member.entityId,
-                                    member.status === 'active' ? 'reserve' : 'active',
-                                  ))}
-                                >
-                                  {isLeader ? '★ ' : ''}{entity.name}
-                                  <small>{member.status === 'active'
-                                    ? (locale === 'zh-CN' ? '正式' : 'Active')
-                                    : (locale === 'zh-CN' ? '候补' : 'Reserve')}</small>
-                                </button>
-                              )
-                            })}
-                          </div>
-                        </section>
-                      ))}
-                    </div>
-                  )}
-                  <div className="world-entity-roster-list">
-                    {visibleWorldEntities.map((entity) => (
-                      <button
-                        key={entity.id}
-                        type="button"
-                        className={entity.id === selectedWorldEntityId ? 'active' : ''}
-                        onClick={() => {
-                          selectWorldEntity(entity.id)
-                          setIsWorldRosterOpen(false)
-                        }}
-                      >
-                        <i className={`faction-${entity.factionId}`} />
-                        <span>
-                          <strong>{entity.name}</strong>
-                          <small>{t(`worldEntity.controller.${entity.controller}`)} · {entity.health}/{entity.maxHealth}{entity.partyId
-                            ? ` · ${world.parties.find((party) => party.id === entity.partyId)?.name ?? (locale === 'zh-CN' ? '队伍' : 'Party')}`
-                            : ''}</small>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                          </section>
+                        ))}
+                      </div>
+                    )}
+                  </WorldUnitRoster>
                 </section>
               )}
             </>
@@ -3727,7 +3749,7 @@ function App() {
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
               firstPersonHeldBrick={firstPersonHeldBrick}
               onThirdPersonDestroyBricks={handleThirdPersonDestroyBricks}
-              onThirdPersonCombatHit={handleThirdPersonCombatHit}
+              onThirdPersonCombatHit={handleThirdPersonSceneCombatHit}
               onThirdPersonRepair={handleThirdPersonRepair}
               onThirdPersonPlaceBrickAt={handleThirdPersonPlaceBrickAt}
               onFirstPersonPreviewSurfaceChange={setFirstPersonPreviewSurface}
@@ -3826,6 +3848,7 @@ function App() {
               controlledEntity={controlledWorldEntity}
               entities={world.entities}
               elapsedSeconds={world.elapsedSeconds}
+              paused={world.paused}
               isPointerLocked={isThirdPersonPointerLocked}
               sfxMuted={sfxMuted}
               hotbarIndex={thirdPersonHotbarIndex}

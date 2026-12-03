@@ -3,6 +3,9 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { Group, Mesh, Vector3 } from 'three'
 import { createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
 
+// Keep the weapon and shield near the edges of the wider combat view.
+const handScreenSpread = 1.5
+
 const disableRaycastRecursive = (obj: Group) => {
   obj.traverse((child) => {
     child.userData.ignoreFirstPersonRaycast = true
@@ -57,14 +60,11 @@ export const FirstPersonWeaponViewmodel = ({
     const entityVisual = createWorldEntityVisual(roleId, factionId, false)
 
     if (roleId === 'catapult') {
-      // Reuse the exact catapult throwing arm and stone meshes (last 2 children)
       const catapultArmGroup = new Group()
-      const children = entityVisual.children.slice(-2)
-      for (const child of children) {
-        const cloned = child.clone(true)
-        cloned.position.y -= 2.2
-        cloned.position.z -= 0.4
-        catapultArmGroup.add(cloned)
+      const arm = entityVisual.getObjectByName('throwing-arm')
+      if (arm) {
+        arm.position.set(0, 0, 0)
+        catapultArmGroup.add(arm)
       }
       catapultArmGroup.rotation.y = Math.PI
       disableRaycastRecursive(catapultArmGroup)
@@ -80,10 +80,12 @@ export const FirstPersonWeaponViewmodel = ({
     if (weaponNode) {
       const weaponOnly = new Group()
       const cloned = weaponNode.clone(true)
-      cloned.position.set(0, roleId === 'priest' ? -0.45 : 0, 0)
+      cloned.position.set(0, roleId === 'priest' || roleId === 'mage' ? -0.45 : 0, 0)
       cloned.rotation.set(0, 0, 0)
       weaponOnly.add(cloned)
-      weaponOnly.rotation.y = Math.PI
+      // The world bow lies in the character's YZ plane. Turn it across
+      // the camera so the bow limbs and bowstring are both visible.
+      weaponOnly.rotation.y = roleId === 'archer' ? Math.PI / 2 : Math.PI
       disableRaycastRecursive(weaponOnly)
       rightGroup = weaponOnly
     }
@@ -168,7 +170,7 @@ export const FirstPersonWeaponViewmodel = ({
         -0.18,
         0.08 - swingArc * 0.06,
       )
-    } else if (roleId === 'priest') {
+    } else if (roleId === 'priest' || roleId === 'mage') {
       rightHand.position.set(
         0.25 + bobX - swingArc * 0.025,
         -0.14 - bobY + swingArc * 0.05,
@@ -204,6 +206,14 @@ export const FirstPersonWeaponViewmodel = ({
       )
     }
 
+    rightHand.position.x *= handScreenSpread
+    rightHand.position.y = rightHand.position.y * handScreenSpread - 0.035
+    rightHand.position.z -= 0.18
+    if (roleId === 'archer') {
+      rightHand.position.x += 0.10
+      rightHand.position.y += 0.25
+    }
+
     const leftHand = leftHandRef.current
     if (leftHand) {
       const targetBlock = isBlockingRef.current ? 1 : 0
@@ -218,6 +228,9 @@ export const FirstPersonWeaponViewmodel = ({
         -0.16 + b * 0.085 - bobY * (1 - b * 0.6) + swingArc * 0.015 * (1 - b),
         -0.62 + b * 0.08 + swingArc * 0.02,
       )
+      leftHand.position.x *= handScreenSpread
+      leftHand.position.y = leftHand.position.y * handScreenSpread - 0.035
+      leftHand.position.z -= 0.18
       leftHand.rotation.set(
         0.08 - b * 0.06,
         0.65 - b * 0.48 - swingArc * 0.12 * (1 - b),
@@ -227,10 +240,10 @@ export const FirstPersonWeaponViewmodel = ({
   })
 
   if (!rightVisual) return null
-  const scale = roleId === 'catapult' ? 0.09 : roleId === 'priest' ? 0.135 : 0.155
+  const scale = roleId === 'catapult' ? 0.09 : roleId === 'priest' || roleId === 'mage' ? 0.135 : 0.155
 
   return (
-    <group ref={rootRef} renderOrder={42} userData={{ ignoreFirstPersonRaycast: true }}>
+    <group ref={rootRef} name="first-person-weapon" renderOrder={42} userData={{ ignoreFirstPersonRaycast: true }}>
       <group ref={rightHandRef} position={[0.25, -0.14, -0.58]} scale={[scale, scale, scale]}>
         <primitive object={rightVisual} dispose={null} />
       </group>

@@ -6,8 +6,169 @@ import * as collision from './worldEntityCollision'
 import { getWorldEntityCollisionRadius } from './worldEntityCollision'
 import { makeBrick } from './planUtils'
 import { advanceWorldScenarios } from './worldScenarioRuntime'
+import { resolveStructuralHitDestruction } from './worldDestruction'
+import type { WorldState } from '../types/world'
 
 describe('WorldEntity simulation', () => {
+  it('lets a mage charge and land a bolt beyond normal bow range', () => {
+    const mageDefinition = worldEntityDefinitionById.get('mage')!
+    const mage = createWorldEntity(mageDefinition, {
+      id: 'mage', factionId: 'red', transform: { x: -6.5, z: 0, rotationRadians: Math.PI / 2 },
+    })
+    const target = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'target', factionId: 'blue', controller: 'player', transform: { x: 6.5, z: 0 },
+    })
+    let world = { ...createEmptyWorldState('ranged-spell'), entities: [mage, target] }
+    for (let step = 0; step < 24 && world.entities[1].health === target.health; step += 1) world = stepWorldSimulation(world, [])
+    const attack = world.events.find(event => event.type === 'attack' && event.actorId === mage.id)
+    expect(attack?.projectileKind).toBe('spell')
+    expect(attack!.timeSeconds).toBeGreaterThanOrEqual(mageDefinition.combat.windupSeconds)
+    expect(world.entities[1].health).toBe(target.health - mageDefinition.combat.damage)
+    expect(world.entities[0].transform.x).toBeCloseTo(mage.transform.x)
+  })
+
+  it('jumps onto a reachable platform to engage an elevated enemy', () => {
+    const knight = worldEntityDefinitionById.get('knight')!
+    const pursuer = createWorldEntity(knight, { id: 'pursuer', factionId: 'red', transform: { x: -1.25, z: 1, rotationRadians: Math.PI / 2 } })
+    const enemy = createWorldEntity(knight, { id: 'higher-enemy', factionId: 'blue', controller: 'player', transform: { x: 3, y: 2.4, z: 1 } })
+    const bricks = [makeBrick('brick-2x4', 'gray', 0, 0, 0), makeBrick('brick-2x4', 'gray', 0, 1.2, 0)]
+    let world = { ...createEmptyWorldState('climb'), entities: [pursuer, enemy] }
+    let landed = false
+    for (let step = 0; step < 50; step += 1) {
+      world = stepWorldSimulation(world, bricks)
+      const actor = world.entities[0]
+      if (!actor.physics?.combatJump && actor.transform.x > 0 && Math.abs(actor.transform.y - 2.4) < 0.01) landed = true
+    }
+    expect(landed).toBe(true)
+    expect(world.entities[1].health).toBeLessThan(enemy.health)
+  })
+
+  it('keeps pursuing while jumping to strike overhead masonry when it cannot climb', () => {
+    const knight = worldEntityDefinitionById.get('knight')!
+    const pursuer = createWorldEntity(knight, { id: 'breacher', factionId: 'red', transform: { x: -1.25, z: 1, rotationRadians: Math.PI / 2 } })
+    const enemy = createWorldEntity(knight, { id: 'overhead-enemy', factionId: 'blue', controller: 'player', transform: { x: 2, y: 7.2, z: 1 } })
+    const foundation = makeBrick('brick-2x4', 'gray', 0, 0, 0)
+    const overhead = makeBrick('brick-2x4', 'gray', 0, 6, 0)
+    let bricks = [foundation, overhead]
+    let world = { ...createEmptyWorldState('overhead-breach'), entities: [pursuer, enemy] }
+    const processed = new Set<string>()
+    const damage = new WeakMap()
+    for (let step = 0; step < 160 && bricks.includes(overhead); step += 1) {
+      world = stepWorldSimulation(world, bricks)
+      const { destroyedIds } = resolveStructuralHitDestruction(bricks, [], world.events, processed, world.elapsedSeconds, damage)
+      if (destroyedIds.size) bricks = bricks.filter(brick => !destroyedIds.has(brick.id))
+    }
+    expect(bricks).toEqual([foundation])
+    expect(world.events.filter(event => event.type === 'brick-hit' && event.targetId === overhead.id)).toHaveLength(3)
+    expect(world.entities[0].activeCommand).toMatchObject({ type: 'attack', target: { id: enemy.id } })
+  })
+
+  it('publishes both damage numbers when arrows land on the same unit in one step', () => {
+    const archer = worldEntityDefinitionById.get('archer')!
+    const units = [
+      createWorldEntity(archer, { id: 'left', factionId: 'red', controller: 'player', transform: { x: -5, z: 0 } }),
+      createWorldEntity(archer, { id: 'right', factionId: 'red', controller: 'player', transform: { x: 5, z: 0 } }),
+      createWorldEntity(archer, { id: 'victim', factionId: 'blue', controller: 'player', transform: { x: 0, z: 0 } }),
+    ]
+    const world = {
+      ...createEmptyWorldState('simultaneous-hits'),
+      entities: units,
+      pendingImpacts: [7, 11].map((damage, index) => ({
+        id: `arrow-${index}`,
+        actorId: units[index].id,
+        target: { kind: 'entity' as const, id: units[2].id },
+        damage,
+        projectileKind: 'arrow' as const,
+        impactAtSeconds: 0.1,
+        impactPoint: { x: 0, y: 0, z: 0 },
+      })),
+    }
+    const result = stepWorldSimulation(world, [])
+    expect(result.entities[2].health).toBe(units[2].health - 18)
+    expect(result.entities.map((entity) => entity.combat.totals)).toEqual([
+      { damage: 7, healing: 0, defeats: 0 },
+      { damage: 11, healing: 0, defeats: 0 },
+      undefined,
+    ])
+    const finish = stepWorldSimulation({
+      ...result,
+      entities: result.entities.map((entity) => entity.id === 'victim' ? { ...entity, health: 3 } : entity),
+      pendingImpacts: world.pendingImpacts.map((impact) => ({ ...impact, impactAtSeconds: 0.2 })),
+    }, [])
+    expect(finish.entities.map((entity) => entity.combat.totals)).toEqual([
+      { damage: 10, healing: 0, defeats: 1 },
+      { damage: 11, healing: 0, defeats: 0 },
+      undefined,
+    ])
+    expect(result.entities[2].combat.numbers).toEqual([
+      { sequence: 0, kind: 'damage', amount: 7, timeSeconds: 0.1 },
+      { sequence: 1, kind: 'damage', amount: 11, timeSeconds: 0.1 },
+    ])
+  })
+
+  it('finds a firing position even when a catapult cannot drive to its target', () => {
+    const actor = createWorldEntity(worldEntityDefinitionById.get('catapult')!, {
+      id: 'blocked-battery', factionId: 'red', transform: { x: 0, z: 0, rotationRadians: Math.PI / 2 },
+    })
+    const target = makeBrick('brick-2x4', 'gray', 25, 0, 0)
+    const obstacle = Array.from({ length: 22 }, (_, span) => makeBrick('brick-2x4', 'gray', 12, 0, -44 + span * 4, 1))
+    const structure = { id: 'objective', name: 'Objective', description: '', brickIds: [target.id] }
+    actor.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: structure.id } }]
+    let world = { ...createEmptyWorldState('firing-position'), entities: [actor] }
+    const bricks = [...obstacle, target]
+    for (let step = 0; step < 130; step += 1) world = stepWorldSimulation(world, bricks, 0.1, [structure])
+    expect(world.entities[0].transform.x).toBeGreaterThanOrEqual(7)
+    expect(world.entities[0].transform.x).toBeLessThan(9)
+    expect(world.events).toContainEqual(expect.objectContaining({
+      type: 'structure-hit', actorId: actor.id, targetId: structure.id, projectileKind: 'stone',
+    }))
+  })
+
+  it('keeps driving toward a valid firing position while the enemy moves', () => {
+    const actor = createWorldEntity(worldEntityDefinitionById.get('catapult')!, {
+      id: 'battery', factionId: 'red', transform: { x: 8, z: 0, rotationRadians: Math.PI / 2 },
+    })
+    const enemy = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'target', controller: 'player', factionId: 'blue', transform: { x: 34, z: 6 },
+    })
+    const target = { kind: 'entity' as const, id: enemy.id }
+    const path = [{ x: 12, y: 0, z: 0 }, { x: 18, y: 0, z: 0 }]
+    actor.activeCommand = { type: 'attack', target, autonomous: true }
+    actor.navigation = { status: 'moving', target, plannedTargetPoint: { x: 32, z: 0 }, path, pathIndex: 0 }
+    const world = { ...createEmptyWorldState('stable-firing-position'), entities: [actor, enemy] }
+    const bricks = [makeBrick('brick-2x4', 'gray', 36, 0, 12)]
+    const moving = stepWorldSimulation(world, bricks).entities[0]
+    expect(moving.navigation.path).toBe(path)
+    expect(moving.transform.x).toBeGreaterThan(actor.transform.x)
+    const retreated = { ...enemy, transform: { ...enemy.transform, x: 38 } }
+    const replanned = stepWorldSimulation({ ...world, entities: [actor, retreated] }, bricks).entities[0]
+    expect(replanned.navigation.path).not.toBe(path)
+  })
+
+  it.each([
+    { x: 15.5, z: 6.5 },
+    { x: 15.366, z: -3.255 },
+  ])('routes a catapult around cover from ($x, $z)', ({ x, z }) => {
+    const actor = createWorldEntity(worldEntityDefinitionById.get('catapult')!, {
+      id: 'camp-battery', factionId: 'red', transform: { x, z, rotationRadians: -Math.PI / 2 },
+    })
+    const target = makeBrick('brick-2x4', 'gray', -21, 0, 6)
+    const cover = [
+      makeBrick('brick-2x4', 'gray', 10, 0, 0, 1),
+      makeBrick('brick-2x4', 'gray', 10, 0, 8, 1),
+      makeBrick('brick-1x1', 'gray', 14, 0, 2),
+      makeBrick('brick-1x1', 'gray', 14, 0, 10),
+    ]
+    const structure = { id: 'target', name: 'Target', description: '', brickIds: [target.id] }
+    actor.commandQueue = [{ type: 'attack', target: { kind: 'structure', id: structure.id } }]
+    let world = { ...createEmptyWorldState('edge-clearance'), entities: [actor] }
+    const bricks = [...cover, target]
+    for (let step = 0; step < 410; step += 1) world = stepWorldSimulation(world, bricks, 0.1, [structure])
+    expect(world.events).toContainEqual(expect.objectContaining({
+      type: 'structure-hit', actorId: actor.id, targetId: structure.id, projectileKind: 'stone',
+    }))
+  })
+
   it('lets a catapult fire at an exposed wall face while its center is out of range', () => {
     const actor = createWorldEntity(worldEntityDefinitionById.get('catapult')!, {
       id: 'siege-battery', transform: { x: 21, z: 1, rotationRadians: -Math.PI / 2 },
@@ -71,6 +232,49 @@ describe('WorldEntity simulation', () => {
     for (let step = 0; step < 50; step += 1) world = stepWorldSimulation(world, [])
     expect(world.entities[1].health).toBe(0)
     expect(world.entities[0].transform.z).toBeGreaterThan(5)
+  })
+
+  it.each(['player', 'rule'] as const)('opens a route through masonry for a %s-controlled advance', (controller) => {
+    const knight = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'vanguard', factionId: 'red', controller, transform: { x: -1.2, z: 1, rotationRadians: Math.PI / 2 },
+    })
+    const target = { kind: 'waypoint' as const, id: 'point:7,0,1' }
+    const walls = Array.from({ length: 18 }, (_, i) => makeBrick('brick-2x2', 'gray', 0, 0, i * 2 - 16))
+    const damage = new WeakMap()
+    const processed = new Set<string>()
+    let bricks = walls
+    let world: WorldState = {
+      ...createEmptyWorldState('advance-through-masonry'),
+      entities: [{ ...knight, commandQueue: [{ type: 'move' as const, target, engage: true }] }],
+    }
+    for (let step = 0; step < 90; step += 1) {
+      world = stepWorldSimulation(world, bricks)
+      const { destroyedIds } = resolveStructuralHitDestruction(bricks, [], world.events, processed, world.elapsedSeconds, damage)
+      if (destroyedIds.size) bricks = bricks.filter(brick => !destroyedIds.has(brick.id))
+      if (world.events.some(event => event.type === 'command-complete' && event.targetId === target.id)) break
+    }
+    expect(walls.length - bricks.length).toBe(1)
+    expect(world.entities[0].transform.x).toBeGreaterThan(6)
+    expect(world.events).toContainEqual(expect.objectContaining({ type: 'command-complete', targetId: target.id }))
+  })
+
+  it('resumes attacking a gate after fighting an enemy in reach', () => {
+    const definition = worldEntityDefinitionById.get('knight')!
+    const knight = createWorldEntity(definition, { id: 'vanguard', factionId: 'red', transform: { x: 0, z: 0 } })
+    const defender = {
+      ...createWorldEntity(definition, {
+        id: 'gate-guard', factionId: 'blue', controller: 'player', transform: { x: 0, z: 2.6 },
+      }),
+      health: 1,
+    }
+    const gate = makeBrick('brick-1x1', 'brown', 3, 0, -0.5)
+    const structure = { id: 'gate', name: 'Gate', description: '', brickIds: [gate.id] }
+    const command = { type: 'attack' as const, target: { kind: 'structure' as const, id: structure.id } }
+    let battle = { ...createEmptyWorldState('gate-contact'), entities: [{ ...knight, activeCommand: command }, defender] }
+    for (let step = 0; step < 35; step += 1) battle = stepWorldSimulation(battle, [gate], 0.1, [structure])
+    expect(battle.entities[1].health).toBe(0)
+    expect(battle.events.some(({ type, targetId }) => type === 'structure-hit' && targetId === structure.id)).toBe(true)
+    expect(battle.entities[0].activeCommand).toEqual(command)
   })
 
   it('prevents a ground knight from attacking an archer high above it', () => {
@@ -552,6 +756,7 @@ describe('WorldEntity simulation', () => {
     }
 
     expect(world.elapsedSeconds).toBeGreaterThanOrEqual(priestDefinition.support!.reviveWindupSeconds)
+    expect(world.entities[0].combat.totals?.healing).toBe(world.entities[1].health)
     expect(world.entities[1].health).toBe(Math.round(fallen.maxHealth * priestDefinition.support!.reviveHealthRatio))
     expect(world.entities[1].behaviorState).toBe('idle')
     expect(world.entities[0].activeCommand).toBeUndefined()
@@ -576,8 +781,79 @@ describe('WorldEntity simulation', () => {
 
     const next = stepWorldSimulation({ ...createEmptyWorldState('plan-1'), entities: [priest, fallen, enemy] }, [], 0.1)
 
-    expect(next.entities[0].activeCommand).toEqual({ type: 'revive', target: { kind: 'entity', id: fallen.id } })
+    expect(next.entities[0].activeCommand).toEqual({ type: 'revive', target: { kind: 'entity', id: fallen.id }, autonomous: true })
     expect(next.entities[0].behaviorState).toBe('moving')
+  })
+
+  it('assigns different fallen allies to priests that reach the same casualty first', () => {
+    const healer = worldEntityDefinitionById.get('priest')!
+    const knight = worldEntityDefinitionById.get('knight')!
+    const priests = [0, 2].map((z) => createWorldEntity(healer, {
+      id: `priest-${z}`, factionId: 'blue', transform: { x: 0, z },
+    }))
+    const casualties = [0, 6].map((z) => ({
+      ...createWorldEntity(knight, {
+        id: `fallen-${z}`, factionId: 'blue', controller: 'player', transform: { x: 4, z },
+      }),
+      health: 0,
+    }))
+    let world = { ...createEmptyWorldState('distributed-revival'), entities: [...priests, ...casualties] }
+    world = stepWorldSimulation(world, [])
+    expect(world.entities.slice(0, 2).map((entity) => (
+      entity.activeCommand?.type === 'revive' ? entity.activeCommand.target.id : undefined
+    ))).toEqual(casualties.map(({ id }) => id))
+    for (let step = 0; step < 70; step += 1) world = stepWorldSimulation(world, [])
+    expect(world.entities.slice(2).every(({ health }) => health > 0)).toBe(true)
+  })
+
+  it('leaves an unreachable casualty and revives a different ally', () => {
+    const priest = createWorldEntity(worldEntityDefinitionById.get('priest')!, {
+      id: 'priest', factionId: 'blue', transform: { x: 0, z: 0 },
+    })
+    const casualties = [5, -8].map((z) => ({
+      ...createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+        id: `fallen-${z}`, factionId: 'blue', controller: 'player', transform: { x: 0, z },
+      }),
+      health: 0,
+    }))
+    const wall = Array.from({ length: 32 }, (_, column) => (
+      [0, 1.2, 2.4].map(y => makeBrick('brick-2x2', 'gray', column * 2 - 32, y, 2))
+    )).flat()
+    let world = { ...createEmptyWorldState('blocked-revival'), entities: [priest, ...casualties] }
+    for (let step = 0; step < 60; step += 1) world = stepWorldSimulation(world, wall)
+    expect(world.entities[1].health).toBe(0)
+    expect(world.entities[2].health).toBeGreaterThan(0)
+    expect(world.events).toContainEqual(expect.objectContaining({
+      type: 'revive', actorId: priest.id, targetId: casualties[1].id,
+    }))
+  })
+
+  it('reassesses support after moving into heal range instead of crowding one wounded ally', () => {
+    const priestDefinition = worldEntityDefinitionById.get('priest')!
+    const catapultDefinition = worldEntityDefinitionById.get('catapult')!
+    const healer = createWorldEntity(priestDefinition, { id: 'healer', factionId: 'red', transform: { x: -10, z: 0, rotationRadians: Math.PI / 2 } })
+    const secondHealer = createWorldEntity(priestDefinition, { id: 'second-healer', factionId: 'red', transform: { x: -10, z: 3 } })
+    const battery = createWorldEntity(catapultDefinition, { id: 'battery', factionId: 'red', controller: 'player', transform: { x: 0, z: 0 } })
+    battery.health = 30
+    let world = { ...createEmptyWorldState('support-approach'), entities: [healer, secondHealer, battery] }
+
+    world = stepWorldSimulation(world, [], 0.1)
+    expect(world.entities[0].activeCommand).toMatchObject({ type: 'follow', autonomous: true })
+    expect(world.entities[1].activeCommand).toBeUndefined()
+    for (let step = 0; step < 45 && world.entities[2].health === 30; step += 1) {
+      world = stepWorldSimulation(world, [], 0.1)
+    }
+    expect(world.entities[2].health).toBe(40)
+    expect(world.entities[0].activeCommand).toBeUndefined()
+    expect(world.entities[0].behaviorState).toBe('reviving')
+    expect(Math.hypot(world.entities[0].transform.x, world.entities[0].transform.z)).toBeGreaterThan(5.5)
+
+    const nearbyHealer = { ...secondHealer, transform: { ...secondHealer.transform, x: -4 } }
+    const next = stepWorldSimulation({
+      ...createEmptyWorldState('support-already-in-range'), entities: [healer, nearbyHealer, battery],
+    }, [], 0.1)
+    expect(next.entities[2].health).toBe(40)
+    expect(next.entities[1].behaviorState).toBe('reviving')
   })
 
   it('does not acquire hostile units outside its perception radius', () => {
@@ -1241,6 +1517,12 @@ describe('WorldEntity simulation', () => {
     expect(launchedBystander.physics).toBeDefined()
     expect(launchedBystander.transform.y).toBeGreaterThan(0.2)
     expect(launchedBystander.transform.x).toBeGreaterThan(2)
+    let recovered = next
+    for (let step = 0; step < 6; step += 1) recovered = stepWorldSimulation(recovered, [], 0.1)
+    const landed = recovered.entities.find(e => e.id === bystander.id)!
+    expect(landed.transform.y).toBe(0)
+    expect(landed.combat.knockdown?.landedAtSeconds).toBeDefined()
+    expect(landed.physics?.tumbleUntilSeconds).toBeGreaterThan(recovered.elapsedSeconds)
   })
 
   it('reduces frontal arrow damage for knights facing the shooter', () => {

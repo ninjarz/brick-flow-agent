@@ -1934,6 +1934,7 @@ button:disabled {
 }
 
 .fp-health-group {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1979,18 +1980,6 @@ button:disabled {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: #f8fafc;
-}
-
-.fp-self-heal-badge {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(34, 197, 94, 0.24);
-  border: 1px solid rgba(74, 222, 128, 0.65);
-  color: #4ade80;
-  font-size: 11px;
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-  animation: fpSelfHealPop 0.95s ease-out forwards;
 }
 
 .fp-block-badge {
@@ -2066,20 +2055,6 @@ button:disabled {
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.3);
 }
 
-@keyframes fpSelfHealPop {
-  0% {
-    opacity: 0;
-    transform: translateY(3px) scale(0.9);
-  }
-  20% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.96);
-  }
-}
 
 .fp-stats-group {
   display: inline-flex;
@@ -2476,22 +2451,75 @@ button:disabled {
   border-left: 1px solid #64748b;
 }
 
-.world-entity-damage-number {
-  color: #dc2626;
-  font-size: 18px;
-  font-weight: 900;
-  line-height: 1;
-  text-shadow: 0 1px 0 #fff, 0 0 5px rgba(255, 255, 255, 0.95);
-  user-select: none;
+.world-combat-number-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-.world-entity-heal-number {
-  color: #16a34a;
+.world-combat-number-anchor,
+.fp-combat-number-anchor,
+.combat-number-stack {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.world-combat-number-anchor {
+  visibility: hidden;
+}
+
+.fp-combat-number-anchor {
+  left: 78%;
+  top: 1px;
+}
+
+.combat-number {
+  --combat-rise: -26px;
+  position: absolute;
+  left: var(--combat-offset);
+  top: calc(-4px - var(--combat-height));
+  white-space: nowrap;
   font-size: 18px;
   font-weight: 900;
   line-height: 1;
-  text-shadow: 0 1px 0 #fff, 0 0 6px rgba(255, 255, 255, 0.95);
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
   user-select: none;
+  -webkit-text-stroke: 3px var(--combat-outline);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 3px rgb(15 23 42 / 58%);
+  animation: combatNumberLift 1.2s linear both;
+}
+
+.combat-number[data-kind='damage'] {
+  color: #ff9eac;
+  --combat-outline: #481826;
+}
+
+.combat-number[data-kind='heal'] {
+  color: #9af1c6;
+  --combat-outline: #103b2c;
+}
+
+.combat-number-stack[data-paused='true'] .combat-number {
+  animation-play-state: paused;
+}
+
+@keyframes combatNumberLift {
+  0% { opacity: 1; transform: translate3d(-50%, 0, 0); }
+  64% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(-50%, var(--combat-rise), 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .combat-number {
+    --combat-rise: 0px;
+  }
 }
 
 .world-command-panel {

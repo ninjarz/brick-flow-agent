@@ -1102,13 +1102,22 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     [-32, -8], [-32, -4], [-32, 0], [-32, 4], [-32, 8],
     [-35, -15], [-35, -5], [-35, 5], [-35, 15],
   ]
-  const blueKnights = blueKnightCoords.map(([x, z], idx) => createWorldEntityDefinition('knight', {
+  const blueKnights = blueKnightCoords.slice(0, -2).map(([x, z], idx) => createWorldEntityDefinition('knight', {
     id: `siege-blue-knight-${idx + 1}`,
     name: idx === 0 ? (zh ? '守门主将·罗兰' : 'Commander Roland') : (zh ? `蓝方守军${idx + 1}` : `Blue Guard ${idx + 1}`),
     description: zh ? '镇守城堡主门、侧门、中庭与内城的蓝方骑士。' : 'Blue garrison knight defending the gates, courtyard and inner keep.',
     factionId: 'blue',
     transform: { x, z, rotationRadians: Math.PI / 2 },
   }))
+  const siegeMage = (factionId: 'red' | 'blue', index: number, x: number, z: number) =>
+    createWorldEntityDefinition('mage', {
+      id: `siege-${factionId}-mage-${index + 1}`,
+      name: zh ? `${factionId === 'blue' ? '守城' : '攻城'}法师${index + 1}` : `${factionId === 'blue' ? 'Garrison' : 'Siege'} Mage ${index + 1}`,
+      description: zh ? '以奥术弹远程支援战线。' : 'Supports the front line with long-range arcane bolts.',
+      factionId,
+      transform: { x, z, rotationRadians: (factionId === 'blue' ? 1 : -1) * Math.PI / 2 },
+    })
+  const blueMages = blueKnightCoords.slice(-2).map(([x, z], index) => siegeMage('blue', index, x, z))
 
   const bluePriests = [-15, -8, 0, 8, 15].map((z, idx) => createWorldEntityDefinition('priest', {
     id: `siege-blue-priest-${idx + 1}`,
@@ -1126,13 +1135,14 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     transform: { x: -37.5, z, rotationRadians: Math.PI / 2 },
   }))
 
-  const redCatapultZs = [-27, -21, -16, -6, 0, 6, 16, 25]
-  const redCatapults = redCatapultZs.map((z, idx) => createWorldEntityDefinition('catapult', {
+  // Stagger the batteries in front of the camp mantlets, with room for each carriage to turn.
+  const redCatapultPositions = [[0, -29], [5, -21], [-2.2, -13], [5, -5], [-1, 3], [5, 11], [-2.2, 18], [0, 27]]
+  const redCatapults = redCatapultPositions.map(([x, z], idx) => createWorldEntityDefinition('catapult', {
     id: `siege-red-catapult-${idx + 1}`,
     name: idx === 4 ? (zh ? '破门投石车' : 'Gatebreaker Catapult') : (zh ? `攻城投石车${idx + 1}` : `Siege Catapult ${idx + 1}`),
     description: zh ? '轰击前哨箭塔、城堡主门、侧门与加高城墙的重型投石车。' : 'Heavy siege catapult bombarding watchtowers, gates, and heightened walls.',
     factionId: 'red',
-    transform: { x: idx === 2 || idx === 6 ? -2.2 : 11.5, z, rotationRadians: -Math.PI / 2 },
+    transform: { x, z, rotationRadians: -Math.PI / 2 },
   }))
 
   const redKnightCoords: Array<[number, number]> = [
@@ -1148,13 +1158,14 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     transform: { x: x + 4, z, rotationRadians: -Math.PI / 2 },
   }))
 
-  const redArchers = [-28, -22, -18, -14, -10, -6, -2, 2, 6, 10, 14, 18, 22].map((z, idx) => createWorldEntityDefinition('archer', {
+  const redArchers = [-28, -22, -18, -10, -6, -2, 2, 6, 10, 18, 22].map((z, idx) => createWorldEntityDefinition('archer', {
     id: `siege-red-archer-${idx + 1}`,
     name: zh ? `攻城射手${idx + 1}` : `Siege Archer ${idx + 1}`,
     description: zh ? '与加高城墙及前哨蓝方弓手对射压制的红方射手。' : 'Red marksman suppressing heightened wall and tower archers.',
     factionId: 'red',
     transform: { x: 6.5, z, rotationRadians: -Math.PI / 2 },
   }))
+  const redMages = [-14, 14].map((z, index) => siegeMage('red', index, 6.5, z))
 
   const redPriests = [-20, -12, -4, 4, 12, 20].map((z, idx) => createWorldEntityDefinition('priest', {
     id: `siege-red-priest-${idx + 1}`,
@@ -1216,10 +1227,12 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
       ...blueKnights,
       ...bluePriests,
       ...blueCatapults,
+      ...blueMages,
       ...redCatapults,
       ...redKnights,
       ...redArchers,
       ...redPriests,
+      ...redMages,
     ],
   }
 

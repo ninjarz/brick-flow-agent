@@ -1,3 +1,5 @@
+import { BoundsOutline } from './scene/BoundsOutline'
+import { worldNavigationPaddingStuds } from '../lib/worldCoordinates'
 import { WorldEntityScene } from './scene/WorldEntityScene'
 import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
@@ -177,18 +179,6 @@ const getFirstPlacementSurfacePoint = (event: ThreeEvent<PointerEvent | MouseEve
   }
 }
 
-
-const BoundsOutline = ({ position, size, color }: {
-  position: [number, number, number]
-  size: [number, number, number]
-  color: string
-}) => (
-  <mesh position={position} raycast={() => null}>
-    <boxGeometry args={size} />
-    <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-    <Edges color={color} threshold={15} side={DoubleSide} />
-  </mesh>
-)
 
 const TransformedBrick = ({ transform, children }: {
   transform?: BrickSceneTransform
@@ -2646,39 +2636,45 @@ export const BrickScene = ({
     }
   }, [renderLDrawDefinitionIdsKey, preparedDefinitionIds, scenePreparationBricks])
 
-  const localOrbitBounds = useMemo(() => {
+  // Combat removes bricks from the plan without replacing surviving pieces.
+  // Reuse their bounds across terrain updates until detailed geometry changes.
+  const sceneBoundsFor = useMemo(() => {
     void ldrawBoundsVersion
+    const cache = new WeakMap<PlacedBrick, ReturnType<typeof getBrickBounds>>()
+    return (brick: PlacedBrick) => {
+      if (!cache.has(brick)) cache.set(brick, getBrickBounds(brick))
+      return cache.get(brick)
+    }
+  }, [ldrawBoundsVersion])
+  const localOrbitBounds = useMemo(() => {
     if (controlledWorldEntityId) return []
     return displayedBricks.flatMap(brick => {
-      const bounds = getBrickBounds(brick)
+      const bounds = sceneBoundsFor(brick)
       return bounds ? [new Box3(new Vector3(bounds.minX, bounds.minY, bounds.minZ), new Vector3(bounds.maxX, bounds.maxY, bounds.maxZ))] : []
     })
-  }, [controlledWorldEntityId, displayedBricks, ldrawBoundsVersion])
+  }, [controlledWorldEntityId, displayedBricks, sceneBoundsFor])
   const followBounds = useMemo(() => {
-    void ldrawBoundsVersion
     const bounds = new Box3()
     if (cameraFollowStepKey) for (const brick of bricks) {
       if (!cameraFollowIdSet.has(brick.id)) continue
-      const box = getBrickBounds(brick)
+      const box = sceneBoundsFor(brick)
       if (box) { bounds.expandByPoint(new Vector3(box.minX, box.minY, box.minZ)); bounds.expandByPoint(new Vector3(box.maxX, box.maxY, box.maxZ)) }
     }
     return bounds
-  }, [bricks, cameraFollowStepKey, cameraFollowIdSet, ldrawBoundsVersion])
+  }, [bricks, cameraFollowStepKey, cameraFollowIdSet, sceneBoundsFor])
+  const groundPadding = worldEntities.length ? worldNavigationPaddingStuds : gridPadding
   const sceneGridFade = useMemo(() => {
-    void ldrawBoundsVersion
     let minX = -defaultGridExtent, maxX = defaultGridExtent, minZ = -defaultGridExtent, maxZ = defaultGridExtent
     for (const brick of settledVisibleBricks) {
-      const bounds = getBrickBounds(brick)
+      const bounds = sceneBoundsFor(brick)
       if (!bounds) continue
-      minX = Math.min(minX, bounds.minX - gridPadding); maxX = Math.max(maxX, bounds.maxX + gridPadding)
-      minZ = Math.min(minZ, bounds.minZ - gridPadding); maxZ = Math.max(maxZ, bounds.maxZ + gridPadding)
+      minX = Math.min(minX, bounds.minX - groundPadding); maxX = Math.max(maxX, bounds.maxX + groundPadding)
+      minZ = Math.min(minZ, bounds.minZ - groundPadding); maxZ = Math.max(maxZ, bounds.maxZ + groundPadding)
     }
     return getSceneGridFade({ minX, maxX, minZ, maxZ })
-  }, [settledVisibleBricks, ldrawBoundsVersion])
+  }, [settledVisibleBricks, sceneBoundsFor, groundPadding])
   const gridFrame = useMemo(() => {
-    void ldrawBoundsVersion
-
-    const brickBounds = frameBricks.map(getBrickBounds).filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
+    const brickBounds = frameBricks.map(sceneBoundsFor).filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
     const origin = cameraFollowStepKey && brickBounds.length ? [] : [0]
     const modelMinX = Math.min(...origin, ...brickBounds.map((bounds) => bounds.minX))
     const modelMaxX = Math.max(...origin, ...brickBounds.map((bounds) => bounds.maxX))
@@ -2686,16 +2682,16 @@ export const BrickScene = ({
     const modelMaxY = Math.max(...origin, ...brickBounds.map((bounds) => bounds.maxY))
     const modelMinZ = Math.min(...origin, ...brickBounds.map((bounds) => bounds.minZ))
     const modelMaxZ = Math.max(...origin, ...brickBounds.map((bounds) => bounds.maxZ))
-    const minX = Math.min(defaultGridExtent * -1, modelMinX - gridPadding)
-    const maxX = Math.max(defaultGridExtent, modelMaxX + gridPadding)
-    const minZ = Math.min(defaultGridExtent * -1, modelMinZ - gridPadding)
-    const maxZ = Math.max(defaultGridExtent, modelMaxZ + gridPadding)
+    const minX = Math.min(defaultGridExtent * -1, modelMinX - groundPadding)
+    const maxX = Math.max(defaultGridExtent, modelMaxX + groundPadding)
+    const minZ = Math.min(defaultGridExtent * -1, modelMinZ - groundPadding)
+    const maxZ = Math.max(defaultGridExtent, modelMaxZ + groundPadding)
     const size = Math.ceil(Math.max(maxX - minX, maxZ - minZ))
     const modelHeight = modelMaxY - modelMinY
     const cameraSize = Math.max(
       8,
-      Math.max(modelMaxX - modelMinX, modelMaxZ - modelMinZ) + gridPadding * 2,
-      modelHeight * 1.4 + gridPadding * 2,
+      Math.max(modelMaxX - modelMinX, modelMaxZ - modelMinZ) + groundPadding * 2,
+      modelHeight * 1.4 + groundPadding * 2,
     )
 
     return {
@@ -2708,7 +2704,7 @@ export const BrickScene = ({
       centerZ: (minZ + maxZ) / 2,
       modelCenterZ: (modelMinZ + modelMaxZ) / 2,
     }
-  }, [frameBricks, ldrawBoundsVersion, cameraFollowStepKey])
+  }, [frameBricks, sceneBoundsFor, cameraFollowStepKey, groundPadding])
   const deferredSupportBricks = useDeferredValue(bricks)
   const [backgroundStability, setBackgroundStability] = useState<{ bricks: PlacedBrick[]; analysis: StabilityAnalysis }>()
   useEffect(() => {
@@ -2790,18 +2786,17 @@ export const BrickScene = ({
   }, [supportedByBrickId, blockedCollisionIds])
 
   const selectionExemptBounds = useMemo(() => {
-    void ldrawBoundsVersion
     if (!selectedId && highlightedIdSet.size === 0) return undefined
     const bounds = new Box3()
     for (const brick of visibleBricks) {
       if (brick.id !== selectedId && !highlightedIdSet.has(brick.id)) continue
-      const box = getBrickBounds(brick)
+      const box = sceneBoundsFor(brick)
       if (!box) continue
       bounds.expandByPoint(new Vector3(box.minX, box.minY, box.minZ))
       bounds.expandByPoint(new Vector3(box.maxX, box.maxY, box.maxZ))
     }
     return bounds.isEmpty() ? undefined : bounds
-  }, [visibleBricks, selectedId, highlightedIdSet, ldrawBoundsVersion])
+  }, [visibleBricks, selectedId, highlightedIdSet, sceneBoundsFor])
 
   if (orbitTargetKeyRef.current !== cameraFrameRequestKey) {
     orbitTargetKeyRef.current = cameraFrameRequestKey

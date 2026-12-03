@@ -199,6 +199,27 @@ export const playArrowShotSound = (gainScale = 1) => {
   playNoiseBurst(ctx, 0.05, 0.09 * gainScale, 3200, 'highpass')
 }
 
+export const playSpellCastSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const start = ctx.currentTime
+  const gain = ctx.createGain()
+  gain.gain.setValueAtTime(.001, start)
+  gain.gain.exponentialRampToValueAtTime(.055 * gainScale, start + .035)
+  gain.gain.exponentialRampToValueAtTime(.001, start + .29)
+  gain.connect(ctx.destination)
+  for (const base of [392, 587.33]) {
+    const tone = ctx.createOscillator()
+    tone.type = 'sine'
+    tone.frequency.setValueAtTime(base, start)
+    tone.frequency.exponentialRampToValueAtTime(base * 1.5, start + .18)
+    tone.connect(gain)
+    tone.start(start)
+    tone.stop(start + .3)
+  }
+}
+
 /** Metallic sword slash for knight. */
 export const playSwordSwingSound = (gainScale = 1) => {
   if (gainScale <= 0.01) return

@@ -15,6 +15,7 @@ import {
   playCatapultLaunchSound,
   playExplosionSound,
   playHealRepairSound,
+  playSpellCastSound,
   playSwordSwingSound,
 } from '../../lib/soundEffects'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
@@ -37,8 +38,9 @@ type ScheduledWorldSkillFx = {
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.45
   if (kind === 'arrow-hit') return 0.42
+  if (kind === 'spell-hit') return 0.5
   if (kind === 'heal') return 0.9
-  return 0.75
+  return .95
 }
 
 /**
@@ -67,7 +69,7 @@ export const WorldCombatSkillVfx = ({
     const items: ScheduledWorldSkillFx[] = []
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]
-      if (ev.type !== 'attack' && ev.type !== 'revive') continue
+      if ((ev.type !== 'attack' && ev.type !== 'revive') || elapsedSeconds - ev.timeSeconds > 3) continue
       const actor = entityById.get(ev.actorId)
       const target = ev.targetId ? entityById.get(ev.targetId) : undefined
       const actorDef = actor ? worldEntityDefinitionById.get(actor.definitionId) : undefined
@@ -131,15 +133,17 @@ export const WorldCombatSkillVfx = ({
           yaw,
           radius: CATAPULT_BLAST_RADIUS + 0.6,
         })
-      } else if (ev.projectileKind === 'arrow' || roleId === 'archer') {
-        const flight = getWorldProjectileFlightSeconds('arrow', dist)
+      } else if (ev.projectileKind === 'arrow' || ev.projectileKind === 'spell' || roleId === 'archer' || roleId === 'mage') {
+        const projectile = ev.projectileKind === 'spell' || roleId === 'mage' ? 'spell' : 'arrow'
+        const kind = projectile === 'spell' ? 'spell-hit' : 'arrow-hit'
+        const flight = getWorldProjectileFlightSeconds(projectile, dist)
         const startAt = ev.timeSeconds + flight
-        const duration = getSkillDuration('arrow-hit')
+        const duration = getSkillDuration(kind)
         if (elapsedSeconds - startAt > duration + 0.2) continue
         items.push({
           eventId: ev.id,
           id: numericId,
-          kind: 'arrow-hit',
+          kind,
           startTimeSeconds: startAt,
           durationSeconds: duration,
           x: impact.x,
@@ -186,13 +190,13 @@ export const WorldCombatSkillVfx = ({
 
   const { camera, invalidate } = useThree()
   const visualTimeRef = useRef(elapsedSeconds)
-  useEffect(() => {
-    // Re-sync directly to authoritative simulation clock so drift or scene resets never hide VFX
-    visualTimeRef.current = elapsedSeconds
-  }, [elapsedSeconds])
+  const lastWorldTime = useRef(elapsedSeconds)
+  const lastPausedFrame = useRef<{ events: WorldEvent[]; debrisVersion: number; elapsedSeconds: number }>()
 
   const playedAudioIdsRef = useRef(new Set<string>())
   const debrisRef = useRef<DebrisFragment[]>([])
+  const collapseDust = useRef<ScheduledWorldSkillFx[]>([])
+  const debrisVersion = useRef(0)
   const nextDebrisIdRef = useRef(50000)
 
   const [renderProjectiles, setRenderProjectiles] = useState<ActiveBoulder[]>([])
@@ -209,12 +213,36 @@ export const WorldCombatSkillVfx = ({
       cue.maxDebris,
     )
     debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
+    if (cue.collapse && cue.destroyedIds.size >= 4) {
+      const id = nextDebrisIdRef.current++
+      collapseDust.current = [...collapseDust.current.slice(-3), {
+        id, eventId: `collapse-${id}`, kind: 'collapse-dust',
+        startTimeSeconds: visualTimeRef.current, durationSeconds: 1.45,
+        ...cue.impact, yaw: 0, radius: Math.min(5, 1.8 + Math.sqrt(cue.destroyedIds.size) * .42),
+      }]
+    }
+    debrisVersion.current += 1
     invalidate()
   }), [invalidate])
 
   useFrame((_state, delta) => {
     const dt = Math.min(delta, 0.05)
-    if (!paused) visualTimeRef.current += dt
+    if (elapsedSeconds < lastWorldTime.current) {
+      visualTimeRef.current = elapsedSeconds
+      playedAudioIdsRef.current.clear()
+      debrisRef.current = []
+      collapseDust.current = []
+      lastPausedFrame.current = undefined
+    }
+    lastWorldTime.current = elapsedSeconds
+    if (paused) {
+      const previous = lastPausedFrame.current
+      if (previous?.events === events && previous.elapsedSeconds === elapsedSeconds && previous.debrisVersion === debrisVersion.current) return
+      lastPausedFrame.current = { events, elapsedSeconds, debrisVersion: debrisVersion.current }
+    } else {
+      lastPausedFrame.current = undefined
+    }
+    visualTimeRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + .1, visualTimeRef.current + (paused ? 0 : dt)))
     const tNow = visualTimeRef.current
 
     const nextProjectiles: ActiveBoulder[] = []
@@ -239,6 +267,7 @@ export const WorldCombatSkillVfx = ({
           const gain = getSpatialSoundGain(dist)
           if (gain > 0.01) {
             if (p.kind === 'stone') playCatapultLaunchSound(gain)
+            else if (p.kind === 'spell') playSpellCastSound(gain)
             else playArrowShotSound(gain)
           }
         }
@@ -299,6 +328,9 @@ export const WorldCombatSkillVfx = ({
       }
     }
 
+    collapseDust.current = collapseDust.current.filter(fx => tNow - fx.startTimeSeconds < fx.durationSeconds)
+    for (const fx of collapseDust.current) nextEffects.push({ ...fx, age: Math.max(0, tNow - fx.startTimeSeconds) })
+
     if (debrisRef.current.length > 0 && !paused) {
       debrisRef.current = stepDebrisFragments(debrisRef.current, dt)
     }
@@ -312,7 +344,7 @@ export const WorldCombatSkillVfx = ({
     if (debrisRef.current.length > 0 || renderDebris.length > 0) {
       setRenderDebris([...debrisRef.current])
     }
-    if (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0) {
+    if (!paused && (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0)) {
       invalidate()
     }
   })

@@ -1,6 +1,7 @@
 import { CATAPULT_BLAST_RADIUS, getBrickIdsInBlastRadius } from './catapultBallistics'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
-import type { WorldEvent } from '../types/world'
+import type { WorldEvent, WorldProjectileKind } from '../types/world'
+import { getWorldBrickBodyBounds } from './worldObstacleIndex'
 
 export type StructuralDestructionBurst = {
   bricks: PlacedBrick[]
@@ -14,57 +15,98 @@ export type StructuralDestructionResult = {
   bursts: StructuralDestructionBurst[]
 }
 
-/**
- * Pure authoritative masonry destruction resolver for world combat events.
- * Catapult stones blast all nearby bricks within `CATAPULT_BLAST_RADIUS` (matching
- * first-person catapult attacks); melee structural strikes damage the targeted structure/brick.
- */
+/** Resolves blast damage and tracks wear from repeated hits on individual bricks. */
 export const resolveStructuralHitDestruction = (
   bricks: PlacedBrick[],
   structures: BrickStructure[],
   events: WorldEvent[],
   processedEventIds: Set<string>,
   elapsedSeconds?: number,
+  weakDamage = new WeakMap<PlacedBrick, number>(),
 ): StructuralDestructionResult => {
   const destroyedIds = new Set<string>()
   const bursts: StructuralDestructionBurst[] = []
   if (bricks.length === 0 || events.length === 0) return { destroyedIds, bursts }
 
   const structureById = new Map(structures.map((structure) => [structure.id, structure]))
+  let brickById: Map<string, PlacedBrick> | undefined
   for (let i = 0; i < events.length; i += 1) {
     const ev = events[i]
     if (ev.type !== 'brick-hit' && ev.type !== 'structure-hit') continue
-    if (ev.projectileKind === 'arrow' || !ev.impactPoint || !ev.targetId) continue
+    if (!ev.impactPoint || !ev.targetId) continue
     if (elapsedSeconds !== undefined && elapsedSeconds - ev.timeSeconds > 0.75) continue
     if (processedEventIds.has(ev.id)) continue
     processedEventIds.add(ev.id)
 
-    const isStone = ev.projectileKind === 'stone'
-    const candidateBricks = isStone
-      ? bricks.filter((brick) => !destroyedIds.has(brick.id))
-      : (() => {
-          const targetIds = new Set(ev.type === 'structure-hit' ? structureById.get(ev.targetId)?.brickIds : [ev.targetId])
-          return targetIds.size > 0
-            ? bricks.filter((brick) => targetIds.has(brick.id) && !destroyedIds.has(brick.id))
-            : []
-        })()
-    if (candidateBricks.length === 0) continue
-
-    const blastRadius = isStone ? CATAPULT_BLAST_RADIUS : 2.2
-    const hitIds = getBrickIdsInBlastRadius(candidateBricks, ev.impactPoint, blastRadius)
-    if (ev.type === 'brick-hit' && !destroyedIds.has(ev.targetId)) {
-      hitIds.add(ev.targetId)
+    if (ev.projectileKind !== 'stone') {
+      brickById ??= new Map(bricks.map(brick => [brick.id, brick]))
+      const targetIds = ev.type === 'brick-hit' ? [ev.targetId] : structureById.get(ev.targetId)?.brickIds ?? []
+      const targets = targetIds.filter(id => !destroyedIds.has(id)).flatMap(id => {
+        const brick = brickById?.get(id)
+        return brick ? [brick] : []
+      })
+      const brick = findNearestWorldImpactBrick(targets, ev.impactPoint, 2.2)
+      if (!brick) continue
+      if (!applyWeakStructuralDamage(weakDamage, brick, ev.amount ?? 0, ev.projectileKind)) continue
+      destroyedIds.add(brick.id)
+      bursts.push({ bricks: [brick], destroyedIds: new Set([brick.id]), impact: ev.impactPoint, maxDebris: 6 })
+      continue
     }
+    const candidateBricks = bricks.filter((brick) => !destroyedIds.has(brick.id))
+    const hitIds = getBrickIdsInBlastRadius(candidateBricks, ev.impactPoint, CATAPULT_BLAST_RADIUS)
+    if (ev.type === 'brick-hit' && candidateBricks.some(brick => brick.id === ev.targetId)) hitIds.add(ev.targetId)
     if (hitIds.size === 0) continue
 
-    for (const id of hitIds) destroyedIds.add(id)
+    for (const brick of candidateBricks) {
+      if (!hitIds.has(brick.id)) continue
+      weakDamage.delete(brick)
+      destroyedIds.add(brick.id)
+    }
     bursts.push({
       bricks: candidateBricks,
       destroyedIds: hitIds,
       impact: ev.impactPoint,
-      maxDebris: isStone ? 24 : 14,
+      maxDebris: 24,
     })
   }
 
   return { destroyedIds, bursts }
+}
+
+export const applyWeakStructuralDamage = (
+  damageByBrick: WeakMap<PlacedBrick, number>,
+  brick: PlacedBrick,
+  amount: number,
+  projectile?: WorldProjectileKind,
+) => {
+  const damage = (damageByBrick.get(brick) ?? 0) + amount * (projectile === 'arrow' || projectile === 'spell' ? 0.5 : 1)
+  if (damage < 36) {
+    damageByBrick.set(brick, damage)
+    return false
+  }
+  damageByBrick.delete(brick)
+  return true
+}
+
+export const findNearestWorldImpactBrick = (
+  bricks: PlacedBrick[],
+  impact: NonNullable<WorldEvent['impactPoint']>,
+  radius: number,
+) => {
+  let nearest: PlacedBrick | undefined
+  let distance = radius
+  for (const brick of bricks) {
+    if (brick.brickId === 'minecraft-oak-door' && brick.voxelState?.open) continue
+    const bounds = getWorldBrickBodyBounds(brick)
+    if (!bounds) continue
+    const gap = Math.hypot(
+      Math.max(bounds.minX - impact.x, impact.x - bounds.maxX, 0),
+      Math.max(bounds.minY - impact.y, impact.y - bounds.maxY, 0),
+      Math.max(bounds.minZ - impact.z, impact.z - bounds.maxZ, 0),
+    )
+    if (gap > distance || (nearest && gap === distance)) continue
+    nearest = brick
+    distance = gap
+  }
+  return nearest
 }

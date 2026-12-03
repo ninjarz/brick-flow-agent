@@ -1,6 +1,7 @@
 import { Euler } from 'three'
 import { colorHex } from '../data/basicBricks'
 import type { PlacedBrick } from '../types/bricks'
+import type { WorldProjectileKind } from '../types/world'
 import { getBrickRotationMatrix } from './brickOrientation'
 import { createBuildGraph, getBrickBounds } from './planUtils'
 import type { ThirdPersonCollider } from './thirdPersonPhysics'
@@ -8,7 +9,6 @@ import type { ThirdPersonCollider } from './thirdPersonPhysics'
 export const CATAPULT_LAUNCH_SPEED = 32
 export const CATAPULT_GRAVITY = -24
 export const CATAPULT_BLAST_RADIUS = 3.2
-export const CATAPULT_COOLDOWN_SECONDS = 0.45
 export const ARCHER_ARROW_SPEED = 42
 export const ARCHER_GRAVITY = -9
 export const KNIGHT_CLEAVE_RANGE = 2.6
@@ -18,7 +18,7 @@ export type CatapultVec3 = { x: number; y: number; z: number }
 
 export type ActiveBoulder = {
   id: number
-  kind: 'stone' | 'arrow'
+  kind: WorldProjectileKind
   x: number
   y: number
   z: number
@@ -155,8 +155,8 @@ export const stepCatapultBoulder = (
   const dt = Math.min(Math.max(deltaSeconds, 0), 0.05)
   const substeps = 4
   const subDt = dt / substeps
-  const gravity = boulder.kind === 'arrow' ? ARCHER_GRAVITY : CATAPULT_GRAVITY
-  const hitRadius = boulder.kind === 'arrow' ? 0.25 : 0.42
+  const gravity = boulder.kind === 'spell' ? 0 : boulder.kind === 'arrow' ? ARCHER_GRAVITY : CATAPULT_GRAVITY
+  const hitRadius = boulder.kind === 'stone' ? 0.42 : 0.25
   const { vx, vz } = boulder
   let { x, y, z, vy, age } = boulder
   for (let s = 0; s < substeps; s++) {

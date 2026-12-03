@@ -78,23 +78,6 @@ export const queryWorldEntityOccupantIds = (
   return [...ids]
 }
 
-const queryNearbyEntities = (
-  index: WorldEntityOccupancyIndex,
-  entity: WorldEntity,
-  point: WorldEntityGroundPoint,
-) => {
-  const radius = getWorldEntityCollisionRadius(entity)
-  const candidateIds = new Set<string>()
-  for (const x of gridCellIndices(point.x - radius, point.x + radius, occupancyCellSizeStuds)) {
-    for (const z of gridCellIndices(point.z - radius, point.z + radius, occupancyCellSizeStuds)) {
-      for (const entityId of index.entityIdsByCell.get(cellKey(x, z)) ?? []) candidateIds.add(entityId)
-    }
-  }
-  candidateIds.delete(entity.id)
-  return Array.from(candidateIds, (entityId) => index.entitiesById.get(entityId))
-    .filter((candidate): candidate is WorldEntity => Boolean(candidate))
-}
-
 export const isWorldEntityPositionOccupied = (
   index: WorldEntityOccupancyIndex,
   entity: WorldEntity,
@@ -105,21 +88,30 @@ export const isWorldEntityPositionOccupied = (
   const radius = getWorldEntityCollisionRadius(entity)
   const feet = entity.transform.y
   const head = feet + (worldEntityDefinitionById.get(entity.definitionId)?.body.heightStuds ?? 4.8)
-  return queryNearbyEntities(index, entity, point).some((candidate) => {
-    if (candidate.health <= 0 || candidate.transform.y >= head) return false
-    const candidateHead = candidate.transform.y
-      + (worldEntityDefinitionById.get(candidate.definitionId)?.body.heightStuds ?? 4.8)
-    if (candidateHead <= feet) return false
-    const minimumDistance = radius + getWorldEntityCollisionRadius(candidate) - overlapToleranceStuds
-    const nextDistance = Math.hypot(point.x - candidate.transform.x, point.z - candidate.transform.z)
-    if (nextDistance >= minimumDistance) return false
-    if (!options.allowSeparatingFromCurrent) return true
-    const currentDistance = Math.hypot(
-      entity.transform.x - candidate.transform.x,
-      entity.transform.z - candidate.transform.z,
-    )
-    return nextDistance <= currentDistance + separatingToleranceStuds
-  })
+  for (const x of gridCellIndices(point.x - radius, point.x + radius, occupancyCellSizeStuds)) {
+    for (const z of gridCellIndices(point.z - radius, point.z + radius, occupancyCellSizeStuds)) {
+      const candidates = index.entityIdsByCell.get(cellKey(x, z))
+      if (!candidates) continue
+      for (const candidateId of candidates) {
+        if (candidateId === entity.id) continue
+        const candidate = index.entitiesById.get(candidateId)
+        if (!candidate || candidate.health <= 0 || candidate.transform.y >= head) continue
+        const candidateHead = candidate.transform.y
+          + (worldEntityDefinitionById.get(candidate.definitionId)?.body.heightStuds ?? 4.8)
+        if (candidateHead <= feet) continue
+        const minimumDistance = radius + getWorldEntityCollisionRadius(candidate) - overlapToleranceStuds
+        const nextDistance = Math.hypot(point.x - candidate.transform.x, point.z - candidate.transform.z)
+        if (nextDistance >= minimumDistance) continue
+        if (!options.allowSeparatingFromCurrent) return true
+        const currentDistance = Math.hypot(
+          entity.transform.x - candidate.transform.x,
+          entity.transform.z - candidate.transform.z,
+        )
+        if (nextDistance <= currentDistance + separatingToleranceStuds) return true
+      }
+    }
+  }
+  return false
 }
 
 const placementRingPoints = (center: WorldEntityGroundPoint, radiusSteps: number) => {
@@ -146,10 +138,11 @@ const findNearestAvailablePointInIndex = (
   preferredPoint: WorldEntityGroundPoint,
   index: WorldEntityOccupancyIndex,
   isBlocked: (point: WorldEntityGroundPoint) => boolean = () => false,
+  searchRadiusStuds = placementSearchRadiusStuds,
 ) => {
   if (!isBlocked(preferredPoint) && !isWorldEntityPositionOccupied(index, entity, preferredPoint)) return preferredPoint
 
-  const maxRadiusSteps = Math.ceil(placementSearchRadiusStuds / placementGridStuds)
+  const maxRadiusSteps = Math.ceil(searchRadiusStuds / placementGridStuds)
   for (let radiusSteps = 1; radiusSteps <= maxRadiusSteps; radiusSteps += 1) {
     const available = placementRingPoints(preferredPoint, radiusSteps)
       .find((point) => !isBlocked(point) && !isWorldEntityPositionOccupied(index, entity, point))
@@ -170,11 +163,20 @@ export const findNearestAvailableWorldEntityPoint = (
   options.isBlocked,
 )
 
-export const resolveOverlappingWorldEntities = (entities: WorldEntity[]) => {
+export const resolveOverlappingWorldEntities = (
+  entities: WorldEntity[],
+  isBlockedByTerrain?: (entity: WorldEntity, point: WorldEntityGroundPoint) => boolean,
+) => {
   const resolved: WorldEntity[] = []
   const occupancy = createWorldEntityOccupancyIndex([])
   for (const entity of entities) {
-    const availablePoint = findNearestAvailablePointInIndex(entity, entity.transform, occupancy)
+    const availablePoint = isBlockedByTerrain
+      // In a running match, separation is a local nudge and must stay on
+      // navigable ground. Saved workspace recovery uses the broader search.
+      ? (isWorldEntityPositionOccupied(occupancy, entity, entity.transform)
+          ? findNearestAvailablePointInIndex(entity, entity.transform, occupancy, point => isBlockedByTerrain(entity, point), 2)
+          : entity.transform)
+      : findNearestAvailablePointInIndex(entity, entity.transform, occupancy)
     if (!availablePoint || (
       availablePoint.x === entity.transform.x
       && availablePoint.z === entity.transform.z
@@ -189,7 +191,7 @@ export const resolveOverlappingWorldEntities = (entities: WorldEntity[]) => {
       transform: { ...entity.transform, x: availablePoint.x, z: availablePoint.z },
       behaviorState: entity.health > 0 ? 'blocked' : entity.behaviorState,
       navigation: { status: 'blocked', path: [], pathIndex: 0, target: entity.navigation.target },
-      autonomy: {
+      autonomy: isBlockedByTerrain ? entity.autonomy : {
         ...entity.autonomy,
         home: {
           x: previousHome.x + availablePoint.x - entity.transform.x,

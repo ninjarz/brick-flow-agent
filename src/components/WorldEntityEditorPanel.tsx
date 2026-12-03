@@ -1,7 +1,7 @@
 import { Bot, CircleStop, Gamepad2, Send, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { worldCharacterSparkPresets } from '../data/worldCharacterSparkPresets'
-import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { useI18n } from '../lib/i18n'
 import { normalizeWorldCharacterSpark } from '../lib/worldCharacter'
 import { changeWorldEntityController } from '../lib/worldEntity'
@@ -22,7 +22,7 @@ type WorldEntityEditorPanelProps = {
 export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIssueCommand, onEnterThirdPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
   const { t, locale } = useI18n()
   const [draftName, setDraftName] = useState(entity?.name ?? '')
-  const [commandType, setCommandType] = useState<'wander' | 'move' | 'attack' | 'revive' | 'guard' | 'follow' | 'interact'>('move')
+  const [commandType, setCommandType] = useState<'wander' | 'move' | 'advance' | 'attack' | 'revive' | 'guard' | 'follow' | 'interact'>('move')
   const [targetKey, setTargetKey] = useState('')
   const [commandFeedback, setCommandFeedback] = useState<'sent' | 'failed'>()
   const [sparkImportText, setSparkImportText] = useState('')
@@ -37,6 +37,7 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
   if (!entity) return null
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   const visibleCommand = entity.activeCommand ?? entity.commandQueue[0]
+  const visibleOrder = visibleCommand?.type === 'move' && visibleCommand.engage ? 'advance' : visibleCommand?.type
   const exportSpark = () => {
     void navigator.clipboard?.writeText(JSON.stringify(entity.mind.spark, null, 2))
       .then(() => setSparkIoStatus('copied'))
@@ -69,10 +70,17 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
   ))
   const selectedTarget = availableTargets.find((target) => `${target.kind}:${target.id}` === targetKey)
   const issueTargetCommand = () => {
-    if (commandType !== 'wander' && !selectedTarget) return
-    const command = commandType === 'wander'
-      ? { type: 'wander' } as const
-      : { type: commandType, target: { kind: selectedTarget!.kind, id: selectedTarget!.id } } as WorldEntityCommand
+    let command: WorldEntityCommand
+    if (commandType === 'wander') {
+      command = { type: 'wander' }
+    } else if (selectedTarget) {
+      const target = { kind: selectedTarget.kind, id: selectedTarget.id }
+      command = commandType === 'advance'
+        ? { type: 'move', target, engage: true }
+        : { type: commandType, target } as WorldEntityCommand
+    } else {
+      return
+    }
     setCommandFeedback(onIssueCommand(entity.id, command) ? 'sent' : 'failed')
   }
   const issueStopCommand = () => setCommandFeedback(onIssueCommand(entity.id, { type: 'stop' }) ? 'sent' : 'failed')
@@ -90,7 +98,7 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
       </div>
       <div className="selected-piece-card">
         <div>
-          <span>{definition?.displayName ?? entity.definitionId}</span>
+          <span>{definition ? localizeWorldEntityDefinition(definition, locale).displayName : entity.definitionId}</span>
           <strong>{entity.name}</strong>
         </div>
         <p>{entity.description}</p>
@@ -148,7 +156,7 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
         )}
         <span>{t(`worldEntity.controller.${entity.controller}`)}</span>
         <span>{t(`worldEntity.behavior.${entity.behaviorState}`)}</span>
-        {visibleCommand && <span>{t('worldEntity.currentOrder', { order: t(`worldEntity.order.${visibleCommand.type}`) })}</span>}
+        {visibleOrder && <span>{t('worldEntity.currentOrder', { order: t(`worldEntity.order.${visibleOrder}`) })}</span>}
       </div>
       <section className="world-character-spark" aria-label={t('worldEntity.spark')}>
         <div className="section-title">
@@ -274,7 +282,7 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
                 }}
               >
                 {([
-                  'wander', 'move', 'attack',
+                  'wander', 'move', 'advance', 'attack',
                   ...(definition?.support ? ['revive' as const] : []),
                   'guard', 'follow', 'interact',
                 ] as const).map((type) => (

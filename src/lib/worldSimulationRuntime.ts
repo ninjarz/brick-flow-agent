@@ -17,7 +17,7 @@ export const advanceWorldSimulationSteps = (
   options: WorldSimulationRuntimeOptions,
 ) => {
   let next = world
-  for (let step = 0; step < stepCount; step += 1) {
+  for (let step = 0; step < stepCount && !next.paused; step += 1) {
     next = advanceWorldScenarios(
       stepWorldSimulation(
         next,

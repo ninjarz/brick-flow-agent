@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { pruneBrickStructures } from '../lib/brickStructures'
-import { resolveStructuralHitDestruction } from '../lib/worldDestruction'
+import { applyWeakStructuralDamage, resolveStructuralHitDestruction } from '../lib/worldDestruction'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BuildPlan, PlacedBrick } from '../types/bricks'
-import type { WorldState } from '../types/world'
+import type { WorldProjectileKind, WorldState } from '../types/world'
 
 type UseWorldDestructionParams = {
   planRef: MutableRefObject<BuildPlan>
@@ -22,6 +22,7 @@ export const useWorldDestruction = ({
 }: UseWorldDestructionParams) => {
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const processedDestructionEventIdsRef = useRef(new Set<string>())
+  const weakDamageRef = useRef(new WeakMap<PlacedBrick, number>())
 
   const destroyBricks = useCallback((destroyedIds: Set<string>) => {
     if (destroyedIds.size === 0) return
@@ -61,7 +62,17 @@ export const useWorldDestruction = ({
   const clearDestructionHistory = useCallback(() => {
     destroyedBricksHistoryRef.current = []
     processedDestructionEventIdsRef.current.clear()
+    weakDamageRef.current = new WeakMap()
   }, [])
+
+  const hitWeakBrick = useCallback((brickId: string, impact: { x: number; y: number; z: number }, amount: number, projectile?: WorldProjectileKind) => {
+    const brick = planRef.current.bricks.find(item => item.id === brickId)
+    if (!brick || !applyWeakStructuralDamage(weakDamageRef.current, brick, amount, projectile)) return
+    const destroyedIds = new Set([brickId])
+    firstPersonHudStore.emitDebrisBurst({ bricks: [brick], destroyedIds, impact, maxDebris: 6 })
+    destroyBricks(destroyedIds)
+    firstPersonHudStore.triggerHitmarker(false)
+  }, [destroyBricks, planRef])
 
   // Authoritative structural destruction from simulation events (decoupled from 3D VFX rendering)
   useEffect(() => {
@@ -72,6 +83,7 @@ export const useWorldDestruction = ({
       world.events,
       processedDestructionEventIdsRef.current,
       world.elapsedSeconds,
+      weakDamageRef.current,
     )
     if (processedDestructionEventIdsRef.current.size > 600) {
       const recentEventIds = new Set(world.events.map((ev) => ev.id))
@@ -97,6 +109,7 @@ export const useWorldDestruction = ({
       destroyedIds: idSet,
       impact: { x: first.pose.xStud, y: Math.max(0.5, first.pose.yStud - 0.5), z: first.pose.zStud },
       maxDebris: 24,
+      collapse: true,
     })
     destroyBricks(idSet)
   }, [destroyBricks, gravityCollapseEnabled, isPlacing, planRef, world.entities.length, world.paused])
@@ -105,6 +118,7 @@ export const useWorldDestruction = ({
     destroyBricks,
     repairLastDestroyedBatch,
     clearDestructionHistory,
+    hitWeakBrick,
     handleUnsupportedBricksDetected,
   }
 }

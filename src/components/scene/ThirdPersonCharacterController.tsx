@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
+import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { findNearestWorldImpactBrick } from '../../lib/worldDestruction'
+import { worldSpellSpeedStudsPerSecond } from '../../lib/worldProjectiles'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { updateBlastReticleUniforms } from '../../lib/cameraPeekShader'
 import {
   CATAPULT_BLAST_RADIUS,
-  CATAPULT_COOLDOWN_SECONDS,
   KNIGHT_CLEAVE_RADIUS,
   KNIGHT_CLEAVE_RANGE,
   computeArcherArrowVelocity,
@@ -29,6 +30,7 @@ import {
   playFootstepSound,
   playHealRepairSound,
   playJumpSound,
+  playSpellCastSound,
   playSwordSwingSound,
   playTacticalPingSound,
 } from '../../lib/soundEffects'
@@ -44,6 +46,7 @@ import type { PlacedBrick } from '../../types/bricks'
 import type { WorldEntity } from '../../types/world'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
+const FIRST_PERSON_VERTICAL_FOV = 70
 const MAX_TRAJECTORY_POINTS = 46
 const MOUSE_LOOK_SENSITIVITY = 0.0024
 const MIN_PITCH_RAD = -Math.PI * 0.46
@@ -88,7 +91,8 @@ const getEffectDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'arrow-hit') return 0.36
   if (kind === 'heal') return 0.85
   if (kind === 'ping-move' || kind === 'ping-attack') return 3.2
-  return 0.68
+  if (kind === 'spell-hit') return .5
+  return 0.95
 }
 
 export type FirstPersonCombatHit = {
@@ -101,6 +105,7 @@ export type FirstPersonCombatHit = {
   healAllies?: boolean
   healAmount?: number
   canHealSelf?: boolean
+  brickId?: string
 }
 
 export const ThirdPersonCharacterController = ({
@@ -214,7 +219,7 @@ export const ThirdPersonCharacterController = ({
   const [renderEffects, setRenderEffects] = useState<SkillVfxEvent[]>([])
   const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
   const nextProjectileIdRef = useRef(1)
-  const lastSkillTimeRef = useRef(0)
+  const nextSkillAtRef = useRef(new Map<string, number>())
   const footstepTimerRef = useRef(0)
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
@@ -227,9 +232,10 @@ export const ThirdPersonCharacterController = ({
   const entityId = entity?.id
   const roleId = entity?.definitionId ?? 'knight'
   const isCatapult = roleId === 'catapult'
+  const isMage = roleId === 'mage'
   const isPriest = roleId === 'priest'
   const definition = entity ? worldEntityDefinitionById.get(entity.definitionId) : undefined
-  const characterHeight = definition?.visual.heightStuds ?? 2.0
+  const characterHeight = (isMage ? definition?.body.heightStuds : definition?.visual.heightStuds) ?? 2.0
   const characterRadius = isCatapult ? 1.55 : THIRD_PERSON_RADIUS
   const eyeOffsetY = isCatapult ? characterHeight * 0.95 : characterHeight * 0.86
 
@@ -251,10 +257,24 @@ export const ThirdPersonCharacterController = ({
     updateBlastReticleUniforms(false)
   }, [aimingLine])
 
+  useEffect(() => {
+    if (!entityId || !(camera instanceof PerspectiveCamera)) return
+    const previousFov = camera.fov
+    camera.fov = FIRST_PERSON_VERTICAL_FOV
+    camera.updateProjectionMatrix()
+    invalidate()
+    return () => {
+      camera.fov = previousFov
+      camera.updateProjectionMatrix()
+      invalidate()
+    }
+  }, [camera, entityId, invalidate])
+
   // Initialize first-person state, pointer lock, mouse look, and Minecraft-style controls
   useEffect(() => {
     const activeEntity = entityRef.current
     const canvas = gl.domElement
+    skillRequestedRef.current = false
     if (!entityId || !activeEntity) {
       stateRef.current = undefined
       bouldersRef.current = []
@@ -268,6 +288,11 @@ export const ThirdPersonCharacterController = ({
       onPointerLockChangeRef.current?.(false)
       return
     }
+    const now = performance.now() / 1000
+    for (const [id, readyAt] of nextSkillAtRef.current) {
+      if (readyAt <= now) nextSkillAtRef.current.delete(id)
+    }
+    firstPersonHudStore.triggerWeaponCooldown(Math.max(0, (nextSkillAtRef.current.get(entityId) ?? 0) - now))
     const { x, y, z, rotationRadians } = activeEntity.transform
     stateRef.current = {
       x,
@@ -326,8 +351,8 @@ export const ThirdPersonCharacterController = ({
           skillRequestedRef.current = true
         } else {
           placeRequestedRef.current = true
+          triggerHandSwing()
         }
-        triggerHandSwing()
         invalidate()
       } else if (event.button === 2) {
         event.preventDefault()
@@ -439,7 +464,6 @@ export const ThirdPersonCharacterController = ({
     }
     const onCustomSkill = () => {
       skillRequestedRef.current = true
-      triggerHandSwing()
       invalidate()
     }
     const onCustomRelock = () => {
@@ -734,7 +758,6 @@ export const ThirdPersonCharacterController = ({
       vfxOrigin: CatapultVec3 = impact,
       pitch = 0,
     ) => {
-      const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, blastRadius, enableCollapse)
       effectsRef.current.push({
         id: nextProjectileIdRef.current++,
         kind: vfxKind,
@@ -746,17 +769,20 @@ export const ThirdPersonCharacterController = ({
         radius: blastRadius,
         age: 0,
       })
-      if (destroyedIds.size > 0) {
-        const newDebris = spawnDebrisFromBricks(
-          bricksRef.current,
-          destroyedIds,
-          impact,
-          () => nextProjectileIdRef.current++,
-          vfxKind === 'blast' ? 24 : 12,
-        )
-        debrisRef.current = [...debrisRef.current.slice(-24), ...newDebris]
-        onDestroyBricksRef.current?.(destroyedIds)
-        firstPersonHudStore.triggerHitmarker(false)
+      if (vfxKind === 'blast') {
+        const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, blastRadius, enableCollapse)
+        if (destroyedIds.size > 0) {
+          const newDebris = spawnDebrisFromBricks(
+            bricksRef.current,
+            destroyedIds,
+            impact,
+            () => nextProjectileIdRef.current++,
+            24,
+          )
+          debrisRef.current = [...debrisRef.current.slice(-24), ...newDebris]
+          onDestroyBricksRef.current?.(destroyedIds)
+          firstPersonHudStore.triggerHitmarker(false)
+        }
       }
       // Apply the exact same balanced class damage to characters in the skill radius
       const combatDef = worldEntityDefinitionById.get(roleId)?.combat
@@ -769,6 +795,8 @@ export const ThirdPersonCharacterController = ({
           radius: vfxKind === 'arrow-hit' ? 1.5 : blastRadius,
           damage: combatDef.damage,
           splashRatio,
+          brickId: vfxKind === 'blast' ? undefined
+            : findNearestWorldImpactBrick(bricksRef.current, impact, vfxKind === 'cleave' ? blastRadius : 0.28)?.id,
         })
       }
     }
@@ -841,9 +869,12 @@ export const ThirdPersonCharacterController = ({
     if (skillRequestedRef.current) {
       skillRequestedRef.current = false
       const now = performance.now() / 1000
-      if (now - lastSkillTimeRef.current >= CATAPULT_COOLDOWN_SECONDS) {
-        lastSkillTimeRef.current = now
-        firstPersonHudStore.triggerWeaponCooldown(CATAPULT_COOLDOWN_SECONDS)
+      const readyAt = nextSkillAtRef.current.get(activeEntity.id) ?? 0
+      if (definition && isWeaponModeRef.current && activeEntity.health > 0 && now >= readyAt) {
+        const cooldown = definition.combat.cooldownSeconds
+        nextSkillAtRef.current.set(activeEntity.id, now + cooldown)
+        triggerHandSwing()
+        firstPersonHudStore.triggerWeaponCooldown(cooldown)
         const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
         const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
         const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
@@ -877,6 +908,20 @@ export const ThirdPersonCharacterController = ({
           })
           playArrowShotSound()
           visualsDirty = true
+        } else if (isMage) {
+          bouldersRef.current.push({
+            id: nextProjectileIdRef.current++,
+            kind: 'spell',
+            x: next.x,
+            y: next.y + eyeOffsetY,
+            z: next.z,
+            vx: forwardVec.x * worldSpellSpeedStudsPerSecond,
+            vy: forwardVec.y * worldSpellSpeedStudsPerSecond,
+            vz: forwardVec.z * worldSpellSpeedStudsPerSecond,
+            age: 0,
+          })
+          playSpellCastSound()
+          visualsDirty = true
         } else if (roleId === 'priest') {
           const repaired = onRepairBricksRef.current?.()
           const priestDamage = worldEntityDefinitionById.get('priest')?.combat.damage ?? 8
@@ -892,6 +937,7 @@ export const ThirdPersonCharacterController = ({
               healAllies: true,
               healAmount: 12,
               canHealSelf: true,
+              brickId: repaired ? undefined : findNearestWorldImpactBrick(bricksRef.current, castTarget, 0.6)?.id,
             })
           }
           effectsRef.current.push({
@@ -951,13 +997,16 @@ export const ThirdPersonCharacterController = ({
       const surviving: ActiveBoulder[] = []
       const others = worldEntitiesRef.current
       for (const projectile of bouldersRef.current) {
-        const { boulder: moved, impact: brickImpact } = stepCatapultBoulder(projectile, collider, deltaSeconds)
+        const spell = projectile.kind === 'spell'
+        const lifetime = spell ? (definition?.combat.attackRangeStuds ?? 14) / worldSpellSpeedStudsPerSecond : 5
+        const { boulder: moved, impact: brickImpact } = stepCatapultBoulder(projectile, collider, Math.min(deltaSeconds, lifetime - projectile.age))
         let impact = brickImpact
         if (!impact && moved.age > 0.06) {
           const hitPad = projectile.kind === 'stone' ? 1.15 : 0.85
           for (let i = 0; i < others.length; i++) {
             const other = others[i]
             if (other.id === entityId || other.health <= 0) continue
+            if (spell && activeEntity.factionId !== 'neutral' && other.factionId === activeEntity.factionId) continue
             const otherDef = worldEntityDefinitionById.get(other.definitionId)
             const otherH = otherDef?.body.heightStuds ?? 4.8
             const dx = moved.x - other.transform.x
@@ -976,11 +1025,13 @@ export const ThirdPersonCharacterController = ({
           if (projectile.kind === 'stone') {
             playExplosionSound()
             triggerImpactDestruction(impact, CATAPULT_BLAST_RADIUS, true, 'blast')
+          } else if (spell) {
+            triggerImpactDestruction(impact, .75, false, 'spell-hit', Math.atan2(moved.vx, moved.vz))
           } else {
             playBrickBreakSound()
             triggerImpactDestruction(impact, 1.15, false, 'arrow-hit')
           }
-        } else if (moved.age < 5) {
+        } else if (moved.age < lifetime - 1e-5) {
           surviving.push(moved)
         }
       }

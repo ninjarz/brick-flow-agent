@@ -99,12 +99,22 @@ const parseStoredCommand = (value: unknown): WorldEntityCommand | undefined => {
   const target = parseTargetRef(value.target)
   if (!target || !['move', 'attack', 'revive', 'guard', 'follow', 'interact'].includes(value.type)) return undefined
   if (value.type === 'attack' && !['entity', 'brick', 'structure'].includes(target.kind)) return undefined
-  if (value.type === 'revive' && target.kind !== 'entity') return undefined
-  if (value.type === 'follow' && target.kind !== 'entity') return undefined
+  if (value.type === 'revive') {
+    return target.kind === 'entity'
+      ? { type: 'revive', target, ...(value.autonomous === true ? { autonomous: true } : {}) }
+      : undefined
+  }
   if (value.type === 'attack' && target.kind !== 'waypoint') {
     return { type: 'attack', target, ...(value.autonomous === true ? { autonomous: true } : {}) }
   }
-  if (value.type === 'move') return { type: 'move', target, ...(value.engage === true ? { engage: true } : {}) }
+  if (value.type === 'follow') {
+    return target.kind === 'entity'
+      ? { type: 'follow', target, ...(value.autonomous === true ? { autonomous: true } : {}) }
+      : undefined
+  }
+  if (value.type === 'move') return {
+    type: 'move', target, ...(value.engage === true ? { engage: true } : {}),
+  }
   if (value.type === 'interact') {
     const speechText = typeof value.speechText === 'string' ? value.speechText.trim().slice(0, 180) : ''
     return { type: value.type, target, ...(speechText ? { speechText } : {}) }
@@ -136,6 +146,7 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
     ? value.commandQueue.map(parseStoredCommand).filter((command): command is WorldEntityCommand => Boolean(command)).slice(0, 20)
     : []
   const activeCommand = parseStoredCommand(value.activeCommand)
+  const totals = isRecord(value.combat) && isRecord(value.combat.totals) ? value.combat.totals : undefined
   const storedMind = isRecord(value.mind) ? value.mind : undefined
   const storedSpark = storedMind && isRecord(storedMind.spark) ? storedMind.spark : undefined
   const parseStoredGoal = (goal: unknown): WorldEntityGoal | undefined => {
@@ -170,6 +181,13 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
     navigation: { status: 'idle', path: [], pathIndex: 0 },
     behaviorState,
     combat: {
+      ...(totals ? {
+        totals: {
+          damage: isFiniteNumber(totals.damage) ? Math.max(0, totals.damage) : 0,
+          healing: isFiniteNumber(totals.healing) ? Math.max(0, totals.healing) : 0,
+          defeats: isFiniteNumber(totals.defeats) ? Math.max(0, Math.floor(totals.defeats)) : 0,
+        },
+      } : {}),
       cooldownRemainingSeconds: isRecord(value.combat) && isFiniteNumber(value.combat.cooldownRemainingSeconds)
         ? Math.max(0, value.combat.cooldownRemainingSeconds)
         : 0,
@@ -228,7 +246,7 @@ const parseStoredEvents = (value: unknown): WorldState['events'] => !Array.isArr
   if (typeof event.commandType === 'string' && ['stop', 'wander', 'move', 'attack', 'revive', 'guard', 'follow', 'interact', 'patrol'].includes(event.commandType)) parsed.commandType = event.commandType as WorldEntityCommand['type']
   if (isController(event.commandSource)) parsed.commandSource = event.commandSource
   if (typeof event.objectAction === 'string' && ['open', 'close', 'toggle', 'power-on', 'power-off', 'inspect'].includes(event.objectAction)) parsed.objectAction = event.objectAction as NonNullable<typeof parsed.objectAction>
-  if (event.projectileKind === 'arrow' || event.projectileKind === 'stone') parsed.projectileKind = event.projectileKind
+  if (event.projectileKind === 'arrow' || event.projectileKind === 'stone' || event.projectileKind === 'spell') parsed.projectileKind = event.projectileKind
   for (const key of ['origin', 'impactPoint'] as const) {
     const point = event[key]
     if (isRecord(point) && isWorldCoordinate(point.x) && isWorldCoordinate(point.y) && isWorldCoordinate(point.z)) parsed[key] = { x: point.x, y: point.y, z: point.z }
@@ -491,7 +509,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     isRecord(impact) && typeof impact.id === 'string' && typeof impact.actorId === 'string' && entityIds.has(impact.actorId) &&
     Boolean(parseTargetRef(impact.target)) && isRecord(impact.target) && ['entity', 'brick', 'structure'].includes(String(impact.target.kind)) &&
     isFiniteNumber(impact.damage) && impact.damage > 0 &&
-    (impact.projectileKind === 'arrow' || impact.projectileKind === 'stone') && isFiniteNumber(impact.impactAtSeconds) &&
+    (impact.projectileKind === 'arrow' || impact.projectileKind === 'stone' || impact.projectileKind === 'spell') && isFiniteNumber(impact.impactAtSeconds) &&
     isRecord(impact.impactPoint) && isWorldCoordinate(impact.impactPoint.x) &&
     isWorldCoordinate(impact.impactPoint.y) && isWorldCoordinate(impact.impactPoint.z)
   )).slice(-100) : []
@@ -1049,12 +1067,18 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     }]
   }
 
+  const scenarioAssetId = typeof value.scenarioAssetId === 'string'
+    ? value.scenarioAssetId.slice(0, 160)
+    : isRecord(value.siegeBattle) && typeof value.siegeBattle.assetId === 'string'
+      ? value.siegeBattle.assetId.slice(0, 160)
+      : undefined
   return {
     id: typeof value.id === 'string' && value.id.trim() ? value.id.trim() : `world-${planId}`,
     planId,
     randomSeed: isFiniteNumber(value.randomSeed) ? Math.floor(value.randomSeed) : 1,
     elapsedSeconds: isFiniteNumber(value.elapsedSeconds) ? Math.max(0, value.elapsedSeconds) : 0,
-    paused: typeof value.paused === 'boolean' ? value.paused : false,
+    paused: value.paused === true,
+    ...(scenarioAssetId ? { scenarioAssetId } : {}),
     entities: restoredEntities,
     parties,
     events: migratedEvents,

@@ -1,10 +1,12 @@
 import { Gamepad2, Swords, Volume2, VolumeX } from 'lucide-react'
 import { memo } from 'react'
-import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { getVisibleWorldCombatNumbers } from '../lib/worldCombatPresentation'
 import { useI18n } from '../lib/i18n'
 import { useFirstPersonHudSelector } from '../stores/firstPersonHudStore'
 import type { BrickColor, BrickDefinition } from '../types/bricks'
 import type { WorldEntity } from '../types/world'
+import { CombatNumbers } from './CombatNumbers'
 import { LazyBrickGlyph } from './LazyBrickGlyph'
 
 export type FirstPersonHotbarSlot = {
@@ -19,6 +21,7 @@ type FirstPersonHudOverlayProps = {
   controlledEntity: WorldEntity
   entities: WorldEntity[]
   elapsedSeconds: number
+  paused: boolean
   isPointerLocked: boolean
   sfxMuted: boolean
   hotbarIndex: number
@@ -43,6 +46,7 @@ export const FirstPersonHudOverlay = memo(({
   controlledEntity,
   entities,
   elapsedSeconds,
+  paused,
   isPointerLocked,
   sfxMuted,
   hotbarIndex,
@@ -69,8 +73,7 @@ export const FirstPersonHudOverlay = memo(({
   const isRecentlyHit = controlledEntity.combat.lastDamagedAtSeconds !== undefined
     && elapsedSeconds >= controlledEntity.combat.lastDamagedAtSeconds
     && elapsedSeconds - controlledEntity.combat.lastDamagedAtSeconds < 0.45
-  const showSelfHeal = Boolean(controlledEntity.combat.lastHealAmount)
-    && (controlledEntity.combat.healIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
+  const combatNumbers = getVisibleWorldCombatNumbers(controlledEntity.combat, elapsedSeconds)
 
   return (
     <>
@@ -163,9 +166,9 @@ export const FirstPersonHudOverlay = memo(({
               <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
             </div>
             <strong className="fp-health-value">{Math.ceil(controlledEntity.health)} / {controlledEntity.maxHealth}</strong>
-            {showSelfHeal && (
-              <span className="fp-self-heal-badge">+{controlledEntity.combat.lastHealAmount}</span>
-            )}
+            <div className="fp-combat-number-anchor" key={controlledEntity.id}>
+              <CombatNumbers entries={combatNumbers} elapsedSeconds={elapsedSeconds} paused={paused} />
+            </div>
             {isShieldBlocking && (
               <span className="fp-block-badge">{locale === 'zh-CN' ? '举盾 -50%' : 'BLOCK -50%'}</span>
             )}
@@ -174,7 +177,7 @@ export const FirstPersonHudOverlay = memo(({
             <div className="fp-stats-group">
               <span className="fp-stat-chip role-chip">
                 <i className={`faction-${controlledEntity.factionId}`} />
-                {controlledDef.displayName}
+                {localizeWorldEntityDefinition(controlledDef, locale).displayName}
               </span>
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>
               {controlledEntity.definitionId === 'priest' && (
@@ -196,7 +199,7 @@ export const FirstPersonHudOverlay = memo(({
           >
             <span className="hotbar-index">0</span>
             <Swords size={18} />
-            {weaponCooldown.key > 0 && (
+            {weaponCooldown.durationSeconds > 0 && (
               <span
                 key={weaponCooldown.key}
                 className="hotbar-cooldown-sweep"

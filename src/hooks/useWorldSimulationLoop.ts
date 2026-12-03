@@ -6,6 +6,7 @@ import { worldSimulationStepSeconds } from '../lib/worldSimulation'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import {
   appendWorldSimulationBacklog,
+  createWorldSimulationPlanDelta,
   isExpectedWorldSimulationWorkerResponse,
   isWorldSimulationSnapshotCurrent,
   worldSimulationWorkerProtocolVersion,
@@ -105,6 +106,7 @@ export const useWorldSimulationLoop = ({
           sentWorld = source.readWorld()
           const plan = source.readPlan()
           const planChanged = workerPlan?.bricks !== plan.bricks || workerPlan?.structures !== plan.structures
+          const planDelta = planChanged && workerPlan ? createWorldSimulationPlanDelta(workerPlan, plan) : undefined
           if (planChanged) { planRevision += 1; workerPlan = plan }
           sentSnapshot = { world: sentWorld, plan, options: readOptions() }
           try {
@@ -113,7 +115,7 @@ export const useWorldSimulationLoop = ({
               requestId: inFlightRequestId,
               world: sentWorld,
               planRevision,
-              ...(planChanged ? { plan } : {}),
+              ...(planDelta ? { planDelta } : planChanged ? { plan } : {}),
               stepCount,
               options: sentSnapshot.options,
             } satisfies WorldSimulationWorkerRequest)
@@ -148,7 +150,9 @@ export const useWorldSimulationLoop = ({
         const completedSteps = inFlightStepCount
         setWorld((current) => {
           const source = sourcesRef.current
-          if (isWorldSimulationSnapshotCurrent(snapshot, { world: current, plan: source.readPlan(), options: readOptions() })) return nextWorld
+          if (isWorldSimulationSnapshotCurrent(snapshot, { world: current, plan: source.readPlan(), options: readOptions() })) {
+            return nextWorld
+          }
           pendingStepCount = appendWorldSimulationBacklog(pendingStepCount, completedSteps)
           return current
         })

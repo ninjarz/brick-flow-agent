@@ -78,6 +78,19 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
     },
   },
   {
+    id: 'mage',
+    displayName: '魔法师',
+    description: '用晶石法杖发射奥术弹。射程较远，施法蓄力较慢。',
+    kind: 'actor',
+    role: 'ranged',
+    nameCandidates: ['莱拉', '艾瑟', '赛林', '莫拉', '费恩', '诺薇'],
+    visual: { kind: 'brick-assembly', heightStuds: 5.7, widthStuds: 2.2, depthStuds: 1.5 },
+    body: { shape: 'capsule', radiusStuds: 0.7, heightStuds: 4.8, eyeHeightStuds: 4.2, attackOriginHeightStuds: 3.85 },
+    movement: { speedStudsPerSecond: 2.3, turningRadiansPerSecond: Math.PI * 1.8, turningRadiusStuds: 0.45 },
+    perception: { detectionRangeStuds: 19 },
+    combat: { maxHealth: 90, attackRangeStuds: 14, damage: 17, windupSeconds: 0.95, cooldownSeconds: 2.3, projectileKind: 'spell' },
+  },
+  {
     id: 'catapult',
     displayName: '投石车',
     description: '缓慢移动的攻城单位，以抛物线向远处目标投射石弹。',
@@ -87,8 +100,8 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
     visual: {
       kind: 'brick-assembly',
       heightStuds: 4,
-      widthStuds: 4,
-      depthStuds: 6,
+      widthStuds: 3.25,
+      depthStuds: 4.75,
     },
     body: {
       shape: 'box',
@@ -163,3 +176,36 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
 export const worldEntityDefinitionById = new Map(
   worldEntityDefinitions.map((definition) => [definition.id, definition]),
 )
+
+const englishDefinitions: Record<string, Pick<WorldEntityDefinition, 'displayName' | 'description' | 'nameCandidates'>> = {
+  knight: {
+    displayName: 'Knight',
+    description: 'Closes with nearby enemies and fights with a sword and shield.',
+    nameCandidates: ['Arthur', 'Roland', 'Leon', 'Gavin', 'Ewan', 'Bram'],
+  },
+  archer: {
+    displayName: 'Archer',
+    description: 'Fires arrows from a distance and switches to targets in clear sight.',
+    nameCandidates: ['Eileen', 'Robin', 'Hill', 'Finn', 'Maeve', 'Keira'],
+  },
+  mage: {
+    displayName: 'Mage',
+    description: 'Fires long-range arcane bolts from a crystal staff. Takes longer to cast.',
+    nameCandidates: ['Lyra', 'Aether', 'Serin', 'Mora', 'Fenn', 'Novi'],
+  },
+  catapult: {
+    displayName: 'Catapult',
+    description: 'A crewed siege cart that lobs boulders over obstacles and damages nearby bricks.',
+    nameCandidates: ['Thunder', 'Gatebreaker', 'Greyrock', 'Farhill', 'Ironarm', 'Storm'],
+  },
+  priest: {
+    displayName: 'Priest',
+    description: 'Heals wounded allies and revives fallen ones with a holy staff.',
+    nameCandidates: ['Aiden', 'Serah', 'Michael', 'Eli', 'Lucia', 'Noah'],
+  },
+}
+
+export const localizeWorldEntityDefinition = (definition: WorldEntityDefinition, locale: string): WorldEntityDefinition => {
+  const translation = locale === 'en-US' ? englishDefinitions[definition.id] : undefined
+  return translation ? { ...definition, ...translation } : definition
+}

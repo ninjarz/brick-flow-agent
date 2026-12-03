@@ -457,6 +457,7 @@ export const startWorldScenario = (
     },
     world: {
       ...result.world,
+      scenarioAssetId: asset.id,
       randomSeed: asset.world.randomSeed,
       paused: asset.world.paused,
     },

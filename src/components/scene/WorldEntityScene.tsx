@@ -1,17 +1,21 @@
 import { Billboard, Html, Text } from '@react-three/drei'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type RefCallback } from 'react'
 import { Color, Object3D, Vector3, type Group, type InstancedMesh } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { useCombatNumberPlayback } from '../../hooks/useCombatNumberPlayback'
 import { useI18n } from '../../lib/i18n'
-import { getWorldCombatPresentationPhase } from '../../lib/worldCombatPresentation'
+import { getVisibleWorldCombatNumbers, getWorldCombatPresentationPhase, getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
 import { getWorldFactionPalette } from '../../lib/worldFactionStyle'
 import { layoutWorldSpeechBubbles, selectWorldSpeechEntities } from '../../lib/worldSpeechLayout'
 import type { WorldEntity, WorldEvent } from '../../types/world'
+import { CombatNumber } from '../CombatNumbers'
 import { WorldCombatSkillVfx } from './WorldCombatSkillVfx'
 import { WorldEntityModel } from './WorldEntityModel'
+import { WorldEntityModelBatch } from './WorldEntityModelBatch'
+import type { WorldEntityModelRegistry } from '../../lib/worldEntityRig'
 
-const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplate = true, placementActive = false, paused = false, elapsedSeconds = 0, onSelect }: {
+const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplate = true, placementActive = false, paused = false, elapsedSeconds = 0, onSelect, registry }: {
   entity: WorldEntity
   ghost?: boolean
   selected?: boolean
@@ -20,21 +24,28 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
   paused?: boolean
   elapsedSeconds?: number
   onSelect?: (id: string) => void
+  registry?: WorldEntityModelRegistry
 }) => {
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   const groupRef = useRef<Group>(null)
+  const bodyPivotRef = useRef<Group>(null)
+  const fallAmountRef = useRef(0)
+  const fallAxis = useRef(new Vector3())
   const animationTimeRef = useRef(0)
-  const initialVisualStateRef = useRef({ transform: entity.transform, health: entity.health })
+  const visualClockRef = useRef(elapsedSeconds)
+  const pivotHeight = (definition?.body.heightStuds ?? 4.8) * .43
+  const initialVisualStateRef = useRef(entity.transform)
   useLayoutEffect(() => {
     if (!groupRef.current || ghost) return
     const initial = initialVisualStateRef.current
-    groupRef.current.position.set(initial.transform.x, initial.transform.y, initial.transform.z)
-    groupRef.current.rotation.set(0, initial.transform.rotationRadians, initial.health <= 0 ? Math.PI / 2 : 0)
+    groupRef.current.position.set(initial.x, initial.y, initial.z)
+    groupRef.current.rotation.set(0, initial.rotationRadians, 0)
   }, [entity.id, ghost])
   useFrame((_state, deltaSeconds) => {
-    if (!groupRef.current || ghost) return
-    if (!paused) animationTimeRef.current += Math.min(deltaSeconds, 0.05)
-    const interpolation = 1 - Math.exp(-Math.min(deltaSeconds, 0.05) * 18)
+    if (!groupRef.current || !bodyPivotRef.current || ghost) return
+    const dt = Math.min(deltaSeconds, 0.05)
+    if (!paused) animationTimeRef.current += dt
+    const interpolation = 1 - Math.exp(-dt * 18)
     groupRef.current.position.x += (entity.transform.x - groupRef.current.position.x) * interpolation
     groupRef.current.position.z += (entity.transform.z - groupRef.current.position.z) * interpolation
     const yawDelta = Math.atan2(
@@ -42,38 +53,40 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
       Math.cos(entity.transform.rotationRadians - groupRef.current.rotation.y),
     )
     groupRef.current.rotation.y += yawDelta * interpolation
-    const isTumbling = Boolean(entity.physics?.tumbleUntilSeconds && elapsedSeconds < entity.physics.tumbleUntilSeconds)
-    if (isTumbling) {
-      groupRef.current.rotation.x += Math.min(deltaSeconds, 0.05) * 9.5
-      groupRef.current.rotation.z += (0.45 - groupRef.current.rotation.z) * interpolation
+    visualClockRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + .1, visualClockRef.current + (paused ? 0 : dt)))
+    const fall = getWorldKnockdownPose(entity, visualClockRef.current)
+    const amount = fall?.amount ?? 0
+    fallAmountRef.current = amount
+    const body = bodyPivotRef.current
+    if (fall) {
+      const yaw = groupRef.current.rotation.y
+      const localX = fall.directionX * Math.cos(yaw) - fall.directionZ * Math.sin(yaw)
+      const localZ = fall.directionX * Math.sin(yaw) + fall.directionZ * Math.cos(yaw)
+      const angle = amount * (Math.PI / 2 - .025)
+      fallAxis.current.set(localZ, 0, -localX).normalize()
+      body.quaternion.setFromAxisAngle(fallAxis.current, angle)
+      const contactHeight = definition?.body.shape === 'box'
+        ? Math.abs(localX) * definition.visual.widthStuds / 2 + Math.abs(localZ) * definition.visual.depthStuds / 2
+        : Math.abs(localX) * 1.04 + Math.abs(localZ) * .66
+      body.position.y = pivotHeight * Math.cos(angle) + contactHeight * Math.sin(angle)
     } else {
-      groupRef.current.rotation.x += (0 - groupRef.current.rotation.x) * interpolation
-      groupRef.current.rotation.z += ((entity.health <= 0 ? Math.PI / 2 : 0) - groupRef.current.rotation.z) * interpolation
+      body.quaternion.identity()
+      body.position.y = pivotHeight
     }
-    const movingBob = !isTumbling && entity.behaviorState === 'moving' ? Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 : 0
+    const movingBob = !fall && entity.behaviorState === 'moving' ? Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 : 0
     const combatPhase = getWorldCombatPresentationPhase(entity, definition, elapsedSeconds)
-    const attackBob = !isTumbling && entity.behaviorState === 'attacking'
+    const attackBob = !fall && entity.behaviorState === 'attacking'
       ? combatPhase === 'windup'
         ? -Math.abs(Math.sin(animationTimeRef.current * 8)) * 0.04
         : Math.max(0, Math.sin(animationTimeRef.current * 18)) * 0.12
-      : !isTumbling && entity.behaviorState === 'reviving' ? Math.sin(animationTimeRef.current * 7) * 0.1 : 0
-    const recentlyDamaged = entity.combat.lastDamagedAtSeconds !== undefined
-      && elapsedSeconds >= entity.combat.lastDamagedAtSeconds
-      && elapsedSeconds - entity.combat.lastDamagedAtSeconds < 0.22
-    const hitRecoil = combatPhase === 'hurt' && recentlyDamaged ? Math.sin(animationTimeRef.current * 28) * 0.05 : 0
+      : !fall && entity.behaviorState === 'reviving' ? Math.sin(animationTimeRef.current * 7) * 0.1 : 0
+    const hitAge = visualClockRef.current - (entity.combat.lastDamagedAtSeconds ?? -Infinity)
+    body.position.z = !fall && hitAge >= 0 && hitAge < .19 ? -.11 * Math.sin(Math.PI * hitAge / .19) : 0
     const targetY = entity.transform.y + movingBob + attackBob
     groupRef.current.position.y += (targetY - groupRef.current.position.y) * Math.min(1, interpolation * 1.35)
-    groupRef.current.position.x += hitRecoil * Math.cos(groupRef.current.rotation.y)
-    groupRef.current.position.z -= hitRecoil * Math.sin(groupRef.current.rotation.y)
-  })
+  }, -3)
   if (!definition) return null
   const nameColor = getWorldFactionPalette(entity.factionId).nameplate
-  const showDamage = !ghost
-    && Boolean(entity.combat.lastDamageAmount)
-    && (entity.combat.damageIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
-  const showHeal = !ghost
-    && Boolean(entity.combat.lastHealAmount)
-    && (entity.combat.healIndicatorExpiresAtSeconds ?? 0) > elapsedSeconds
   return (
     <group
       ref={groupRef}
@@ -86,8 +99,26 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
         onSelect(entity.id)
       }}
     >
-      <WorldEntityModel entity={entity} ghost={ghost} paused={paused} />
-      {!ghost && showNameplate && (
+      <group ref={bodyPivotRef} position={[0, pivotHeight, 0]}>
+        <group position={[0, -pivotHeight, 0]}>
+          <WorldEntityModel
+            id={entity.id}
+            definitionId={entity.definitionId}
+            factionId={entity.factionId}
+            alive={entity.health > 0}
+            behaviorState={entity.behaviorState}
+            blocking={Boolean(entity.combat.isBlocking)}
+            cooldown={entity.definitionId === 'catapult' || entity.definitionId === 'mage' ? entity.combat.cooldownRemainingSeconds : 0}
+            ghost={ghost}
+            paused={paused}
+            motionRoot={groupRef}
+            fallAmount={fallAmountRef}
+            registry={registry}
+            selected={selected}
+          />
+        </group>
+      </group>
+      {!ghost && showNameplate && (entity.health > 0 || selected) && (
         <Billboard position={[0, definition.visual.heightStuds + 0.9, 0]} follow>
           <Suspense fallback={null}>
             <Text position={[0, 0, 0]} fontSize={0.3} color={nameColor} anchorY="bottom">
@@ -95,22 +126,6 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
             </Text>
           </Suspense>
         </Billboard>
-      )}
-      {showDamage && (
-        <Html position={[0, definition.visual.heightStuds + 0.7, 0]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-          <div className="world-entity-damage-number">-{entity.combat.lastDamageAmount}</div>
-        </Html>
-      )}
-      {showHeal && (
-        <Html position={[0, definition.visual.heightStuds + (showDamage ? 1.15 : 0.7), 0]} center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-          <div className="world-entity-heal-number">+{entity.combat.lastHealAmount}</div>
-        </Html>
-      )}
-      {selected && (
-        <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-          <ringGeometry args={[0.9, 1.08, 28]} />
-          <meshBasicMaterial color="#0ea5e9" transparent opacity={0.9} depthWrite={false} />
-        </mesh>
       )}
     </group>
   )
@@ -146,7 +161,7 @@ const WorldEntityIndicatorsBatch = ({ entities, selectedId }: { entities: WorldE
     for (let i = 0; i < count; i += 1) {
       const entity = entities[i]
       const def = worldEntityDefinitionById.get(entity.definitionId)
-      if (!def) continue
+      if (!def || entity.health <= 0) continue
       let pos = smoothPosRef.current.get(entity.id)
       if (!pos) {
         pos = { x: entity.transform.x, y: entity.transform.y, z: entity.transform.z }
@@ -249,9 +264,10 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   const layoutDirtyRef = useRef(true)
   const lastStylesRef = useRef(new Map<string, { transform: string; visibility: string; tailOffsetX: string; tailSide: string }>())
   const projectedPoint = useMemo(() => new Vector3(), [])
+  const ambientSpeechLimit = useThree(({ size }) => Math.max(1, Math.min(4, Math.floor(size.width * size.height / 155_000))))
   const speakingEntities = useMemo(
-    () => selectWorldSpeechEntities(entities, selectedId),
-    [entities, selectedId],
+    () => selectWorldSpeechEntities(entities, selectedId, 8, ambientSpeechLimit),
+    [ambientSpeechLimit, entities, selectedId],
   )
   const getBubbleRef = useCallback((entityId: string) => {
     const existing = bubbleRefCallbacksRef.current.get(entityId)
@@ -410,6 +426,73 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   )
 }
 
+// Each number is clipped against the camera using its own world position.
+const keepCombatOverlayVisible = () => undefined
+
+const WorldCombatNumbersLayer = ({ entities, selectedId, elapsedSeconds, paused }: {
+  entities: WorldEntity[]
+  selectedId?: string
+  elapsedSeconds: number
+  paused: boolean
+}) => {
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const projected = useRef(new Vector3())
+  const candidates = useMemo(() =>
+    entities.flatMap(entity => {
+      const entries = getVisibleWorldCombatNumbers(entity.combat, elapsedSeconds)
+      if (!entries.length) return []
+      const definition = worldEntityDefinitionById.get(entity.definitionId)
+      if (!definition) return []
+      // Capture the impact point before recoil or movement updates the unit position.
+      const { x, y, z } = entity.transform
+      const position = { x, y: y + definition.visual.heightStuds + 0.95, z }
+      return entries.map(entry => ({
+        key: `${entity.id}:${entry.sequence}`,
+        entityId: entity.id,
+        entry,
+        position,
+      }))
+    }).sort((left, right) => Number(right.entityId === selectedId) - Number(left.entityId === selectedId)
+      || right.entry.timeSeconds - left.entry.timeSeconds),
+    [entities, elapsedSeconds, selectedId],
+  )
+  const { active: numbers, finish } = useCombatNumberPlayback(candidates, elapsedSeconds, 96)
+
+  useFrame(({ camera, size }) => {
+    const overlay = overlayRef.current
+    if (!overlay) return
+    for (const [index, { position }] of numbers.entries()) {
+      const node = overlay.children[index] as HTMLDivElement | undefined
+      if (!node) continue
+      const point = projected.current.set(position.x, position.y, position.z)
+      const scale = Math.max(0.68, Math.min(1.1, 72 / point.distanceTo(camera.position)))
+      point.project(camera)
+      const visible = point.z >= -1 && point.z <= 1 && Math.abs(point.x) < 1.15 && Math.abs(point.y) < 1.15
+      const visibility = visible ? 'visible' : 'hidden'
+      if (node.style.visibility !== visibility) node.style.visibility = visibility
+      if (visible) {
+        const transform = `translate3d(${((point.x + 1) * size.width / 2).toFixed(1)}px, ${((1 - point.y) * size.height / 2).toFixed(1)}px, 0) scale(${scale.toFixed(2)})`
+        if (node.style.transform !== transform) node.style.transform = transform
+      }
+    }
+  })
+
+  if (numbers.length === 0) return null
+  return (
+    <Html fullscreen calculatePosition={calculateSpeechOverlayPosition} zIndexRange={[9, 0]} style={{ pointerEvents: 'none' }}
+      onOcclude={keepCombatOverlayVisible}>
+      <div ref={overlayRef} className="world-combat-number-overlay" aria-hidden="true">
+        {numbers.map(({ key, entityId, entry }) => (
+          <div className="world-combat-number-anchor combat-number-stack" key={key}
+            data-entity-id={entityId} data-sequence={entry.sequence} data-paused={paused}>
+            <CombatNumber entry={entry} onFinish={() => finish(key)} />
+          </div>
+        ))}
+      </div>
+    </Html>
+  )
+}
+
 export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, onSelect }: {
   entities: WorldEntity[]
   events: WorldEvent[]
@@ -434,6 +517,8 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
     [hiddenEntityIdSet, renderedEntities],
   )
   const showAllNameplates = showNameplates && solidRenderedEntities.length <= 24
+  const registry = useRef<WorldEntityModelRegistry>(new Map())
+  const batchModels = entities.length >= 32
   return (
     <group>
       {renderedEntities.map((entity) => (
@@ -447,9 +532,12 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
           placementActive={placementActive}
           ghost={hiddenEntityIdSet.has(entity.id)}
           onSelect={onSelect}
+          registry={batchModels && !hiddenEntityIdSet.has(entity.id) ? registry.current : undefined}
         />
       ))}
+      {batchModels && <WorldEntityModelBatch registry={registry.current} onSelect={placementActive ? undefined : onSelect} />}
       <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
+      <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
       {showSpeechBubbles && <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} />}
       {preview && <WorldEntityMesh entity={preview} ghost />}
       <WorldCombatSkillVfx

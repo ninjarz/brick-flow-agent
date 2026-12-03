@@ -48,9 +48,11 @@ export const createWorldObstacleIndex = (bricks: PlacedBrick[]): WorldObstacleIn
   return { bounds, cells }
 }
 
+type WorldObstacleArea = { minX: number; maxX: number; minZ: number; maxZ: number }
+
 export const queryWorldObstacleBounds = (
   index: WorldObstacleIndex,
-  area: { minX: number; maxX: number; minZ: number; maxZ: number },
+  area: WorldObstacleArea,
 ) => {
   const candidateIndices = new Set<number>()
   for (const x of gridCellIndices(area.minX, area.maxX, cellSizeStuds)) {
@@ -59,4 +61,22 @@ export const queryWorldObstacleBounds = (
     }
   }
   return [...candidateIndices].map((candidate) => index.bounds[candidate])
+}
+
+/** Test occupancy without collecting or deduplicating every overlapping cell. */
+export const someWorldObstacleBounds = (
+  index: WorldObstacleIndex,
+  area: WorldObstacleArea,
+  matches: (bounds: WorldObstacleBounds) => boolean,
+) => {
+  for (const x of gridCellIndices(area.minX, area.maxX, cellSizeStuds)) {
+    for (const z of gridCellIndices(area.minZ, area.maxZ, cellSizeStuds)) {
+      const candidates = index.cells.get(cellKey(x, z))
+      if (!candidates) continue
+      for (const candidate of candidates) {
+        if (matches(index.bounds[candidate])) return true
+      }
+    }
+  }
+  return false
 }

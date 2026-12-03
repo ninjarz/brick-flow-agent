@@ -170,10 +170,36 @@ export const layoutWorldSpeechBubbles = (
   return placed
 }
 
+const battleMilestones = new Set<NonNullable<WorldEntity['speech']>['message']>([
+  'combat-victory', 'revive-success', 'revived',
+])
+
 /** Keep dense crowds readable while preserving the selected actor and authored/AI dialogue. */
-export const selectWorldSpeechEntities = (entities: WorldEntity[], selectedId?: string, limit = 8) => entities
-  .filter((entity) => entity.speech && entity.health > 0)
-  .map((entity, index) => ({ entity, index, priority: entity.id === selectedId ? 0 : entity.speech?.message === 'scenario-dialogue' ? 1 : 2 }))
-  .sort((left, right) => left.priority - right.priority || left.index - right.index)
-  .slice(0, Math.max(0, limit))
-  .map(({ entity }) => entity)
+export const selectWorldSpeechEntities = (
+  entities: WorldEntity[],
+  selectedId?: string,
+  limit = 8,
+  ambientLimit = limit,
+) => {
+  const candidates = entities
+    .filter((entity) => entity.speech && entity.health > 0)
+    .map((entity, index) => {
+      const message = entity.speech?.message
+      const priority = entity.id === selectedId ? 0
+        : message === 'scenario-dialogue' ? 1
+          : message && battleMilestones.has(message) ? 2 : 3
+      return { entity, index, priority }
+    })
+    .sort((left, right) => left.priority - right.priority || left.index - right.index)
+  const selected: WorldEntity[] = []
+  let ambientCount = 0
+  for (const { entity, priority } of candidates) {
+    if (selected.length >= limit) break
+    if (priority >= 2) {
+      if (ambientCount >= ambientLimit) continue
+      ambientCount += 1
+    }
+    selected.push(entity)
+  }
+  return selected
+}

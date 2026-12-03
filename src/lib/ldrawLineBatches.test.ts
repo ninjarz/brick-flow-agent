@@ -44,3 +44,22 @@ it('preserves rigid chunk source order when new spatial buckets interleave old m
   expect(next[0].sources.map(item => item.brick.id)).toEqual(sources.map(item => item.brick.id))
   expect(next[0].transform!.elements[12]).toBe(20)
 })
+
+it('keeps surviving outlines and bounds correct when a damaged chunk is repacked', () => {
+  const points = [0, 0, 0, 1, 1, 1]
+  const sources = [0, 1, 2, 3].map(index => ({
+    brick: makeBrick('brick-1x1', 'red', index, 0, 0),
+    points,
+    matrix: new Matrix4().makeTranslation(index, 0, 0),
+  }))
+  const asChunk = (items: typeof sources) => new Map([
+    ['body:0:0', { color: '#172033', items, length: items.length * points.length }],
+  ])
+  const before = mergeLDrawLineBatches(asChunk(sources))
+  const remaining = [sources[1], { ...sources[3], matrix: new Matrix4().makeTranslation(3, 1, 0) }, sources[0]]
+  const after = mergeLDrawLineBatches(asChunk(remaining), before)
+  const fresh = mergeLDrawLineBatches(asChunk(remaining))
+  expect(after[0].points).toEqual(fresh[0].points)
+  expect(after[0].boxMins).toEqual(fresh[0].boxMins)
+  expect(after[0].boxMaxs).toEqual(fresh[0].boxMaxs)
+})

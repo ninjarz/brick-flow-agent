@@ -1,6 +1,7 @@
 export type WorldEntityKind = 'actor' | 'vehicle' | 'projectile' | 'interactive' | 'effect'
 
 export type WorldEntityControllerKind = 'rule' | 'player' | 'ai'
+export type WorldProjectileKind = 'arrow' | 'stone' | 'spell'
 
 export type WorldTargetKind = 'entity' | 'brick' | 'structure' | 'waypoint'
 
@@ -15,9 +16,9 @@ export type WorldEntityCommand =
   | { type: 'wander'; seed?: number }
   | { type: 'move'; target: WorldTargetRef; engage?: boolean }
   | { type: 'attack'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; autonomous?: boolean }
-  | { type: 'revive'; target: WorldTargetRef & { kind: 'entity' } }
+  | { type: 'revive'; target: WorldTargetRef & { kind: 'entity' }; autonomous?: boolean }
   | { type: 'guard'; target: WorldTargetRef }
-  | { type: 'follow'; target: WorldTargetRef & { kind: 'entity' } }
+  | { type: 'follow'; target: WorldTargetRef & { kind: 'entity' }; autonomous?: boolean }
   | { type: 'interact'; target: WorldTargetRef; speechText?: string }
   | { type: 'patrol'; waypointIds: string[] }
 
@@ -26,6 +27,19 @@ export type WorldEntityTransform = {
   y: number
   z: number
   rotationRadians: number
+}
+
+export type WorldCombatTotals = {
+  damage: number
+  healing: number
+  defeats: number
+}
+
+export type WorldCombatNumber = {
+  sequence: number
+  kind: 'damage' | 'heal'
+  amount: number
+  timeSeconds: number
 }
 
 export type WorldEntityNavigationState = {
@@ -87,14 +101,23 @@ export type WorldEntity = {
     attackTargetId?: string
     lastAttackerId?: string
     lastDamagedAtSeconds?: number
+    knockdown?: {
+      startedAtSeconds: number
+      directionX: number
+      directionZ: number
+      landedAtSeconds?: number
+    }
     lastDamageAmount?: number
     damageIndicatorExpiresAtSeconds?: number
     lastHealAmount?: number
     healIndicatorExpiresAtSeconds?: number
+    numbers?: WorldCombatNumber[]
+    totals?: WorldCombatTotals
     isBlocking?: boolean
   }
   autonomy: {
     nextDecisionAtSeconds: number
+    reviveRetryAfter?: Record<string, number>
     home: { x: number; z: number }
   }
   physics?: {
@@ -102,6 +125,12 @@ export type WorldEntity = {
     vy: number
     vz: number
     tumbleUntilSeconds?: number
+    combatJump?: {
+      startedAtSeconds: number
+      from: Pick<WorldEntityTransform, 'x' | 'y' | 'z'>
+      landing: Pick<WorldEntityTransform, 'x' | 'y' | 'z'>
+      strike?: { brickId: string; point: Pick<WorldEntityTransform, 'x' | 'y' | 'z'> }
+    }
   }
   mind: {
     spark: WorldCharacterSpark
@@ -136,7 +165,7 @@ export type WorldEvent = {
   dialogueText?: string
   dialogueSpeakerId?: string
   dialogueListenerId?: string
-  projectileKind?: 'arrow' | 'stone'
+  projectileKind?: WorldProjectileKind
   origin?: { x: number; y: number; z: number }
   impactPoint?: { x: number; y: number; z: number }
 }
@@ -146,7 +175,7 @@ export type WorldPendingImpact = {
   actorId: string
   target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>
   damage: number
-  projectileKind: 'arrow' | 'stone'
+  projectileKind: WorldProjectileKind
   impactAtSeconds: number
   impactPoint: { x: number; y: number; z: number }
 }
@@ -462,7 +491,7 @@ export type WorldEntityDefinition = {
     damage: number
     windupSeconds: number
     cooldownSeconds: number
-    projectileKind?: 'arrow' | 'stone'
+    projectileKind?: WorldProjectileKind
   }
   support?: {
     reviveRangeStuds: number
@@ -478,6 +507,7 @@ export type WorldState = {
   randomSeed: number
   elapsedSeconds: number
   paused: boolean
+  scenarioAssetId?: string
   entities: WorldEntity[]
   parties: WorldParty[]
   events: WorldEvent[]

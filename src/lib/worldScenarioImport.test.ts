@@ -8,6 +8,7 @@ import { advanceWorldScenarios } from './worldScenarioRuntime'
 import { createBuildGraph, getBlockingBuildPlanIssues, makeBrick, validateBuildPlan } from './planUtils'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
 import { createWorldObstacleIndex } from './worldObstacleIndex'
+import { resolveStructuralHitDestruction } from './worldDestruction'
 import { hasWorldLineOfSight, isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from './worldSimulation'
 
 const deterministicIds = () => {
@@ -346,6 +347,30 @@ describe('world scenario import', () => {
     }
   })
 
+  it('brings every castle battery into action as the walls take damage', () => {
+    const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const { plan, world } = startWorldScenario(asset, deterministicIds())!
+    const batteries = world.entities.filter(({ definitionId }) => definitionId === 'catapult')
+    const batteriesThatFired = new Set<string>()
+    const processedDestructionEvents = new Set<string>()
+    const brickDamage = new WeakMap()
+    let battle = world
+    let bricks = plan.bricks
+    for (let tick = 0; tick < 250 && batteriesThatFired.size < batteries.length; tick += 1) {
+      battle = stepWorldSimulation(battle, bricks, 0.1, plan.structures)
+      for (const event of battle.events) {
+        if (event.type === 'attack' && event.projectileKind === 'stone') batteriesThatFired.add(event.actorId)
+      }
+      const { destroyedIds } = resolveStructuralHitDestruction(
+        bricks, plan.structures ?? [], battle.events, processedDestructionEvents, battle.elapsedSeconds, brickDamage,
+      )
+      if (destroyedIds.size) bricks = bricks.filter(({ id }) => !destroyedIds.has(id))
+    }
+    expect(batteries).toHaveLength(12)
+    expect(batteries.filter(({ id }) => !batteriesThatFired.has(id)).map(({ name }) => name)).toEqual([])
+    expect(bricks.length).toBeLessThan(plan.bricks.length)
+  }, 20_000)
+
   it('places all defending archers on clear platforms with detailed geometry loaded', async () => {
     await loadLDrawGeneratedVisual(['3001', '3002', '3003', '3004', '3007'])
     const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
@@ -375,6 +400,7 @@ describe('world scenario import', () => {
     })
     const opponent = {
       ...world.entities.find(({ factionId, definitionId }) => factionId === 'red' && definitionId === 'knight')!,
+      controller: 'player' as const,
       transform: { x: guard.transform.x + 10, z: guard.transform.z, y: 0, rotationRadians: -Math.PI / 2 },
       commandQueue: [{ type: 'stop' as const }],
     }

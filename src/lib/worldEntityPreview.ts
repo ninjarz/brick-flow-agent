@@ -7,7 +7,9 @@ const previews = new Map<string, Promise<string>>()
 export const getWorldEntityPreview = (definitionId: string) => {
   const cached = previews.get(definitionId)
   if (cached) return cached
-  const ready = definitionId === 'catapult' ? Promise.resolve() : loadMinifigureMoulds()
+  const ready = loadMinifigureMoulds().catch(error => {
+    if (definitionId !== 'catapult') throw error
+  })
   const pending = ready.then(() => {
     renderer ??= new WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true })
     renderer.setPixelRatio(1)

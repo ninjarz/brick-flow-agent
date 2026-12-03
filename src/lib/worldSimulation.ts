@@ -1,13 +1,16 @@
+import { addWorldCombatTotals } from './worldCombatTotals'
+import { getWorldKnockdownRecoveryAt, recordWorldCombatNumber } from './worldCombatPresentation'
+import { worldNavigationPaddingStuds } from './worldCoordinates'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { brickById } from '../data/basicBricks'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
-import type { WorldEntity, WorldEntityCommand, WorldEvent, WorldPendingImpact, WorldState, WorldTargetRef } from '../types/world'
+import type { WorldCombatTotals, WorldEntity, WorldEntityCommand, WorldEvent, WorldPendingImpact, WorldProjectileKind, WorldState, WorldTargetRef } from '../types/world'
 import { getBrickBounds } from './planUtils'
 import { propagateWorldClueFromDialogue } from './worldClues'
 import { reconcileWorldEntityGoals } from './worldCharacter'
 import { ingestWorldEvents } from './worldNarrative'
 import { getWorldProjectileArcHeight, getWorldProjectileFlightSeconds, sampleWorldProjectileArc } from './worldProjectiles'
-import { createWorldObstacleIndex, getWorldBrickBodyBounds, queryWorldObstacleBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
+import { createWorldObstacleIndex, getWorldBrickBodyBounds, queryWorldObstacleBounds, someWorldObstacleBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
 import { createWorldVisibilityIndex } from './worldVisibility'
 import {
   createWorldEntityOccupancyIndex,
@@ -27,6 +30,8 @@ const maximumNavigationGoalSearchRadiusStuds = 64
 const maxNavigationNodes = 3_000
 const maxEventHistory = 500
 const arrivalDistanceStuds = 0.35
+const priestHealRangeStuds = 6.5
+const priestEscortRangeStuds = 4.2
 const guardDetectionRadiusStuds = 8
 const advanceEngagementRadiusStuds = 3.6
 const commandSpeechDurationSeconds = 3
@@ -35,9 +40,9 @@ const minimumWanderRadiusStuds = 3
 const wanderRadiusStepStuds = 0.75
 const wanderDestinationAttempts = 16
 const defaultWorldGridExtentStuds = 15
-const worldGridPaddingStuds = 4
 
 type Point = { x: number; y: number; z: number }
+type CombatJump = NonNullable<NonNullable<WorldEntity['physics']>['combatJump']>
 type GridNode = { x: number; z: number }
 type BrickBounds = WorldObstacleBounds
 export type WorldGroundBounds = { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -77,10 +82,10 @@ export const getWorldGroundBounds = (bricks: PlacedBrick[]): WorldGroundBounds =
   const modelMaxX = Math.max(0, ...brickBounds.map((bounds) => bounds.maxX))
   const modelMinZ = Math.min(0, ...brickBounds.map((bounds) => bounds.minZ))
   const modelMaxZ = Math.max(0, ...brickBounds.map((bounds) => bounds.maxZ))
-  const rawMinX = Math.min(-defaultWorldGridExtentStuds, modelMinX - worldGridPaddingStuds)
-  const rawMaxX = Math.max(defaultWorldGridExtentStuds, modelMaxX + worldGridPaddingStuds)
-  const rawMinZ = Math.min(-defaultWorldGridExtentStuds, modelMinZ - worldGridPaddingStuds)
-  const rawMaxZ = Math.max(defaultWorldGridExtentStuds, modelMaxZ + worldGridPaddingStuds)
+  const rawMinX = Math.min(-defaultWorldGridExtentStuds, modelMinX - worldNavigationPaddingStuds)
+  const rawMaxX = Math.max(defaultWorldGridExtentStuds, modelMaxX + worldNavigationPaddingStuds)
+  const rawMinZ = Math.min(-defaultWorldGridExtentStuds, modelMinZ - worldNavigationPaddingStuds)
+  const rawMaxZ = Math.max(defaultWorldGridExtentStuds, modelMaxZ + worldNavigationPaddingStuds)
   const size = Math.ceil(Math.max(rawMaxX - rawMinX, rawMaxZ - rawMinZ))
   const centerX = (rawMinX + rawMaxX) / 2
   const centerZ = (rawMinZ + rawMaxZ) / 2
@@ -111,7 +116,7 @@ const isEntityPointInsideGround = (entity: WorldEntity, point: { x: number; z: n
 }
 
 export const isWorldEntityGroundPointBlockedByBricks = (
-  entity: WorldEntity,
+  entity: { definitionId: string; transform: Pick<WorldEntity['transform'], 'y'> },
   point: { x: number; z: number },
   bricks: PlacedBrick[],
 ) => {
@@ -123,18 +128,18 @@ export const isWorldEntityGroundPointBlockedByBricks = (
     ? body.radiusStuds
     : body ? Math.hypot(body.widthStuds, body.depthStuds) / 2 : 0.7
   const obstacleIndex = getCachedObstacleIndex(bricks)
-  return queryWorldObstacleBounds(obstacleIndex, {
+  return someWorldObstacleBounds(obstacleIndex, {
     minX: point.x - radius,
     maxX: point.x + radius,
     minZ: point.z - radius,
     maxZ: point.z + radius,
-  }).some((item) => (
-    item!.minY < baseY + bodyHeight - 0.01
-    && item!.maxY > baseY + 0.05
-    && point.x > item!.minX - radius
-    && point.x < item!.maxX + radius
-    && point.z > item!.minZ - radius
-    && point.z < item!.maxZ + radius
+  }, (item) => (
+    item.minY < baseY + bodyHeight - 0.01
+    && item.maxY > baseY + 0.05
+    && point.x > item.minX - radius
+    && point.x < item.maxX + radius
+    && point.z > item.minZ - radius
+    && point.z < item.maxZ + radius
   ))
 }
 
@@ -249,13 +254,12 @@ const createWorldLineOfSightTest = (bricks: PlacedBrick[]) => {
       y: target.transform.y + (targetBody?.heightStuds ?? 4) * 0.55,
       z: target.transform.z,
     }
-    const candidates = queryWorldObstacleBounds(obstacleIndex, {
+    return !someWorldObstacleBounds(obstacleIndex, {
       minX: Math.min(start.x, end.x),
       maxX: Math.max(start.x, end.x),
       minZ: Math.min(start.z, end.z),
       maxZ: Math.max(start.z, end.z),
-    })
-    return !candidates.some((item) => segmentIntersectsBounds(start, end, item))
+    }, (item) => segmentIntersectsBounds(start, end, item))
   }
 }
 
@@ -314,25 +318,36 @@ const findNearestOpenGoalNode = (
   return undefined
 }
 
+type NavigationRange = { min: number; max: number; accepts?: (x: number, z: number) => boolean }
+
 export const findWorldPath = (
   start: Point,
   goal: Point,
   isBlocked: (x: number, z: number) => boolean,
   maxNodes = maxNavigationNodes,
+  goalRange?: NavigationRange,
 ) => {
   const startNode = { x: toGrid(start.x), z: toGrid(start.z) }
   let goalNode = { x: toGrid(goal.x), z: toGrid(goal.z) }
-  if (isBlocked(fromGrid(goalNode.x), fromGrid(goalNode.z))) {
+  if (!goalRange && isBlocked(fromGrid(goalNode.x), fromGrid(goalNode.z))) {
     const openGoal = findNearestOpenGoalNode(startNode, goalNode, isBlocked)
     if (!openGoal) return []
     goalNode = openGoal
   }
 
-  const minX = Math.min(startNode.x, goalNode.x) - Math.ceil(navigationMarginStuds / navigationGridStuds)
-  const maxX = Math.max(startNode.x, goalNode.x) + Math.ceil(navigationMarginStuds / navigationGridStuds)
-  const minZ = Math.min(startNode.z, goalNode.z) - Math.ceil(navigationMarginStuds / navigationGridStuds)
-  const maxZ = Math.max(startNode.z, goalNode.z) + Math.ceil(navigationMarginStuds / navigationGridStuds)
-  if (startNode.x === goalNode.x && startNode.z === goalNode.z) {
+  const margin = Math.ceil(Math.max(navigationMarginStuds, goalRange?.max ?? 0) / navigationGridStuds)
+  const minX = Math.min(startNode.x, goalNode.x) - margin
+  const maxX = Math.max(startNode.x, goalNode.x) + margin
+  const minZ = Math.min(startNode.z, goalNode.z) - margin
+  const maxZ = Math.max(startNode.z, goalNode.z) + margin
+  const remainingDistance = (x: number, z: number) => {
+    if (!goalRange) return Math.hypot(goalNode.x - x, goalNode.z - z)
+    const range = Math.hypot(goal.x - fromGrid(x), goal.z - fromGrid(z))
+    return Math.max(0, range - goalRange.max, goalRange.min - range) / navigationGridStuds
+  }
+  const isRangeGoal = (x: number, z: number) => remainingDistance(x, z) === 0
+    && (goalRange?.accepts?.(fromGrid(x), fromGrid(z)) ?? true)
+  if (!goalRange && startNode.x === goalNode.x && startNode.z === goalNode.z) {
     return [{ x: fromGrid(goalNode.x), y: 0, z: fromGrid(goalNode.z) }]
   }
   const width = maxX - minX + 1
@@ -410,7 +425,7 @@ export const findWorldPath = (
       if (!entry) break
       const currentIdx = entry.idx
       closed[currentIdx] = 1
-      if (currentIdx === goalIdx) {
+      if (goalRange ? currentIdx !== startIdx && isRangeGoal(entry.x, entry.z) : currentIdx === goalIdx) {
         const path: Array<{ x: number; y: number; z: number }> = []
         let cursor = currentIdx
         while (cursor >= 0 && cursor !== startIdx) {
@@ -442,7 +457,7 @@ export const findWorldPath = (
         if (nextCost >= cost[nextIdx]) continue
         cost[nextIdx] = nextCost
         cameFrom[nextIdx] = currentIdx
-        const heuristic = Math.hypot(goalNode.x - nx, goalNode.z - nz)
+        const heuristic = remainingDistance(nx, nz)
         offer(nextIdx, nx, nz, nextCost + heuristic)
       }
     }
@@ -500,13 +515,15 @@ export const findWorldPath = (
     { x: 1, z: 1 }, { x: 1, z: -1 }, { x: -1, z: 1 }, { x: -1, z: -1 },
   ]
 
-  for (let visited = 0; open.size > 0 && visited < maxNavigationNodes; visited += 1) {
+  for (let visited = 0; open.size > 0 && visited < maxNodes; visited += 1) {
     const entry = takeNext()
     if (!entry) break
     const currentKey = entry.key
     const current = entry.node
     open.delete(currentKey)
-    if (currentKey === goalKey) return reconstructPath(cameFrom, nodes, currentKey)
+    if (goalRange ? currentKey !== startKey && isRangeGoal(current.x, current.z) : currentKey === goalKey) {
+      return reconstructPath(cameFrom, nodes, currentKey)
+    }
 
     for (const direction of directions) {
       const next = { x: current.x + direction.x, z: current.z + direction.z }
@@ -525,7 +542,7 @@ export const findWorldPath = (
       cost.set(nextKey, nextCost)
       cameFrom.set(nextKey, currentKey)
       nodes.set(nextKey, next)
-      const heuristic = Math.hypot(goalNode.x - next.x, goalNode.z - next.z)
+      const heuristic = remainingDistance(next.x, next.z)
       offer(nextKey, next, nextCost + heuristic)
     }
   }
@@ -604,9 +621,9 @@ const getEntitySupportSurfaceY = (
   z: number,
   currentY: number,
   bricks: PlacedBrick[],
+  tolerance = 0.55,
 ) => {
   let highest = 0
-  const tolerance = 0.55
   for (const b of queryWorldObstacleBounds(getCachedObstacleIndex(bricks), {
     minX: x - tolerance, maxX: x + tolerance, minZ: z - tolerance, maxZ: z + tolerance,
   })) {
@@ -616,6 +633,99 @@ const getEntitySupportSurfaceY = (
     }
   }
   return highest
+}
+
+const combatJumpSeconds = 0.9
+const combatJumpStrikeHeight = 2.2
+const combatJumpClimbStuds = 2.8
+
+const sampleCombatJump = (jump: CombatJump, progress: number): Point => {
+  const slide = Math.max(0, Math.min(1, (progress - 0.33) / 0.38))
+  const peak = jump.strike ? jump.from.y + combatJumpStrikeHeight : jump.landing.y + 0.9
+  const edgeY = progress <= 0.5 ? jump.from.y : jump.landing.y
+  return {
+    x: jump.from.x + (jump.landing.x - jump.from.x) * slide,
+    y: peak + (edgeY - peak) * (2 * progress - 1) ** 2,
+    z: jump.from.z + (jump.landing.z - jump.from.z) * slide,
+  }
+}
+
+const isCombatJumpClear = (
+  entity: WorldEntity,
+  jump: CombatJump,
+  start: number,
+  end: number,
+  bricks: PlacedBrick[],
+  occupancy: WorldEntityOccupancyIndex,
+) => {
+  const samples = Math.ceil((end - start) * 20)
+  for (let sample = 1; sample <= samples; sample += 1) {
+    const point = sampleCombatJump(jump, start + (end - start) * sample / samples)
+    const airborne = { ...entity, transform: { ...entity.transform, y: point.y } }
+    if (isWorldEntityGroundPointBlockedByBricks(airborne, point, bricks)
+      || isWorldEntityPositionOccupied(occupancy, airborne, point, { allowSeparatingFromCurrent: true })) return false
+  }
+  return true
+}
+
+const findCombatJump = (
+  entity: WorldEntity,
+  target: Point,
+  bricks: PlacedBrick[],
+  occupancy: WorldEntityOccupancyIndex,
+  groundBounds: WorldGroundBounds,
+  timeSeconds: number,
+): CombatJump | undefined => {
+  const from = entity.transform
+  const distance = distance2d(from, target)
+  if (target.y <= from.y + 0.45 || distance > 6 || distance < 0.1) return undefined
+  const direction = Math.atan2(target.x - from.x, target.z - from.z)
+  const radius = getWorldEntityCollisionRadius(entity) * 0.55
+  for (const length of [1.5, 2.25, 3, 3.6]) {
+    for (const offset of [0, -0.48, 0.48]) {
+      const x = from.x + Math.sin(direction + offset) * length
+      const z = from.z + Math.cos(direction + offset) * length
+      if (!isEntityPointInsideGround(entity, { x, z }, groundBounds)
+        || Math.hypot(target.x - x, target.z - z) > distance) continue
+      const y = getEntitySupportSurfaceY(x, z, from.y + combatJumpClimbStuds - 0.45, bricks, 0.02)
+      if (y <= from.y + 0.45) continue
+      const supported = [[-radius, 0], [radius, 0], [0, -radius], [0, radius]].every(([dx, dz]) =>
+        Math.abs(getEntitySupportSurfaceY(x + dx, z + dz, y, bricks, 0.02) - y) < 0.05)
+      if (!supported) continue
+      const jump = { startedAtSeconds: timeSeconds, from, landing: { x, y, z } }
+      if (isCombatJumpClear(entity, jump, 0, 1, bricks, occupancy)) return jump
+    }
+  }
+  return undefined
+}
+
+const findCombatObstruction = (origin: Point, direction: Point, range: number, bricks: PlacedBrick[]) => {
+  const distance = Math.hypot(direction.x, direction.y, direction.z)
+  if (distance <= 0.05) return undefined
+  const length = Math.min(range, distance)
+  const end = {
+    x: origin.x + direction.x * length / distance,
+    y: origin.y + direction.y * length / distance,
+    z: origin.z + direction.z * length / distance,
+  }
+  let fraction = Infinity
+  let brickId: string | undefined
+  for (const bounds of queryWorldObstacleBounds(getCachedObstacleIndex(bricks), {
+    minX: Math.min(origin.x, end.x), maxX: Math.max(origin.x, end.x),
+    minZ: Math.min(origin.z, end.z), maxZ: Math.max(origin.z, end.z),
+  })) {
+    if (!bounds.brickId) continue
+    const hit = segmentHitFraction(origin, end, bounds)
+    if (hit === undefined || hit >= fraction) continue
+    fraction = hit
+    brickId = bounds.brickId
+  }
+  if (!brickId) return undefined
+  return { brickId, point: {
+    x: origin.x + (end.x - origin.x) * fraction,
+    y: origin.y + (end.y - origin.y) * fraction,
+    z: origin.z + (end.z - origin.z) * fraction,
+  } }
 }
 
 const findMasonryUnderStoneImpact = (point: Point, bricks: PlacedBrick[]) => {
@@ -700,7 +810,6 @@ const findBestEnemy = (
       && threateningTarget?.factionId === entity.factionId
     const healthRatio = candidate.health / Math.max(1, candidate.maxHealth)
     const isMelee = !entityDef?.combat.projectileKind
-    if (isMelee && Math.abs(candidate.transform.y - entity.transform.y) >= 3.2) continue
     // TABS anti-clumping: outer melee units peel off to flank/engage less-crowded enemies
     const crowdingCount = isMelee && meleeAttackersByTargetId
       ? (meleeAttackersByTargetId.get(candidate.id) ?? 0)
@@ -726,6 +835,7 @@ const findBestEnemy = (
       : 0
     const score = distance
       + healthRatio * 1.5
+      + (isMelee ? Math.abs(candidate.transform.y - entity.transform.y) * 1.5 : 0)
       + crowdingPenalty
       - clusterBonus
       - highValueBonus
@@ -810,14 +920,23 @@ const findNearestSocialTarget = (entity: WorldEntity, entities: WorldEntity[]) =
   ),
 )
 
-const findNearestReviveTarget = (entity: WorldEntity, entities: WorldEntity[]) => {
+const reviveVerticalReach = 2.5
+const reviveRetrySeconds = 2.5
+
+const findNearestReviveTarget = (
+  entity: WorldEntity,
+  entities: WorldEntity[],
+  available: (candidate: WorldEntity) => boolean,
+) => {
   const detectionRange = worldEntityDefinitionById.get(entity.definitionId)?.perception.detectionRangeStuds ?? 0
   return findNearestEntity(entity, entities, (candidate) => (
     candidate.id !== entity.id
     && candidate.health <= 0
+    && Math.abs(candidate.transform.y - entity.transform.y) <= reviveVerticalReach
     && sharesAutonomousStoryline(entity, candidate)
     && (entity.factionId === 'neutral' || candidate.factionId === 'neutral' || candidate.factionId === entity.factionId)
     && distance2d(entity.transform, candidate.transform) <= detectionRange
+    && available(candidate)
   ))
 }
 
@@ -1046,7 +1165,7 @@ const computeLeadAimPoint = (
   actor: WorldEntity,
   targetEntity: WorldEntity | undefined,
   targetPoint: Point,
-  projectileKind: 'arrow' | 'stone',
+  projectileKind: WorldProjectileKind,
   groundBounds: WorldGroundBounds,
 ): Point => {
   if (!targetEntity) return targetPoint
@@ -1061,8 +1180,8 @@ const computeLeadAimPoint = (
   if (speed < 0.25) return targetPoint
   const dist = distance2d(actor.transform, targetPoint)
   const flightSeconds = getWorldProjectileFlightSeconds(projectileKind, dist)
-  const leadFactor = projectileKind === 'arrow' ? 0.72 : 0.65
-  const maxLead = projectileKind === 'arrow' ? 4.5 : 5.5
+  const leadFactor = projectileKind === 'stone' ? 0.65 : 0.72
+  const maxLead = projectileKind === 'stone' ? 5.5 : 4.5
   const rawDx = tvx * flightSeconds * leadFactor
   const rawDz = tvz * flightSeconds * leadFactor
   const rawLen = Math.hypot(rawDx, rawDz)
@@ -1079,18 +1198,26 @@ const applyKnockbackImpulse = (
   dvx: number,
   dvy: number,
   dvz: number,
-  tumbleUntilSeconds?: number,
+  knockdown?: { timeSeconds: number; duration: number; directionX: number; directionZ: number },
 ): WorldEntity => {
   if (entity.definitionId === 'catapult' || entity.controller === 'player') return entity
   const prev = entity.physics
+  const previousReaction = entity.combat.knockdown
+  const ongoing = knockdown && (prev?.tumbleUntilSeconds ?? 0) > knockdown.timeSeconds ? previousReaction : undefined
+  const reaction = knockdown ? {
+    startedAtSeconds: ongoing?.startedAtSeconds ?? knockdown.timeSeconds,
+    directionX: ongoing?.directionX ?? knockdown.directionX,
+    directionZ: ongoing?.directionZ ?? knockdown.directionZ,
+  } : previousReaction
   return {
     ...entity,
+    combat: reaction ? { ...entity.combat, knockdown: reaction } : entity.combat,
     physics: {
       vx: Math.max(-14, Math.min(14, (prev?.vx ?? 0) + dvx)),
       vy: Math.max(prev?.vy ?? 0, dvy),
       vz: Math.max(-14, Math.min(14, (prev?.vz ?? 0) + dvz)),
-      tumbleUntilSeconds: tumbleUntilSeconds !== undefined
-        ? Math.max(prev?.tumbleUntilSeconds ?? 0, tumbleUntilSeconds)
+      tumbleUntilSeconds: knockdown
+        ? Math.max(prev?.tumbleUntilSeconds ?? 0, knockdown.timeSeconds + knockdown.duration)
         : prev?.tumbleUntilSeconds,
     },
   }
@@ -1219,6 +1346,16 @@ const tryTabsSteeringMove = (
   return undefined
 }
 
+const isClearNavigationSegment = (from: Point, to: Point, isBlocked: (x: number, z: number) => boolean) => {
+  const dx = to.x - from.x
+  const dz = to.z - from.z
+  const samples = Math.ceil(Math.hypot(dx, dz) / 0.35)
+  for (let sample = 1; sample <= samples; sample += 1) {
+    if (isBlocked(from.x + dx * sample / samples, from.z + dz * sample / samples)) return false
+  }
+  return true
+}
+
 const moveEntityToward = (
   entity: WorldEntity,
   target: WorldTargetRef,
@@ -1230,11 +1367,12 @@ const moveEntityToward = (
   maxPathNodes = maxNavigationNodes,
   replanDistance = navigationGridStuds,
   steeringContext?: { entityById: ReadonlyMap<string, WorldEntity>; allowWallSlide: boolean },
+  goalRange?: NavigationRange,
 ) => {
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   if (!definition) return { entity: { ...entity, behaviorState: 'blocked' as const }, arrived: false }
-  const boundedTargetPoint = { ...targetPoint, ...clampEntityPointToGround(entity, targetPoint, groundBounds) }
-  if (steeringContext && entity.navigation.path.length === 0) {
+  const boundedTargetPoint = goalRange ? targetPoint : { ...targetPoint, ...clampEntityPointToGround(entity, targetPoint, groundBounds) }
+  if (!goalRange && steeringContext && entity.navigation.path.length === 0) {
     const steered = tryTabsSteeringMove(
       entity,
       target,
@@ -1250,30 +1388,54 @@ const moveEntityToward = (
   }
   const targetChanged = entity.navigation.target?.kind !== target.kind || entity.navigation.target?.id !== target.id
   const plannedTargetPoint = entity.navigation.plannedTargetPoint
-  const movingTargetChangedPosition = target.kind === 'entity' && (
+  const movingTargetChangedPosition = (target.kind === 'entity' || goalRange) && (
     !plannedTargetPoint
     || Math.hypot(boundedTargetPoint.x - plannedTargetPoint.x, boundedTargetPoint.z - plannedTargetPoint.z) >= replanDistance
   )
-  const shouldReplan = targetChanged || movingTargetChangedPosition
+  const endpoint = entity.navigation.path.at(-1)
+  const endpointDistance = endpoint && goalRange ? distance2d(endpoint, boundedTargetPoint) : undefined
+  const endpointStillUsable = goalRange && endpoint && endpointDistance !== undefined
+    && endpointDistance >= goalRange.min && endpointDistance <= goalRange.max
+    && (goalRange.accepts?.(endpoint.x, endpoint.z) ?? true)
+  const shouldReplan = targetChanged || (movingTargetChangedPosition && !endpointStillUsable)
   let path = shouldReplan ? [] : entity.navigation.path
   let pathIndex = shouldReplan ? 0 : entity.navigation.pathIndex
   let nextPlannedTargetPoint = shouldReplan ? undefined : plannedTargetPoint
   if (path.length === 0 || pathIndex >= path.length) {
-    path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, entityOccupancy, groundBounds), maxPathNodes)
-    if (path.length === 0 && entity.activeCommand?.type === 'move' && steeringContext?.allowWallSlide) {
+    const blocked = createObstacleTest(bricks, entity, entityOccupancy, groundBounds)
+    path = findWorldPath(entity.transform, boundedTargetPoint, blocked,
+      goalRange ? Math.max(maxPathNodes, 1_200) : maxPathNodes, goalRange)
+    if (path.length === 0 && (goalRange || (entity.activeCommand?.type === 'move' && steeringContext?.allowWallSlide))) {
       // Moving units can briefly fill a gate. Plan for the permanent geometry
       // and let local movement yield to the units currently in the lane.
       path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, undefined, groundBounds),
-        Math.max(maxPathNodes, 360))
+        goalRange ? Math.max(maxPathNodes, 2_400) : Math.max(maxPathNodes, 360), goalRange)
+    }
+    if (goalRange && path.length > 0) {
+      // Reach the rounded start cell before following its grid edges.
+      const { x, y, z } = entity.transform
+      const start = { x: fromGrid(toGrid(x)), y, z: fromGrid(toGrid(z)) }
+      if (distance2d(entity.transform, start) > 0.01 && isClearNavigationSegment(entity.transform, start, blocked)) {
+        path.unshift(start)
+      }
     }
     pathIndex = 0
     nextPlannedTargetPoint = { x: boundedTargetPoint.x, z: boundedTargetPoint.z }
+  }
+  const lookAheadIndex = Math.min(path.length - 1, pathIndex + 3)
+  if (steeringContext && (!goalRange || pathIndex > 0) && lookAheadIndex > pathIndex) {
+    const corner = path[lookAheadIndex]
+    const distance = distance2d(entity.transform, corner)
+    if (distance > 0 && distance <= 2.1
+      && isClearNavigationSegment(entity.transform, corner, createObstacleTest(bricks, entity, entityOccupancy, groundBounds))) {
+      pathIndex = lookAheadIndex
+    }
   }
   const destination = path[pathIndex] ?? boundedTargetPoint
   const dx = destination.x - entity.transform.x
   const dz = destination.z - entity.transform.z
   const distance = Math.hypot(dx, dz)
-  if (distance <= arrivalDistanceStuds && pathIndex >= path.length - 1) {
+  if (!goalRange && distance <= arrivalDistanceStuds && pathIndex >= path.length - 1) {
     return {
       entity: {
         ...entity,
@@ -1283,7 +1445,7 @@ const moveEntityToward = (
       arrived: true,
     }
   }
-  if (path.length === 0 && distance > arrivalDistanceStuds) {
+  if (path.length === 0) {
     return {
       entity: {
         ...entity,
@@ -1434,7 +1596,7 @@ const createPendingImpact = (
   actor: WorldEntity,
   target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>,
   damage: number,
-  projectileKind: 'arrow' | 'stone',
+  projectileKind: WorldProjectileKind,
   targetPoint: Point,
 ): WorldPendingImpact => ({
   id: `impact-${Math.random().toString(36).slice(2, 9)}`,
@@ -1476,7 +1638,14 @@ export const stepWorldSimulation = (
     return { ...world, entities: world.entities.map((entity) => correctedById.get(entity.id) ?? entity) }
   }
   const timeSeconds = world.elapsedSeconds + deltaSeconds
-  const entities: WorldEntity[] = resolveOverlappingWorldEntities(boundedEntities).map((entity): WorldEntity => ({
+  const entities: WorldEntity[] = resolveOverlappingWorldEntities(boundedEntities, (entity, point) =>
+    !isEntityPointInsideGround(entity, point, groundBounds)
+      || isWorldEntityGroundPointBlockedByBricks(entity, point, bricks)
+      || isWorldEntityGroundPointBlockedByBricks(entity, {
+        x: (entity.transform.x + point.x) / 2,
+        z: (entity.transform.z + point.z) / 2,
+      }, bricks),
+  ).map((entity): WorldEntity => ({
     ...entity,
     transform: { ...entity.transform, ...clampEntityPointToGround(entity, entity.transform, groundBounds) },
     speech: entity.speech && entity.speech.expiresAtSeconds > timeSeconds ? entity.speech : undefined,
@@ -1518,6 +1687,10 @@ export const stepWorldSimulation = (
     .map(index => entities[index])
 
   const events: WorldEvent[] = []
+  const combatTotals = new Map<string, WorldCombatTotals>()
+  const recordCombatTotals = (actorId: string, change: Partial<WorldCombatTotals>) => {
+    combatTotals.set(actorId, addWorldCombatTotals(combatTotals.get(actorId), change))
+  }
   const impactIsVisible = (impact: WorldPendingImpact) => !hiddenEntityIds.has(impact.actorId)
     && !(impact.target.kind === 'entity' && hiddenEntityIds.has(impact.target.id))
     && !(impact.target.kind === 'brick' && hiddenBrickIds.has(impact.target.id))
@@ -1535,7 +1708,7 @@ export const stepWorldSimulation = (
     actorIndex: number,
     targetIndex: number,
     damage: number,
-    options?: { projectileKind?: 'arrow' | 'stone' },
+    options?: { projectileKind?: WorldProjectileKind },
   ) => {
     const actor = entities[actorIndex]
     const victim = entities[targetIndex]
@@ -1560,6 +1733,9 @@ export const stepWorldSimulation = (
         : damage
     const nextHealth = Math.max(0, victim.health - effectiveDamage)
     const defeated = nextHealth <= 0
+    recordCombatTotals(actor.id, { damage: victim.health - nextHealth, defeats: defeated ? 1 : 0 })
+    const combat = recordWorldCombatNumber({ ...victim.combat, lastAttackerId: actor.id },
+      'damage', effectiveDamage, timeSeconds)
     entities[targetIndex] = defeated
       ? {
           ...victim,
@@ -1569,14 +1745,7 @@ export const stepWorldSimulation = (
           speech: undefined,
           behaviorState: 'dead',
           navigation: { status: 'idle', path: [], pathIndex: 0 },
-          combat: {
-            ...victim.combat,
-            isBlocking: false,
-            lastAttackerId: actor.id,
-            lastDamagedAtSeconds: timeSeconds,
-            lastDamageAmount: effectiveDamage,
-            damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
-          },
+          combat: { ...combat, isBlocking: false },
         }
       : {
           ...victim,
@@ -1586,13 +1755,7 @@ export const stepWorldSimulation = (
             targetName: actor.name,
             expiresAtSeconds: timeSeconds + 2.4,
           },
-          combat: {
-            ...victim.combat,
-            lastAttackerId: actor.id,
-            lastDamagedAtSeconds: timeSeconds,
-            lastDamageAmount: effectiveDamage,
-            damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
-          },
+          combat,
         }
     events.push(makeEvent(timeSeconds, 'damage', actor.id, victim.id, effectiveDamage))
     if (defeated) {
@@ -1638,7 +1801,7 @@ export const stepWorldSimulation = (
           dirX * 8.5 * strength,
           7.5 * strength,
           dirZ * 8.5 * strength,
-          timeSeconds + 0.68 * strength,
+          { timeSeconds, duration: 0.68 * strength, directionX: dirX, directionZ: dirZ },
         )
       }
     }
@@ -1660,7 +1823,10 @@ export const stepWorldSimulation = (
       if (targetIndex === undefined || entities[targetIndex].health <= 0) continue
       const victim = entities[targetIndex]
       const hitRadius = getWorldEntityCollisionRadius(victim) + (impact.projectileKind === 'stone' ? 1.35 : 0.45)
-      const missed = distance2d(victim.transform, impact.impactPoint) > hitRadius
+      const victimHeight = worldEntityDefinitionById.get(victim.definitionId)?.body.heightStuds ?? 4.8
+      const spellMissedHeight = impact.projectileKind === 'spell'
+        && (impact.impactPoint.y < victim.transform.y - 0.3 || impact.impactPoint.y > victim.transform.y + victimHeight + 0.3)
+      const missed = spellMissedHeight || distance2d(victim.transform, impact.impactPoint) > hitRadius
       if (missed) {
         events.push(makeEvent(timeSeconds, 'miss', impact.actorId, victim.id))
       } else if (applyEntityDamage(actorIndex, targetIndex, impact.damage, { projectileKind: impact.projectileKind })) {
@@ -1694,6 +1860,8 @@ export const stepWorldSimulation = (
   const stepReplanDistance = entities.length > 24 ? 2.2 : navigationGridStuds
   const activeCombatFactions = new Set<string>()
   const meleeAttackersByTargetId = new Map<string, number>()
+  const healingAssignments = new Map<string, 'approaching' | 'treated'>()
+  const reviveAssignments = new Map<string, { id: string; explicit: boolean; distance: number }>()
   for (let i = 0; i < entities.length; i += 1) {
     const e = entities[i]
     if (e.health > 0 && e.activeCommand?.type === 'attack' && e.activeCommand.target.kind === 'entity') {
@@ -1703,6 +1871,18 @@ export const stepWorldSimulation = (
           e.activeCommand.target.id,
           (meleeAttackersByTargetId.get(e.activeCommand.target.id) ?? 0) + 1,
         )
+      }
+    }
+    if (e.health > 0 && e.activeCommand?.type === 'revive' && !hiddenEntityIds.has(e.id)
+      && !narrativeLockedEntityIds.has(e.id) && !reservePartyMemberIds.has(e.id)) {
+      const target = targetLookup.entityById.get(e.activeCommand.target.id)
+      const assigned = reviveAssignments.get(e.activeCommand.target.id)
+      if (target && target.health <= 0) {
+        const explicit = !e.activeCommand.autonomous
+        const distance = distance2d(e.transform, target.transform)
+        if (!assigned || (explicit && !assigned.explicit) || (explicit === assigned.explicit && distance < assigned.distance)) {
+          reviveAssignments.set(target.id, { id: e.id, explicit, distance })
+        }
       }
     }
     if (e.factionId === 'neutral') continue
@@ -1715,6 +1895,28 @@ export const stepWorldSimulation = (
   }
   for (let index = 0; index < entities.length; index += 1) {
     let entity = entities[index]
+    const combatJump = entity.physics?.combatJump
+    if (combatJump && entity.controller === 'player') entity = { ...entity, physics: undefined }
+    if (combatJump && entity.controller !== 'player' && entity.health > 0) {
+      const previous = Math.max(0, (world.elapsedSeconds - combatJump.startedAtSeconds) / combatJumpSeconds)
+      const progress = Math.min(1, (timeSeconds - combatJump.startedAtSeconds) / combatJumpSeconds)
+      const clear = isCombatJumpClear(entity, combatJump, previous, progress, bricks, entityOccupancy)
+      const strike = clear && previous < 0.5 && progress >= 0.5 ? combatJump.strike : undefined
+      const damage = worldEntityDefinitionById.get(entity.definitionId)?.combat.damage ?? 0
+      if (strike && targetLookup.brickById.has(strike.brickId)) {
+        events.push(makeEvent(timeSeconds, 'attack', entity.id, strike.brickId, damage, { impactPoint: strike.point }))
+        events.push(makeEvent(timeSeconds, 'brick-hit', entity.id, strike.brickId, damage, { impactPoint: strike.point }))
+      }
+      entity = {
+        ...entity,
+        transform: clear ? { ...entity.transform, ...sampleCombatJump(combatJump, progress) } : entity.transform,
+        behaviorState: strike ? 'attacking' : clear && progress < 1 ? 'moving' : 'idle',
+        physics: clear && progress < 1 ? entity.physics : undefined,
+      }
+      entities[index] = entity
+      updateWorldEntityOccupancy(entityOccupancy, entity)
+      continue
+    }
     // TABS physics integration: knockback arcs, shockwave launches, gravity & wall fall damage
     if (entity.controller !== 'player') {
       const phys = entity.physics
@@ -1723,7 +1925,8 @@ export const stepWorldSimulation = (
         : 0
       const hasVelocity = Boolean(phys && (Math.abs(phys.vx) > 0.05 || Math.abs(phys.vy) > 0.05 || Math.abs(phys.vz) > 0.05))
       const isElevatedUnsupported = entity.transform.y > supportY + 0.05
-      if (hasVelocity || isElevatedUnsupported) {
+      const pendingLanding = phys && entity.combat.knockdown?.landedAtSeconds === undefined && phys.tumbleUntilSeconds !== undefined
+      if (hasVelocity || isElevatedUnsupported || pendingLanding) {
         let vx = phys?.vx ?? 0
         let vy = phys?.vy ?? 0
         let vz = phys?.vz ?? 0
@@ -1746,6 +1949,8 @@ export const stepWorldSimulation = (
         vy -= 26 * deltaSeconds
         let nextY = entity.transform.y + vy * deltaSeconds
         let fallDamage = 0
+        let knockdown = entity.combat.knockdown
+        let tumbleUntilSeconds = phys?.tumbleUntilSeconds
         if (nextY <= nextSupportY) {
           if (entity.health > 0 && -vy >= 9.5) {
             fallDamage = Math.min(28, Math.round((-vy - 7) * 2.2))
@@ -1754,13 +1959,19 @@ export const stepWorldSimulation = (
           vy = 0
           vx *= 0.22
           vz *= 0.22
+          if (knockdown && knockdown.landedAtSeconds === undefined && tumbleUntilSeconds !== undefined) {
+            knockdown = { ...knockdown, landedAtSeconds: timeSeconds }
+            if (entity.health > 0) {
+              tumbleUntilSeconds = Math.max(tumbleUntilSeconds, getWorldKnockdownRecoveryAt(knockdown.startedAtSeconds, timeSeconds))
+            }
+          }
         } else {
           vx *= 0.96
           vz *= 0.96
         }
         const stillActivePhysics = Math.abs(vx) > 0.15 || Math.abs(vy) > 0.15 || Math.abs(vz) > 0.15
           || nextY > nextSupportY + 0.05
-          || (phys?.tumbleUntilSeconds ?? 0) > timeSeconds
+          || (tumbleUntilSeconds ?? 0) > timeSeconds
         const nextHealth = fallDamage > 0 ? Math.max(0, entity.health - fallDamage) : entity.health
         entity = {
           ...entity,
@@ -1768,21 +1979,19 @@ export const stepWorldSimulation = (
           behaviorState: nextHealth <= 0 ? 'dead' : entity.behaviorState,
           transform: { ...entity.transform, x: nextX, y: nextY, z: nextZ },
           physics: stillActivePhysics
-            ? { vx, vy, vz, tumbleUntilSeconds: phys?.tumbleUntilSeconds }
+            ? { vx, vy, vz, tumbleUntilSeconds }
             : undefined,
-          combat: fallDamage > 0 ? {
-            ...entity.combat,
-            lastDamagedAtSeconds: timeSeconds,
-            lastDamageAmount: fallDamage,
-            damageIndicatorExpiresAtSeconds: timeSeconds + 1.1,
-          } : entity.combat,
+          combat: recordWorldCombatNumber({ ...entity.combat, knockdown }, 'damage', fallDamage, timeSeconds),
         }
         entities[index] = entity
-        if (nextY > nextSupportY + 0.15 || (phys?.tumbleUntilSeconds ?? 0) > timeSeconds) {
+        if (nextY > nextSupportY + 0.15 || (tumbleUntilSeconds ?? 0) > timeSeconds) {
           // Mid-air or tumbling from shockwave: briefly staggered until landing
           updateWorldEntityOccupancy(entityOccupancy, entity)
           continue
         }
+      } else if ((phys?.tumbleUntilSeconds ?? 0) > timeSeconds) {
+        updateWorldEntityOccupancy(entityOccupancy, entity)
+        continue
       } else if (phys) {
         entity = { ...entity, physics: undefined }
         entities[index] = entity
@@ -1825,6 +2034,29 @@ export const stepWorldSimulation = (
     let commandQueue = entity.commandQueue
     let commandStarted = false
     const unitDefinition = worldEntityDefinitionById.get(entity.definitionId)
+    const previousSupportFollow = activeCommand?.type === 'follow' && activeCommand.autonomous
+      ? activeCommand : undefined
+    let supportFollowRange: number | undefined
+    let castHeal = false
+    const canChooseReviveTarget = (candidate: WorldEntity) => {
+      const assigned = reviveAssignments.get(candidate.id)
+      return !hiddenEntityIds.has(candidate.id)
+        && !narrativeLockedEntityIds.has(candidate.id)
+        && (!assigned || assigned.id === entity.id)
+        && (entity.autonomy.reviveRetryAfter?.[candidate.id] ?? 0) <= timeSeconds
+    }
+    if (activeCommand?.type === 'revive' && activeCommand.autonomous) {
+      const target = targetLookup.entityById.get(activeCommand.target.id)
+      if (!target || target.health > 0 || !canChooseReviveTarget(target)
+        || Math.abs(target.transform.y - entity.transform.y) > reviveVerticalReach) {
+        if (reviveAssignments.get(activeCommand.target.id)?.id === entity.id) {
+          reviveAssignments.delete(activeCommand.target.id)
+        }
+        activeCommand = undefined
+      }
+    }
+    // Support follows are reconsidered each step so a healer can cast as soon as it reaches range.
+    if (previousSupportFollow) activeCommand = undefined
     const ruleRanged = entity.controller === 'rule' && Boolean(unitDefinition?.combat.projectileKind)
     const holdingWallPost = ruleRanged && entity.definitionId === 'archer' && entity.transform.y >= 1.5
     const canShootNow = (candidate: WorldEntity) => {
@@ -1856,38 +2088,30 @@ export const stepWorldSimulation = (
       && (activeCommand?.type === 'wander' || (activeCommand?.type === 'interact' && !activeCommand.speechText))) {
       activeCommand = undefined
     }
-    // Close-quarters self-defense: autonomous ground melee units immediately fight a hostile standing right next to them
-    // instead of staring past them at a distant or unreachable target
-    if (
-      entity.controller === 'rule'
-      && !options.suspendAutomaticControllers
-      && entity.factionId !== 'neutral'
-      && entity.definitionId !== 'priest'
-      && unitDefinition
-      && !unitDefinition.combat.projectileKind
-      && activeCommand?.type === 'attack'
-      && (activeCommand.autonomous || activeCommand.target.kind !== 'entity')
-    ) {
-      const currentAttackEntity = activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
-        ? targetLookup.entityById.get(activeCommand.target.id)
-        : undefined
-      const currentTargetInMeleeReach = currentAttackEntity
-        && currentAttackEntity.health > 0
-        && Math.abs(currentAttackEntity.transform.y - entity.transform.y) < 2.2
-        && distance2d(entity.transform, currentAttackEntity.transform)
-          <= getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(currentAttackEntity) + unitDefinition.combat.attackRangeStuds + 0.35
-      if (!currentTargetInMeleeReach) {
-        const closeHostile = findNearestEntity(entity, nearbyEntities(entity.transform, 4.2), (candidate) => (
-          candidate.id !== entity.id
-          && candidate.health > 0
-          && !hiddenEntityIds.has(candidate.id)
-          && sharesAutonomousStoryline(entity, candidate)
-          && candidate.factionId !== 'neutral'
-          && candidate.factionId !== entity.factionId
-          && Math.abs(candidate.transform.y - entity.transform.y) < 2.2
-          && distance2d(entity.transform, candidate.transform)
-            <= getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(candidate) + 2.2
-        ))
+    const ruleMelee = entity.controller === 'rule' && !options.suspendAutomaticControllers
+      && entity.factionId !== 'neutral' && entity.definitionId === 'knight' && unitDefinition
+    const canFightHere = (candidate: WorldEntity) => Boolean(ruleMelee
+      && candidate.health > 0 && candidate.factionId !== 'neutral' && candidate.factionId !== entity.factionId
+      && sharesAutonomousStoryline(entity, candidate)
+      && Math.abs(candidate.transform.y - entity.transform.y) < 3.2
+      && distance2d(entity.transform, candidate.transform)
+        <= getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(candidate) + ruleMelee.combat.attackRangeStuds
+      && hasLineOfSight(entity, candidate))
+    const contactEnemy = (guardPoint?: Point) => {
+      if (!ruleMelee) return undefined
+      const inPost = (candidate: WorldEntity) => !guardPoint || distance2d(candidate.transform, guardPoint) <= guardDetectionRadiusStuds
+      const currentIndex = entity.combat.attackTargetId ? targetLookup.entityIndexById.get(entity.combat.attackTargetId) : undefined
+      const current = currentIndex === undefined ? undefined : entities[currentIndex]
+      if (current && inPost(current) && canFightHere(current)) return current
+      const localRadius = ruleMelee.combat.attackRangeStuds + getWorldEntityCollisionRadius(entity) + 3.4
+      return findNearestEntity(entity, nearbyEntities(entity.transform, localRadius), candidate =>
+        inPost(candidate) && canFightHere(candidate))
+    }
+    if (ruleMelee && activeCommand?.type === 'attack' && activeCommand.autonomous && activeCommand.target.kind === 'entity') {
+      const targetIndex = targetLookup.entityIndexById.get(activeCommand.target.id)
+      const currentTarget = targetIndex === undefined ? undefined : entities[targetIndex]
+      if (!currentTarget || !canFightHere(currentTarget)) {
+        const closeHostile = contactEnemy()
         if (closeHostile) {
           activeCommand = { type: 'attack', target: { kind: 'entity', id: closeHostile.id }, autonomous: true }
           commandStarted = true
@@ -1901,7 +2125,7 @@ export const stepWorldSimulation = (
       && entity.controller !== 'player'
       && entity.factionId !== 'neutral'
     ) {
-      const needsRevive = Boolean(findNearestReviveTarget(entity, entities))
+      const needsRevive = Boolean(findNearestReviveTarget(entity, entities, canChooseReviveTarget))
       const needsHeal = entities.some((ally) => (
         ally.id !== entity.id
         && ally.health > 0
@@ -1921,7 +2145,7 @@ export const stepWorldSimulation = (
     }
     if (!activeCommand && entity.controller !== 'player' && !options.suspendAutomaticControllers) {
       const definition = unitDefinition
-      const reviveTarget = definition?.support ? findNearestReviveTarget(entity, entities) : undefined
+      const reviveTarget = definition?.support ? findNearestReviveTarget(entity, entities, canChooseReviveTarget) : undefined
       const partyTarget = reviveTarget || holdingWallPost ? undefined : findPartyCombatTarget(entity, entities, world.parties, timeSeconds)
       const localEnemy = reviveTarget ? undefined : partyTarget ?? (ruleRanged ? findShootableEnemy() : undefined)
         ?? (holdingWallPost ? undefined : findBestEnemy(
@@ -1944,15 +2168,18 @@ export const stepWorldSimulation = (
         && sharesAutonomousStoryline(entity, candidate)
         && candidate.factionId !== 'neutral'
         && candidate.factionId !== entity.factionId
-        && (Boolean(definition?.combat.projectileKind) || Math.abs(candidate.transform.y - entity.transform.y) < 3.2)
       )) : undefined)
       if (reviveTarget) {
-        activeCommand = { type: 'revive', target: { kind: 'entity', id: reviveTarget.id } }
+        reviveAssignments.set(reviveTarget.id, {
+          id: entity.id, explicit: false, distance: distance2d(entity.transform, reviveTarget.transform),
+        })
+        activeCommand = { type: 'revive', target: { kind: 'entity', id: reviveTarget.id }, autonomous: true }
         commandStarted = true
       } else if (entity.definitionId === 'priest' && entity.factionId !== 'neutral') {
         // Priest priority: (1) heal injured ally < 92% HP -> (2) hold safe position behind frontline knights -> (3) self-defense
         let injuredAllyIndex = -1
         let lowestRatio = 0.92
+        let injuredAllyInRange = false
         let nearestFrontlineAlly: WorldEntity | undefined
         let nearestFrontlineDist = Infinity
         let knightSumX = 0
@@ -1963,49 +2190,53 @@ export const stepWorldSimulation = (
           if (allyIdx === index) continue
           const ally = entities[allyIdx]
           if (ally.health <= 0 || ally.factionId !== entity.factionId || hiddenEntityIds.has(ally.id)) continue
+          if (!sharesAutonomousStoryline(entity, ally)) continue
           const d = distance2d(entity.transform, ally.transform)
           if (ally.definitionId === 'knight' && ally.transform.y < 1.5 && d <= 28) {
             knightSumX += ally.transform.x
             knightSumZ += ally.transform.z
             knightCount += 1
           }
-          if (ally.definitionId !== 'priest' && d < nearestFrontlineDist) {
+          if (ally.kind === 'actor' && ally.definitionId !== 'priest' && d < nearestFrontlineDist) {
             nearestFrontlineDist = d
             nearestFrontlineAlly = ally
           }
-          if (d > detectRange) continue
+          if (d > detectRange || Math.abs(ally.transform.y - entity.transform.y) >= 3.2) continue
           const ratio = ally.health / Math.max(1, ally.maxHealth)
-          if (ratio < lowestRatio) {
+          const inRange = d <= priestHealRangeStuds
+          const assignment = healingAssignments.get(ally.id)
+          if (assignment === 'treated' || (assignment === 'approaching' && !inRange)) continue
+          if (ratio < 0.92 && ((inRange && !injuredAllyInRange) || (inRange === injuredAllyInRange && ratio < lowestRatio))) {
             lowestRatio = ratio
             injuredAllyIndex = allyIdx
+            injuredAllyInRange = inRange
           }
         }
         if (injuredAllyIndex >= 0) {
           const ally = entities[injuredAllyIndex]
-          const allyDist = distance2d(entity.transform, ally.transform)
-          if (allyDist <= 6.5 && entity.combat.cooldownRemainingSeconds <= 0) {
+          if (injuredAllyInRange && entity.combat.cooldownRemainingSeconds <= 0) {
+            healingAssignments.set(ally.id, 'treated')
+            castHeal = true
             const healAmount = Math.min(10, ally.maxHealth - ally.health)
             entities[injuredAllyIndex] = {
               ...ally,
               health: Math.min(ally.maxHealth, ally.health + 10),
-              combat: {
-                ...ally.combat,
-                lastHealAmount: healAmount,
-                healIndicatorExpiresAtSeconds: timeSeconds + 1.1,
-              },
+              combat: recordWorldCombatNumber(ally.combat, 'heal', healAmount, timeSeconds),
             }
+            recordCombatTotals(entity.id, { healing: healAmount })
             events.push(makeEvent(timeSeconds, 'revive', entity.id, ally.id, healAmount))
             entity = {
               ...entity,
-              behaviorState: 'reviving',
               combat: {
                 ...entity.combat,
                 cooldownRemainingSeconds: definition?.combat.cooldownSeconds ?? 1.55,
               },
             }
-          } else if (allyDist > 5.5) {
-            activeCommand = { type: 'follow', target: { kind: 'entity', id: ally.id } }
-            commandStarted = true
+          } else if (!injuredAllyInRange) {
+            healingAssignments.set(ally.id, 'approaching')
+            activeCommand = { type: 'follow', target: { kind: 'entity', id: ally.id }, autonomous: true }
+            supportFollowRange = priestHealRangeStuds
+            commandStarted = previousSupportFollow?.target.id !== ally.id
           } else if (enemy && distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5)) {
             activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
             commandStarted = true
@@ -2027,9 +2258,10 @@ export const stepWorldSimulation = (
             activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
             commandStarted = true
           }
-        } else if (nearestFrontlineAlly && nearestFrontlineDist > 4.2) {
-          activeCommand = { type: 'follow', target: { kind: 'entity', id: nearestFrontlineAlly.id } }
-          commandStarted = true
+        } else if (nearestFrontlineAlly && nearestFrontlineDist > priestEscortRangeStuds) {
+          activeCommand = { type: 'follow', target: { kind: 'entity', id: nearestFrontlineAlly.id }, autonomous: true }
+          supportFollowRange = priestEscortRangeStuds
+          commandStarted = previousSupportFollow?.target.id !== nearestFrontlineAlly.id
         } else if (enemy && (!nearestFrontlineAlly || distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5))) {
           activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
           commandStarted = true
@@ -2099,7 +2331,8 @@ export const stepWorldSimulation = (
       entities[index] = {
         ...entity,
         activeCommand: undefined,
-        behaviorState: !activeCommand && holdingWallPost ? 'guarding' : 'idle',
+        behaviorState: castHeal ? 'reviving' : !activeCommand && holdingWallPost ? 'guarding' : 'idle',
+        ...(previousSupportFollow ? { navigation: { status: 'idle', path: [], pathIndex: 0 } } : {}),
         combat: { ...entity.combat, attackTargetId: undefined },
       }
       continue
@@ -2179,7 +2412,9 @@ export const stepWorldSimulation = (
 
       const combinedBodyRadius = getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(reviveTarget)
       const reviveDistance = Math.max(0, distance2d(entity.transform, reviveTarget.transform) - combinedBodyRadius)
-      if (reviveDistance <= support.reviveRangeStuds) {
+      if (reviveDistance <= support.reviveRangeStuds
+        && Math.abs(reviveTarget.transform.y - entity.transform.y) <= reviveVerticalReach
+        && hasLineOfSight(entity, reviveTarget)) {
         const targetChanged = entity.combat.attackTargetId !== reviveTarget.id
         const definition = worldEntityDefinitionById.get(entity.definitionId)!
         const nextRotation = turnEntityToward(
@@ -2219,16 +2454,16 @@ export const stepWorldSimulation = (
               targetName: entity.name,
               expiresAtSeconds: timeSeconds + 3,
             },
-            combat: {
-              ...reviveTarget.combat,
-              cooldownRemainingSeconds: 0,
-              attackTargetId: undefined,
-            },
+            combat: recordWorldCombatNumber(
+              { ...reviveTarget.combat, cooldownRemainingSeconds: 0, attackTargetId: undefined },
+              'heal', restoredHealth, timeSeconds,
+            ),
             autonomy: {
               ...reviveTarget.autonomy,
               nextDecisionAtSeconds: Math.max(reviveTarget.autonomy.nextDecisionAtSeconds, timeSeconds + 2),
             },
           }
+          recordCombatTotals(entity.id, { healing: restoredHealth })
           events.push(makeEvent(timeSeconds, 'revive', entity.id, reviveTarget.id, restoredHealth))
           entity = {
             ...entity,
@@ -2260,9 +2495,32 @@ export const stepWorldSimulation = (
         entityOccupancy,
         deltaSeconds,
         groundBounds,
+        stepMaxPathNodes,
+        stepReplanDistance,
+        undefined,
+        {
+          min: 0,
+          max: combinedBodyRadius + support.reviveRangeStuds - 0.2,
+          accepts: (x, z) => hasLineOfSight({ ...entity, transform: { ...entity.transform, x, z } }, reviveTarget),
+        },
       )
-      entities[index] = movement.entity
-      updateWorldEntityOccupancy(entityOccupancy, movement.entity)
+      if (activeCommand.autonomous && movement.entity.behaviorState === 'blocked') {
+        reviveAssignments.delete(reviveTarget.id)
+        const retryAfter = Object.fromEntries(Object.entries(entity.autonomy.reviveRetryAfter ?? {})
+          .filter(([, until]) => until > timeSeconds))
+        entities[index] = {
+          ...movement.entity,
+          activeCommand: undefined,
+          combat: { ...movement.entity.combat, attackTargetId: undefined },
+          autonomy: {
+            ...entity.autonomy,
+            reviveRetryAfter: { ...retryAfter, [reviveTarget.id]: timeSeconds + reviveRetrySeconds },
+          },
+        }
+      } else {
+        entities[index] = movement.entity
+      }
+      updateWorldEntityOccupancy(entityOccupancy, entities[index])
       continue
     }
 
@@ -2285,14 +2543,17 @@ export const stepWorldSimulation = (
       }
       continue
     }
-    const selfDefense = entity.controller === 'rule' && entity.definitionId === 'knight'
-      && (activeCommand.type === 'move' || (activeCommand.type === 'attack' && assignedTarget.kind !== 'entity'))
+    const screenDuringOrder = activeCommand.type === 'move' ||
+      (activeCommand.type === 'attack' && assignedTarget.kind !== 'entity')
+    // Resolve a close threat without consuming the move or structure order.
+    const immediateEnemy = activeCommand.type === 'guard' ? contactEnemy(assignedTargetPoint)
+      : screenDuringOrder ? contactEnemy() : undefined
     const engagementPoint = activeCommand.type === 'guard' ? assignedTargetPoint
-      : selfDefense || (activeCommand.type === 'move' && activeCommand.engage) ? entity.transform : undefined
+      : activeCommand.type === 'move' && activeCommand.engage ? entity.transform : undefined
     const engagementRadius = activeCommand.type === 'guard' ? guardDetectionRadiusStuds : advanceEngagementRadiusStuds
-    const nearbyEnemy = engagementPoint
+    const nearbyEnemy = immediateEnemy ?? (engagementPoint
       ? findNearestGuardEnemy(entity, nearbyEntities(engagementPoint, engagementRadius), engagementPoint, hasLineOfSight, engagementRadius)
-      : undefined
+      : undefined)
     const target: WorldTargetRef = nearbyEnemy
       ? { kind: 'entity', id: nearbyEnemy.id }
       : assignedTarget
@@ -2312,7 +2573,9 @@ export const stepWorldSimulation = (
     const targetDistance = targetEntity && !definition?.combat.projectileKind
       ? Math.max(0, centerDistance - combinedBodyRadius)
       : centerDistance
-    if (!isAttack && entity.combat.attackTargetId) {
+    const breachOnAdvance = activeCommand.type === 'move' && activeCommand.engage && !isAttack
+      && !definition?.combat.projectileKind
+    if (!isAttack && !breachOnAdvance && entity.combat.attackTargetId) {
       entity = { ...entity, combat: { ...entity.combat, attackTargetId: undefined } }
     }
     const isInteractionInReach = activeCommand.type === 'interact'
@@ -2361,6 +2624,7 @@ export const stepWorldSimulation = (
     // An autonomous archer can take a close shot. Insisting on a full retreat
     // while melee units follow it can keep it from ever releasing an arrow.
     const minimumRangeStuds = ruleRanged && entity.definitionId === 'archer' ? 0 : definition?.combat.minimumRangeStuds ?? 0
+    const seekFiringPosition = isAttack && entity.controller === 'rule' && definition?.combat.projectileKind === 'stone'
     const computeRangedApproach = () => (
       isAttack && targetEntity && definition?.combat.projectileKind
         ? getRangedAttackApproachPoint(
@@ -2372,7 +2636,7 @@ export const stepWorldSimulation = (
             bricks,
             entityOccupancy,
             groundBounds,
-            definition.combat.projectileKind === 'arrow',
+            definition.combat.projectileKind !== 'stone',
             hasLineOfSight,
           )
         : undefined
@@ -2384,24 +2648,12 @@ export const stepWorldSimulation = (
     )
       ? { entityById: targetLookup.entityById, allowWallSlide: entities.length > 16 }
       : undefined
-    if (isAttack && targetEntity && entity.transform.y < 1.5 && minimumRangeStuds > 0 && targetDistance < minimumRangeStuds) {
-      // Autonomous catapults switch to another target at proper siege range instead of turning 180° and driving outward
-      if (ruleRanged && entity.definitionId === 'catapult') {
-        const rangedAlt = findShootableEnemy()
-        if (rangedAlt && rangedAlt.id !== targetEntity.id) {
-          entities[index] = {
-            ...entity,
-            activeCommand: { type: 'attack', target: { kind: 'entity', id: rangedAlt.id }, autonomous: true },
-          }
-          updateWorldEntityOccupancy(entityOccupancy, entities[index])
-          continue
-        }
-      }
+    if (isAttack && !seekFiringPosition && targetEntity && entity.transform.y < 1.5
+      && minimumRangeStuds > 0 && targetDistance < minimumRangeStuds) {
       const retreat = moveEntityToward(
         entity,
         target,
-        ruleRanged ? getRetreatPoint(entity, targetPoint, minimumRangeStuds)
-          : computeRangedApproach() ?? getRetreatPoint(entity, targetPoint, minimumRangeStuds + combinedBodyRadius),
+        computeRangedApproach() ?? getRetreatPoint(entity, targetPoint, minimumRangeStuds + combinedBodyRadius),
         bricks,
         entityOccupancy,
         deltaSeconds,
@@ -2420,7 +2672,8 @@ export const stepWorldSimulation = (
     // High-ground range bonus for ranged units firing from elevated bricks; structural reach allowance for hacking wide bricks/gates
     const highGroundRangeBonus = definition?.combat.projectileKind && entity.transform.y - targetPoint.y >= 1.2 ? 2.0 : 0
     const structuralReachBonus = !definition?.combat.projectileKind && (target.kind === 'brick' || target.kind === 'structure') ? 2.2 : 0
-    if (isAttack && definition && inVerticalReach && targetDistance <= definition.combat.attackRangeStuds + highGroundRangeBonus + structuralReachBonus && hasAttackLineOfSight) {
+    if (isAttack && definition && inVerticalReach && (!seekFiringPosition || !targetEntity || targetDistance >= minimumRangeStuds)
+      && targetDistance <= definition.combat.attackRangeStuds + highGroundRangeBonus + structuralReachBonus && hasAttackLineOfSight) {
       const attackTargetChanged = entity.combat.attackTargetId !== target.id
       const aimPoint = definition.combat.projectileKind
         ? computeLeadAimPoint(entity, targetEntity, targetPoint, definition.combat.projectileKind, groundBounds)
@@ -2471,10 +2724,10 @@ export const stepWorldSimulation = (
         } : { ...aimPoint }
         let resolvedTarget = target as Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>
         let resolvedImpactPoint = intendedImpactPoint
-        let resolvedPendingPoint = aimPoint
-        if (definition.combat.projectileKind === 'stone') {
+        let resolvedPendingPoint = definition.combat.projectileKind === 'spell' ? intendedImpactPoint : aimPoint
+        if (definition.combat.projectileKind === 'stone' || definition.combat.projectileKind === 'spell') {
           const arcDistance = distance2d(attackOrigin, intendedImpactPoint)
-          const arcHeight = getWorldProjectileArcHeight('stone', arcDistance)
+          const arcHeight = getWorldProjectileArcHeight(definition.combat.projectileKind, arcDistance)
           const intercepted = findProjectileArcBrickImpact(attackOrigin, intendedImpactPoint, arcHeight, bricks)
           if (intercepted) {
             const belongsToTargetStructure = resolvedTarget.kind === 'structure'
@@ -2552,14 +2805,11 @@ export const stepWorldSimulation = (
               if (bestAllyIndex >= 0) {
                 const ally = entities[bestAllyIndex]
                 const healedAmount = Math.min(8, ally.maxHealth - ally.health)
+                recordCombatTotals(entity.id, { healing: healedAmount })
                 entities[bestAllyIndex] = {
                   ...ally,
                   health: Math.min(ally.maxHealth, ally.health + 8),
-                  combat: {
-                    ...ally.combat,
-                    lastHealAmount: healedAmount,
-                    healIndicatorExpiresAtSeconds: timeSeconds + 1.1,
-                  },
+                  combat: recordWorldCombatNumber(ally.combat, 'heal', healedAmount, timeSeconds),
                 }
               }
             }
@@ -2592,7 +2842,38 @@ export const stepWorldSimulation = (
       continue
     }
 
-    const movementTargetPoint = isAttack && targetEntity && definition && !definition.combat.projectileKind
+    const canBreakThrough = definition && entity.kind === 'actor' && (
+      breachOnAdvance || (isAttack && targetEntity && entity.controller !== 'player' && !options.suspendAutomaticControllers)
+    )
+    if (canBreakThrough && targetEntity) {
+      const jump = findCombatJump(entity, targetPoint, bricks, entityOccupancy, groundBounds, timeSeconds)
+      if (jump) {
+        entities[index] = {
+          ...entity,
+          behaviorState: 'moving',
+          navigation: { status: 'moving', target, path: [], pathIndex: 0 },
+          transform: {
+            ...entity.transform,
+            rotationRadians: Math.atan2(jump.landing.x - entity.transform.x, jump.landing.z - entity.transform.z),
+          },
+          physics: { vx: 0, vy: 0, vz: 0, combatJump: jump },
+        }
+        continue
+      }
+    }
+
+    const firingRange = seekFiringPosition && definition ? {
+      min: targetEntity ? minimumRangeStuds + 0.35 : 0,
+      max: definition.combat.attackRangeStuds + highGroundRangeBonus - 0.55,
+    } : undefined
+    if (firingRange && entity.navigation.status === 'blocked'
+      && entity.navigation.target?.kind === target.kind && entity.navigation.target.id === target.id
+      && Math.floor(timeSeconds * 2) === Math.floor((timeSeconds - deltaSeconds) * 2)) {
+      entities[index] = entity
+      continue
+    }
+    const supportRange = supportFollowRange === undefined ? undefined : { min: 0, max: supportFollowRange - 0.25 }
+    const movementTargetPoint = firingRange || supportRange ? targetPoint : isAttack && targetEntity && definition && !definition.combat.projectileKind
       ? getContactAttackApproachPoint(
           entity,
           targetEntity,
@@ -2611,8 +2892,81 @@ export const stepWorldSimulation = (
       stepMaxPathNodes,
       stepReplanDistance,
       steeringContext,
+      firingRange ?? supportRange,
     )
     entity = movement.entity
+    if (canBreakThrough && (entity.behaviorState === 'blocked'
+      || (movement.arrived && (!breachOnAdvance || centerDistance > navigationGridStuds)))) {
+      const projectileKind = definition.combat.projectileKind
+      const origin = {
+        ...entity.transform,
+        y: entity.transform.y + definition.body.attackOriginHeightStuds,
+      }
+      const dx = targetPoint.x - origin.x
+      const dz = targetPoint.z - origin.z
+      const aim = { x: dx, y: targetPoint.y + 1.8 - origin.y, z: dz }
+      const range = definition.combat.attackRangeStuds + (projectileKind ? 0 : 0.35)
+      const obstruction = findCombatObstruction(origin, aim, range, bricks)
+      const jumpOrigin = { ...origin, y: origin.y + combatJumpStrikeHeight }
+      const aerialObstruction = !obstruction && !projectileKind && targetPoint.y > entity.transform.y + 0.45
+        ? findCombatObstruction(jumpOrigin, { ...aim, y: aim.y - combatJumpStrikeHeight }, range, bricks)
+        : undefined
+      const lowOrigin = { ...origin, y: entity.transform.y + 0.45 }
+      const horizontalAim = { x: dx, y: 0, z: dz }
+      const strike = obstruction ?? aerialObstruction
+        ?? (!projectileKind ? findCombatObstruction(lowOrigin, horizontalAim, range, bricks) : undefined)
+      const jump = aerialObstruction ? { startedAtSeconds: timeSeconds, from: entity.transform, landing: entity.transform, strike: aerialObstruction } : undefined
+      if (strike && (!jump || isCombatJumpClear(entity, jump, 0, 1, bricks, entityOccupancy))) {
+        const rotationRadians = turnEntityToward(entity, strike.point, definition.movement.turningRadiansPerSecond, deltaSeconds)
+        const desiredRotation = Math.atan2(strike.point.x - entity.transform.x, strike.point.z - entity.transform.z)
+        const previousTarget = entity.combat.attackTargetId
+        const cooldown = previousTarget === strike.brickId ? entity.combat.cooldownRemainingSeconds
+          : Math.max(entity.combat.cooldownRemainingSeconds, definition.combat.windupSeconds)
+        entity = {
+          ...entity,
+          behaviorState: 'attacking',
+          transform: { ...entity.transform, rotationRadians },
+          combat: { ...entity.combat, attackTargetId: strike.brickId, cooldownRemainingSeconds: cooldown, isBlocking: false },
+        }
+        if (cooldown <= 0 && Math.abs(normalizeAngleRadians(desiredRotation - rotationRadians)) <= 0.22) {
+          entity.combat.cooldownRemainingSeconds = definition.combat.cooldownSeconds
+          const brickTarget = { kind: 'brick' as const, id: strike.brickId }
+          if (jump) {
+            entity.physics = { vx: 0, vy: 0, vz: 0, combatJump: jump }
+          } else {
+            const damage = definition.combat.damage
+            events.push(makeEvent(timeSeconds, 'attack', entity.id, strike.brickId, damage, {
+              projectileKind, origin, impactPoint: strike.point,
+            }))
+            if (projectileKind) {
+              pendingImpacts.push(createPendingImpact(timeSeconds, entity, brickTarget, damage, projectileKind, strike.point))
+            } else {
+              events.push(makeEvent(timeSeconds, 'brick-hit', entity.id, strike.brickId, damage, { impactPoint: strike.point }))
+            }
+          }
+        }
+        entities[index] = entity
+        updateWorldEntityOccupancy(entityOccupancy, entity)
+        continue
+      }
+      const wall = findCombatObstruction(lowOrigin, horizontalAim, range + 6, bricks)
+      const wallDistance = wall ? distance2d(entity.transform, wall.point) : 0
+      if (wall && wallDistance > range) {
+        const approach = moveEntityToward(entity, { kind: 'brick', id: wall.brickId }, {
+          x: wall.point.x - dx / Math.hypot(dx, dz) * (range - 0.15),
+          y: entity.transform.y,
+          z: wall.point.z - dz / Math.hypot(dx, dz) * (range - 0.15),
+        }, bricks, entityOccupancy, deltaSeconds, groundBounds, stepMaxPathNodes, stepReplanDistance, steeringContext)
+        if (approach.entity.behaviorState === 'moving') {
+          entities[index] = approach.entity
+          updateWorldEntityOccupancy(entityOccupancy, approach.entity)
+          continue
+        }
+      }
+    }
+    if (breachOnAdvance && entity.combat.attackTargetId) {
+      entity = { ...entity, combat: { ...entity.combat, attackTargetId: undefined } }
+    }
     // Knights raise their shields while marching into combat
     if (entity.controller !== 'player' && entity.definitionId === 'knight') {
       const shouldRaiseShield = isAttack && entity.behaviorState === 'moving'
@@ -2620,7 +2974,7 @@ export const stepWorldSimulation = (
         entity = { ...entity, combat: { ...entity.combat, isBlocking: shouldRaiseShield } }
       }
     }
-    // A blocked pursuit can pick another enemy. Masonry needs a direct attack order.
+    // A blocked pursuit can pick another enemy once it has no breach to make.
     if (
       activeCommand.type === 'attack'
       && target.kind === 'entity'
@@ -2715,7 +3069,15 @@ export const stepWorldSimulation = (
   const processedEventIds = new Set(world.narrative.processedEventIds)
   const pendingExistingEvents = world.events.filter((event) => !processedEventIds.has(event.id))
   const simulatedEntityById = new Map(reconciledEntities.map((entity) => [entity.id, entity]))
-  const mergedEntities = world.entities.map((entity) => simulatedEntityById.get(entity.id) ?? entity)
+  const mergedEntities = world.entities.map((entity) => {
+    const simulated = simulatedEntityById.get(entity.id) ?? entity
+    const change = combatTotals.get(entity.id)
+    if (!change) return simulated
+    return {
+      ...simulated,
+      combat: { ...simulated.combat, totals: addWorldCombatTotals(entity.combat.totals, change) },
+    }
+  })
   const unprocessedEvents = [...pendingExistingEvents, ...enrichedEvents]
   let nextWorld: WorldState = {
     ...world,

@@ -1,9 +1,11 @@
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
-import type { WorldEntity, WorldEvent } from '../types/world'
+import type { WorldEntity, WorldEvent, WorldProjectileKind } from '../types/world'
+
+export const worldSpellSpeedStudsPerSecond = 24
 
 export type WorldProjectileVisual = {
   id: string
-  kind: 'arrow' | 'stone'
+  kind: WorldProjectileKind
   createdAtSeconds: number
   lifetimeSeconds: number
   start: { x: number; y: number; z: number }
@@ -11,13 +13,16 @@ export type WorldProjectileVisual = {
   arcHeightStuds: number
 }
 
-export const getWorldProjectileFlightSeconds = (kind: 'arrow' | 'stone', distanceStuds: number) => kind === 'arrow'
-  ? Math.max(0.22, Math.min(0.75, distanceStuds / 18))
-  : Math.max(0.55, Math.min(1.45, distanceStuds / 10))
+export const getWorldProjectileFlightSeconds = (kind: WorldProjectileKind, distanceStuds: number) => {
+  if (kind === 'spell') return Math.max(0.16, distanceStuds / worldSpellSpeedStudsPerSecond)
+  if (kind === 'arrow') return Math.max(0.22, Math.min(0.75, distanceStuds / 18))
+  return Math.max(0.55, Math.min(1.45, distanceStuds / 10))
+}
 
-export const getWorldProjectileArcHeight = (kind: 'arrow' | 'stone', distanceStuds: number) => (
-  kind === 'stone' ? Math.max(4.8, distanceStuds * 0.36) : Math.min(0.45, distanceStuds * 0.03)
-)
+export const getWorldProjectileArcHeight = (kind: WorldProjectileKind, distanceStuds: number) => {
+  if (kind === 'spell') return 0
+  return kind === 'stone' ? Math.max(4.8, distanceStuds * 0.36) : Math.min(0.45, distanceStuds * 0.03)
+}
 
 export const sampleWorldProjectileArc = (
   start: { x: number; y: number; z: number },
@@ -41,7 +46,7 @@ export const getWorldProjectileVisuals = (
 ) => {
   const entitiesById = new Map(entities.map((entity) => [entity.id, entity]))
   return events.flatMap((event): WorldProjectileVisual[] => {
-    if (event.type !== 'attack' || !event.targetId) return []
+    if (event.type !== 'attack' || !event.targetId || elapsedSeconds - event.timeSeconds > 1.6) return []
     const actor = entitiesById.get(event.actorId)
     const target = entitiesById.get(event.targetId)
     const actorDefinition = actor ? worldEntityDefinitionById.get(actor.definitionId) : undefined

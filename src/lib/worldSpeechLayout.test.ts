@@ -102,5 +102,18 @@ describe('world speech bubble layout', () => {
     expect(selected.slice(0, 2).map((entity) => entity.id)).toEqual(['actor-59', 'actor-58'])
     expect(selectWorldSpeechEntities(entities.slice(0, 3))).toEqual(entities.slice(0, 3))
   })
+  it('limits automatic speech without dropping selected speakers or story lines', () => {
+    const knight = worldEntityDefinitionById.get('knight')!
+    const speakers: WorldEntity[] = Array.from({ length: 8 }, (_, index) => ({
+      ...createWorldEntity(knight, { id: `actor-${index}` }),
+      speech: { message: 'combat-victory', expiresAtSeconds: 10 },
+    }))
+    speakers[5].speech = { message: 'scenario-dialogue', text: 'Hold the gate.', expiresAtSeconds: 10 }
+    speakers[0].speech = { message: 'move', expiresAtSeconds: 10 }
+    speakers[6].speech = { message: 'follow', expiresAtSeconds: 10 }
+
+    expect(selectWorldSpeechEntities(speakers, 'actor-7', 8, 2).map(({ id }) => id))
+      .toEqual(['actor-7', 'actor-5', 'actor-1', 'actor-2'])
+  })
 
 })

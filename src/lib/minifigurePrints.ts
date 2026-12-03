@@ -70,7 +70,7 @@ export const getMinifigurePrint = (role: string, surface: 'torso' | 'face' | 'sh
       line([[203, 355], [256, 386], [309, 355]], '#e8ddc5', 21)
     }
   } else {
-    ctx.fillStyle = role === 'knight' ? '#6b2330' : role === 'archer' ? '#345745' : '#e7ddc1'
+    ctx.fillStyle = role === 'mage' ? '#413361' : role === 'knight' ? '#6b2330' : role === 'archer' ? '#345745' : '#e7ddc1'
     ctx.fillRect(0, 0, 512, 512)
     // Collar follows the mould's sloping shoulders.
     line([[148, 0], [256, 94], [364, 0]], '#282c30', 30)
@@ -89,6 +89,13 @@ export const getMinifigurePrint = (role: string, surface: 'torso' | 'face' | 'sh
       }
       ctx.fillStyle = gold
       ctx.beginPath(); ctx.moveTo(256, 158); ctx.lineTo(280, 213); ctx.lineTo(256, 260); ctx.lineTo(232, 213); ctx.closePath(); ctx.fill()
+    } else if (role === 'mage') {
+      line([[159, 512], [187, 157], [256, 94], [325, 157], [353, 512]], '#a580bd', 17)
+      line([[256, 161], [294, 226], [256, 284], [218, 226], [256, 161]], gold, 10)
+      dot(256, 226, 15, '#ccb6ff')
+      line([[57, 378], [454, 378]], '#252034', 38)
+      ctx.strokeStyle = gold; ctx.lineWidth = 9
+      ctx.strokeRect(232, 355, 48, 46)
     } else if (role === 'archer') {
       line([[78, 0], [413, 460]], '#1f302a', 59)
       line([[78, 0], [413, 460]], '#815a39', 42)

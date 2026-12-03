@@ -47,9 +47,35 @@ function* generateLines(lines: Map<string, LDrawLineGroup>, previous: LDrawLineB
     const segmentCount = Math.floor(group.length / 6)
     const boxMins = new Float32Array(segmentCount * 3)
     const boxMaxs = new Float32Array(segmentCount * 3)
+    // A destroyed or hidden brick changes the chunk membership. Copy the
+    // world-space lines of surviving pieces before transforming new ones.
+    const previousOffsets = new Map<PlacedBrick, { source: LDrawLineSource; point: number; box: number }>()
+    const previousMins = cached?.boxMins
+    const previousMaxs = cached?.boxMaxs
+    if (cached && !cached.transform && previousMins && previousMaxs) {
+      let point = 0
+      let box = 0
+      for (const source of cached.sources) {
+        previousOffsets.set(source.brick, { source, point, box })
+        point += source.points.length
+        box += Math.floor(source.points.length / 6) * 3
+      }
+    }
     let offset = 0
     let segmentOffset = 0
     for (const item of group.items) {
+      const itemSegments = Math.floor(item.points.length / 6)
+      const saved = previousOffsets.get(item.brick)
+      if (saved && cached && previousMins && previousMaxs
+        && saved.source.points === item.points && saved.source.matrix === item.matrix) {
+        points.set(cached.points.subarray(saved.point, saved.point + item.points.length), offset)
+        const boxEnd = saved.box + itemSegments * 3
+        boxMins.set(previousMins.subarray(saved.box, boxEnd), segmentOffset * 3)
+        boxMaxs.set(previousMaxs.subarray(saved.box, boxEnd), segmentOffset * 3)
+        offset += item.points.length
+        segmentOffset += itemSegments
+        continue
+      }
       let minX = Infinity, minY = Infinity, minZ = Infinity
       let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
       for (let i = 0; i < item.points.length; i += 3) {
@@ -66,7 +92,6 @@ function* generateLines(lines: Map<string, LDrawLineGroup>, previous: LDrawLineB
         offset += 3
         if (i % 12288 === 0 && performance.now() - sliceStart >= 8) { yield undefined; sliceStart = performance.now() }
       }
-      const itemSegments = Math.floor(item.points.length / 6)
       for (let s = 0; s < itemSegments; s++) {
         const base = (segmentOffset + s) * 3
         boxMins[base] = minX

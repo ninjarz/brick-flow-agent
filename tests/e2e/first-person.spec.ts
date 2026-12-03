@@ -1,0 +1,98 @@
+import { expect, test } from '@playwright/test'
+
+test('frames first-person weapons and only animates attacks that deal damage', async ({ browser, baseURL, page }, testInfo) => {
+  const fixture = await browser.newPage()
+  await fixture.goto(new URL('?preset=robot', baseURL).href)
+  const draft = await fixture.evaluate(async (root) => {
+    const { createEmptyWorldState, createWorldEntity } = await import(root + 'src/lib/worldEntity.ts')
+    const { worldEntityDefinitionById } = await import(root + 'src/data/worldEntityDefinitions.ts')
+    const { makeBrick } = await import(root + 'src/lib/planUtils.ts')
+    const knight = worldEntityDefinitionById.get('knight')
+    const archer = worldEntityDefinitionById.get('archer')
+    const marker = makeBrick('brick-2x4', 'gray', 5, 0, -8)
+    const plan = {
+      id: 'first-person-framing', title: '近战视野验证', prompt: '', source: 'template-local', bricks: [marker],
+      steps: [{ id: 'marker-step', title: 'Marker', description: '', brickIds: [marker.id] }],
+    }
+    const world = {
+      ...createEmptyWorldState(plan.id), paused: true,
+      entities: [
+        createWorldEntity(knight, { id: 'player', name: '蓝方试跑', controller: 'player', factionId: 'blue', transform: { x: 0, z: 0, rotationRadians: 0 } }),
+        createWorldEntity(archer, { id: 'archer', name: '蓝方弓手', controller: 'player', factionId: 'blue', transform: { x: -5, z: 0, rotationRadians: 0 } }),
+        createWorldEntity(knight, { id: 'opponent', name: '红方近敌', controller: 'player', factionId: 'red', transform: { x: 0, z: 1.85, rotationRadians: Math.PI } }),
+      ],
+    }
+    return { plan, world, prompt: '' }
+  }, baseURL)
+  await fixture.close()
+  await page.addInitScript(initial => {
+    localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
+    Reflect.set(window, 'handsPlayed', 0)
+    window.addEventListener('brick-flow-fp-hand-action', () => {
+      Reflect.set(window, 'handsPlayed', Reflect.get(window, 'handsPlayed') + 1)
+    })
+    localStorage.setItem('brick-flow-agent:workspace-draft:v1', JSON.stringify(initial))
+  }, draft)
+  await page.goto('./?preset=robot')
+
+  const framing = () => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')
+    if (!entry || !canvas) return undefined
+    const { _roots } = await import(entry.name)
+    const camera = _roots.get(canvas)?.store.getState().camera
+    if (!camera) return undefined
+    camera.updateMatrixWorld()
+    const projectY = (y: number, z: number) => camera.position.clone().set(0, y, z).project(camera).y
+    return { fov: camera.fov, head: projectY(5.15, 1.85), weapon: projectY(3.2, 1.85), groundAhead: projectY(0, 5.8) }
+  })
+  await expect.poll(async () => (await framing())?.fov).toBe(42)
+  await page.getByRole('button', { name: '单位名册', exact: true }).click()
+  await page.getByRole('button', { name: /蓝方试跑/ }).click()
+  await page.getByRole('button', { name: /进入第一人称操控/ }).click()
+  const exit = page.getByRole('button', { name: '退出操控 (Esc)', exact: true })
+  await expect(exit).toBeVisible()
+  await expect.poll(async () => (await framing())?.fov).toBe(70)
+  const combatView = await framing()
+  expect(Math.abs(combatView!.head)).toBeLessThan(1)
+  expect(Math.abs(combatView!.weapon)).toBeLessThan(1)
+  expect(Math.abs(combatView!.groundAhead)).toBeLessThan(1)
+  await page.screenshot({ path: testInfo.outputPath('first-person-combat.png') })
+
+  await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
+  const attack = () => page.evaluate(() => {
+    document.querySelector('.viewer canvas')?.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
+  })
+  const swingCount = () => page.evaluate(() => Reflect.get(window, 'handsPlayed'))
+  await attack()
+  await expect.poll(swingCount).toBe(1)
+  await expect(page.locator('.hotbar-cooldown-sweep')).toHaveCSS('animation-duration', '1.3s')
+  await page.evaluate(async () => {
+    for (let click = 0; click < 6; click += 1) {
+      document.querySelector('.viewer canvas')?.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+  })
+  expect(await swingCount()).toBe(1)
+  await page.waitForTimeout(1350)
+  await attack()
+  await expect.poll(swingCount).toBe(2)
+
+  await page.evaluate(() => document.exitPointerLock?.())
+  await exit.click()
+  await expect.poll(async () => (await framing())?.fov).toBe(42)
+  await page.getByRole('button', { name: '单位名册', exact: true }).click()
+  const opponent = page.getByRole('button', { name: /红方近敌/ })
+  await expect(opponent).toContainText('生命 137/165')
+  await page.getByRole('button', { name: /蓝方弓手/ }).click()
+  await page.getByRole('button', { name: /进入第一人称操控/ }).click()
+  await expect.poll(() => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    const viewmodel = _roots.get(canvas)?.store.getState().scene.getObjectByName('first-person-weapon')
+    const bow = viewmodel?.getObjectByName('weapon')
+    return { rotation: bow?.parent?.rotation.y, depth: viewmodel?.children[0]?.position.z }
+  })).toEqual({ rotation: Math.PI / 2, depth: -0.76 })
+  await page.screenshot({ path: testInfo.outputPath('first-person-bow.png') })
+})
