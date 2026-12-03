@@ -1,4 +1,4 @@
-import { BufferAttribute, BufferGeometry, CircleGeometry, Color, BoxGeometry, CylinderGeometry, Group, Matrix3, Mesh, MeshStandardMaterial, OctahedronGeometry, SphereGeometry, TorusGeometry, Vector3 } from 'three'
+import { BufferAttribute, BufferGeometry, CircleGeometry, Color, BoxGeometry, CylinderGeometry, Group, Matrix3, Mesh, MeshStandardMaterial, OctahedronGeometry, Quaternion, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { getMinifigurePrint } from './minifigurePrints'
 import { getWorldFactionPalette } from './worldFactionStyle'
@@ -81,6 +81,17 @@ const mergeColoredMeshes = (meshes: Mesh[], ghost: boolean): Mesh => {
 }
 
 const moulds = new Map<string, BufferGeometry>()
+const mouldCenters = new Map<string, Vector3>()
+// Source frames for the wrist and grip references in 3818/3819/3820.dat.
+const handPartOrigins: Record<string, [number, number, number]> = {
+  '3818': [-10.0652, 22.436, -13.436],
+  '3819': [-7, 22.436, -13.436],
+  '3820': [-6, 4.6128, -15.517837],
+}
+const mouldPoint = (part: string, x: number, y: number, z: number) => {
+  const [minX, maxY, minZ] = handPartOrigins[part]
+  return new Vector3((x - minX) / 20, (maxY - y) / 20, (z - minZ) / 20).sub(mouldCenters.get(part)!)
+}
 let loading: Promise<void> | undefined
 const templates = new Map<string, Group>()
 const parts = ['3626c', '973', '3815b', '3816c', '3817c', '3818', '3819', '3820', '21269', '64807', '95225', '50231c01']
@@ -94,6 +105,7 @@ export const loadMinifigureMoulds = () => {
     const centered = geometry.clone()
     centered.computeBoundingBox()
     const center = centered.boundingBox!.getCenter(new Vector3())
+    if (handPartOrigins[part]) mouldCenters.set(part, center)
     centered.translate(-center.x, -center.y, -center.z)
     moulds.set(part, centered)
   })).then(() => {}).catch(error => { loading = undefined; throw error })
@@ -156,7 +168,6 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
       box(root, timber, [1.64, .19, .72], 0, 1.24, .97),
       box(root, livery, [1.57, .14, .61], 0, 1.4, .97),
       box(root, timber, [2.45, .19, .32], 0, 1.28, -1.57),
-      across(root, brass, .095, 1.65, 0, 2.32, 1.78, 20),
       across(root, iron, .15, 2.2, 0, 1.79, -.37),
       box(root, endGrain, [2.09, .18, .12], 0, 1.04, -2.06),
       box(root, livery, [.63, .25, .11], 0, 1.21, -2.1),
@@ -170,7 +181,6 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
         box(root, livery, [.09, .27, .8], side * 1.27, 1.06, .74),
         box(root, endGrain, [.25, 1, .29], side * .86, 1.42, -.37),
         across(root, brass, .21, .12, side * 1.01, 1.79, -.37),
-        box(root, iron, [.12, 1.13, .12], side * .72, 1.78, 1.78),
         box(root, iron, [.055, .29, .21], side * 1.27, 1.02, -1.72),
       )
       for (const z of [-1.84, -1.56, -.28, .57, 1.73]) {
@@ -222,6 +232,10 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     stone.name = 'loaded-stone'
     root.add(arm)
 
+    const handle = new Group()
+    handle.name = 'crew-handle'
+    handle.position.set(0, 2.32, 1.78)
+    let handleWidth = 1.65
     if (crewReady) {
       const crew = createWorldEntityVisual('knight', factionId, ghost)
       crew.name = 'catapult-crew'
@@ -230,10 +244,28 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
       crew.getObjectByName('weapon')?.removeFromParent()
       crew.getObjectByName('shield')?.removeFromParent()
       for (const leg of ['left-leg', 'right-leg']) crew.getObjectByName(leg)!.rotation.x = -Math.PI / 2
-      crew.getObjectByName('left-arm')!.rotation.x = -.9
-      crew.getObjectByName('right-arm')!.rotation.x = -.9
+      for (const side of ['left', 'right']) {
+        crew.getObjectByName(`${side}-arm`)!.rotation.x = -.62
+        const hand = crew.getObjectByName(`${side}-grip`)!
+        // Turn the claws around the transverse control bar.
+        const wrist = hand.getObjectByName(`${side}-wrist`)!.position
+        const socket = wrist.clone().applyQuaternion(hand.quaternion).add(hand.position)
+        const previousAxis = new Vector3(0, 1, 0).applyQuaternion(hand.quaternion)
+        hand.quaternion.premultiply(new Quaternion().setFromUnitVectors(previousAxis, new Vector3(side === 'left' ? -1 : 1, 0, 0)))
+        hand.position.copy(socket).sub(wrist.clone().applyQuaternion(hand.quaternion))
+      }
       root.add(crew)
+      const leftGrip = crew.getObjectByName('left-grip')!.getWorldPosition(new Vector3())
+      const rightGrip = crew.getObjectByName('right-grip')!.getWorldPosition(new Vector3())
+      handle.position.copy(leftGrip).lerp(rightGrip, .5)
+      handleWidth = Math.max(handleWidth, leftGrip.distanceTo(rightGrip) + .36)
     }
+    merge(handle, [
+      across(handle, brass, .082, handleWidth, 0, 0, 0, 20),
+      box(handle, iron, [.12, handle.position.y - 1.16, .12], -handleWidth * .36, (1.16 - handle.position.y) / 2, 0),
+      box(handle, iron, [.12, handle.position.y - 1.16, .12], handleWidth * .36, (1.16 - handle.position.y) / 2, 0),
+    ])
+    root.add(handle)
     templates.set(key, root)
     return root.clone(true)
   }
@@ -312,20 +344,34 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     arm.name = `${side}-arm`
     arm.position.set(x, 3.28, 0)
     root.add(arm)
-    // Merge arm + hand into 1 vertex-colored mesh per articulated limb
-    const armMesh = native(arm, part, shirt, 0, -.48, .22)
-    const hand = native(arm, '3820', '#efc59c', 0, -1.04, .54)
+    // Align the original LDraw wrist post with the mould's hand socket.
+    const sleeve = native(arm, part, shirt, 0, -.48, .22)
+    sleeve.name = `${side}-sleeve`
+    const socket = mouldPoint(part, side === 'left' ? -5 : 5, 18.9, -9.9)
+    socket.applyQuaternion(sleeve.quaternion).add(sleeve.position)
+    const hand = native(arm, '3820', '#efc59c', 0, 0, 0)
     hand.rotation.order = 'YXZ'
-    hand.rotation.x = -.78
-    armMesh.removeFromParent()
-    hand.removeFromParent()
-    arm.add(mergeColoredMeshes([armMesh, hand], ghost))
+    hand.rotation.x = -Math.PI / 4
+    hand.position.copy(socket).sub(mouldPoint('3820', 0, 0, 0).applyQuaternion(hand.quaternion))
+
+    const grip = new Group()
+    grip.name = `${side}-grip`
+    grip.position.copy(mouldPoint('3820', 0, -.8229, -9.8948).applyQuaternion(hand.quaternion).add(hand.position))
+    const clawAxis = new Vector3(0, Math.cos(Math.PI * 14.5 / 180), -Math.sin(Math.PI * 14.5 / 180))
+      .applyQuaternion(hand.quaternion)
+    grip.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), clawAxis)
+    arm.add(grip)
+    // Keep the hand independent from the sleeve so the same grip can be
+    // moved into a first-person pose together with its equipment.
+    grip.attach(hand)
+    const wrist = new Group()
+    wrist.name = `${side}-wrist`
+    wrist.position.copy(socket).sub(grip.position).applyQuaternion(grip.quaternion.clone().invert())
+    grip.add(wrist)
+    hand.name = `${side}-hand`
     if (side === 'right') {
-      // Unified weapon grip mount anchored at the C-clamp palm center, merged into 1 draw call
       const weapon = new Group()
       weapon.name = 'weapon'
-      weapon.position.set(-.04, -1.12, .8)
-      weapon.rotation.x = .65
       const weaponParts: Mesh[] = []
       if (archer) {
         const bowRadius = .68
@@ -352,28 +398,31 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
         )
       } else {
         weaponParts.push(
-          add(weapon, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', 0, .75, 0),
-          add(weapon, new BoxGeometry(.58, .12, .2), '#b9a06a', 0, .05, 0),
-          add(weapon, new CylinderGeometry(.09, .09, .4, 8), '#493628', 0, -.2, 0),
+          add(weapon, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', 0, 1.02, 0),
+          add(weapon, new BoxGeometry(.58, .12, .2), '#b9a06a', 0, .34, 0),
+          add(weapon, new CylinderGeometry(.10, .10, .58, 8), '#493628', 0, 0, 0),
         )
       }
       for (const wp of weaponParts) wp.removeFromParent()
       weapon.add(mergeColoredMeshes(weaponParts, ghost))
-      arm.add(weapon)
+      grip.add(weapon)
     } else if (!archer && !priest && !mage) {
       const shieldGroup = new Group()
       shieldGroup.name = 'shield'
-      const shield = add(shieldGroup, new CylinderGeometry(.64, .64, .14, 32), '#b49657', .12, -.85, .84)
+      // A rear handle runs through the claw; two mounts attach it to the shield.
+      add(shieldGroup, new CylinderGeometry(.085, .085, .56, 8), '#493628', 0, 0, 0)
+      for (const y of [-.23, .23]) add(shieldGroup, new BoxGeometry(.14, .12, .23), '#755434', 0, y, .13)
+      const shield = add(shieldGroup, new CylinderGeometry(.64, .64, .14, 32), '#b49657', 0, .12, .28)
       shield.rotation.x = Math.PI / 2
       if (!ghost) {
         const map = getMinifigurePrint(definitionId, 'shield', faction)
         if (map) {
           const crest = new Mesh(new CircleGeometry(.635, 40), new MeshStandardMaterial({ map, roughness: .4 }))
-          crest.position.set(.12, -.85, .917)
+          crest.position.set(0, .12, .357)
           shieldGroup.add(crest)
         }
       }
-      arm.add(shieldGroup)
+      grip.add(shieldGroup)
     }
   }
   if (archer) {

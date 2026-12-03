@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Group, Mesh, Vector3 } from 'three'
+import { Group, Mesh, Object3D, PerspectiveCamera, Vector3 } from 'three'
 import { createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
 
-// Keep the weapon and shield near the edges of the wider combat view.
-const handScreenSpread = 1.5
-
-const disableRaycastRecursive = (obj: Group) => {
+const disableRaycastRecursive = (obj: Object3D) => {
   obj.traverse((child) => {
     child.userData.ignoreFirstPersonRaycast = true
     if (child instanceof Mesh) {
@@ -17,11 +14,15 @@ const disableRaycastRecursive = (obj: Group) => {
   })
 }
 
-/**
- * WYSIWYG first-person weapon viewmodel: extracts ONLY the weapon meshes
- * (and Knight shield, excluding arm & hand parts) directly from
- * `createWorldEntityVisual` so first-person weapons match the 3D characters 1:1.
- */
+const cloneEquipment = (entityVisual: Group, name: string, yaw = Math.PI) => {
+  const equipment = entityVisual.getObjectByName(name)?.clone(true)
+  if (!equipment) return undefined
+  equipment.position.set(0, 0, 0)
+  equipment.rotation.y = yaw
+  disableRaycastRecursive(equipment)
+  return equipment
+}
+
 export const FirstPersonWeaponViewmodel = ({
   roleId,
   factionId = 'blue',
@@ -30,21 +31,17 @@ export const FirstPersonWeaponViewmodel = ({
   factionId?: string
 }) => {
   const rootRef = useRef<Group>(null)
-  const rightHandRef = useRef<Group>(null)
-  const leftHandRef = useRef<Group>(null)
+  const rightMountRef = useRef<Group>(null)
+  const leftMountRef = useRef<Group>(null)
   const prevCamPosRef = useRef<Vector3>()
   const walkPhaseRef = useRef(0)
   const swingProgressRef = useRef(1)
   const isBlockingRef = useRef(false)
   const blockBlendRef = useRef(0)
-  const [mouldsReady, setMouldsReady] = useState(roleId === 'catapult')
+  const [mouldsReady, setMouldsReady] = useState(false)
   const { invalidate } = useThree()
 
   useEffect(() => {
-    if (roleId === 'catapult') {
-      setMouldsReady(true)
-      return
-    }
     let canceled = false
     void loadMinifigureMoulds().then(() => {
       if (!canceled) {
@@ -59,54 +56,12 @@ export const FirstPersonWeaponViewmodel = ({
     if (!mouldsReady) return { rightVisual: undefined, leftVisual: undefined }
     const entityVisual = createWorldEntityVisual(roleId, factionId, false)
 
-    if (roleId === 'catapult') {
-      const catapultArmGroup = new Group()
-      const arm = entityVisual.getObjectByName('throwing-arm')
-      if (arm) {
-        arm.position.set(0, 0, 0)
-        catapultArmGroup.add(arm)
-      }
-      catapultArmGroup.rotation.y = Math.PI
-      disableRaycastRecursive(catapultArmGroup)
-      return { rightVisual: catapultArmGroup, leftVisual: undefined }
+    return {
+      rightVisual: roleId === 'catapult'
+        ? cloneEquipment(entityVisual, 'crew-handle')
+        : cloneEquipment(entityVisual, 'weapon', roleId === 'archer' ? Math.PI / 2 : Math.PI),
+      leftVisual: cloneEquipment(entityVisual, 'shield'),
     }
-
-    const rightArm = entityVisual.getObjectByName('right-arm') as Group | null
-    const leftArm = roleId === 'knight' ? (entityVisual.getObjectByName('left-arm') as Group | null) : null
-
-    // Extract the named 'weapon' and 'shield' groups directly from the merged arms
-    let rightGroup: Group | undefined
-    const weaponNode = rightArm?.getObjectByName('weapon')
-    if (weaponNode) {
-      const weaponOnly = new Group()
-      const cloned = weaponNode.clone(true)
-      cloned.position.set(0, roleId === 'priest' || roleId === 'mage' ? -0.45 : 0, 0)
-      cloned.rotation.set(0, 0, 0)
-      weaponOnly.add(cloned)
-      // The world bow lies in the character's YZ plane. Turn it across
-      // the camera so the bow limbs and bowstring are both visible.
-      weaponOnly.rotation.y = roleId === 'archer' ? Math.PI / 2 : Math.PI
-      disableRaycastRecursive(weaponOnly)
-      rightGroup = weaponOnly
-    }
-
-    let leftGroup: Group | undefined
-    const shieldNode = leftArm?.getObjectByName('shield')
-    if (shieldNode) {
-      const shieldOnly = new Group()
-      for (const child of shieldNode.children) {
-        const cloned = child.clone(true)
-        cloned.position.x -= 0.12
-        cloned.position.y += 0.85
-        cloned.position.z -= 0.84
-        shieldOnly.add(cloned)
-      }
-      shieldOnly.rotation.y = Math.PI
-      disableRaycastRecursive(shieldOnly)
-      leftGroup = shieldOnly
-    }
-
-    return { rightVisual: rightGroup, leftVisual: leftGroup }
   }, [factionId, mouldsReady, roleId])
 
   useEffect(() => {
@@ -128,8 +83,8 @@ export const FirstPersonWeaponViewmodel = ({
 
   useFrame(({ camera }, deltaSeconds) => {
     const root = rootRef.current
-    const rightHand = rightHandRef.current
-    if (!root || !rightHand) return
+    const rightMount = rightMountRef.current
+    if (!root || !rightMount) return
 
     root.position.copy(camera.position)
     root.quaternion.copy(camera.quaternion)
@@ -159,79 +114,61 @@ export const FirstPersonWeaponViewmodel = ({
       invalidate()
     }
 
+    // Camera-relative offsets keep equipment in the lower corners as the viewport changes.
+    const viewHalfHeight = camera instanceof PerspectiveCamera ? Math.tan(camera.fov * Math.PI / 360) : 0.7
+    const viewHalfWidth = viewHalfHeight * (camera instanceof PerspectiveCamera ? camera.aspect : 1)
+    const sideOffset = (depth: number) => -depth * Math.max(0, Math.min(viewHalfWidth * 0.82, viewHalfWidth - 0.16))
+    const bottomOffset = (depth: number, fraction: number) => depth * viewHalfHeight * fraction - bobY
+
     if (roleId === 'archer') {
-      rightHand.position.set(
-        0.25 + bobX + swingArc * 0.015,
-        -0.12 - bobY + swingArc * 0.01,
-        -0.58 + swingArc * 0.075,
+      const depth = -0.76 + swingArc * 0.075
+      rightMount.position.set(
+        sideOffset(depth) + bobX + swingArc * 0.015,
+        bottomOffset(depth, 0.76) + swingArc * 0.05,
+        depth,
       )
-      rightHand.rotation.set(
-        0.08 + swingArc * 0.16,
-        -0.18,
-        0.08 - swingArc * 0.06,
-      )
+      rightMount.rotation.set(0.08 + swingArc * 0.16, -0.18, 0.08 - swingArc * 0.06)
     } else if (roleId === 'priest' || roleId === 'mage') {
-      rightHand.position.set(
-        0.25 + bobX - swingArc * 0.025,
-        -0.14 - bobY + swingArc * 0.05,
-        -0.6 - swingArc * 0.04,
+      const depth = -0.78 - swingArc * 0.04
+      rightMount.position.set(
+        sideOffset(depth) + bobX - swingArc * 0.025,
+        bottomOffset(depth, 0.74) + swingArc * 0.1,
+        depth,
       )
-      rightHand.rotation.set(
-        -0.18 - swingArc * 0.35,
-        -0.2,
-        0.14,
-      )
+      rightMount.rotation.set(-0.18 - swingArc * 0.35, -0.2, 0.14)
     } else if (roleId === 'catapult') {
-      rightHand.position.set(
-        0.26 + bobX,
-        -0.15 - bobY - swingArc * 0.02,
-        -0.64 + swingArc * 0.05,
+      const depth = -0.82 + swingArc * 0.05
+      rightMount.position.set(
+        sideOffset(depth) + bobX,
+        bottomOffset(depth, 0.91) + swingArc * 0.08,
+        depth,
       )
-      rightHand.rotation.set(
-        0.12 - swingArc * 0.65,
-        -0.32,
-        0.06,
-      )
+      rightMount.rotation.set(0.12 - swingArc * 0.65, -0.05, 0.015)
     } else {
-      // Knight broadsword held at a clean bottom-right ready angle
-      rightHand.position.set(
-        0.25 + bobX - swingArc * 0.18,
-        -0.14 - bobY - swingArc * 0.03,
-        -0.58 - swingArc * 0.07,
+      const depth = -0.76 - swingArc * 0.07
+      rightMount.position.set(
+        sideOffset(depth) + bobX - swingArc * 0.18,
+        bottomOffset(depth, 0.91) + swingArc * 0.14,
+        depth,
       )
-      rightHand.rotation.set(
-        -0.28 - swingArc * 0.72,
-        -0.38 + swingArc * 0.95,
-        0.2 + swingArc * 0.55,
-      )
+      rightMount.rotation.set(-0.28 - swingArc * 0.72, -0.38 + swingArc * 0.95, 0.2 + swingArc * 0.55)
     }
 
-    rightHand.position.x *= handScreenSpread
-    rightHand.position.y = rightHand.position.y * handScreenSpread - 0.035
-    rightHand.position.z -= 0.18
-    if (roleId === 'archer') {
-      rightHand.position.x += 0.10
-      rightHand.position.y += 0.25
-    }
-
-    const leftHand = leftHandRef.current
-    if (leftHand) {
+    const leftMount = leftMountRef.current
+    if (leftMount) {
       const targetBlock = isBlockingRef.current ? 1 : 0
       if (Math.abs(blockBlendRef.current - targetBlock) > 0.002) {
         blockBlendRef.current += (targetBlock - blockBlendRef.current) * Math.min(1, dt * 14)
         invalidate()
       }
       const b = blockBlendRef.current
-      // Knight printed crest shield: rests at bottom-left, raises squarely in front when holding right-click to block
-      leftHand.position.set(
-        -0.29 + b * 0.16 - bobX * (0.8 - b * 0.5) + swingArc * 0.03 * (1 - b),
-        -0.16 + b * 0.085 - bobY * (1 - b * 0.6) + swingArc * 0.015 * (1 - b),
-        -0.62 + b * 0.08 + swingArc * 0.02,
+      const depth = -0.8 + b * 0.08 + swingArc * 0.02
+      leftMount.position.set(
+        -sideOffset(depth) + b * 0.09 - bobX * (0.8 - b * 0.5) + swingArc * 0.03 * (1 - b),
+        bottomOffset(depth, 0.87) + b * 0.18 + swingArc * 0.015 * (1 - b),
+        depth,
       )
-      leftHand.position.x *= handScreenSpread
-      leftHand.position.y = leftHand.position.y * handScreenSpread - 0.035
-      leftHand.position.z -= 0.18
-      leftHand.rotation.set(
+      leftMount.rotation.set(
         0.08 - b * 0.06,
         0.65 - b * 0.48 - swingArc * 0.12 * (1 - b),
         -0.06 + b * 0.04,
@@ -240,15 +177,15 @@ export const FirstPersonWeaponViewmodel = ({
   })
 
   if (!rightVisual) return null
-  const scale = roleId === 'catapult' ? 0.09 : roleId === 'priest' || roleId === 'mage' ? 0.135 : 0.155
+  const scale = roleId === 'catapult' ? 0.24 : roleId === 'priest' || roleId === 'mage' ? 0.135 : 0.155
 
   return (
     <group ref={rootRef} name="first-person-weapon" renderOrder={42} userData={{ ignoreFirstPersonRaycast: true }}>
-      <group ref={rightHandRef} position={[0.25, -0.14, -0.58]} scale={[scale, scale, scale]}>
+      <group ref={rightMountRef} position={[0.25, -0.14, -0.58]} scale={[scale, scale, scale]}>
         <primitive object={rightVisual} dispose={null} />
       </group>
       {leftVisual && (
-        <group ref={leftHandRef} position={[-0.29, -0.16, -0.62]} scale={[scale, scale, scale]}>
+        <group ref={leftMountRef} position={[-0.29, -0.16, -0.62]} scale={[scale, scale, scale]}>
           <primitive object={leftVisual} dispose={null} />
         </group>
       )}

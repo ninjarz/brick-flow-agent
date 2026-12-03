@@ -19,6 +19,9 @@ test('frames first-person weapons and only animates attacks that deal damage', a
       entities: [
         createWorldEntity(knight, { id: 'player', name: '蓝方试跑', controller: 'player', factionId: 'blue', transform: { x: 0, z: 0, rotationRadians: 0 } }),
         createWorldEntity(archer, { id: 'archer', name: '蓝方弓手', controller: 'player', factionId: 'blue', transform: { x: -5, z: 0, rotationRadians: 0 } }),
+        ...['priest', 'mage', 'catapult'].map((role, index) => createWorldEntity(worldEntityDefinitionById.get(role), {
+          id: role, name: role, controller: 'player', factionId: 'blue', transform: { x: -6 - index * 6, z: -7, rotationRadians: 0 },
+        })),
         createWorldEntity(knight, { id: 'opponent', name: '红方近敌', controller: 'player', factionId: 'red', transform: { x: 0, z: 1.85, rotationRadians: Math.PI } }),
       ],
     }
@@ -57,6 +60,34 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   expect(Math.abs(combatView!.head)).toBeLessThan(1)
   expect(Math.abs(combatView!.weapon)).toBeLessThan(1)
   expect(Math.abs(combatView!.groundAhead)).toBeLessThan(1)
+  const equipment = () => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    const { camera, scene } = _roots.get(canvas)!.store.getState()
+    const viewmodel = scene.getObjectByName('first-person-weapon')
+    if (!viewmodel) return undefined
+    const names: string[] = []
+    viewmodel.traverse((object: { name: string }) => names.push(object.name))
+    const project = (name: string) => {
+      const object = viewmodel.getObjectByName(name)
+      if (!object) return undefined
+      const origin = object.getWorldPosition(camera.position.clone()).project(camera)
+      return { x: origin.x, y: origin.y }
+    }
+    return {
+      hasBodyParts: names.some(name => /-(hand|sleeve|wrist)$/.test(name)),
+      yaw: viewmodel.getObjectByName('weapon')?.rotation.y,
+      weapon: project('weapon'),
+      shield: project('shield'),
+      controls: project('crew-handle'),
+    }
+  })
+  await expect.poll(equipment).toMatchObject({
+    hasBodyParts: false,
+    weapon: { x: expect.closeTo(0.82, 1), y: expect.closeTo(-0.91, 1) },
+    shield: { x: expect.closeTo(-0.82, 1), y: expect.closeTo(-0.87, 1) },
+  })
   await page.screenshot({ path: testInfo.outputPath('first-person-combat.png') })
 
   await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
@@ -81,18 +112,26 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   await page.evaluate(() => document.exitPointerLock?.())
   await exit.click()
   await expect.poll(async () => (await framing())?.fov).toBe(42)
-  await page.getByRole('button', { name: '单位名册', exact: true }).click()
+  await expect(page.getByRole('region', { name: '单位名册', exact: true })).toBeVisible()
   const opponent = page.getByRole('button', { name: /红方近敌/ })
   await expect(opponent).toContainText('生命 137/165')
   await page.getByRole('button', { name: /蓝方弓手/ }).click()
   await page.getByRole('button', { name: /进入第一人称操控/ }).click()
-  await expect.poll(() => page.evaluate(async () => {
-    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
-    const { _roots } = await import(entry.name)
-    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
-    const viewmodel = _roots.get(canvas)?.store.getState().scene.getObjectByName('first-person-weapon')
-    const bow = viewmodel?.getObjectByName('weapon')
-    return { rotation: bow?.parent?.rotation.y, depth: viewmodel?.children[0]?.position.z }
-  })).toEqual({ rotation: Math.PI / 2, depth: -0.76 })
+  await expect.poll(equipment).toMatchObject({
+    hasBodyParts: false, yaw: Math.PI / 2, weapon: { y: expect.closeTo(-0.76, 1) },
+  })
   await page.screenshot({ path: testInfo.outputPath('first-person-bow.png') })
+  for (const role of ['priest', 'mage', 'catapult']) {
+    await page.evaluate(() => document.exitPointerLock?.())
+    await exit.click()
+    await page.getByRole('region', { name: '单位名册', exact: true }).getByRole('button', { name: new RegExp(role) }).click()
+    await page.getByRole('button', { name: /进入第一人称操控/ }).click()
+    await expect.poll(equipment).toMatchObject({
+      hasBodyParts: false,
+      ...(role === 'catapult'
+        ? { controls: { y: expect.closeTo(-0.91, 1) } }
+        : { weapon: { y: expect.closeTo(-0.74, 1) } }),
+    })
+    await page.screenshot({ path: testInfo.outputPath(`first-person-${role}.png`) })
+  }
 })

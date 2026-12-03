@@ -3489,7 +3489,10 @@ function App() {
           </nav>
         </header>
 
-        <div className="viewer" ref={viewerRef}>
+        <div
+          className={`viewer${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
+          ref={viewerRef}
+        >
           {(world.entities.length > 0 || world.hiddenTargets.length > 0) && (
             <>
               <div className="world-simulation-toolbar" role="status">
@@ -3602,7 +3605,8 @@ function App() {
                 )}
               </div>
               {isWorldRosterOpen && (
-                <section id="world-entity-roster" className="world-entity-roster" aria-label={t('worldEntity.roster')}>
+                <section id="world-entity-roster" className="world-entity-roster"
+                  aria-label={t('worldEntity.roster')} hidden={Boolean(activeControlledWorldEntityId)}>
                   <header>
                     <strong>{t('worldEntity.roster')}</strong>
                     <button className="icon-button" type="button" aria-label={t('common.close')} onClick={() => setIsWorldRosterOpen(false)}>
@@ -3613,10 +3617,7 @@ function App() {
                     entities={visibleWorldEntities}
                     parties={world.parties}
                     selectedId={selectedWorldEntityId}
-                    onSelect={(id) => {
-                      selectWorldEntity(id)
-                      setIsWorldRosterOpen(false)
-                    }}
+                    onSelect={selectWorldEntity}
                   >
                     <div className="world-entity-roster-controls">
                       <span>

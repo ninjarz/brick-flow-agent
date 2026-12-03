@@ -981,6 +981,24 @@
   backdrop-filter: blur(12px);
 }
 
+.world-entity-roster[hidden] { display: none; }
+
+.viewer--roster-detail {
+  --paired-roster-width: min(290px, calc(50% - 18px));
+}
+
+.viewer--roster-detail .world-entity-roster {
+  width: var(--paired-roster-width);
+}
+
+.viewer--roster-detail .world-entity-editor {
+  top: 54px;
+  right: calc(var(--paired-roster-width) + 24px);
+  bottom: auto;
+  width: min(360px, calc(100% - var(--paired-roster-width) - 36px));
+  max-height: calc(100% - 70px);
+}
+
 .world-entity-roster > header {
   display: flex;
   align-items: center;

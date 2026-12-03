@@ -30,6 +30,37 @@ describe('native minifigure actors', () => {
     expect(model.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
     expect(model.getObjectByName('shield')).toBeUndefined()
   })
+  it.each(['knight', 'archer', 'priest', 'mage'])('anchors the %s hand and equipment to an articulated grip', id => {
+    const model = createWorldEntityVisual(id)
+    const grip = model.getObjectByName('right-grip')!
+    const weapon = model.getObjectByName('weapon')!
+    expect(weapon.parent).toBe(grip)
+    expect(weapon.position.length()).toBe(0)
+    expect(grip.getObjectByName('right-hand')).toBeDefined()
+    const wristBefore = grip.getObjectByName('right-wrist')!.getWorldPosition(new Vector3())
+    const spacing = wristBefore.distanceTo(grip.getWorldPosition(new Vector3()))
+    expect(spacing).toBeCloseTo(.496, 2)
+    model.getObjectByName('right-arm')!.rotation.x = -.9
+    const wristAfter = grip.getObjectByName('right-wrist')!.getWorldPosition(new Vector3())
+    expect(wristAfter.distanceTo(grip.getWorldPosition(new Vector3()))).toBeCloseTo(spacing)
+    expect(wristAfter.distanceTo(wristBefore)).toBeGreaterThan(.1)
+  })
+
+  it('attaches the knight shield to the left hand and seats both catapult hands on their control bar', () => {
+    const knight = createWorldEntityVisual('knight')
+    expect(knight.getObjectByName('shield')?.parent?.name).toBe('left-grip')
+    const catapult = createWorldEntityVisual('catapult')
+    const handle = catapult.getObjectByName('crew-handle')!.getWorldPosition(new Vector3())
+    for (const side of ['left', 'right']) {
+      const grip = catapult.getObjectByName(`${side}-grip`)!
+      const position = grip.getWorldPosition(new Vector3())
+      expect(position.y).toBeCloseTo(handle.y, 4)
+      expect(position.z).toBeCloseTo(handle.z, 4)
+      const gripAxis = new Vector3(0, 1, 0).applyQuaternion(grip.getWorldQuaternion(grip.quaternion.clone()))
+      expect(Math.abs(gripAxis.x)).toBeCloseTo(1, 4)
+    }
+  })
+
   it('keeps placement ghost materials separate from solid actor materials', () => {
     const ghost = createWorldEntityVisual('priest', 'red', true)
     ghost.traverse(object => {

@@ -53,7 +53,22 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(rows).toHaveCount(57)
   await sort.selectOption('defeats')
   await expect(rows.first().locator('.world-roster-score')).toHaveText('1')
+  await rows.first().getByRole('button').click()
+  const editor = page.locator('.world-entity-editor')
+  await expect(editor).toBeVisible()
+  await expect(roster).toBeVisible()
+  await expect(faction).toHaveValue('blue')
+  await expect(sort).toHaveValue('defeats')
+  const rosterBounds = (await roster.boundingBox())!
+  const detailBounds = (await editor.boundingBox())!
+  expect(detailBounds.x + detailBounds.width).toBeLessThan(rosterBounds.x)
+  await rows.nth(1).getByRole('button').click()
+  await expect(rows.nth(1).getByRole('button')).toHaveClass('active')
+  await expect(roster).toBeVisible()
   await roster.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(editor).toBeVisible()
+  expect((await editor.boundingBox())!.x).toBeGreaterThan(detailBounds.x)
+  await editor.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '重置世界与建筑', exact: true }).click()
   await expect(page.getByText('118 个活动单位', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '暂停世界', exact: true }).click()
@@ -97,7 +112,6 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   })
   expect(target).toBeDefined()
   await page.mouse.click(target!.x, target!.y)
-  const editor = page.locator('.world-entity-editor')
   await expect(editor).toBeVisible()
   const hasSelectionBounds = () => page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
