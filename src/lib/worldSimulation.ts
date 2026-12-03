@@ -9,7 +9,7 @@ import { getBrickBounds } from './planUtils'
 import { propagateWorldClueFromDialogue } from './worldClues'
 import { reconcileWorldEntityGoals } from './worldCharacter'
 import { ingestWorldEvents } from './worldNarrative'
-import { getWorldProjectileArcHeight, getWorldProjectileFlightSeconds, sampleWorldProjectileArc } from './worldProjectiles'
+import { getWorldProjectileArcHeight, getWorldProjectileFlightSeconds, sampleWorldProjectileArc, worldLightningDamageFactors, worldLightningJumpRangeStuds } from './worldProjectiles'
 import { createWorldObstacleIndex, getWorldBrickBodyBounds, queryWorldObstacleBounds, someWorldObstacleBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
 import { createWorldVisibilityIndex } from './worldVisibility'
 import {
@@ -239,27 +239,69 @@ const segmentIntersectsBounds = (start: Point, end: Point, bounds: BrickBounds) 
   segmentHitFraction(start, end, bounds) !== undefined
 )
 
-const createWorldLineOfSightTest = (bricks: PlacedBrick[]) => {
+export const createWorldClearSegmentTest = (bricks: PlacedBrick[]) => {
   const obstacleIndex = getCachedObstacleIndex(bricks)
+  return (start: Point, end: Point) => !someWorldObstacleBounds(obstacleIndex, {
+    minX: Math.min(start.x, end.x),
+    maxX: Math.max(start.x, end.x),
+    minZ: Math.min(start.z, end.z),
+    maxZ: Math.max(start.z, end.z),
+  }, (item) => segmentIntersectsBounds(start, end, item))
+}
+
+export const getWorldLightningPoint = (entity: WorldEntity): Point => {
+  const height = worldEntityDefinitionById.get(entity.definitionId)?.body.heightStuds ?? 4.8
+  return { x: entity.transform.x, y: entity.transform.y + height * 0.55, z: entity.transform.z }
+}
+
+export const canWorldLightningHit = (actor: WorldEntity, target: WorldEntity) => (
+  target.health > 0 && actor.id !== target.id
+  && (actor.factionId === 'neutral' || actor.factionId !== target.factionId)
+)
+
+export const getWorldLightningChain = (
+  actor: WorldEntity,
+  first: WorldEntity,
+  baseDamage: number,
+  nearby: (point: Point, range: number) => WorldEntity[],
+  isClear: (from: Point, to: Point) => boolean,
+) => {
+  if (!canWorldLightningHit(actor, first)) return []
+  const chain = [{ targetId: first.id, point: getWorldLightningPoint(first), damage: baseDamage }]
+  const hit = new Set([first.id])
+  for (const factor of worldLightningDamageFactors.slice(1)) {
+    const from = chain[chain.length - 1].point
+    let next: WorldEntity | undefined
+    let nearest = worldLightningJumpRangeStuds
+    for (const candidate of nearby(from, worldLightningJumpRangeStuds)) {
+      if (hit.has(candidate.id) || !canWorldLightningHit(actor, candidate)) continue
+      const to = getWorldLightningPoint(candidate)
+      const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
+      if (distance > nearest || (distance === nearest && next && candidate.id >= next.id) || !isClear(from, to)) continue
+      next = candidate
+      nearest = distance
+    }
+    if (!next) break
+    hit.add(next.id)
+    chain.push({ targetId: next.id, point: getWorldLightningPoint(next), damage: Math.round(baseDamage * factor) })
+  }
+  return chain
+}
+
+const createWorldLineOfSightTest = (bricks: PlacedBrick[]) => {
+  const isClear = createWorldClearSegmentTest(bricks)
   return (actor: WorldEntity, target: WorldEntity) => {
     const actorBody = worldEntityDefinitionById.get(actor.definitionId)?.body
     const targetBody = worldEntityDefinitionById.get(target.definitionId)?.body
-    const start = {
+    return isClear({
       x: actor.transform.x,
       y: actor.transform.y + (actorBody?.attackOriginHeightStuds ?? 2),
       z: actor.transform.z,
-    }
-    const end = {
+    }, {
       x: target.transform.x,
       y: target.transform.y + (targetBody?.heightStuds ?? 4) * 0.55,
       z: target.transform.z,
-    }
-    return !someWorldObstacleBounds(obstacleIndex, {
-      minX: Math.min(start.x, end.x),
-      maxX: Math.max(start.x, end.x),
-      minZ: Math.min(start.z, end.z),
-      maxZ: Math.max(start.z, end.z),
-    }, (item) => segmentIntersectsBounds(start, end, item))
+    })
   }
 }
 
@@ -767,6 +809,7 @@ const findBestEnemy = (
   meleeAttackersByTargetId?: ReadonlyMap<string, number>,
   allEntities?: WorldEntity[],
   canTarget?: (candidate: WorldEntity) => boolean,
+  getLightningClusterBonus?: (candidate: WorldEntity) => number,
 ) => {
   const entityDef = worldEntityDefinitionById.get(entity.definitionId)
   const detectionRange = entityDef?.perception.detectionRangeStuds ?? 0
@@ -816,7 +859,7 @@ const findBestEnemy = (
       : 0
     const crowdingPenalty = crowdingCount >= 3 ? (crowdingCount - 2) * 3.5 : 0
     // TABS catapult targeting: prioritize dense enemy clusters and wall-perched defenders
-    let clusterBonus = 0
+    let clusterBonus = getLightningClusterBonus?.(candidate) ?? 0
     if (isCatapult && clusterSource) {
       let nearbyEnemies = 0
       for (let i = 0; i < clusterSource.length; i += 1) {
@@ -1708,7 +1751,7 @@ export const stepWorldSimulation = (
     actorIndex: number,
     targetIndex: number,
     damage: number,
-    options?: { projectileKind?: WorldProjectileKind },
+    options?: Pick<WorldEvent, 'projectileKind' | 'origin' | 'impactPoint'>,
   ) => {
     const actor = entities[actorIndex]
     const victim = entities[targetIndex]
@@ -1757,7 +1800,10 @@ export const stepWorldSimulation = (
           },
           combat,
         }
-    events.push(makeEvent(timeSeconds, 'damage', actor.id, victim.id, effectiveDamage))
+    const isLightningHop = options?.projectileKind === 'spell' && options.origin
+    const event = makeEvent(timeSeconds, 'damage', actor.id, victim.id, effectiveDamage, isLightningHop ? options : undefined)
+    if (isLightningHop) event.id += `-${victim.id}`
+    events.push(event)
     if (defeated) {
       events.push(makeEvent(timeSeconds, 'defeated', actor.id, victim.id))
       entities[actorIndex] = {
@@ -1807,9 +1853,39 @@ export const stepWorldSimulation = (
     }
   }
 
+  const isLightningPathClear = createWorldClearSegmentTest(bricks)
+  const nearbyLightningTargets = (point: Point, range: number) => nearbyEntities(point, range)
+    .filter(target => !narrativeLockedEntityIds.has(target.id))
+  const applyLightning = (actorIndex: number, primary: WorldEntity, damage: number) => {
+    const chain = getWorldLightningChain(entities[actorIndex], primary, damage, nearbyLightningTargets, isLightningPathClear)
+    let primaryDefeated = false
+    for (const [hop, strike] of chain.entries()) {
+      const targetIndex = targetLookup.entityIndexById.get(strike.targetId)!
+      const defeated = applyEntityDamage(actorIndex, targetIndex, strike.damage, hop === 0
+        ? { projectileKind: 'spell' }
+        : { projectileKind: 'spell', origin: chain[hop - 1].point, impactPoint: strike.point })
+      if (hop === 0) primaryDefeated = defeated
+    }
+    return primaryDefeated
+  }
+
   for (const impact of dueImpacts) {
     const actorIndex = targetLookup.entityIndexById.get(impact.actorId)
     if (actorIndex === undefined) continue
+    if (impact.projectileKind === 'spell' && impact.target.kind === 'entity') {
+      const targetIndex = targetLookup.entityIndexById.get(impact.target.id)
+      if (targetIndex === undefined) continue
+      const victim = entities[targetIndex]
+      if (victim.health <= 0) continue
+      const height = worldEntityDefinitionById.get(victim.definitionId)?.body.heightStuds ?? 4.8
+      if (distance2d(victim.transform, impact.impactPoint) > getWorldEntityCollisionRadius(victim) + 0.45
+        || impact.impactPoint.y < victim.transform.y - 0.3 || impact.impactPoint.y > victim.transform.y + height + 0.3) {
+        events.push(makeEvent(timeSeconds, 'miss', impact.actorId, victim.id))
+      } else if (applyLightning(actorIndex, victim, impact.damage) && entities[actorIndex].activeCommand?.type === 'attack') {
+        entities[actorIndex] = { ...entities[actorIndex], activeCommand: undefined }
+      }
+      continue
+    }
     if (impact.target.kind === 'entity') {
       // A stone aimed at a unit on a roof still strikes the deck if the unit
       // moves away. Chip one surface brick, without blasting the wall below.
@@ -1823,10 +1899,7 @@ export const stepWorldSimulation = (
       if (targetIndex === undefined || entities[targetIndex].health <= 0) continue
       const victim = entities[targetIndex]
       const hitRadius = getWorldEntityCollisionRadius(victim) + (impact.projectileKind === 'stone' ? 1.35 : 0.45)
-      const victimHeight = worldEntityDefinitionById.get(victim.definitionId)?.body.heightStuds ?? 4.8
-      const spellMissedHeight = impact.projectileKind === 'spell'
-        && (impact.impactPoint.y < victim.transform.y - 0.3 || impact.impactPoint.y > victim.transform.y + victimHeight + 0.3)
-      const missed = spellMissedHeight || distance2d(victim.transform, impact.impactPoint) > hitRadius
+      const missed = distance2d(victim.transform, impact.impactPoint) > hitRadius
       if (missed) {
         events.push(makeEvent(timeSeconds, 'miss', impact.actorId, victim.id))
       } else if (applyEntityDamage(actorIndex, targetIndex, impact.damage, { projectileKind: impact.projectileKind })) {
@@ -2067,9 +2140,13 @@ export const stepWorldSimulation = (
       return range <= unitDefinition.combat.attackRangeStuds + highGroundBonus
         && (stone ? range >= (unitDefinition.combat.minimumRangeStuds ?? 0) : hasLineOfSight(entity, candidate))
     }
+    const getLightningClusterBonus = unitDefinition?.combat.projectileKind === 'spell' ? (candidate: WorldEntity) => {
+      const chain = getWorldLightningChain(entity, candidate, 0, nearbyLightningTargets, isLightningPathClear)
+      return Math.max(0, chain.length - 1) * 2
+    } : undefined
     const findShootableEnemy = () => findBestEnemy(entity,
       nearbyEntities(entity.transform, (unitDefinition?.combat.attackRangeStuds ?? 0) + 2),
-      targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow)
+      targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow, getLightningClusterBonus)
     if (ruleRanged && activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
       && (activeCommand.autonomous || !entity.mind.goals[0])) {
       const targetIndex = targetLookup.entityIndexById.get(activeCommand.target.id)
@@ -2724,7 +2801,7 @@ export const stepWorldSimulation = (
         } : { ...aimPoint }
         let resolvedTarget = target as Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>
         let resolvedImpactPoint = intendedImpactPoint
-        let resolvedPendingPoint = definition.combat.projectileKind === 'spell' ? intendedImpactPoint : aimPoint
+        let resolvedPendingPoint = aimPoint
         if (definition.combat.projectileKind === 'stone' || definition.combat.projectileKind === 'spell') {
           const arcDistance = distance2d(attackOrigin, intendedImpactPoint)
           const arcHeight = getWorldProjectileArcHeight(definition.combat.projectileKind, arcDistance)
@@ -2744,7 +2821,19 @@ export const stepWorldSimulation = (
           origin: attackOrigin,
           impactPoint: resolvedImpactPoint,
         }))
-        if (definition.combat.projectileKind) {
+        if (definition.combat.projectileKind === 'spell') {
+          entities[index] = entity
+          if (resolvedTarget.kind === 'entity') {
+            if (targetEntity && applyLightning(index, targetEntity, definition.combat.damage)) {
+              entities[index] = { ...entities[index], activeCommand: undefined }
+            }
+            entity = entities[index]
+          } else {
+            events.push(makeEvent(timeSeconds, resolvedTarget.kind === 'brick' ? 'brick-hit' : 'structure-hit',
+              entity.id, resolvedTarget.id, definition.combat.damage,
+              { projectileKind: 'spell', impactPoint: resolvedImpactPoint }))
+          }
+        } else if (definition.combat.projectileKind) {
           pendingImpacts.push(createPendingImpact(
             timeSeconds,
             entity,

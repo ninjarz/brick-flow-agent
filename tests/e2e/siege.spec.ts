@@ -16,6 +16,8 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     return { plan: { ...plan, bricks: plan.bricks.slice(1) }, world, prompt: plan.prompt }
   }, baseURL)
   await fixturePage.close()
+  const redCount = draft.world.entities.filter(({ factionId }: { factionId: string }) => factionId === 'red').length
+  const blueCount = draft.world.entities.filter(({ factionId }: { factionId: string }) => factionId === 'blue').length
   await page.addInitScript(draft => {
     localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
     if (!localStorage.getItem('brick-flow-agent:workspace-draft:v1')) {
@@ -41,16 +43,16 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(rows.last().locator('.world-roster-score')).toHaveText('0')
   await page.screenshot({ path: testInfo.outputPath('unit-roster.png') })
   await faction.selectOption('red')
-  await expect(rows).toHaveCount(61)
-  await expect(roster.getByText('存活 61 / 61', { exact: true })).toBeVisible()
+  await expect(rows).toHaveCount(redCount)
+  await expect(roster.getByText(`存活 ${redCount} / ${redCount}`, { exact: true })).toBeVisible()
   await faction.selectOption('neutral')
   await expect(roster.getByText('此阵营没有单位', { exact: true })).toBeVisible()
   await faction.selectOption('blue')
-  await expect(rows).toHaveCount(57)
-  await expect(roster.getByText('存活 56 / 57', { exact: true })).toBeVisible()
+  await expect(rows).toHaveCount(blueCount)
+  await expect(roster.getByText(`存活 ${blueCount - 1} / ${blueCount}`, { exact: true })).toBeVisible()
   await sort.selectOption('healing')
   await expect(rows.first().locator('.world-roster-score')).toHaveText('20')
-  await expect(rows).toHaveCount(57)
+  await expect(rows).toHaveCount(blueCount)
   await sort.selectOption('defeats')
   await expect(rows.first().locator('.world-roster-score')).toHaveText('1')
   await rows.first().getByRole('button').click()

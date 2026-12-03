@@ -1,7 +1,7 @@
 import { Billboard, Html, Text } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type RefCallback } from 'react'
-import { Color, Object3D, Vector3, type Group, type InstancedMesh } from 'three'
+import { Color, DoubleSide, Object3D, Vector3, type Group, type InstancedMesh } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { useCombatNumberPlayback } from '../../hooks/useCombatNumberPlayback'
 import { useI18n } from '../../lib/i18n'
@@ -14,6 +14,16 @@ import { WorldCombatSkillVfx } from './WorldCombatSkillVfx'
 import { WorldEntityModel } from './WorldEntityModel'
 import { WorldEntityModelBatch } from './WorldEntityModelBatch'
 import type { WorldEntityModelRegistry } from '../../lib/worldEntityRig'
+
+const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; color: string; inner?: boolean }) => (
+  <mesh name={inner ? 'world-unit-min-attack-range' : 'world-unit-attack-range'}
+    position={[0, 0.065, 0]} rotation={[-Math.PI / 2, 0, 0]}
+    userData={{ ignoreFirstPersonRaycast: true }} raycast={() => null}>
+    <ringGeometry args={[Math.max(0, radius - (inner ? 0.095 : 0.13)), radius, 96]} />
+    <meshBasicMaterial color={color} side={DoubleSide}
+      transparent opacity={inner ? 0.48 : 0.74} depthWrite={false} forceSinglePass />
+  </mesh>
+)
 
 const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplate = true, placementActive = false, paused = false, elapsedSeconds = 0, onSelect, registry }: {
   entity: WorldEntity
@@ -86,7 +96,9 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
     groupRef.current.position.y += (targetY - groupRef.current.position.y) * Math.min(1, interpolation * 1.35)
   }, -3)
   if (!definition) return null
-  const nameColor = getWorldFactionPalette(entity.factionId).nameplate
+  const faction = getWorldFactionPalette(entity.factionId)
+  const { attackRangeStuds, minimumRangeStuds = 0 } = definition.combat
+  const rangeColor = faction.groundRing ?? '#0e7490'
   return (
     <group
       ref={groupRef}
@@ -99,6 +111,14 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
         onSelect(entity.id)
       }}
     >
+      {selected && !ghost && entity.health > 0 && attackRangeStuds > 0 && (
+        <>
+          <AttackRangeRing radius={attackRangeStuds} color={rangeColor} />
+          {definition.combat.projectileKind === 'stone' && minimumRangeStuds > 0 && (
+            <AttackRangeRing radius={minimumRangeStuds} color={rangeColor} inner />
+          )}
+        </>
+      )}
       <group ref={bodyPivotRef} position={[0, pivotHeight, 0]}>
         <group position={[0, -pivotHeight, 0]}>
           <WorldEntityModel
@@ -121,7 +141,7 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
       {!ghost && showNameplate && (entity.health > 0 || selected) && (
         <Billboard position={[0, definition.visual.heightStuds + 0.9, 0]} follow>
           <Suspense fallback={null}>
-            <Text position={[0, 0, 0]} fontSize={0.3} color={nameColor} anchorY="bottom">
+            <Text position={[0, 0, 0]} fontSize={0.3} color={faction.nameplate} anchorY="bottom">
               {entity.name}
             </Text>
           </Suspense>

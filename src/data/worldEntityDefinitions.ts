@@ -42,7 +42,7 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
   {
     id: 'archer',
     displayName: '弓箭手',
-    description: '身着森林绿猎装、留辫发并装备弓与箭筒的乐高人仔，保持距离射击，箭矢受视线遮挡。',
+    description: '擅长从远处持续射击，射程比魔法师更远。箭矢受视线遮挡。',
     kind: 'actor',
     role: 'ranged',
     nameCandidates: ['艾琳', '罗宾', '希尔', '芬恩', '梅芙', '凯拉'],
@@ -65,11 +65,11 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
       turningRadiusStuds: 0.4,
     },
     perception: {
-      detectionRangeStuds: 16,
+      detectionRangeStuds: 20,
     },
     combat: {
       maxHealth: 110,
-      attackRangeStuds: 11,
+      attackRangeStuds: 16,
       minimumRangeStuds: 3.5,
       damage: 10,
       windupSeconds: 0.6,
@@ -80,7 +80,7 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
   {
     id: 'mage',
     displayName: '魔法师',
-    description: '用晶石法杖发射奥术弹。射程较远，施法蓄力较慢。',
+    description: '施放闪电链，命中后最多跳向两个附近敌人。每跳伤害递减，墙体会挡住电弧。',
     kind: 'actor',
     role: 'ranged',
     nameCandidates: ['莱拉', '艾瑟', '赛林', '莫拉', '费恩', '诺薇'],
@@ -88,7 +88,7 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
     body: { shape: 'capsule', radiusStuds: 0.7, heightStuds: 4.8, eyeHeightStuds: 4.2, attackOriginHeightStuds: 3.85 },
     movement: { speedStudsPerSecond: 2.3, turningRadiansPerSecond: Math.PI * 1.8, turningRadiusStuds: 0.45 },
     perception: { detectionRangeStuds: 19 },
-    combat: { maxHealth: 90, attackRangeStuds: 14, damage: 17, windupSeconds: 0.95, cooldownSeconds: 2.3, projectileKind: 'spell' },
+    combat: { maxHealth: 90, attackRangeStuds: 12, damage: 12, windupSeconds: 0.95, cooldownSeconds: 2.5, projectileKind: 'spell' },
   },
   {
     id: 'catapult',
@@ -185,12 +185,12 @@ const englishDefinitions: Record<string, Pick<WorldEntityDefinition, 'displayNam
   },
   archer: {
     displayName: 'Archer',
-    description: 'Fires arrows from a distance and switches to targets in clear sight.',
+    description: 'Outranges mages with sustained long-range shots. Needs a clear line of sight.',
     nameCandidates: ['Eileen', 'Robin', 'Hill', 'Finn', 'Maeve', 'Keira'],
   },
   mage: {
     displayName: 'Mage',
-    description: 'Fires long-range arcane bolts from a crystal staff. Takes longer to cast.',
+    description: 'Casts chain lightning that can jump to two nearby enemies. Each jump deals less damage, and walls block the arcs.',
     nameCandidates: ['Lyra', 'Aether', 'Serin', 'Mora', 'Fenn', 'Novi'],
   },
   catapult: {

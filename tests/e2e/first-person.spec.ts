@@ -22,6 +22,10 @@ test('frames first-person weapons and only animates attacks that deal damage', a
         ...['priest', 'mage', 'catapult'].map((role, index) => createWorldEntity(worldEntityDefinitionById.get(role), {
           id: role, name: role, controller: 'player', factionId: 'blue', transform: { x: -6 - index * 6, z: -7, rotationRadians: 0 },
         })),
+        createWorldEntity(knight, { id: 'spell-direct', name: '闪电首目标', controller: 'player', factionId: 'red', transform: { x: -12, z: -2 } }),
+        createWorldEntity(knight, { id: 'spell-splash', name: '闪电一跳', controller: 'player', factionId: 'red', transform: { x: -10, z: -2 } }),
+        createWorldEntity(knight, { id: 'spell-second-hop', name: '闪电二跳', controller: 'player', factionId: 'red', transform: { x: -8, z: -2 } }),
+        createWorldEntity(archer, { id: 'distant-target', name: '远距离靶标', controller: 'player', factionId: 'red', transform: { x: -5, z: 14 } }),
         createWorldEntity(knight, { id: 'opponent', name: '红方近敌', controller: 'player', factionId: 'red', transform: { x: 0, z: 1.85, rotationRadians: Math.PI } }),
       ],
     }
@@ -48,6 +52,16 @@ test('frames first-person weapons and only animates attacks that deal damage', a
     camera.updateMatrixWorld()
     const projectY = (y: number, z: number) => camera.position.clone().set(0, y, z).project(camera).y
     return { fov: camera.fov, head: projectY(5.15, 1.85), weapon: projectY(3.2, 1.85), groundAhead: projectY(0, 5.8) }
+  })
+  const selectedRange = () => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    const scene = _roots.get(canvas)?.store.getState().scene
+    return {
+      min: scene?.getObjectByName('world-unit-min-attack-range')?.geometry.parameters.outerRadius ?? null,
+      max: scene?.getObjectByName('world-unit-attack-range')?.geometry.parameters.outerRadius ?? null,
+    }
   })
   await expect.poll(async () => (await framing())?.fov).toBe(42)
   await page.getByRole('button', { name: '单位名册', exact: true }).click()
@@ -116,15 +130,28 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   const opponent = page.getByRole('button', { name: /红方近敌/ })
   await expect(opponent).toContainText('生命 137/165')
   await page.getByRole('button', { name: /蓝方弓手/ }).click()
+  await expect.poll(selectedRange).toEqual({ min: null, max: 16 })
   await page.getByRole('button', { name: /进入第一人称操控/ }).click()
   await expect.poll(equipment).toMatchObject({
     hasBodyParts: false, yaw: Math.PI / 2, weapon: { y: expect.closeTo(-0.76, 1) },
   })
+  await expect.poll(selectedRange).toEqual({ min: null, max: null })
+  await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
+  const archerSwings = await swingCount()
+  await attack()
+  await expect.poll(swingCount).toBe(archerSwings + 1)
+  await expect(page.locator('#world-entity-roster button').filter({ hasText: '远距离靶标' })).toContainText('生命 100/110')
   await page.screenshot({ path: testInfo.outputPath('first-person-bow.png') })
   for (const role of ['priest', 'mage', 'catapult']) {
     await page.evaluate(() => document.exitPointerLock?.())
     await exit.click()
-    await page.getByRole('region', { name: '单位名册', exact: true }).getByRole('button', { name: new RegExp(role) }).click()
+    const roster = page.locator('#world-entity-roster')
+    await roster.getByRole('button', { name: new RegExp(role) }).click()
+    if (role === 'mage') await expect.poll(selectedRange).toEqual({ min: null, max: 12 })
+    if (role === 'catapult') {
+      await expect.poll(selectedRange).toEqual({ min: 7.5, max: 18 })
+      await expect(page.locator('.world-entity-editor')).toContainText('射程 7.5–18 格')
+    }
     await page.getByRole('button', { name: /进入第一人称操控/ }).click()
     await expect.poll(equipment).toMatchObject({
       hasBodyParts: false,
@@ -133,5 +160,29 @@ test('frames first-person weapons and only animates attacks that deal damage', a
         : { weapon: { y: expect.closeTo(-0.74, 1) } }),
     })
     await page.screenshot({ path: testInfo.outputPath(`first-person-${role}.png`) })
+    if (role === 'mage') {
+      const previousSwings = await swingCount()
+      const arcCount = await page.evaluate(async () => {
+        const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
+        const { _roots } = await import(entry.name)
+        const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+        const scene = _roots.get(canvas)!.store.getState().scene
+        canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }))
+        let highestCount = 0
+        const deadline = performance.now() + 700
+        while (highestCount < 3 && performance.now() < deadline) {
+          await new Promise(resolve => requestAnimationFrame(resolve))
+          let count = 0
+          scene.traverse((object: { name: string }) => { if (object.name === 'lightning-arc') count += 1 })
+          highestCount = Math.max(highestCount, count)
+        }
+        return highestCount
+      })
+      expect(arcCount).toBe(3)
+      await expect.poll(swingCount).toBe(previousSwings + 1)
+      await expect(roster.locator('button').filter({ hasText: '闪电首目标' })).toContainText('生命 153/165')
+      await expect(roster.locator('button').filter({ hasText: '闪电一跳' })).toContainText('生命 157/165')
+      await expect(roster.locator('button').filter({ hasText: '闪电二跳' })).toContainText('生命 159/165')
+    }
   }
 })

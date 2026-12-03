@@ -10,21 +10,96 @@ import { resolveStructuralHitDestruction } from './worldDestruction'
 import type { WorldState } from '../types/world'
 
 describe('WorldEntity simulation', () => {
-  it('lets a mage charge and land a bolt beyond normal bow range', () => {
+  it('casts lightning within its own range after charging', () => {
     const mageDefinition = worldEntityDefinitionById.get('mage')!
     const mage = createWorldEntity(mageDefinition, {
-      id: 'mage', factionId: 'red', transform: { x: -6.5, z: 0, rotationRadians: Math.PI / 2 },
+      id: 'mage', factionId: 'red', transform: { x: -5.85, z: 0, rotationRadians: Math.PI / 2 },
     })
     const target = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
-      id: 'target', factionId: 'blue', controller: 'player', transform: { x: 6.5, z: 0 },
+      id: 'target', factionId: 'blue', controller: 'player', transform: { x: 5.85, z: 0 },
     })
     let world = { ...createEmptyWorldState('ranged-spell'), entities: [mage, target] }
     for (let step = 0; step < 24 && world.entities[1].health === target.health; step += 1) world = stepWorldSimulation(world, [])
     const attack = world.events.find(event => event.type === 'attack' && event.actorId === mage.id)
     expect(attack?.projectileKind).toBe('spell')
+    expect(world.pendingImpacts).toHaveLength(0)
+    expect(world.events.find(event => event.type === 'damage')?.timeSeconds).toBe(attack?.timeSeconds)
     expect(attack!.timeSeconds).toBeGreaterThanOrEqual(mageDefinition.combat.windupSeconds)
     expect(world.entities[1].health).toBe(target.health - mageDefinition.combat.damage)
     expect(world.entities[0].transform.x).toBeCloseTo(mage.transform.x)
+  })
+
+  it('lets an archer shoot from outside a mage’s range', () => {
+    const enemy = createWorldEntity(worldEntityDefinitionById.get('priest')!, {
+      id: 'target', factionId: 'blue', controller: 'player', transform: { x: 7.5, z: 0 },
+    })
+    for (const role of ['archer', 'mage']) {
+      const actor = createWorldEntity(worldEntityDefinitionById.get(role)!, {
+        id: role, factionId: 'red', transform: { x: -7.5, z: 0, rotationRadians: Math.PI / 2 },
+      })
+      let world = { ...createEmptyWorldState('range-advantage'), entities: [actor, enemy] }
+      for (let step = 0; step < 20; step += 1) world = stepWorldSimulation(world, [])
+      const attack = world.events.find(event => event.type === 'attack' && event.actorId === actor.id)
+      if (role === 'archer') {
+        expect(attack?.projectileKind).toBe('arrow')
+        expect(world.entities[1].health).toBeLessThan(enemy.health)
+        expect(world.entities[0].transform.x).toBeCloseTo(actor.transform.x)
+      } else {
+        expect(world.entities[0].transform.x).toBeGreaterThan(actor.transform.x)
+      }
+    }
+  })
+
+  it('chains from the previous enemy, respects walls, and caps a cast at three targets', () => {
+    const mageDef = worldEntityDefinitionById.get('mage')!
+    const archerDef = worldEntityDefinitionById.get('archer')!
+    const makeUnit = (id: string, x: number, z: number, factionId = 'blue') =>
+      createWorldEntity(archerDef, { id, factionId, controller: 'player', transform: { x, z } })
+    const targets = [
+      makeUnit('direct', 0, 0),
+      makeUnit('exposed', -2, 0),
+      makeUnit('behind-wall', 2.6, 0),
+      makeUnit('ally', 0, 2.3, 'red'),
+      makeUnit('second-hop', -4.2, 0),
+      makeUnit('beyond-cap', -6.3, 0),
+    ]
+    const wall = makeBrick('brick-2x4', 'gray', 1, 2.4, -1)
+    const runImpact = (projectileKind: 'spell' | 'arrow') => {
+      const definition = projectileKind === 'spell' ? mageDef : archerDef
+      const actor = createWorldEntity(definition, {
+        id: 'attacker', controller: 'player', factionId: 'red', transform: { x: 0, z: -8 },
+      })
+      return stepWorldSimulation({
+        ...createEmptyWorldState('chain-lightning'),
+        entities: [actor, ...targets],
+        pendingImpacts: [{
+          id: 'hit', actorId: actor.id, target: { kind: 'entity', id: 'direct' },
+          damage: definition.combat.damage, projectileKind, impactAtSeconds: 0.1, impactPoint: { x: 0, y: 2.6, z: 0 },
+        }],
+      }, [wall])
+    }
+
+    const spell = runImpact('spell')
+    expect(spell.entities.slice(1).map(entity => entity.health)).toEqual([98, 102, 110, 110, 104, 110])
+    expect(spell.entities[0].combat.totals?.damage).toBe(26)
+    const jumps = spell.events.filter(event => event.type === 'damage' && event.origin)
+    expect(jumps.map(event => event.targetId)).toEqual(['exposed', 'second-hop'])
+    expect(jumps[1].origin).toEqual(jumps[0].impactPoint)
+    const arrow = runImpact('arrow')
+    expect(arrow.entities.slice(1).map(entity => entity.health)).toEqual([100, 110, 110, 110, 110, 110])
+  })
+
+  it('aims mages at the end of a chain while archers favor the closer isolated target', () => {
+    const enemy = (id: string, x: number, z: number) =>
+      createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+        id, factionId: 'blue', controller: 'player', transform: { x, z },
+      })
+    const enemies = [enemy('isolated', -4, 4), enemy('center', 0, 8), enemy('left', -2, 8), enemy('right', 2, 8)]
+    for (const [role, target] of [['mage', 'left'], ['archer', 'isolated']]) {
+      const actor = createWorldEntity(worldEntityDefinitionById.get(role)!, { id: role, factionId: 'red' })
+      const world = stepWorldSimulation({ ...createEmptyWorldState('choose-target'), entities: [actor, ...enemies] }, [])
+      expect(world.entities[0].activeCommand).toMatchObject({ type: 'attack', target: { id: target } })
+    }
   })
 
   it('jumps onto a reachable platform to engage an elevated enemy', () => {
@@ -674,7 +749,7 @@ describe('WorldEntity simulation', () => {
         id: `ranged-formation-attacker-${index}`,
         controller: 'player',
         factionId: 'blue',
-        transform: { x: 0, z },
+        transform: { x: target.transform.x - archerDefinition.combat.attackRangeStuds - 1, z },
       })
       attacker.activeCommand = { type: 'attack', target: { kind: 'entity', id: target.id } }
       return attacker

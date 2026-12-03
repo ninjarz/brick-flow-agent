@@ -2,13 +2,12 @@ import { addWorldCombatTotals } from '../lib/worldCombatTotals'
 import { recordWorldCombatNumber } from '../lib/worldCombatPresentation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { brickById, brickDefinitions, getDefaultBrickColor } from '../data/basicBricks'
-import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { FirstPersonCombatHit } from '../components/scene/ThirdPersonCharacterController'
 import type { Locale } from '../lib/i18n'
 import { isSoundMuted, playShieldBlockSound } from '../lib/soundEffects'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BrickColor, BuildPlan } from '../types/bricks'
-import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from '../types/world'
+import type { WorldEntityCommand, WorldEntityControllerKind, WorldState } from '../types/world'
 
 type UseFirstPersonSessionParams = {
   world: WorldState
@@ -272,35 +271,32 @@ export const useFirstPersonSession = ({
       const actor = current.entities.find((e) => e.id === hit.actorId)
       if (!actor) return current
       const timeSeconds = current.elapsedSeconds
+      const lightningDamage = hit.lightningDamage
       let closestId = ''
       let closestDist = Infinity
-      const candidates: Array<{ entity: WorldEntity; dist: number; isAlly: boolean }> = []
+      const candidates = new Map<string, { isAlly: boolean }>()
       for (const candidate of current.entities) {
-        if (candidate.health <= 0) continue
-        if (hit.roleId === 'mage') {
-          const height = worldEntityDefinitionById.get(candidate.definitionId)?.body.heightStuds ?? 4.8
-          if (hit.impact.y < candidate.transform.y - .3 || hit.impact.y > candidate.transform.y + height + .4) continue
-        }
+        if (candidate.health <= 0 || (lightningDamage && !lightningDamage.has(candidate.id))) continue
         const isSelf = candidate.id === actor.id
         if (isSelf && !hit.canHealSelf) continue
         const dx = candidate.transform.x - hit.impact.x
         const dz = candidate.transform.z - hit.impact.z
         const dist = Math.hypot(dx, dz)
-        if (dist > hit.radius + 0.9) continue
+        if (!lightningDamage && dist > hit.radius + 0.9) continue
         const isAlly = isSelf || (actor.factionId !== 'neutral' && candidate.factionId === actor.factionId)
-        candidates.push({ entity: candidate, dist, isAlly })
-        if (!isAlly && dist < closestDist) {
+        candidates.set(candidate.id, { isAlly })
+        if (!lightningDamage && !isAlly && dist < closestDist) {
           closestDist = dist
           closestId = candidate.id
         }
       }
-      if (candidates.length === 0) return current
+      if (candidates.size === 0) return current
       let changed = false
       let hitEnemy = false
       const healAmount = hit.healAmount ?? 10
       const totals = { damage: 0, healing: 0, defeats: 0 }
       const updatedEntities = current.entities.map((entity) => {
-        const entry = candidates.find((c) => c.entity.id === entity.id)
+        const entry = candidates.get(entity.id)
         if (!entry) return entity
         if (entry.isAlly) {
           if (!hit.healAllies || entity.health >= entity.maxHealth) return entity
@@ -314,12 +310,10 @@ export const useFirstPersonSession = ({
             combat: recordWorldCombatNumber(entity.combat, 'heal', healed, timeSeconds),
           }
         }
-        const amount = entity.id === closestId
-          ? hit.damage
-          : hit.splashRatio > 0
-            ? Math.round(hit.damage * hit.splashRatio)
-            : 0
-        if (amount <= 0) return entity
+        const baseDamage = lightningDamage ? (lightningDamage.get(entity.id) ?? 0)
+          : entity.id === closestId ? hit.damage : Math.round(hit.damage * hit.splashRatio)
+        if (baseDamage <= 0) return entity
+        const amount = lightningDamage && entity.combat.isBlocking ? Math.max(1, Math.round(baseDamage * 0.5)) : baseDamage
         changed = true
         hitEnemy = true
         const nextHealth = Math.max(0, entity.health - amount)

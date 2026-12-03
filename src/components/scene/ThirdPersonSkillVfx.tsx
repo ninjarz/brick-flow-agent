@@ -1,12 +1,13 @@
 import { ImpactDust } from './ImpactDust'
 import { useMemo } from 'react'
-import { DoubleSide, Quaternion, Vector3 } from 'three'
-import type { ActiveBoulder, DebrisFragment } from '../../lib/catapultBallistics'
+import { CylinderGeometry, DoubleSide, Quaternion, Vector3 } from 'three'
+import type { ActiveBoulder, CatapultVec3, DebrisFragment } from '../../lib/catapultBallistics'
+import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import { DebrisBatch } from './DebrisBatch'
 
 export type SkillVfxEvent = {
   id: number
-  kind: 'blast' | 'collapse-dust' | 'cleave' | 'arrow-hit' | 'spell-hit' | 'heal' | 'ping-move' | 'ping-attack'
+  kind: 'blast' | 'collapse-dust' | 'cleave' | 'arrow-hit' | 'lightning' | 'heal' | 'ping-move' | 'ping-attack'
   x: number
   y: number
   z: number
@@ -14,9 +15,11 @@ export type SkillVfxEvent = {
   pitch?: number
   radius: number
   age: number
+  end?: CatapultVec3
 }
 
 const UP_AXIS = new Vector3(0, 1, 0)
+const lightningSegmentGeometry = new CylinderGeometry(1, 1, 1, 5)
 const tempDir = new Vector3()
 const tempQuat = new Quaternion()
 
@@ -39,6 +42,52 @@ const SPARK_OFFSETS: [number, number, number][] = [
   [-0.2, 0.4, -1.05],
 ]
 
+const LightningArc = ({ fx, end }: { fx: SkillVfxEvent; end: CatapultVec3 }) => {
+  const source = new Vector3(fx.x, fx.y, fx.z)
+  const target = new Vector3(end.x, end.y, end.z)
+  const axis = target.clone().sub(source)
+  const length = axis.length()
+  if (length < 0.001 || fx.age < 0) return null
+  axis.divideScalar(length)
+  const across = axis.clone().cross(Math.abs(axis.y) > 0.9 ? new Vector3(1, 0, 0) : UP_AXIS).normalize()
+  const upward = axis.clone().cross(across)
+  const count = Math.min(12, Math.max(4, Math.ceil(length * 1.5)))
+  const flicker = Math.floor(fx.age * 24)
+  const opacity = Math.max(0, 1 - fx.age / worldLightningEffectSeconds)
+  const points = Array.from({ length: count + 1 }, (_, index) => {
+    const t = index / count
+    const amplitude = Math.sin(Math.PI * t) * Math.min(0.28, length * 0.09)
+    return source.clone().lerp(target, t)
+      .addScaledVector(across, Math.sin(fx.id + index * 9.7 + flicker * 3.4) * amplitude)
+      .addScaledVector(upward, Math.cos(fx.id + index * 6.3 + flicker * 2.2) * amplitude)
+  })
+  return (
+    <group name="lightning-arc">
+      {points.slice(1).map((point, index) => {
+        const from = points[index]
+        const midpoint = from.clone().lerp(point, 0.5)
+        const direction = point.clone().sub(from)
+        const segmentLength = direction.length()
+        const rotation = new Quaternion().setFromUnitVectors(UP_AXIS, direction.normalize())
+        return (
+          <group key={index} position={midpoint} quaternion={rotation}>
+            <mesh geometry={lightningSegmentGeometry} scale={[0.043, segmentLength + 0.025, 0.043]} raycast={() => null}>
+              <meshBasicMaterial color="#eefcff" transparent opacity={opacity} depthWrite={false} />
+            </mesh>
+            <mesh geometry={lightningSegmentGeometry} scale={[0.105, segmentLength + 0.04, 0.105]} raycast={() => null}>
+              <meshBasicMaterial color="#67b5ff" transparent opacity={opacity * 0.4} depthWrite={false} />
+            </mesh>
+          </group>
+        )
+      })}
+      <mesh position={target} scale={0.16 + opacity * 0.1} raycast={() => null}>
+        <octahedronGeometry args={[1, 0]} />
+        <meshBasicMaterial color="#bcecff" transparent opacity={opacity * 0.75} depthWrite={false} />
+      </mesh>
+    </group>
+  )
+}
+
 export const ThirdPersonSkillVfx = ({
   projectiles,
   effects,
@@ -54,29 +103,6 @@ export const ThirdPersonSkillVfx = ({
     <group>
       {/* Projectiles with velocity-aligned arrows and smoky boulder wakes */}
       {projectiles.map((proj) => {
-        if (proj.kind === 'spell') {
-          const quat = getArrowQuaternion(proj.vx, proj.vy, proj.vz)
-          return (
-            <group key={proj.id}>
-              <group position={[proj.x, proj.y, proj.z]} quaternion={quat}>
-                <mesh scale={[1, 1.9, 1]} raycast={() => null}>
-                  <octahedronGeometry args={[.25]} />
-                  <meshBasicMaterial color="#f0dcff" toneMapped={false} />
-                </mesh>
-                <mesh rotation={[Math.PI / 2, 0, proj.age * 12]} raycast={() => null}>
-                  <ringGeometry args={[.29, .34, 6]} />
-                  <meshBasicMaterial color="#a78bfa" side={DoubleSide} transparent opacity={.82} depthWrite={false} />
-                </mesh>
-              </group>
-              {trailSteps.map((dt, index) => (
-                <mesh key={dt} position={[proj.x - proj.vx * dt, proj.y - proj.vy * dt, proj.z - proj.vz * dt]} raycast={() => null}>
-                  <octahedronGeometry args={[.21 - index * .033]} />
-                  <meshBasicMaterial color={index % 2 === 0 ? '#a78bfa' : '#d8b4fe'} transparent opacity={.7 - index * .15} depthWrite={false} />
-                </mesh>
-              ))}
-            </group>
-          )
-        }
         if (proj.kind === 'arrow') {
           const quat = getArrowQuaternion(proj.vx, proj.vy, proj.vz)
           return (
@@ -219,17 +245,17 @@ export const ThirdPersonSkillVfx = ({
           )
         }
 
-        if (fx.kind === 'arrow-hit' || fx.kind === 'spell-hit') {
-          const spell = fx.kind === 'spell-hit'
-          const duration = spell ? 0.5 : 0.36
-          const t = Math.min(1, fx.age / duration)
+        if (fx.kind === 'lightning' && fx.end) return <LightningArc key={fx.id} fx={fx} end={fx.end} />
+
+        if (fx.kind === 'arrow-hit') {
+          const t = Math.min(1, fx.age / 0.36)
           const alpha = 1 - t
           const scale = 0.35 + t * 1.4
           return (
             <group key={fx.id} position={[fx.x, fx.y, fx.z]}>
-              <mesh rotation={spell ? [0, fx.yaw, t * .9] : [-Math.PI / 2, 0, 0]} scale={[scale, scale, 1]} raycast={() => null}>
-                <ringGeometry args={[spell ? .73 : .6, .95, spell ? 6 : 20]} />
-                <meshBasicMaterial color={spell ? '#a78bfa' : '#34d399'} transparent opacity={alpha * 0.85} side={DoubleSide} depthWrite={false} />
+              <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[scale, scale, 1]} raycast={() => null}>
+                <ringGeometry args={[.6, .95, 20]} />
+                <meshBasicMaterial color="#34d399" transparent opacity={alpha * 0.85} side={DoubleSide} depthWrite={false} />
               </mesh>
               {SPARK_OFFSETS.slice(0, 5).map(([sx, sy, sz], idx) => (
                 <mesh
@@ -239,7 +265,7 @@ export const ThirdPersonSkillVfx = ({
                   raycast={() => null}
                 >
                   <octahedronGeometry args={[1, 0]} />
-                  <meshBasicMaterial color={spell ? '#f0dcff' : '#a7f3d0'} transparent opacity={alpha} depthWrite={false} />
+                  <meshBasicMaterial color="#a7f3d0" transparent opacity={alpha} depthWrite={false} />
                 </mesh>
               ))}
             </group>

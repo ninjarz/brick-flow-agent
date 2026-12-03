@@ -368,6 +368,8 @@ describe('world scenario import', () => {
     }
     expect(batteries).toHaveLength(12)
     expect(batteries.filter(({ id }) => !batteriesThatFired.has(id)).map(({ name }) => name)).toEqual([])
+    const redBatteries = battle.entities.filter(({ definitionId, factionId }) => definitionId === 'catapult' && factionId === 'red')
+    expect(redBatteries.some(({ health, maxHealth }) => health < maxHealth)).toBe(true)
     expect(bricks.length).toBeLessThan(plan.bricks.length)
   }, 20_000)
 
@@ -377,7 +379,7 @@ describe('world scenario import', () => {
     const { plan, world } = startWorldScenario(asset, deterministicIds())!
     const archers = world.entities.filter(({ definitionId, factionId }) => definitionId === 'archer' && factionId === 'blue')
     expect(world.entities).toHaveLength(118)
-    expect(archers).toHaveLength(26)
+    expect(archers).toHaveLength(28)
     const bounds = createWorldObstacleIndex(plan.bricks).bounds
     const { body } = worldEntityDefinitionById.get('archer')!
     if (body.shape !== 'capsule') throw new Error('Expected a capsule-shaped archer')

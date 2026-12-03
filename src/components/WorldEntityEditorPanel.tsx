@@ -150,7 +150,9 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
         {definition && (
           <span>{t('worldEntity.combatStats', {
             damage: definition.combat.damage,
-            range: definition.combat.attackRangeStuds,
+            range: definition.combat.projectileKind === 'stone' && definition.combat.minimumRangeStuds
+              ? `${definition.combat.minimumRangeStuds}–${definition.combat.attackRangeStuds}`
+              : definition.combat.attackRangeStuds,
             cooldown: definition.combat.cooldownSeconds,
           })}</span>
         )}

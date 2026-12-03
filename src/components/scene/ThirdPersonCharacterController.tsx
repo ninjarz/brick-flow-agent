@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
+import { Box3, BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { findNearestWorldImpactBrick } from '../../lib/worldDestruction'
-import { worldSpellSpeedStudsPerSecond } from '../../lib/worldProjectiles'
+import { canWorldLightningHit, createWorldClearSegmentTest, getWorldLightningChain } from '../../lib/worldSimulation'
+import { getWorldEntityCollisionRadius } from '../../lib/worldEntityCollision'
+import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { updateBlastReticleUniforms } from '../../lib/cameraPeekShader'
 import {
@@ -91,7 +93,7 @@ const getEffectDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'arrow-hit') return 0.36
   if (kind === 'heal') return 0.85
   if (kind === 'ping-move' || kind === 'ping-attack') return 3.2
-  if (kind === 'spell-hit') return .5
+  if (kind === 'lightning') return worldLightningEffectSeconds
   return 0.95
 }
 
@@ -102,6 +104,7 @@ export type FirstPersonCombatHit = {
   radius: number
   damage: number
   splashRatio: number
+  lightningDamage?: ReadonlyMap<string, number>
   healAllies?: boolean
   healAmount?: number
   canHealSelf?: boolean
@@ -909,17 +912,48 @@ export const ThirdPersonCharacterController = ({
           playArrowShotSound()
           visualsDirty = true
         } else if (isMage) {
-          bouldersRef.current.push({
-            id: nextProjectileIdRef.current++,
-            kind: 'spell',
-            x: next.x,
-            y: next.y + eyeOffsetY,
-            z: next.z,
-            vx: forwardVec.x * worldSpellSpeedStudsPerSecond,
-            vy: forwardVec.y * worldSpellSpeedStudsPerSecond,
-            vz: forwardVec.z * worldSpellSpeedStudsPerSecond,
-            age: 0,
-          })
+          raycaster.setFromCamera(CENTER_NDC, camera)
+          const ray = raycaster.ray
+          const origin = ray.origin
+          const isClear = createWorldClearSegmentTest(bricksRef.current)
+          const bounds = new Box3()
+          const contact = new Vector3()
+          let primary: WorldEntity | undefined
+          let nearest = definition.combat.attackRangeStuds
+          for (const enemy of worldEntitiesRef.current) {
+            if (!canWorldLightningHit(activeEntity, enemy)) continue
+            const { x, y, z } = enemy.transform
+            const radius = getWorldEntityCollisionRadius(enemy)
+            const height = worldEntityDefinitionById.get(enemy.definitionId)?.body.heightStuds ?? 4.8
+            bounds.min.set(x - radius, y, z - radius)
+            bounds.max.set(x + radius, y + height, z + radius)
+            if (!ray.intersectBox(bounds, contact)) continue
+            const distance = origin.distanceTo(contact)
+            if (distance > nearest || !isClear(origin, contact)) continue
+            primary = enemy
+            nearest = distance
+          }
+          const chain = primary ? getWorldLightningChain(activeEntity, primary, definition.combat.damage,
+            () => worldEntitiesRef.current, isClear) : []
+          const staffTip = new Vector3(0.44, -0.34, -0.58).applyQuaternion(camera.quaternion).add(origin)
+          const appendArc = (from: CatapultVec3, end: CatapultVec3, age: number) => {
+            effectsRef.current.push({
+              id: nextProjectileIdRef.current++,
+              kind: 'lightning',
+              x: from.x, y: from.y, z: from.z,
+              end, age, yaw: 0, radius: 0,
+            })
+          }
+          if (chain.length > 0 && entityId) {
+            chain.forEach((strike, hop) => appendArc(hop === 0 ? staffTip : chain[hop - 1].point, strike.point, -hop * 0.045))
+            onCombatHitRef.current?.({
+              actorId: entityId, roleId, impact: chain[0].point, radius: 0, damage: definition.combat.damage, splashRatio: 0,
+              lightningDamage: new Map(chain.map(strike => [strike.targetId, strike.damage])),
+            })
+          } else {
+            const end = ray.at(1.7, new Vector3())
+            if (isClear(origin, end)) appendArc(staffTip, end, 0)
+          }
           playSpellCastSound()
           visualsDirty = true
         } else if (roleId === 'priest') {
@@ -997,8 +1031,9 @@ export const ThirdPersonCharacterController = ({
       const surviving: ActiveBoulder[] = []
       const others = worldEntitiesRef.current
       for (const projectile of bouldersRef.current) {
-        const spell = projectile.kind === 'spell'
-        const lifetime = spell ? (definition?.combat.attackRangeStuds ?? 14) / worldSpellSpeedStudsPerSecond : 5
+        const lifetime = projectile.kind === 'arrow' && definition
+          ? Math.min(5, definition.combat.attackRangeStuds / Math.max(0.001, Math.hypot(projectile.vx, projectile.vz)))
+          : 5
         const { boulder: moved, impact: brickImpact } = stepCatapultBoulder(projectile, collider, Math.min(deltaSeconds, lifetime - projectile.age))
         let impact = brickImpact
         if (!impact && moved.age > 0.06) {
@@ -1006,7 +1041,6 @@ export const ThirdPersonCharacterController = ({
           for (let i = 0; i < others.length; i++) {
             const other = others[i]
             if (other.id === entityId || other.health <= 0) continue
-            if (spell && activeEntity.factionId !== 'neutral' && other.factionId === activeEntity.factionId) continue
             const otherDef = worldEntityDefinitionById.get(other.definitionId)
             const otherH = otherDef?.body.heightStuds ?? 4.8
             const dx = moved.x - other.transform.x
@@ -1025,8 +1059,6 @@ export const ThirdPersonCharacterController = ({
           if (projectile.kind === 'stone') {
             playExplosionSound()
             triggerImpactDestruction(impact, CATAPULT_BLAST_RADIUS, true, 'blast')
-          } else if (spell) {
-            triggerImpactDestruction(impact, .75, false, 'spell-hit', Math.atan2(moved.vx, moved.vz))
           } else {
             playBrickBreakSound()
             triggerImpactDestruction(impact, 1.15, false, 'arrow-hit')

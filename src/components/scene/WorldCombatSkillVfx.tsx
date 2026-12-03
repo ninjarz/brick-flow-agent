@@ -8,7 +8,7 @@ import {
   type ActiveBoulder,
   type DebrisFragment,
 } from '../../lib/catapultBallistics'
-import { getWorldProjectileFlightSeconds, getWorldProjectileVisuals, sampleWorldProjectilePosition } from '../../lib/worldProjectiles'
+import { getWorldProjectileFlightSeconds, getWorldProjectileVisuals, sampleWorldProjectilePosition, worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import {
   getSpatialSoundGain,
   playArrowShotSound,
@@ -33,12 +33,13 @@ type ScheduledWorldSkillFx = {
   z: number
   yaw: number
   radius: number
+  end?: SkillVfxEvent['end']
+  playLightningCast?: boolean
 }
 
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.45
   if (kind === 'arrow-hit') return 0.42
-  if (kind === 'spell-hit') return 0.5
   if (kind === 'heal') return 0.9
   return .95
 }
@@ -67,9 +68,11 @@ export const WorldCombatSkillVfx = ({
   const scheduled = useMemo(() => {
     const entityById = new Map(entities.map((entity) => [entity.id, entity]))
     const items: ScheduledWorldSkillFx[] = []
+    const lightningHops = new Map<string, number>()
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]
-      if ((ev.type !== 'attack' && ev.type !== 'revive') || elapsedSeconds - ev.timeSeconds > 3) continue
+      const lightningDamage = ev.type === 'damage' && ev.projectileKind === 'spell' && ev.origin && ev.impactPoint
+      if ((ev.type !== 'attack' && ev.type !== 'revive' && !lightningDamage) || elapsedSeconds - ev.timeSeconds > 3) continue
       const actor = entityById.get(ev.actorId)
       const target = ev.targetId ? entityById.get(ev.targetId) : undefined
       const actorDef = actor ? worldEntityDefinitionById.get(actor.definitionId) : undefined
@@ -133,17 +136,25 @@ export const WorldCombatSkillVfx = ({
           yaw,
           radius: CATAPULT_BLAST_RADIUS + 0.6,
         })
-      } else if (ev.projectileKind === 'arrow' || ev.projectileKind === 'spell' || roleId === 'archer' || roleId === 'mage') {
-        const projectile = ev.projectileKind === 'spell' || roleId === 'mage' ? 'spell' : 'arrow'
-        const kind = projectile === 'spell' ? 'spell-hit' : 'arrow-hit'
-        const flight = getWorldProjectileFlightSeconds(projectile, dist)
-        const startAt = ev.timeSeconds + flight
-        const duration = getSkillDuration(kind)
+      } else if (ev.projectileKind === 'spell' || roleId === 'mage') {
+        const cast = `${ev.actorId}:${ev.timeSeconds}`
+        const hop = lightningDamage ? (lightningHops.get(cast) ?? 0) + 1 : 0
+        lightningHops.set(cast, hop)
+        const startAt = ev.timeSeconds + hop * 0.045
+        if (elapsedSeconds - startAt > worldLightningEffectSeconds) continue
+        items.push({
+          eventId: ev.id, id: numericId, kind: 'lightning',
+          startTimeSeconds: startAt, durationSeconds: worldLightningEffectSeconds,
+          ...origin, end: impact, yaw, radius: 0, playLightningCast: hop === 0,
+        })
+      } else if (ev.projectileKind === 'arrow' || roleId === 'archer') {
+        const startAt = ev.timeSeconds + getWorldProjectileFlightSeconds('arrow', dist)
+        const duration = getSkillDuration('arrow-hit')
         if (elapsedSeconds - startAt > duration + 0.2) continue
         items.push({
           eventId: ev.id,
           id: numericId,
-          kind,
+          kind: 'arrow-hit',
           startTimeSeconds: startAt,
           durationSeconds: duration,
           x: impact.x,
@@ -267,7 +278,6 @@ export const WorldCombatSkillVfx = ({
           const gain = getSpatialSoundGain(dist)
           if (gain > 0.01) {
             if (p.kind === 'stone') playCatapultLaunchSound(gain)
-            else if (p.kind === 'spell') playSpellCastSound(gain)
             else playArrowShotSound(gain)
           }
         }
@@ -312,6 +322,7 @@ export const WorldCombatSkillVfx = ({
               if (fx.kind === 'blast') playExplosionSound(gain)
               else if (fx.kind === 'cleave') playSwordSwingSound(gain)
               else if (fx.kind === 'heal') playHealRepairSound(gain)
+              else if (fx.playLightningCast) playSpellCastSound(gain)
             }
           }
         }
@@ -323,6 +334,7 @@ export const WorldCombatSkillVfx = ({
           z: fx.z,
           yaw: fx.yaw,
           radius: fx.radius,
+          end: fx.end,
           age,
         })
       }

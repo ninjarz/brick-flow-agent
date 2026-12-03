@@ -2,6 +2,9 @@ import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldEvent, WorldProjectileKind } from '../types/world'
 
 export const worldSpellSpeedStudsPerSecond = 24
+export const worldLightningJumpRangeStuds = 2.8
+export const worldLightningDamageFactors = [1, 0.7, 0.5] as const
+export const worldLightningEffectSeconds = 0.3
 
 export type WorldProjectileVisual = {
   id: string
@@ -62,7 +65,7 @@ export const getWorldProjectileVisuals = (
       y: target.transform.y + (targetDefinition?.body.heightStuds ?? 2) * 0.55,
       z: target.transform.z,
     } : undefined)
-    if (!kind || !start || !end) return []
+    if (!kind || kind === 'spell' || !start || !end) return []
     const distance = Math.hypot(end.x - start.x, end.z - start.z)
     const lifetimeSeconds = getWorldProjectileFlightSeconds(kind, distance)
     if (elapsedSeconds - event.timeSeconds > lifetimeSeconds + 0.15) return []
