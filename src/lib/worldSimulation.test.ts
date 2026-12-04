@@ -102,6 +102,45 @@ describe('WorldEntity simulation', () => {
     }
   })
 
+  it('backs off a blocked autonomous battery pursuit and shoots again when the enemy enters range', () => {
+    const catapult = createWorldEntity(worldEntityDefinitionById.get('catapult')!, {
+      id: 'trapped-battery', factionId: 'blue', transform: { x: -10, z: 0, rotationRadians: Math.PI / 2 },
+    })
+    const enemy = createWorldEntity(worldEntityDefinitionById.get('archer')!, {
+      id: 'far-enemy', factionId: 'red', controller: 'player', transform: { x: 13, z: 0 },
+    })
+    const enclosure = [
+      ...[-16, -6].flatMap(x => [-5, -1, 3].map(z => makeBrick('brick-2x4', 'gray', x, 0, z, 1))),
+      ...[-6, 5].flatMap(z => [-14, -10, -6].map(x => makeBrick('brick-2x4', 'gray', x, 0, z))),
+    ]
+    const world = {
+      ...createEmptyWorldState('blocked-battery'),
+      entities: [{
+        ...catapult, activeCommand: { type: 'attack' as const, autonomous: true, target: { kind: 'entity' as const, id: enemy.id } },
+      }, enemy],
+    }
+    const ordered = stepWorldSimulation({
+      ...world,
+      entities: [{ ...world.entities[0], activeCommand: { type: 'attack', target: { kind: 'entity', id: enemy.id } } }, enemy],
+    }, enclosure)
+    expect(ordered.entities[0].activeCommand).toMatchObject({ type: 'attack', target: { id: enemy.id } })
+    let blocked = stepWorldSimulation(world, enclosure)
+    for (let step = 0; step < 12 && blocked.entities[0].activeCommand; step += 1) {
+      blocked = stepWorldSimulation(blocked, enclosure)
+    }
+    expect(blocked.entities[0].activeCommand).toBeUndefined()
+    expect(blocked.entities[0].autonomy.rangedRetryAfter?.[enemy.id]).toBeGreaterThan(blocked.elapsedSeconds)
+    const waiting = stepWorldSimulation(blocked, enclosure)
+    expect(waiting.entities[0].activeCommand).toBeUndefined()
+    let openShot = stepWorldSimulation({
+      ...waiting,
+      entities: [waiting.entities[0], { ...enemy, transform: { ...enemy.transform, x: 4 } }],
+    }, enclosure)
+    expect(openShot.entities[0].activeCommand).toMatchObject({ type: 'attack', target: { id: enemy.id } })
+    for (let step = 0; step < 18; step += 1) openShot = stepWorldSimulation(openShot, enclosure)
+    expect(openShot.events).toContainEqual(expect.objectContaining({ type: 'attack', actorId: catapult.id, targetId: enemy.id }))
+  })
+
   it('jumps onto a reachable platform to engage an elevated enemy', () => {
     const knight = worldEntityDefinitionById.get('knight')!
     const pursuer = createWorldEntity(knight, { id: 'pursuer', factionId: 'red', transform: { x: -1.25, z: 1, rotationRadians: Math.PI / 2 } })
@@ -929,6 +968,10 @@ describe('WorldEntity simulation', () => {
     }, [], 0.1)
     expect(next.entities[2].health).toBe(40)
     expect(next.entities[1].behaviorState).toBe('reviving')
+    expect(next.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'heal', actorId: nearbyHealer.id, targetId: battery.id, amount: 10 }),
+    ]))
+    expect(next.events.some(event => event.type === 'revive')).toBe(false)
   })
 
   it('does not acquire hostile units outside its perception radius', () => {

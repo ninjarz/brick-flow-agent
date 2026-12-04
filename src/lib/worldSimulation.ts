@@ -1,5 +1,6 @@
 import { addWorldCombatTotals } from './worldCombatTotals'
 import { getWorldKnockdownRecoveryAt, recordWorldCombatNumber } from './worldCombatPresentation'
+import { stableEntityNumber } from './worldEntityCore'
 import { worldNavigationPaddingStuds } from './worldCoordinates'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { brickById } from '../data/basicBricks'
@@ -22,6 +23,10 @@ import {
   type WorldEntityOccupancyIndex,
 } from './worldEntityCollision'
 
+const decisionKey = (entity: WorldEntity) => entity.autonomy.decisionKey ?? entity.id
+const compareByDecisionKey = (left: WorldEntity, right: WorldEntity) =>
+  decisionKey(left).localeCompare(decisionKey(right)) || left.id.localeCompare(right.id)
+
 export const worldSimulationStepSeconds = 0.1
 const navigationGridStuds = 0.5
 const navigationMarginStuds = 8
@@ -30,6 +35,7 @@ const maximumNavigationGoalSearchRadiusStuds = 64
 const maxNavigationNodes = 3_000
 const maxEventHistory = 500
 const arrivalDistanceStuds = 0.35
+const blockedRangedRetrySeconds = 1.25
 const priestHealRangeStuds = 6.5
 const priestEscortRangeStuds = 4.2
 const guardDetectionRadiusStuds = 8
@@ -277,7 +283,7 @@ export const getWorldLightningChain = (
       if (hit.has(candidate.id) || !canWorldLightningHit(actor, candidate)) continue
       const to = getWorldLightningPoint(candidate)
       const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
-      if (distance > nearest || (distance === nearest && next && candidate.id >= next.id) || !isClear(from, to)) continue
+      if (distance > nearest || (distance === nearest && next && compareByDecisionKey(candidate, next) >= 0) || !isClear(from, to)) continue
       next = candidate
       nearest = distance
     }
@@ -884,7 +890,7 @@ const findBestEnemy = (
       - highValueBonus
       - (threateningSelf ? detectionRange * 2 : 0)
       - (threateningAlly ? detectionRange : 0)
-    if (score > bestScore || (score === bestScore && best && candidate.id.localeCompare(best.id) >= 0)) continue
+    if (score > bestScore || (score === bestScore && best && compareByDecisionKey(candidate, best) >= 0)) continue
     best = candidate
     bestScore = score
   }
@@ -984,13 +990,13 @@ const findNearestReviveTarget = (
 }
 
 const nextSocialDecisionDelay = (entity: WorldEntity, elapsedSeconds: number) => {
-  const key = `${entity.id}:${Math.floor(elapsedSeconds)}`
-  const hash = [...key].reduce((value, character) => Math.imul(value ^ character.charCodeAt(0), 16777619) >>> 0, 2166136261)
+  const key = `${decisionKey(entity)}:${Math.floor(elapsedSeconds)}`
+  const hash = stableEntityNumber(key)
   return 7 + (hash % 6) + (1 - entity.mind.spark.initiative) * 8
 }
 
 const deterministicChoice = <T,>(values: readonly T[], key: string) => {
-  const hash = [...key].reduce((value, character) => Math.imul(value ^ character.charCodeAt(0), 16777619) >>> 0, 2166136261)
+  const hash = stableEntityNumber(key)
   return values[hash % values.length]
 }
 
@@ -1002,7 +1008,7 @@ const createConversationSpeech = (
 ): WorldEntity['speech'] => ({
   message: deterministicChoice(
     reply ? ['chat-reply', 'chat-agree'] as const : ['chat-greeting', 'chat-question', 'chat-support'] as const,
-    `${speaker.id}:${listener.id}:${Math.floor(timeSeconds / 5)}`,
+    `${decisionKey(speaker)}:${decisionKey(listener)}:${Math.floor(timeSeconds / 5)}`,
   ),
   targetName: listener.name,
   expiresAtSeconds: timeSeconds + conversationSpeechDurationSeconds,
@@ -1027,12 +1033,7 @@ const turnEntityToward = (
   return normalizeAngleRadians(entity.transform.rotationRadians + appliedTurn)
 }
 
-const stableDirectionRadians = (entityId: string) => {
-  const hash = [...entityId].reduce((value, character) => (
-    Math.imul(value ^ character.charCodeAt(0), 16777619) >>> 0
-  ), 2166136261)
-  return hash / 0xffffffff * Math.PI * 2
-}
+const stableDirectionRadians = (key: string) => stableEntityNumber(key) / 0xffffffff * Math.PI * 2
 
 const getContactAttackApproachPoint = (
   entity: WorldEntity,
@@ -1054,7 +1055,7 @@ const getContactAttackApproachPoint = (
           )
         )
     })
-    .sort((left, right) => left.id.localeCompare(right.id))
+    .sort(compareByDecisionKey)
   const actorIndex = Math.max(0, contactAttackers.findIndex((candidate) => candidate.id === entity.id))
   const averageApproachPoint = contactAttackers.reduce(
     (point, candidate) => ({
@@ -1067,7 +1068,7 @@ const getContactAttackApproachPoint = (
   const approachDz = averageApproachPoint.z - targetEntity.transform.z
   const baseAngle = Math.hypot(approachDx, approachDz) > 0.001
     ? Math.atan2(approachDx, approachDz)
-    : stableDirectionRadians(targetEntity.id)
+    : stableDirectionRadians(decisionKey(targetEntity))
   const angleSpacing = contactAttackers.length > 1
     ? Math.min(Math.PI / 3, Math.PI * 2 / contactAttackers.length)
     : 0
@@ -1123,7 +1124,7 @@ const getRangedAttackApproachPoint = (
           )
         )
     })
-    .sort((left, right) => left.id.localeCompare(right.id))
+    .sort(compareByDecisionKey)
   const actorIndex = Math.max(0, rangedAttackers.findIndex((candidate) => candidate.id === entity.id))
   const averageApproachPoint = rangedAttackers.reduce(
     (point, candidate) => ({
@@ -1136,7 +1137,7 @@ const getRangedAttackApproachPoint = (
   const approachDz = averageApproachPoint.z - targetEntity.transform.z
   const baseAngle = Math.hypot(approachDx, approachDz) > 0.001
     ? Math.atan2(approachDx, approachDz)
-    : stableDirectionRadians(targetEntity.id)
+    : stableDirectionRadians(decisionKey(targetEntity))
   const angleSpacing = rangedAttackers.length > 1
     ? Math.min(Math.PI / 8, Math.PI * 2 / rangedAttackers.length)
     : 0
@@ -1167,7 +1168,7 @@ const getWanderDestination = (
   const center = entity.controller === 'player'
     ? entity.transform
     : { ...entity.transform, ...(entity.autonomy.home ?? entity.transform) }
-  const startingDirection = stableDirectionRadians(`${entity.id}:${seed}`)
+  const startingDirection = stableDirectionRadians(`${decisionKey(entity)}:${seed}`)
   for (let attempt = 0; attempt < wanderDestinationAttempts; attempt += 1) {
     const direction = startingDirection + attempt * Math.PI * (3 - Math.sqrt(5))
     const radius = minimumWanderRadiusStuds
@@ -1191,7 +1192,7 @@ const getRetreatPoint = (entity: WorldEntity, targetPoint: Point, minimumRangeSt
   let dz = entity.transform.z - targetPoint.z
   let distance = Math.hypot(dx, dz)
   if (distance < 0.001) {
-    const direction = stableDirectionRadians(entity.id)
+    const direction = stableDirectionRadians(decisionKey(entity))
     dx = Math.sin(direction)
     dz = Math.cos(direction)
     distance = 1
@@ -1332,7 +1333,7 @@ const tryTabsSteeringMove = (
   const blendLen = Math.hypot(blendX, blendZ)
   const baseDirX = blendLen > 0.05 ? blendX / blendLen : seekX
   const baseDirZ = blendLen > 0.05 ? blendZ / blendLen : seekZ
-  const probeAngles = stableDirectionRadians(entity.id) >= Math.PI
+  const probeAngles = stableDirectionRadians(decisionKey(entity)) >= Math.PI
     ? tabsSteeringProbeAnglesLeft
     : tabsSteeringProbeAnglesRight
 
@@ -1840,7 +1841,7 @@ export const stepWorldSimulation = (
       // TABS shockwave launch: blast nearby minifigures (including wall archers!) into a tumbling arc
       const current = entities[otherIndex]
       if (current.definitionId !== 'catapult' && current.controller !== 'player' && (current.health > 0 || otherIndex === primaryTargetIndex || dist <= damageRadius)) {
-        const dirAngle = dist > 0.05 ? Math.atan2(dx, dz) : stableDirectionRadians(`${current.id}:${Math.floor(timeSeconds * 10)}`)
+        const dirAngle = dist > 0.05 ? Math.atan2(dx, dz) : stableDirectionRadians(`${decisionKey(current)}:${Math.floor(timeSeconds * 10)}`)
         const dirX = Math.sin(dirAngle)
         const dirZ = Math.cos(dirAngle)
         const strength = Math.max(0.3, 1 - (dist / shockwaveRadius) * 0.65)
@@ -2142,6 +2143,8 @@ export const stepWorldSimulation = (
       return range <= unitDefinition.combat.attackRangeStuds + highGroundBonus
         && (stone ? range >= (unitDefinition.combat.minimumRangeStuds ?? 0) : hasLineOfSight(entity, candidate))
     }
+    const canPursueEnemy = (candidate: WorldEntity) =>
+      (entity.autonomy.rangedRetryAfter?.[candidate.id] ?? 0) <= timeSeconds
     const getLightningClusterBonus = unitDefinition?.combat.projectileKind === 'spell' ? (candidate: WorldEntity) => {
       const chain = getWorldLightningChain(entity, candidate, 0, nearbyLightningTargets, isLightningPathClear)
       return Math.max(0, chain.length - 1) * 2
@@ -2225,7 +2228,8 @@ export const stepWorldSimulation = (
     if (!activeCommand && entity.controller !== 'player' && !options.suspendAutomaticControllers) {
       const definition = unitDefinition
       const reviveTarget = definition?.support ? findNearestReviveTarget(entity, entities, canChooseReviveTarget) : undefined
-      const partyTarget = reviveTarget || holdingWallPost ? undefined : findPartyCombatTarget(entity, entities, world.parties, timeSeconds)
+      const partyEnemy = reviveTarget || holdingWallPost ? undefined : findPartyCombatTarget(entity, entities, world.parties, timeSeconds)
+      const partyTarget = partyEnemy && (!ruleRanged || canPursueEnemy(partyEnemy) || canShootNow(partyEnemy)) ? partyEnemy : undefined
       const localEnemy = reviveTarget ? undefined : partyTarget ?? (ruleRanged ? findShootableEnemy() : undefined)
         ?? (holdingWallPost ? undefined : findBestEnemy(
         entity,
@@ -2234,6 +2238,7 @@ export const stepWorldSimulation = (
         timeSeconds,
         meleeAttackersByTargetId,
         entities,
+        ruleRanged ? canPursueEnemy : undefined,
       ))
       // Once a faction battle is underway, idle units reinforce across the whole battlefield instead of freezing out of range
       const factionInCombat = !localEnemy && !reviveTarget && !holdingWallPost && entity.factionId !== 'neutral' && (
@@ -2247,6 +2252,7 @@ export const stepWorldSimulation = (
         && sharesAutonomousStoryline(entity, candidate)
         && candidate.factionId !== 'neutral'
         && candidate.factionId !== entity.factionId
+        && (!ruleRanged || canPursueEnemy(candidate))
       )) : undefined)
       if (reviveTarget) {
         reviveAssignments.set(reviveTarget.id, {
@@ -2315,7 +2321,7 @@ export const stepWorldSimulation = (
               combat: recordWorldCombatNumber(ally.combat, 'heal', healAmount, timeSeconds),
             }
             recordCombatTotals(entity.id, { healing: healAmount })
-            events.push(makeEvent(timeSeconds, 'revive', entity.id, ally.id, healAmount))
+            events.push(makeEvent(timeSeconds, 'heal', entity.id, ally.id, healAmount, { impactPoint: ally.transform }))
             entity = {
               ...entity,
               combat: {
@@ -2370,7 +2376,7 @@ export const stepWorldSimulation = (
         const decisionSeed = Math.floor(timeSeconds * 10)
         const socialTargetIsClose = socialTarget && distance2d(entity.transform, socialTarget.transform)
           <= getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(socialTarget) + arrivalDistanceStuds
-        const socialRoll = Math.abs(stableDirectionRadians(`${entity.id}:${decisionSeed}`)) / Math.PI
+        const socialRoll = Math.abs(stableDirectionRadians(`${decisionKey(entity)}:${decisionSeed}`)) / Math.PI
         const shouldSocialize = socialTarget
           && (
             (socialTargetIsClose && entity.mind.spark.initiative >= 0.35)
@@ -2557,7 +2563,7 @@ export const stepWorldSimulation = (
             },
           }
           recordCombatTotals(entity.id, { healing: restoredHealth })
-          events.push(makeEvent(timeSeconds, 'revive', entity.id, reviveTarget.id, restoredHealth))
+          events.push(makeEvent(timeSeconds, 'revive', entity.id, reviveTarget.id, restoredHealth, { impactPoint: reviveTarget.transform }))
           entity = {
             ...entity,
             activeCommand: undefined,
@@ -2948,6 +2954,7 @@ export const stepWorldSimulation = (
                 const ally = entities[bestAllyIndex]
                 const healedAmount = Math.min(8, ally.maxHealth - ally.health)
                 recordCombatTotals(entity.id, { healing: healedAmount })
+                events.push(makeEvent(timeSeconds, 'heal', entity.id, ally.id, healedAmount, { impactPoint: ally.transform }))
                 entities[bestAllyIndex] = {
                   ...ally,
                   health: Math.min(ally.maxHealth, ally.health + 8),
@@ -3127,6 +3134,17 @@ export const stepWorldSimulation = (
       && !definition.combat.projectileKind
     ) {
       entity = { ...entity, activeCommand: undefined, combat: { ...entity.combat, attackTargetId: undefined } }
+    }
+    if (ruleRanged && !options.suspendAutomaticControllers && activeCommand.type === 'attack' && activeCommand.autonomous
+      && target.kind === 'entity' && entity.behaviorState === 'blocked') {
+      const rangedRetryAfter = Object.fromEntries(Object.entries(entity.autonomy.rangedRetryAfter ?? {})
+        .filter(([, until]) => until > timeSeconds))
+      entity = {
+        ...entity,
+        activeCommand: undefined,
+        combat: { ...entity.combat, attackTargetId: undefined },
+        autonomy: { ...entity.autonomy, rangedRetryAfter: { ...rangedRetryAfter, [target.id]: timeSeconds + blockedRangedRetrySeconds } },
+      }
     }
     if (movement.arrived && !isAttack) {
       if (activeCommand.type === 'follow') {

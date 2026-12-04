@@ -24,6 +24,7 @@ describe('resolveStructuralHitDestruction', () => {
     expect(result.destroyedIds.has(adjacent.id)).toBe(true)
     expect(result.destroyedIds.has(farAway.id)).toBe(false)
     expect(result.bursts).toHaveLength(1)
+    expect(result.bursts[0]).toMatchObject({ bricks: [center, adjacent], masonry: true })
 
     // Re-running with the same processed set is idempotent
     const second = resolveStructuralHitDestruction([center, adjacent, farAway], [], events, processed, 5.2)

@@ -116,8 +116,11 @@ export type WorldEntity = {
     isBlocking?: boolean
   }
   autonomy: {
+    /** Authored identity for AI decisions that must survive imported ID remapping. */
+    decisionKey?: string
     nextDecisionAtSeconds: number
     reviveRetryAfter?: Record<string, number>
+    rangedRetryAfter?: Record<string, number>
     home: { x: number; z: number }
   }
   physics?: {
@@ -153,7 +156,7 @@ export type WorldParty = {
 export type WorldEvent = {
   id: string
   timeSeconds: number
-  type: 'attack' | 'damage' | 'miss' | 'defeated' | 'revive' | 'brick-hit' | 'structure-hit' | 'interaction' | 'object-interaction' | 'command-issued' | 'command-complete'
+  type: 'attack' | 'damage' | 'miss' | 'defeated' | 'heal' | 'revive' | 'brick-hit' | 'structure-hit' | 'interaction' | 'object-interaction' | 'command-issued' | 'command-complete'
   actorId: string
   actorName?: string
   targetId?: string

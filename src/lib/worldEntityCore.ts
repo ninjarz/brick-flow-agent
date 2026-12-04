@@ -48,6 +48,7 @@ export const createWorldEntity = (
   definition: WorldEntityDefinition,
   options: {
     id?: string
+    decisionKey?: string
     name?: string
     description?: string
     factionId?: string
@@ -87,7 +88,8 @@ export const createWorldEntity = (
     behaviorState: 'idle',
     combat: { cooldownRemainingSeconds: 0 },
     autonomy: {
-      nextDecisionAtSeconds: 2 + (stableEntityNumber(id) % 5),
+      ...(options.decisionKey ? { decisionKey: options.decisionKey } : {}),
+      nextDecisionAtSeconds: 2 + (stableEntityNumber(options.decisionKey ?? id) % 5),
       home: {
         x: clampWorldCoordinate(options.transform?.x ?? 0),
         z: clampWorldCoordinate(options.transform?.z ?? 0),

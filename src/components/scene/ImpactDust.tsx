@@ -17,6 +17,7 @@ const fragmentShader = /* glsl */ `
   uniform float uAge;
   uniform float uSeed;
   uniform float uHeat;
+  uniform float uMasonry;
 
   float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -39,21 +40,22 @@ const fragmentShader = /* glsl */ `
     float cloud = 1.0 - smoothstep(.24, .96, edge + (turbulence - .5) * .56);
     float fade = smoothstep(0.0, .12, uAge) * (1.0 - smoothstep(.32, 1.0, uAge));
     vec3 dust = mix(vec3(.23, .18, .14), vec3(.69, .56, .42), turbulence);
+    dust = mix(dust, mix(vec3(.35, .35, .33), vec3(.80, .77, .68), turbulence), uMasonry);
     dust = mix(dust, vec3(1.0, .42, .12), uHeat * (1.0 - smoothstep(0.0, .27, uAge)) * cloud);
     gl_FragColor = vec4(dust, cloud * fade * (.31 + turbulence * .33));
     #include <colorspace_fragment>
   }
 `
 
-export function ImpactDust({ x, y, z, progress, radius, seed, heated }: {
-  x: number; y: number; z: number; progress: number; radius: number; seed: number; heated: boolean
+export function ImpactDust({ x, y, z, progress, radius, seed, heated, masonry = false }: {
+  x: number; y: number; z: number; progress: number; radius: number; seed: number; heated: boolean; masonry?: boolean
 }) {
   const material = useMemo(() => new ShaderMaterial({
     vertexShader,
     fragmentShader,
     transparent: true,
     depthWrite: false,
-    uniforms: { uSize: { value: { x: 1, y: 1 } }, uAge: { value: 0 }, uSeed: { value: 0 }, uHeat: { value: 0 } },
+    uniforms: { uSize: { value: { x: 1, y: 1 } }, uAge: { value: 0 }, uSeed: { value: 0 }, uHeat: { value: 0 }, uMasonry: { value: 0 } },
   }), [])
   useEffect(() => () => material.dispose(), [material])
   const spread = .55 + Math.sqrt(progress) * 1.7
@@ -61,9 +63,10 @@ export function ImpactDust({ x, y, z, progress, radius, seed, heated }: {
   material.uniforms.uSize.value.y = radius * spread * 1.4
   material.uniforms.uAge.value = progress
   material.uniforms.uSeed.value = seed % 67
+  material.uniforms.uMasonry.value = masonry ? 1 : 0
   material.uniforms.uHeat.value = heated ? 1 : 0
   return (
-    <mesh name={heated ? 'siege-impact-dust' : 'siege-collapse-dust'} position={[x, y + .3 + progress * radius * .72, z]}
+    <mesh name={heated ? 'siege-impact-dust' : masonry ? 'siege-masonry-dust' : 'siege-collapse-dust'} position={[x, y + .3 + progress * radius * .72, z]}
       material={material} frustumCulled={false} raycast={() => null}>
       <planeGeometry />
     </mesh>

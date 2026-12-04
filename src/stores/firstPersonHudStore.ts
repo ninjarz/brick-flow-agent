@@ -11,6 +11,7 @@ export type DebrisBurstCue = {
   impact: { x: number; y: number; z: number }
   maxDebris: number
   collapse?: boolean
+  masonry?: boolean
 }
 
 export type FirstPersonHudState = {

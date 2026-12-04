@@ -939,6 +939,27 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   }
   for (const z of [-8, 6]) layCourse(castleWall, [-62, keepFace, z, z + 2], keepCourses - 1, 'tan')
   addRoofBattlements(-62, keepFace, -8, 8, keepCourses, 'blue')
+  // The upper keep has a recessed front gallery under a layered blue roof.
+  const galleryBase = keepCourses
+  layCourse(castleWall, [-60, -54, -4, 4], galleryBase, 'tan')
+  for (let course = galleryBase + 1; course <= galleryBase + 3; course += 1) {
+    layCourse(castleWall, [-60, -58, -4, 4], course, 'gray')
+    for (const z of [-4, 2]) {
+      layCourse(castleWall, [-58, -54, z, z + 2], course, course === galleryBase + 3 ? 'tan' : 'gray')
+    }
+    layCourse(castleWall, [-58, -56, -2, 2], course, 'blue')
+  }
+  const roofBase = galleryBase + 4
+  addLintels(-60, -54, -4, roofBase)
+  const upperRoof: Footprint[] = [
+    [-60, -54, -4, 4],
+    [-59, -55, -3, 3],
+    [-58, -56, -2, 2],
+    [-58, -56, -1, 1],
+  ]
+  upperRoof.forEach((footprint, index) => layCourse(castleWall, footprint, roofBase + 1 + index, index === 3 ? 'tan' : 'blue'))
+  castleWall.push(makeBrick('brick-1x1', 'yellow', -58, (roofBase + 5) * courseHeight, -1))
+  castleWall.push(makeBrick('brick-1x1', 'yellow', -57, (roofBase + 5) * courseHeight, -1))
   addPortalTrim(keepFace, -2, 4, 4)
   castleWall.push(makeBrick('brick-2x4', 'gray', keepFace, 0, -2, 1))
   castleWall.push(makeBrick('plate-2x4', 'gray', keepFace + 2, 0, -2, 1))
@@ -1146,22 +1167,29 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     transform: { x: -40, z, rotationRadians: Math.PI / 2 },
   }))
 
-  const blueBatteries: Array<[number, number]> = [
-    [-20, -36], [-34.5, -24], [-34.5, -14], [-34.5, 0], [-34.5, 14], [-34.5, 24], [-20, 36],
+  const blueBatteries = [
+    { number: 1, x: -20, z: -36 },
+    { number: 2, x: -34.5, z: -24 },
+    { number: 3, x: -34.5, z: -14 },
+    { number: 5, x: -34.5, z: 14 },
+    { number: 6, x: -34.5, z: 24 },
+    { number: 7, x: -20, z: 36 },
   ]
-  const blueCatapults = blueBatteries.map(([x, z], idx) => createWorldEntityDefinition('catapult', {
-    id: `siege-blue-catapult-${idx + 1}`,
-    name: zh ? `守城投石车${idx + 1}` : `Keep Catapult ${idx + 1}`,
+  const blueCatapults = blueBatteries.map(({ number, x, z }) => createWorldEntityDefinition('catapult', {
+    id: `siege-blue-catapult-${number}`,
+    name: zh ? `守城投石车${number}` : `Keep Catapult ${number}`,
     description: zh ? '从庭院和侧翼支援防线的守城投石车。' : 'Blue defense catapult covering the courtyard and flanks.',
     factionId: 'blue',
     transform: { x, z, rotationRadians: Math.PI / 2 },
   }))
 
   // Stagger the batteries in front of the camp mantlets, with room for each carriage to turn.
-  const redCatapultPositions = [[-8, -30], [-7, -19], [-7, 1], [-8, 14], [-7, 27]]
+  const redCatapultPositions = [[-8, -30], [-7, -19], [-7, 1], [-8, 14], [-7, 27], [0, 33]]
   const redCatapults = redCatapultPositions.map(([x, z], idx) => createWorldEntityDefinition('catapult', {
     id: `siege-red-catapult-${idx + 1}`,
-    name: idx === 2 ? (zh ? '破门投石车' : 'Gatebreaker Catapult') : (zh ? `攻城投石车${idx + 1}` : `Siege Catapult ${idx + 1}`),
+    name: idx === 2 ? (zh ? '破门投石车' : 'Gatebreaker Catapult')
+      : idx === 5 ? (zh ? '南翼预备投石车' : 'Southern Reserve Catapult')
+        : (zh ? `攻城投石车${idx + 1}` : `Siege Catapult ${idx + 1}`),
     description: zh ? '轰击前哨箭塔、城堡主门、侧门与加高城墙的重型投石车。' : 'Heavy siege catapult bombarding watchtowers, gates, and heightened walls.',
     factionId: 'red',
     transform: { x, z, rotationRadians: -Math.PI / 2 },
@@ -1170,7 +1198,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   const redKnightCoords: Array<[number, number]> = [
     [-5.5, -26], [-5.5, -22], [-5.5, -18], [-5.5, -14], [-5.5, -10], [-5.5, -6], [-5.5, -3], [-5.5, 0], [-5.5, 3], [-5.5, 6], [-5.5, 10], [-5.5, 14], [-5.5, 18], [-5.5, 22],
     [-2.5, -23], [-2.5, -19], [-2.5, -15], [-2.5, -11], [-2.5, -7], [-2.5, -4], [-2.5, -1], [-2.5, 2], [-2.5, 5], [-2.5, 9], [-2.5, 13], [-2.5, 17],
-    [0.5, -20], [0.5, -16], [0.5, -12], [0.5, -8], [0.5, 8], [0.5, 12], [0.5, 16], [0.5, 20],
+    [0.5, -20], [0.5, -16], [0.5, -12], [0.5, -8], [0.5, 8], [0.5, 12], [0.5, 16],
   ]
   const redKnights = redKnightCoords.map(([x, z], idx) => createWorldEntityDefinition('knight', {
     id: `siege-red-knight-${idx + 1}`,
@@ -1189,12 +1217,12 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   }))
   const redMages = [-14, 14].map((z, index) => siegeMage('red', index, 6.5, z))
 
-  const redPriests = [-18, -6, 6, 18].map((z, idx) => createWorldEntityDefinition('priest', {
+  const redPriests = [-18, -6, 6, 18, 26].map((z, idx) => createWorldEntityDefinition('priest', {
     id: `siege-red-priest-${idx + 1}`,
     name: zh ? `红衣祭司${idx + 1}` : `Crimson Priest ${idx + 1}`,
     description: zh ? '随攻城军团推进的红方战地祭司。' : 'Red field priest supporting the siege army.',
     factionId: 'red',
-    transform: { x: 1, z, rotationRadians: -Math.PI / 2 },
+    transform: { x: 5.5, z, rotationRadians: -Math.PI / 2 },
   }))
 
   const strikeStructure = ({ id }: { id: string }): WorldEntityCommand => ({ type: 'attack', target: { kind: 'structure', id } })
@@ -1207,13 +1235,13 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   const [northCurtain, southCurtain] = wallBreachSites
   const siegeTargets = [
     [northGate, northOutpost], [northCurtain], [mainGate, centralOutpost],
-    [southCurtain], [southGate, southOutpost],
+    [southCurtain], [southGate, southOutpost], [southCurtain, southGate],
   ]
   redCatapults.forEach((catapult, index) => {
     catapult.commandQueue = siegeTargets[index].map(strikeStructure)
   })
   // The flank batteries can counter the exposed red siege carts before they reach a gate.
-  for (const [defender, attacker] of [[blueCatapults[0], redCatapults[0]], [blueCatapults.at(-1)!, redCatapults.at(-1)!]]) {
+  for (const [defender, attacker] of [[blueCatapults[0], redCatapults[0]], [blueCatapults.at(-1)!, redCatapults[4]]]) {
     defender.commandQueue = [{ type: 'attack', target: { kind: 'entity', id: attacker.id } }]
   }
   for (const knight of blueKnights) {
@@ -1267,8 +1295,8 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     title,
     category: zh ? '攻城场景' : 'Castle Siege',
     description: zh
-      ? '118 人攻城战（62 对 56）。蓝金门楼与后角塔围合庭院，三座双层木门可分别攻破。前哨和城墙弓手互相支援，侧翼投石车牵制红方炮队，预备队驻守内墙通道。'
-      : 'A 118-unit siege (62 vs 56). Blue-and-gold towers enclose a courtyard with three independently breachable double gates. Outposts support the ramparts, flank batteries counter the attackers, and a reserve guards the inner passage.',
+      ? '118 人攻城战（61 对 57）。阶梯蓝顶的中央主堡俯瞰庭院，三座双层木门可分别攻破。前哨和城墙弓手互相支援，侧翼投石车牵制红方炮队，预备队驻守内墙通道。'
+      : 'A 118-unit siege (61 vs 57). A stepped, blue-roofed keep overlooks a courtyard with three independently breachable double gates. Outposts support the ramparts, flank batteries counter the attackers, and a reserve guards the inner passage.',
     plan,
     world,
   }

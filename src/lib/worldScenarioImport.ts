@@ -138,6 +138,7 @@ const remapScenarioWorld = (
     }
     const entity = createWorldEntity(definition, {
       id: entityIdMap[template.id],
+      decisionKey: template.autonomy.decisionKey ?? template.id,
       name: template.name,
       description: template.description,
       factionId: template.factionId,

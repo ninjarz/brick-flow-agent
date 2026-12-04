@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test'
 
 test('frames first-person weapons and only animates attacks that deal damage', async ({ browser, baseURL, page }, testInfo) => {
+  const shaderErrors: string[] = []
+  page.on('console', message => {
+    if (message.type() === 'error' && /WebGLProgram|Shader Error/.test(message.text())) shaderErrors.push(message.text())
+  })
   const fixture = await browser.newPage()
   await fixture.goto(new URL('?preset=robot', baseURL).href)
   const draft = await fixture.evaluate(async (root) => {
@@ -14,11 +18,14 @@ test('frames first-person weapons and only animates attacks that deal damage', a
       id: 'first-person-framing', title: '近战视野验证', prompt: '', source: 'template-local', bricks: [marker],
       steps: [{ id: 'marker-step', title: 'Marker', description: '', brickIds: [marker.id] }],
     }
+    const guard = { type: 'guard', target: { kind: 'waypoint', id: 'point:0,0,0' } }
+    const guardKnight = createWorldEntity(knight, { id: 'player', name: '蓝方试跑', factionId: 'blue', transform: { x: 0, z: 0, rotationRadians: 0 } })
+    const guardArcher = createWorldEntity(archer, { id: 'archer', name: '蓝方弓手', factionId: 'blue', transform: { x: -5, z: 0, rotationRadians: 0 } })
     const world = {
       ...createEmptyWorldState(plan.id), paused: true,
       entities: [
-        createWorldEntity(knight, { id: 'player', name: '蓝方试跑', controller: 'player', factionId: 'blue', transform: { x: 0, z: 0, rotationRadians: 0 } }),
-        createWorldEntity(archer, { id: 'archer', name: '蓝方弓手', controller: 'player', factionId: 'blue', transform: { x: -5, z: 0, rotationRadians: 0 } }),
+        { ...guardKnight, activeCommand: guard },
+        { ...guardArcher, commandQueue: [guard] },
         ...['priest', 'mage', 'catapult'].map((role, index) => createWorldEntity(worldEntityDefinitionById.get(role), {
           id: role, name: role, controller: 'player', factionId: 'blue', transform: { x: -6 - index * 6, z: -7, rotationRadians: 0 },
         })),
@@ -53,6 +60,19 @@ test('frames first-person weapons and only animates attacks that deal damage', a
     const projectY = (y: number, z: number) => camera.position.clone().set(0, y, z).project(camera).y
     return { fov: camera.fov, head: projectY(5.15, 1.85), weapon: projectY(3.2, 1.85), groundAhead: projectY(0, 5.8) }
   })
+  const spectatorView = (move = false) => page.evaluate(async shouldMove => {
+    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    const { camera, controls } = _roots.get(canvas)!.store.getState()
+    if (shouldMove) {
+      controls.target.set(2, 3, -7)
+      camera.position.set(16, 14, 8)
+      controls.update()
+    }
+    const tuple = (vector: { toArray: () => number[] }) => vector.toArray().map(value => Math.round(value * 1000) / 1000)
+    return { position: tuple(camera.position), target: tuple(controls.target), rotation: tuple(camera.quaternion) }
+  }, move)
   const selectedRange = () => page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
     const { _roots } = await import(entry.name)
@@ -66,6 +86,7 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   await expect.poll(async () => (await framing())?.fov).toBe(42)
   await page.getByRole('button', { name: '单位名册', exact: true }).click()
   await page.getByRole('button', { name: /蓝方试跑/ }).click()
+  const viewBeforeControl = await spectatorView(true)
   await page.getByRole('button', { name: /进入第一人称操控/ }).click()
   const exit = page.getByRole('button', { name: '退出操控 (Esc)', exact: true })
   await expect(exit).toBeVisible()
@@ -126,9 +147,14 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   await page.evaluate(() => document.exitPointerLock?.())
   await exit.click()
   await expect.poll(async () => (await framing())?.fov).toBe(42)
+  await expect.poll(spectatorView).toEqual(viewBeforeControl)
   await expect(page.getByRole('region', { name: '单位名册', exact: true })).toBeVisible()
   const opponent = page.getByRole('button', { name: /红方近敌/ })
   await expect(opponent).toContainText('生命 137/165')
+  await page.getByRole('button', { name: /蓝方试跑/ }).click()
+  const editor = page.locator('.world-entity-editor')
+  await expect(editor).toContainText('当前：守卫')
+  await expect(editor.getByRole('combobox', { name: '控制方式', exact: true })).toHaveValue('rule')
   await page.getByRole('button', { name: /蓝方弓手/ }).click()
   await expect.poll(selectedRange).toEqual({ min: null, max: 16 })
   await page.getByRole('button', { name: /进入第一人称操控/ }).click()
@@ -142,10 +168,18 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   await expect.poll(swingCount).toBe(archerSwings + 1)
   await expect(page.locator('#world-entity-roster button').filter({ hasText: '远距离靶标' })).toContainText('生命 100/110')
   await page.screenshot({ path: testInfo.outputPath('first-person-bow.png') })
+  await page.keyboard.press('Tab')
+  await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
+  await expect.poll(equipment).toMatchObject({ weapon: { y: expect.closeTo(-0.74, 1) } })
   for (const role of ['priest', 'mage', 'catapult']) {
     await page.evaluate(() => document.exitPointerLock?.())
     await exit.click()
     const roster = page.locator('#world-entity-roster')
+    if (role === 'priest') {
+      await roster.getByRole('button', { name: /蓝方弓手/ }).click()
+      await expect(editor).toContainText('当前：守卫')
+      await expect(editor.getByRole('combobox', { name: '控制方式', exact: true })).toHaveValue('rule')
+    }
     await roster.getByRole('button', { name: new RegExp(role) }).click()
     if (role === 'mage') await expect.poll(selectedRange).toEqual({ min: null, max: 12 })
     if (role === 'catapult') {
@@ -161,6 +195,9 @@ test('frames first-person weapons and only animates attacks that deal damage', a
     })
     await page.screenshot({ path: testInfo.outputPath(`first-person-${role}.png`) })
     if (role === 'mage') {
+      const relock = page.locator('.third-person-relock-banner')
+      if (await relock.isVisible()) await relock.click()
+      await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
       const previousSwings = await swingCount()
       const arcCount = await page.evaluate(async () => {
         const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
@@ -172,9 +209,12 @@ test('frames first-person weapons and only animates attacks that deal damage', a
         const deadline = performance.now() + 700
         while (highestCount < 3 && performance.now() < deadline) {
           await new Promise(resolve => requestAnimationFrame(resolve))
-          let count = 0
-          scene.traverse((object: { name: string }) => { if (object.name === 'lightning-arc') count += 1 })
-          highestCount = Math.max(highestCount, count)
+          scene.traverse((object: { name: string; userData: { arcCount?: number }; children: unknown[] }) => {
+            if (object.name === 'lightning-batch' && object.userData.arcCount === 3) {
+              if (object.children.length !== 3) throw new Error('Expected three instanced lightning layers')
+              highestCount = 3
+            }
+          })
         }
         return highestCount
       })
@@ -185,4 +225,8 @@ test('frames first-person weapons and only animates attacks that deal damage', a
       await expect(roster.locator('button').filter({ hasText: '闪电二跳' })).toContainText('生命 159/165')
     }
   }
+  await page.evaluate(() => document.exitPointerLock?.())
+  await exit.click()
+  await expect.poll(spectatorView).toEqual(viewBeforeControl)
+  expect(shaderErrors).toEqual([])
 })

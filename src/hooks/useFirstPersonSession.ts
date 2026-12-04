@@ -7,7 +7,7 @@ import type { Locale } from '../lib/i18n'
 import { isSoundMuted, playShieldBlockSound } from '../lib/soundEffects'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BrickColor, BuildPlan } from '../types/bricks'
-import type { WorldEntityCommand, WorldEntityControllerKind, WorldState } from '../types/world'
+import type { WorldEntity, WorldEntityCommand, WorldState } from '../types/world'
 
 type UseFirstPersonSessionParams = {
   world: WorldState
@@ -17,6 +17,32 @@ type UseFirstPersonSessionParams = {
   planRef: MutableRefObject<BuildPlan>
   locale: Locale
   onClearSelections: () => void
+}
+
+type ControlledUnitOrders = Pick<WorldEntity, 'id' | 'controller' | 'activeCommand' | 'commandQueue'> & { planId: string }
+type UnitPose = Pick<WorldEntity['transform'], 'x' | 'y' | 'z' | 'rotationRadians'>
+
+const suspendUnitOrders = (entity: WorldEntity): WorldEntity => ({
+  ...entity,
+  controller: 'player',
+  activeCommand: undefined,
+  commandQueue: [],
+  behaviorState: 'idle',
+  navigation: { status: 'idle', path: [], pathIndex: 0 },
+  combat: { ...entity.combat, attackTargetId: undefined, isBlocking: false },
+})
+
+const resumeUnitOrders = (entity: WorldEntity, orders: ControlledUnitOrders, pose?: UnitPose): WorldEntity => {
+  const resumeSavedOrders = entity.health > 0 && !entity.activeCommand && entity.commandQueue.length === 0
+  return {
+    ...entity,
+    controller: orders.controller,
+    ...(resumeSavedOrders ? { activeCommand: orders.activeCommand, commandQueue: orders.commandQueue } : {}),
+    ...(pose && entity.health > 0 ? { transform: { ...entity.transform, ...pose } } : {}),
+    behaviorState: entity.health > 0 ? 'idle' : 'dead',
+    navigation: { status: 'idle', path: [], pathIndex: 0 },
+    combat: { ...entity.combat, attackTargetId: undefined, isBlocking: false },
+  }
 }
 
 export const useFirstPersonSession = ({
@@ -29,7 +55,7 @@ export const useFirstPersonSession = ({
   onClearSelections,
 }: UseFirstPersonSessionParams) => {
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
-  const previousControlledControllerRef = useRef<Map<string, WorldEntityControllerKind>>(new Map())
+  const suspendedOrders = useRef<ControlledUnitOrders>()
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
   const [thirdPersonHotbarSlots, setThirdPersonHotbarSlots] = useState<Array<{ brickId: string; color: BrickColor }>>([])
   const hotbarInitializedPlanIdRef = useRef('')
@@ -45,11 +71,25 @@ export const useFirstPersonSession = ({
   )
   const activeControlledWorldEntityId = controlledWorldEntity?.id ?? ''
 
+  const releaseControl = useCallback((entityId: string, pose?: UnitPose) => {
+    const saved = suspendedOrders.current
+    if (saved?.id !== entityId) return
+    suspendedOrders.current = undefined
+    setWorld(current => current.planId !== saved.planId ? current : ({
+      ...current,
+      entities: current.entities.map(entity => entity.id === entityId ? resumeUnitOrders(entity, saved, pose) : entity),
+    }))
+  }, [setWorld])
+
   useEffect(() => {
-    if (controlledWorldEntityId && !controlledWorldEntity) {
+    if (!controlledWorldEntityId) {
+      suspendedOrders.current = undefined
+    } else if (!controlledWorldEntity) {
+      releaseControl(controlledWorldEntityId)
       setControlledWorldEntityId('')
+      firstPersonHudStore.setShieldBlocking(false)
     }
-  }, [controlledWorldEntity, controlledWorldEntityId])
+  }, [controlledWorldEntity, controlledWorldEntityId, releaseControl])
 
   // Tab ally-switch & Q/E tactical squad commands
   useEffect(() => {
@@ -65,21 +105,16 @@ export const useFirstPersonSession = ({
       if (allies.length <= 1) return
       const currentIdx = allies.findIndex((e) => e.id === currentId)
       const nextAlly = allies[(currentIdx + 1) % allies.length]
-      const restoredController = previousControlledControllerRef.current.get(currentId) ?? 'rule'
-      previousControlledControllerRef.current.delete(currentId)
-      if (!previousControlledControllerRef.current.has(nextAlly.id)) {
-        previousControlledControllerRef.current.set(nextAlly.id, nextAlly.controller)
-      }
-      setWorld((prev) => ({
+      const previous = suspendedOrders.current
+      const { id, controller, activeCommand, commandQueue } = nextAlly
+      suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: currentWorld.planId }
+      setWorld(prev => prev.planId !== currentWorld.planId ? prev : ({
         ...prev,
-        entities: prev.entities.map((entity) => {
-          if (entity.id === currentId) {
-            return { ...entity, controller: restoredController, behaviorState: 'idle', combat: { ...entity.combat, isBlocking: false } }
+        entities: prev.entities.map(entity => {
+          if (entity.id === currentId && previous?.id === currentId && previous.planId === prev.planId) {
+            return resumeUnitOrders(entity, previous)
           }
-          if (entity.id === nextAlly.id) {
-            return { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
-          }
-          return entity
+          return entity.id === nextAlly.id && entity.health > 0 ? suspendUnitOrders(entity) : entity
         }),
       }))
       setControlledWorldEntityId(nextAlly.id)
@@ -158,55 +193,31 @@ export const useFirstPersonSession = ({
   }, [controlledWorldEntity, world.elapsedSeconds])
 
   const enterThirdPersonControl = useCallback((entityId: string) => {
-    setWorld((current) => {
-      const targetEntity = current.entities.find((entity) => entity.id === entityId)
-      if (targetEntity && !previousControlledControllerRef.current.has(entityId)) {
-        previousControlledControllerRef.current.set(entityId, targetEntity.controller)
-      }
-      return {
-        ...current,
-        entities: current.entities.map((entity) => (
-          entity.id === entityId
-            ? { ...entity, controller: 'player', activeCommand: undefined, commandQueue: [], behaviorState: 'idle' }
-            : entity
-        )),
-      }
-    })
+    const current = worldRef.current
+    const target = current.entities.find(entity => entity.id === entityId && entity.health > 0)
+    if (!target || suspendedOrders.current?.id === entityId && suspendedOrders.current.planId === current.planId) return
+    const previous = suspendedOrders.current
+    const { id, controller, activeCommand, commandQueue } = target
+    suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: current.planId }
+    setWorld(next => next.planId !== current.planId ? next : ({
+      ...next,
+      entities: next.entities.map(entity => {
+        if (entity.id === target.id && entity.health > 0) return suspendUnitOrders(entity)
+        if (previous?.id === entity.id && previous.planId === next.planId) return resumeUnitOrders(entity, previous)
+        return entity
+      }),
+    }))
     setControlledWorldEntityId(entityId)
     onClearSelections()
-  }, [onClearSelections, setWorld])
+  }, [onClearSelections, setWorld, worldRef])
 
-  const exitThirdPersonControl = useCallback((entityId?: string, finalTransform?: { x: number; y: number; z: number; rotationRadians: number }) => {
+  const exitThirdPersonControl = useCallback((entityId?: string, finalTransform?: UnitPose) => {
     const targetId = entityId || controlledWorldEntityId
-    if (targetId) {
-      const restoredController = previousControlledControllerRef.current.get(targetId)
-      previousControlledControllerRef.current.delete(targetId)
-      setWorld((current) => ({
-        ...current,
-        entities: current.entities.map((entity) => (
-          entity.id === targetId
-            ? {
-                ...entity,
-                ...(restoredController ? { controller: restoredController } : {}),
-                behaviorState: 'idle',
-                combat: { ...entity.combat, isBlocking: false },
-                ...(finalTransform ? {
-                  transform: {
-                    ...entity.transform,
-                    x: finalTransform.x,
-                    y: finalTransform.y,
-                    z: finalTransform.z,
-                    rotationRadians: finalTransform.rotationRadians,
-                  },
-                } : {}),
-              }
-            : entity
-        )),
-      }))
-    }
+    if (targetId !== controlledWorldEntityId) return
+    if (targetId) releaseControl(targetId, finalTransform)
     setControlledWorldEntityId('')
     firstPersonHudStore.setShieldBlocking(false)
-  }, [controlledWorldEntityId, setWorld])
+  }, [controlledWorldEntityId, releaseControl])
 
   // Populate default 1-9 hotbar slots once per plan so building/breaking never reshuffles slots
   useEffect(() => {

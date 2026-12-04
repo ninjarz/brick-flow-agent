@@ -1,3 +1,4 @@
+export const crowdedBattleEntityThreshold = 80
 export const shadowBrickThreshold = 800
 export const simplifiedBrickThreshold = 2500
 export const voxelInstanceThreshold = 8
@@ -13,7 +14,7 @@ export const getSimulationPlaybackFps = (brickCount: number) => {
 
 export const getWorldAnimationFps = (brickCount: number, entityCount: number) => {
   if (entityCount <= 0) return 0
-  if (brickCount >= simplifiedBrickThreshold || entityCount >= 80) return 20
+  if (brickCount >= simplifiedBrickThreshold || entityCount >= crowdedBattleEntityThreshold) return 20
   if (brickCount >= shadowBrickThreshold || entityCount >= 32) return 30
   return 60
 }
@@ -26,3 +27,19 @@ export const getScenePerformanceSettings = (
   useSimplifiedView: viewMode !== 'voxel' && brickCount >= simplifiedBrickThreshold,
   maxDevicePixelRatio: 2,
 })
+
+export const battleRenderScales = [1, 0.88, 0.75] as const
+
+export type BattleRenderPressure = { tier: number; slowWindows: number; fastWindows: number }
+
+export const recordBattleRenderWindow = (state: BattleRenderPressure, averageFrameMs: number): BattleRenderPressure => {
+  const slowWindows = averageFrameMs >= 27 ? state.slowWindows + 1 : 0
+  const fastWindows = averageFrameMs <= 20 ? state.fastWindows + 1 : 0
+  if (slowWindows >= 2 && state.tier < battleRenderScales.length - 1) {
+    return { tier: state.tier + 1, slowWindows: 0, fastWindows: 0 }
+  }
+  if (fastWindows >= 5 && state.tier > 0) {
+    return { tier: state.tier - 1, slowWindows: 0, fastWindows: 0 }
+  }
+  return { ...state, slowWindows, fastWindows }
+}

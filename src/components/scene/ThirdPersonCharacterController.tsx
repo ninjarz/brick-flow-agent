@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Box3, BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Mesh, type Object3D } from 'three'
+import { Box3, BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Euler, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
-import { findNearestWorldImpactBrick } from '../../lib/worldDestruction'
+import { findNearestWorldImpactBrick, getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import { canWorldLightningHit, createWorldClearSegmentTest, getWorldLightningChain } from '../../lib/worldSimulation'
 import { getWorldEntityCollisionRadius } from '../../lib/worldEntityCollision'
 import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
@@ -93,6 +93,7 @@ const getEffectDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'arrow-hit') return 0.36
   if (kind === 'heal') return 0.85
   if (kind === 'ping-move' || kind === 'ping-attack') return 3.2
+  if (kind === 'masonry-dust') return worldMasonryDustSeconds
   if (kind === 'lightning') return worldLightningEffectSeconds
   return 0.95
 }
@@ -112,6 +113,7 @@ export type FirstPersonCombatHit = {
 }
 
 export const ThirdPersonCharacterController = ({
+  sceneFrameKey,
   entity,
   worldEntities = [],
   bricks,
@@ -130,6 +132,7 @@ export const ThirdPersonCharacterController = ({
   onPointerLockChange,
   onExit,
 }: {
+  sceneFrameKey: string
   entity?: WorldEntity
   worldEntities?: WorldEntity[]
   bricks: PlacedBrick[]
@@ -150,6 +153,29 @@ export const ThirdPersonCharacterController = ({
 }) => {
   const { camera, controls, gl, scene, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
+  const spectatorCamera = useRef<{ frameKey: string; position: Vector3; rotation: Euler; target: Vector3 }>()
+  const sessionActive = Boolean(entity)
+  useLayoutEffect(() => {
+    if (!orbit) return
+    if (sessionActive) {
+      spectatorCamera.current ??= {
+        frameKey: sceneFrameKey,
+        position: camera.position.clone(),
+        rotation: camera.rotation.clone(),
+        target: orbit.target.clone(),
+      }
+      return
+    }
+    const snapshot = spectatorCamera.current
+    spectatorCamera.current = undefined
+    if (!snapshot || snapshot.frameKey !== sceneFrameKey) return
+    camera.position.copy(snapshot.position)
+    camera.rotation.copy(snapshot.rotation)
+    orbit.target.copy(snapshot.target)
+    orbit.update()
+    invalidate()
+  }, [camera, invalidate, orbit, sceneFrameKey, sessionActive])
+
   const colliderRef = useRef<ThirdPersonCollider>()
   const collider = useMemo(() => {
     if (!entity) {
@@ -320,7 +346,7 @@ export const ThirdPersonCharacterController = ({
     invalidate()
 
     // Request Pointer Lock immediately upon entering first-person mode
-    requestCanvasPointerLock(canvas)
+    if (document.pointerLockElement !== canvas) requestCanvasPointerLock(canvas)
 
     const syncLockState = () => {
       const locked = document.pointerLockElement === canvas
@@ -507,33 +533,20 @@ export const ThirdPersonCharacterController = ({
       window.removeEventListener('brick-flow-third-person-skill', onCustomSkill)
       window.removeEventListener('brick-flow-third-person-relock', onCustomRelock)
       onBlur()
-      if (document.pointerLockElement === canvas) {
+      if (!entityRef.current && document.pointerLockElement === canvas) {
         try { document.exitPointerLock?.() } catch { /* ignore */ }
       }
       isPointerLockedRef.current = false
       lastPreviewKeyRef.current = ''
       onPreviewSurfaceChangeRef.current?.(undefined)
       onPointerLockChangeRef.current?.(false)
-      // Pull camera smoothly back behind the character so OrbitControls resumes cleanly
-      const latest = stateRef.current
-      if (latest && orbit) {
-        const backX = Math.sin(yawRef.current)
-        const backZ = Math.cos(yawRef.current)
-        camera.position.set(latest.x + backX * 6.5, latest.y + eyeOffsetY + 2.4, latest.z + backZ * 6.5)
-        orbit.target.set(latest.x, latest.y + eyeOffsetY * 0.75, latest.z)
-        orbit.enablePan = true
-        orbit.update()
-      } else if (orbit) {
-        orbit.enablePan = true
-        orbit.update()
-      }
       const currentEntity = entityRef.current
       if (currentEntity) {
         currentEntity.behaviorState = 'idle'
         currentEntity.combat.isBlocking = false
       }
     }
-  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, isCatapult, orbit, roleId])
+  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, isCatapult, roleId])
 
   useFrame((_threeState, deltaSeconds) => {
     const activeEntity = entityRef.current
@@ -775,8 +788,13 @@ export const ThirdPersonCharacterController = ({
       if (vfxKind === 'blast') {
         const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, blastRadius, enableCollapse)
         if (destroyedIds.size > 0) {
+          const destroyedBricks = bricksRef.current.filter(brick => destroyedIds.has(brick.id))
+          const masonry = getWorldMasonryDust(destroyedBricks, impact)
+          if (masonry) effectsRef.current.push({
+            id: nextProjectileIdRef.current++, kind: 'masonry-dust', ...masonry, yaw: 0, age: 0,
+          })
           const newDebris = spawnDebrisFromBricks(
-            bricksRef.current,
+            destroyedBricks,
             destroyedIds,
             impact,
             () => nextProjectileIdRef.current++,

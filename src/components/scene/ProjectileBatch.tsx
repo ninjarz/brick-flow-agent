@@ -1,0 +1,104 @@
+import { useLayoutEffect, useRef } from 'react'
+import { ConeGeometry, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3, type Group } from 'three'
+import type { ActiveBoulder } from '../../lib/catapultBallistics'
+
+const up = new Vector3(0, 1, 0)
+const trailSteps = [0.025, 0.055, 0.09, 0.13]
+const ignoreRaycast = () => {}
+
+const createProjectileResources = () => {
+  const makeTrail = (radius: number, color: string, opacity: number) => ({
+    geometry: new SphereGeometry(radius, 8, 6),
+    material: new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }),
+  })
+  return {
+    arrow: [
+      { geometry: new CylinderGeometry(0.032, 0.032, 1.15, 8), material: new MeshStandardMaterial({ color: '#92400e', roughness: 0.65 }) },
+      { geometry: new ConeGeometry(0.085, 0.24, 6).translate(0, 0.64, 0), material: new MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.6, roughness: 0.25 }) },
+      { geometry: new ConeGeometry(0.12, 0.26, 4).translate(0, -0.46, 0), material: new MeshBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.9 }) },
+      ...trailSteps.map((_, index) => makeTrail(0.09 - index * 0.016, '#6ee7b7', 0.55 - index * 0.12)),
+    ].map(layer => ({ ...layer, mesh: undefined as InstancedMesh | undefined })),
+    stone: [
+      { geometry: new DodecahedronGeometry(0.62, 1), material: new MeshStandardMaterial({ color: '#57534e', roughness: 0.9, metalness: 0.05 }) },
+      ...trailSteps.map((_, index) => makeTrail(0.42 - index * 0.07, index === 0 ? '#fb923c' : '#94a3b8', 0.42 - index * 0.09)),
+    ].map(layer => ({ ...layer, mesh: undefined as InstancedMesh | undefined })),
+    transform: new Object3D(),
+    direction: new Vector3(),
+    arrowRotation: new Quaternion(),
+  }
+}
+
+export const ProjectileBatch = ({ projectiles }: { projectiles: ActiveBoulder[] }) => {
+  const root = useRef<Group>(null)
+  const resources = useRef<ReturnType<typeof createProjectileResources>>()
+
+  useLayoutEffect(() => {
+    const cache = createProjectileResources()
+    resources.current = cache
+    return () => {
+      for (const layer of [...cache.arrow, ...cache.stone]) {
+        layer.mesh?.removeFromParent()
+        layer.mesh?.dispose()
+        layer.geometry.dispose()
+        layer.material.dispose()
+      }
+      resources.current = undefined
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const group = root.current
+    const cache = resources.current
+    if (!group || !cache) return
+
+    for (const kind of ['arrow', 'stone'] as const) {
+      const items = projectiles.filter(projectile => projectile.kind === kind)
+      const layers = cache[kind]
+      const solidLayers = kind === 'arrow' ? 3 : 1
+      for (const [index, layer] of layers.entries()) {
+        if (items.length && (!layer.mesh || layer.mesh.instanceMatrix.count < items.length)) {
+          layer.mesh?.removeFromParent()
+          layer.mesh?.dispose()
+          const mesh = new InstancedMesh(layer.geometry, layer.material, 2 ** Math.ceil(Math.log2(Math.max(8, items.length))))
+          mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+          mesh.frustumCulled = false
+          mesh.raycast = ignoreRaycast
+          mesh.castShadow = kind === 'stone' && index === 0
+          group.add(mesh)
+          layer.mesh = mesh
+        }
+        if (layer.mesh) {
+          layer.mesh.count = items.length
+          layer.mesh.visible = items.length > 0
+        }
+      }
+      if (!items.length) continue
+
+      const { transform, direction, arrowRotation } = cache
+      for (const [index, projectile] of items.entries()) {
+        const { x, y, z, vx, vy, vz, age } = projectile
+        transform.position.set(x, y, z)
+        if (kind === 'arrow') {
+          direction.set(vx, vy, vz)
+          if (direction.lengthSq() > 1e-6) arrowRotation.setFromUnitVectors(up, direction.normalize())
+          else arrowRotation.identity()
+          transform.quaternion.copy(arrowRotation)
+        } else {
+          transform.rotation.set(age * 7, age * 5, age * 3)
+        }
+        transform.updateMatrix()
+        for (let layer = 0; layer < solidLayers; layer += 1) layers[layer].mesh!.setMatrixAt(index, transform.matrix)
+
+        transform.quaternion.identity()
+        for (const [trail, dt] of trailSteps.entries()) {
+          transform.position.set(x - vx * dt, y - vy * dt + (kind === 'stone' ? dt * dt * 12 : 0), z - vz * dt)
+          transform.updateMatrix()
+          layers[solidLayers + trail].mesh!.setMatrixAt(index, transform.matrix)
+        }
+      }
+      for (const layer of layers) layer.mesh!.instanceMatrix.needsUpdate = true
+    }
+  }, [projectiles])
+
+  return <group ref={root} name="combat-projectile-batch" userData={{ ignoreFirstPersonRaycast: true }} />
+}

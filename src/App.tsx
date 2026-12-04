@@ -1,3 +1,4 @@
+import { findWorldBattleFocus, type BattleFocusPoint } from './lib/worldBattleFocus'
 import { getWorldStoryActions } from './lib/worldStoryActions'
 import { createCumulativeManualView } from './lib/manualPresentation'
 import { createKeyboardMoveSession } from './lib/keyboardMoveSession'
@@ -17,7 +18,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { WorldUnitRoster } from './components/WorldUnitRoster'
@@ -310,6 +311,7 @@ function App() {
   const [isTavernOpen, setIsTavernOpen] = useState(false)
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => worldSettings.autoOpenStoryDock)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
+  const [battleFocus, setBattleFocus] = useState<{ planId: string; point: BattleFocusPoint }>()
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
   const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
   const [isTavernDirectorThinking, setIsTavernDirectorThinking] = useState(false)
@@ -361,7 +363,11 @@ function App() {
   const viewerRef = useRef<HTMLDivElement>(null)
   const [viewerFullscreen, setViewerFullscreen] = useState(false)
   useEffect(() => {
-    const onChange = () => setViewerFullscreen(document.fullscreenElement === viewerRef.current)
+    const onChange = () => {
+      const fullscreen = document.fullscreenElement === viewerRef.current
+      setViewerFullscreen(fullscreen)
+      if (!fullscreen) setBattleFocus(undefined)
+    }
     document.addEventListener('fullscreenchange', onChange)
     return () => document.removeEventListener('fullscreenchange', onChange)
   }, [])
@@ -379,6 +385,7 @@ function App() {
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const worldResetSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
   const clearFirstPersonSelections = useCallback(() => {
+    setBattleFocus(undefined)
     setSelectedWorldEntityId('')
     setSelectedId('')
     setSelectedGroupIds([])
@@ -438,6 +445,7 @@ function App() {
   }, [plan, world])
 
   const resetWorldScene = useCallback(() => {
+    setBattleFocus(undefined)
     setControlledWorldEntityId('')
     firstPersonHudStore.reset()
     clearDestructionHistory()
@@ -687,6 +695,12 @@ function App() {
       : world.entities.filter((entity) => !worldHiddenTargets.hiddenEntityIds.has(entity.id)),
     [showHiddenScenarioObjects, world.entities, worldHiddenTargets],
   )
+  const currentBattleFocus = useMemo(() => {
+    if (!viewerFullscreen || activeControlledWorldEntityId || world.events.length === 0) return undefined
+    const hidden = new Set([...worldHiddenTargets.hiddenEntityIds, ...worldHiddenTargets.hiddenBrickIds,
+      ...worldHiddenTargets.hiddenStructureIds])
+    return findWorldBattleFocus(world.events, visibleWorldEntities, world.elapsedSeconds, hidden)
+  }, [activeControlledWorldEntityId, viewerFullscreen, visibleWorldEntities, world.elapsedSeconds, world.events, worldHiddenTargets])
   const worldCommandTargets = useMemo<WorldCommandTargetOption[]>(() => [
     ...visibleWorldEntities.map((entity) => ({
       kind: 'entity' as const,
@@ -3593,6 +3607,14 @@ function App() {
                       : (locale === 'zh-CN' ? `${activeWorldScenarios.length} 条剧情可探索` : `${activeWorldScenarios.length} story flows`)}</span>
                   </button>
                 )}
+                {viewerFullscreen && !activeControlledWorldEntityId && !placementSession && world.entities.length > 0 && (
+                  <button type="button" title={t(currentBattleFocus ? 'worldEntity.battleFocusHint' : 'worldEntity.noBattleFocus')}
+                    disabled={!currentBattleFocus}
+                    onClick={() => currentBattleFocus && setBattleFocus({ planId: plan.id, point: { ...currentBattleFocus } })}>
+                    <Crosshair size={14} />
+                    {t('worldEntity.battleFocus')}
+                  </button>
+                )}
                 {world.entities.length > 0 && document.fullscreenEnabled && (
                   <button
                     type="button"
@@ -3728,6 +3750,7 @@ function App() {
               buildingLabel={isLoadingDefaultHogwarts || isLoadingAsset ? t('asset.loadingModel') : isGenerating ? generationLabel : isExportingPlan ? (locale === 'zh-CN' ? '正在导出' : 'Exporting') : (locale === 'zh-CN' ? '正在准备手册' : 'Preparing manual')}
               framingBricks={generationPreview?.frameBricks}
               selectedId={generationPreview ? undefined : selectedId}
+              battleFocus={viewerFullscreen && battleFocus?.planId === plan.id ? battleFocus.point : undefined}
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}

@@ -5,7 +5,7 @@ import { createWorldEntityGoal, normalizeWorldCharacterSpark, normalizeWorldEnti
 import { normalizeWorldClue } from './worldClues'
 import { resolveOverlappingWorldEntities } from './worldEntityCollision'
 
-import { createWorldEntity, stableEntityNumber } from './worldEntityCore'
+import { createWorldEntity } from './worldEntityCore'
 import { upgradeGrayRavenScenarioStages, upgradeGrayRavenCompanionStages, createGrayRavenEileenCompanionScenario } from './worldScenarioMigrations'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -129,7 +129,11 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
   if (!definition || !isRecord(value.transform)) return undefined
   if (!isWorldCoordinate(value.transform.x) || !isWorldCoordinate(value.transform.y) || !isWorldCoordinate(value.transform.z)) return undefined
   if (!isFiniteNumber(value.transform.rotationRadians)) return undefined
+  const decisionKey = isRecord(value.autonomy) && typeof value.autonomy.decisionKey === 'string'
+    ? value.autonomy.decisionKey.slice(0, 160).trim() || undefined
+    : undefined
   const entity = createWorldEntity(definition, {
+    decisionKey,
     id: value.id.trim(),
     name: value.name,
     description: typeof value.description === 'string' ? value.description : definition.description,
@@ -208,9 +212,10 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
         : {}),
     },
     autonomy: {
+      ...entity.autonomy,
       nextDecisionAtSeconds: isRecord(value.autonomy) && isFiniteNumber(value.autonomy.nextDecisionAtSeconds)
         ? Math.max(0, value.autonomy.nextDecisionAtSeconds)
-        : 2 + (stableEntityNumber(entity.id) % 5),
+        : entity.autonomy.nextDecisionAtSeconds,
       home: isRecord(value.autonomy) && isRecord(value.autonomy.home)
         && isWorldCoordinate(value.autonomy.home.x) && isWorldCoordinate(value.autonomy.home.z)
         ? { x: value.autonomy.home.x, z: value.autonomy.home.z }
@@ -229,7 +234,7 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
 }
 
 const eventTypes = new Set<WorldState['events'][number]['type']>([
-  'attack', 'damage', 'miss', 'defeated', 'revive', 'brick-hit', 'structure-hit', 'interaction', 'object-interaction', 'command-issued', 'command-complete',
+  'attack', 'damage', 'miss', 'defeated', 'heal', 'revive', 'brick-hit', 'structure-hit', 'interaction', 'object-interaction', 'command-issued', 'command-complete',
 ])
 
 const parseStoredEvents = (value: unknown): WorldState['events'] => !Array.isArray(value) ? [] : value.slice(-500).flatMap((event): WorldState['events'] => {

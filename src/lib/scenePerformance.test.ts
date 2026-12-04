@@ -3,6 +3,7 @@ import {
   getScenePerformanceSettings,
   getSimulationPlaybackFps,
   getWorldAnimationFps,
+  recordBattleRenderWindow,
   shadowBrickThreshold,
   simplifiedBrickThreshold,
   shouldInstanceVoxelGroup,
@@ -41,6 +42,19 @@ describe('scene performance policy', () => {
     expect(getWorldAnimationFps(simplifiedBrickThreshold, 4)).toBe(20)
     expect(getWorldAnimationFps(100, 80)).toBe(20)
     expect(getWorldAnimationFps(100, 0)).toBe(0)
+  })
+
+  it('requires sustained pressure before lowering resolution and recovers more slowly', () => {
+    let state = { tier: 0, slowWindows: 0, fastWindows: 0 }
+    state = recordBattleRenderWindow(state, 32)
+    expect(state.tier).toBe(0)
+    state = recordBattleRenderWindow(state, 16)
+    expect(state.slowWindows).toBe(0)
+    for (let window = 0; window < 4; window += 1) state = recordBattleRenderWindow(state, 32)
+    expect(state.tier).toBe(2)
+    for (let window = 0; window < 4; window += 1) state = recordBattleRenderWindow(state, 16)
+    expect(state.tier).toBe(2)
+    expect(recordBattleRenderWindow(state, 16).tier).toBe(1)
   })
 
   it('instances repeated voxel materials only when batching saves draw calls', () => {

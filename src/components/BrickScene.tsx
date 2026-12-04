@@ -1,3 +1,6 @@
+import { useBattleRenderScale } from '../hooks/useBattleRenderScale'
+import { BattleFocusCamera } from './scene/BattleFocusCamera'
+import type { BattleFocusPoint } from '../lib/worldBattleFocus'
 import { BoundsOutline } from './scene/BoundsOutline'
 import { worldNavigationPaddingStuds } from '../lib/worldCoordinates'
 import { WorldEntityScene } from './scene/WorldEntityScene'
@@ -33,7 +36,7 @@ import { getLDrawEdgePoints } from '../lib/ldrawEdgePoints'
 import { createLoadedLDrawBodyGeometry, createLDrawPrintGeometries } from '../lib/ldrawVisualGeometry'
 import { getVisibleBricksDuringPlacement, getVisibleSceneBricks } from '../lib/brickPlacementPreview'
 import { createBuildGraph, getBrickBounds } from '../lib/planUtils'
-import { getScenePerformanceSettings, getWorldAnimationFps, shouldInstanceVoxelGroup } from '../lib/scenePerformance'
+import { crowdedBattleEntityThreshold, getScenePerformanceSettings, getWorldAnimationFps, shouldInstanceVoxelGroup } from '../lib/scenePerformance'
 import { getSceneCameraFrameRequestKey } from '../lib/sceneCamera'
 import { analyzeBuildStability, getStabilityRiskColor, type StabilityAnalysis } from '../lib/stabilityAnalysis'
 import { getBrickWorldRenderStructuralCellBoxes, type StructuralCellKind, type WorldStructuralCellBox } from '../lib/structuralGrid'
@@ -78,6 +81,7 @@ export type BrickSceneProps = {
   blockedCollisionIds?: string[]
   hiddenPrintBrickIds?: string[]
   cameraFollowStepKey?: string
+  battleFocus?: BattleFocusPoint
   cameraFrameKey?: string
   cameraFocusBrickIds?: string[]
   preserveDrawingBuffer?: boolean
@@ -2450,6 +2454,7 @@ export const BrickScene = ({
   blockedCollisionIds,
   hiddenPrintBrickIds = emptySceneIds,
   cameraFrameKey,
+  battleFocus,
   analysisPaused = false,
   cameraFollowStepKey,
   cameraFocusBrickIds,
@@ -2568,6 +2573,7 @@ export const BrickScene = ({
   }))).sort().join('|'), [visibleBricks])
   const performanceSettings = getScenePerformanceSettings(visibleBricks.length, viewMode)
   const worldAnimationFps = getWorldAnimationFps(bricks.length, worldEntities.length)
+  const battleRenderScale = useBattleRenderScale(worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
   const enableRealtimeShadows = performanceSettings.enableRealtimeShadows
   const scenePreparationBricks = placementSourceBrickIds.length === 0 && visibleBricks.length >= 800
     && Math.abs(visibleBricks.length - displayedSceneRef.current.bricks.length) > 128 && preparedSceneBricks !== visibleBricks ? visibleBricks : undefined
@@ -2818,7 +2824,8 @@ export const BrickScene = ({
       data-geometry-ready={preferDetailedGeometry ? 'true' : 'false'}
       shadows={enableRealtimeShadows}
       frameloop="demand"
-      dpr={[1, performanceSettings.maxDevicePixelRatio]}
+      dpr={battleRenderScale === 1 ? [1, performanceSettings.maxDevicePixelRatio]
+        : Math.max(1, Math.min(window.devicePixelRatio || 1, performanceSettings.maxDevicePixelRatio)) * battleRenderScale}
       gl={{ preserveDrawingBuffer }}
       camera={{ position: [8, 7, 9], fov: 42 }}
       {...canvasGestureHandlers}
@@ -2949,6 +2956,7 @@ export const BrickScene = ({
       )}
       {keyboardEnabled && !placementActive && !controlledWorldEntityId && <CameraKeyboardNavigation enabled={!selectedId && !selectedWorldEntityId} />}
       <ThirdPersonCharacterController
+        sceneFrameKey={cameraFrameRequestKey}
         entity={controlledWorldEntityId ? worldEntities.find((entity) => entity.id === controlledWorldEntityId) : undefined}
         worldEntities={worldEntities}
         bricks={visibleBricks}
@@ -2982,6 +2990,7 @@ export const BrickScene = ({
         frameKey={cameraFrameRequestKey}
         azimuthDegrees={initialCameraAzimuthDegrees}
       />
+      <BattleFocusCamera key={cameraFrameRequestKey} focus={placementActive || controlledWorldEntityId ? undefined : battleFocus} />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds} />
@@ -2991,7 +3000,7 @@ export const BrickScene = ({
         targetFps={controlledWorldEntityId ? 60 : worldAnimationFps}
       />
       <OrbitControls
-        target={controlledWorldEntityId ? undefined : orbitTargetRef.current}
+        target={orbitTargetRef.current}
         makeDefault
         enabled={!placementActive && !controlledWorldEntityId}
         enablePan={!controlledWorldEntityId}

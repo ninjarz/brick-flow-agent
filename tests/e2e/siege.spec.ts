@@ -10,6 +10,16 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     const { plan, world } = startWorldScenario(asset)
     world.paused = true
     world.elapsedSeconds = 98
+    world.events = [{
+      id: 'spectator-breach', timeSeconds: 97, type: 'brick-hit',
+      actorId: world.entities[1].id, targetId: plan.bricks[1].id, impactPoint: { x: -25, y: 4, z: 14 },
+    }]
+    world.events.push(
+      { id: 'spectator-heal', timeSeconds: 97.75, type: 'heal', actorId: world.entities[1].id, targetId: world.entities[2].id,
+        impactPoint: { x: -24, y: 4, z: 15 } },
+      { id: 'spectator-revive', timeSeconds: 97.8, type: 'revive', actorId: world.entities[1].id, targetId: world.entities[3].id,
+        impactPoint: { x: -23, y: 4, z: 14 } },
+    )
     world.entities[0].health = 0
     world.entities[0].combat.totals = { damage: 99, healing: 0, defeats: 1 }
     world.entities[1].combat.totals = { damage: 42, healing: 20, defeats: 0 }
@@ -42,12 +52,19 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(rows.nth(1).locator('.world-roster-score')).toHaveText('42')
   await expect(rows.last().locator('.world-roster-score')).toHaveText('0')
   await page.screenshot({ path: testInfo.outputPath('unit-roster.png') })
-  await faction.selectOption('red')
+  const teams = roster.getByRole('group', { name: '双方战况', exact: true })
+  const blueTeam = teams.getByRole('button', { name: `蓝方 · 存活 ${blueCount - 1} / ${blueCount}`, exact: true })
+  const redTeam = teams.getByRole('button', { name: `红方 · 存活 ${redCount} / ${redCount}`, exact: true })
+  await expect(blueTeam).toBeVisible()
+  await redTeam.click()
+  await expect(faction).toHaveValue('red')
+  await expect(redTeam).toHaveAttribute('aria-pressed', 'true')
   await expect(rows).toHaveCount(redCount)
   await expect(roster.getByText(`存活 ${redCount} / ${redCount}`, { exact: true })).toBeVisible()
   await faction.selectOption('neutral')
   await expect(roster.getByText('此阵营没有单位', { exact: true })).toBeVisible()
   await faction.selectOption('blue')
+  await expect(blueTeam).toHaveAttribute('aria-pressed', 'true')
   await expect(rows).toHaveCount(blueCount)
   await expect(roster.getByText(`存活 ${blueCount - 1} / ${blueCount}`, { exact: true })).toBeVisible()
   await sort.selectOption('healing')
@@ -71,6 +88,24 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(editor).toBeVisible()
   expect((await editor.boundingBox())!.x).toBeGreaterThan(detailBounds.x)
   await editor.getByRole('button', { name: '关闭', exact: true }).click()
+  await fullscreen.click()
+  await expect.poll(() => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    const scene = _roots.get(canvas)?.store.getState().scene
+    return ['world-heal-light', 'world-revive-light'].every(name => Boolean(scene?.getObjectByName(name)))
+  })).toBe(true)
+  const battleFocus = page.getByRole('button', { name: '交战焦点', exact: true })
+  await expect(battleFocus).toBeEnabled()
+  await battleFocus.click()
+  await expect.poll(() => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    return _roots.get(canvas)?.store.getState().controls.target.toArray().map((value: number) => Math.round(value * 10) / 10)
+  })).toEqual([-25, 5.5, 14])
+  await page.getByRole('button', { name: '退出全屏', exact: true }).click()
   await page.getByRole('button', { name: '重置世界与建筑', exact: true }).click()
   await expect(page.getByText('118 个活动单位', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '暂停世界', exact: true }).click()
@@ -134,4 +169,33 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect.poll(hasSelectionBounds).toBe(false)
   await page.getByRole('button', { name: '退出全屏', exact: true }).click()
   await expect(page.getByRole('button', { name: '全屏观战', exact: true })).toBeVisible()
+})
+
+test('reports when all units on one team are down without altering the world', async ({ browser, baseURL, page }) => {
+  const fixture = await browser.newPage()
+  await fixture.goto(new URL('?preset=robot', baseURL).href)
+  const draft = await fixture.evaluate(async (root) => {
+    const { createEmptyWorldState, createWorldEntity } = await import(root + 'src/lib/worldEntity.ts')
+    const { worldEntityDefinitionById } = await import(root + 'src/data/worldEntityDefinitions.ts')
+    const { makeBrick } = await import(root + 'src/lib/planUtils.ts')
+    const brick = makeBrick('brick-2x4', 'gray', 4, 0, 5)
+    const plan = {
+      id: 'roster-team-status', title: '双方战况', prompt: '', source: 'template-local', bricks: [brick],
+      steps: [{ id: 'marker', title: 'Marker', description: '', brickIds: [brick.id] }],
+    }
+    const knight = worldEntityDefinitionById.get('knight')
+    const blue = createWorldEntity(knight, { id: 'blue', factionId: 'blue', transform: { x: 0, z: 0 } })
+    const red = createWorldEntity(knight, { id: 'red', factionId: 'red', transform: { x: 4, z: 0 } })
+    return { plan, prompt: '', world: { ...createEmptyWorldState(plan.id), paused: true, entities: [blue, { ...red, health: 0 }] } }
+  }, baseURL)
+  await fixture.close()
+  await page.addInitScript(data => {
+    localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
+    localStorage.setItem('brick-flow-agent:workspace-draft:v1', JSON.stringify(data))
+  }, draft)
+  await page.goto('./?preset=robot')
+  await page.getByRole('button', { name: '单位名册', exact: true }).click()
+  const roster = page.getByRole('region', { name: '单位名册', exact: true })
+  await expect(roster.getByRole('status')).toHaveText('红方已全员倒下')
+  await expect(page.getByRole('button', { name: '继续世界', exact: true })).toBeVisible()
 })

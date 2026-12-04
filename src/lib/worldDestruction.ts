@@ -8,6 +8,7 @@ export type StructuralDestructionBurst = {
   destroyedIds: Set<string>
   impact: { x: number; y: number; z: number }
   maxDebris: number
+  masonry?: boolean
 }
 
 export type StructuralDestructionResult = {
@@ -57,20 +58,43 @@ export const resolveStructuralHitDestruction = (
     if (ev.type === 'brick-hit' && candidateBricks.some(brick => brick.id === ev.targetId)) hitIds.add(ev.targetId)
     if (hitIds.size === 0) continue
 
-    for (const brick of candidateBricks) {
-      if (!hitIds.has(brick.id)) continue
+    const damagedMasonry = candidateBricks.filter(brick => hitIds.has(brick.id))
+    for (const brick of damagedMasonry) {
       weakDamage.delete(brick)
       destroyedIds.add(brick.id)
     }
     bursts.push({
-      bricks: candidateBricks,
+      bricks: damagedMasonry,
       destroyedIds: hitIds,
       impact: ev.impactPoint,
       maxDebris: 24,
+      masonry: true,
     })
   }
 
   return { destroyedIds, bursts }
+}
+
+export const worldMasonryDustSeconds = 1.25
+
+export const getWorldMasonryDust = (bricks: PlacedBrick[], impact: NonNullable<WorldEvent['impactPoint']>) => {
+  if (bricks.length < 3) return undefined
+  let x = 0, y = 0, z = 0, count = 0
+  for (const brick of bricks) {
+    const bounds = getWorldBrickBodyBounds(brick)
+    if (!bounds) continue
+    x += (bounds.minX + bounds.maxX) / 2
+    y += (bounds.minY + bounds.maxY) / 2
+    z += (bounds.minZ + bounds.maxZ) / 2
+    count += 1
+  }
+  if (!count) return undefined
+  return {
+    x: (x / count + impact.x) / 2,
+    y: (y / count + impact.y) / 2,
+    z: (z / count + impact.z) / 2,
+    radius: Math.min(3.6, 1.35 + Math.sqrt(count) * 0.38),
+  }
 }
 
 export const applyWeakStructuralDamage = (

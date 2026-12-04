@@ -3,6 +3,7 @@ import { useI18n } from '../lib/i18n'
 import type { WorldCombatTotals, WorldEntity, WorldParty } from '../types/world'
 
 const factions = ['all', 'neutral', 'blue', 'red'] as const
+const battleFactions = ['blue', 'red'] as const
 const metrics = ['damage', 'healing', 'defeats'] as const
 
 export function WorldUnitRoster({ entities, parties, selectedId, onSelect, children }: {
@@ -18,6 +19,19 @@ export function WorldUnitRoster({ entities, parties, selectedId, onSelect, child
   const format = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
   const names = useMemo(() => new Intl.Collator(locale, { numeric: true }), [locale])
   const partyNames = useMemo(() => new Map(parties.map(party => [party.id, party.name])), [parties])
+  const battleCounts = useMemo(() => {
+    const counts = { blue: { alive: 0, total: 0 }, red: { alive: 0, total: 0 } }
+    for (const { factionId, health } of entities) {
+      if (factionId !== 'blue' && factionId !== 'red') continue
+      counts[factionId].total += 1
+      if (health > 0) counts[factionId].alive += 1
+    }
+    return counts
+  }, [entities])
+  const isBattle = battleCounts.blue.total > 0 && battleCounts.red.total > 0
+  const downedFactions = isBattle ? battleFactions.filter(id => battleCounts[id].alive === 0) : []
+  const battleStatus = downedFactions.length === 2 ? t('worldEntity.rosterBothDown')
+    : downedFactions.length === 1 ? t('worldEntity.rosterTeamDown', { faction: t(`worldEntity.faction.${downedFactions[0]}`) }) : ''
   const ranked = useMemo(() => entities
     .filter(entity => faction === 'all' || entity.factionId === faction)
     .map(entity => ({ entity, value: entity.combat.totals?.[metric] ?? 0 }))
@@ -29,6 +43,26 @@ export function WorldUnitRoster({ entities, parties, selectedId, onSelect, child
   return (
     <div className="world-entity-roster-body">
       <div className="world-roster-toolbar">
+        {isBattle && (
+          <>
+            <div className="world-roster-factions" role="group" aria-label={t('worldEntity.rosterTeams')}>
+              {battleFactions.map(id => {
+                const { alive, total } = battleCounts[id]
+                const name = t(`worldEntity.faction.${id}`)
+                return (
+                  <button type="button" key={id} className={`world-roster-faction faction-${id}`}
+                    aria-label={`${name} · ${t('worldEntity.rosterAlive', { alive: format.format(alive), total: format.format(total) })}`}
+                    aria-pressed={faction === id} onClick={() => setFaction(faction === id ? 'all' : id)}>
+                    <span className="world-roster-faction-fill" style={{ width: `${alive / total * 100}%` }} aria-hidden="true" />
+                    <span>{name}</span>
+                    <strong>{format.format(alive)} / {format.format(total)}</strong>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="world-roster-battle-status" role="status">{battleStatus}</div>
+          </>
+        )}
         <div className="world-roster-filters">
           <select aria-label={t('worldEntity.faction')} value={faction} onChange={event => setFaction(event.target.value as typeof faction)}>
             {factions.map(id => (

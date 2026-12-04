@@ -1,3 +1,4 @@
+import { parseStoredWorldState } from './worldStateStorage'
 import { describe, expect, it } from 'vitest'
 import { createDefaultWorldScenarios } from '../data/worldScenarios'
 import type { BuildPlan } from '../types/bricks'
@@ -347,6 +348,32 @@ describe('world scenario import', () => {
     }
   })
 
+  it('replays the same siege decisions after scenario references receive new IDs', () => {
+    const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const replay = (direction: number) => {
+      let index = 10_000
+      const { plan, world } = startWorldScenario(asset, prefix => `${prefix}-${index += direction}`)!
+      expect(parseStoredWorldState(JSON.parse(JSON.stringify(world)), plan.id)?.entities.map(entity => entity.autonomy.decisionKey))
+        .toEqual(asset.world.entities.map(entity => entity.id))
+      let battle = world
+      let bricks = plan.bricks
+      const processed = new Set<string>()
+      const wear = new WeakMap()
+      for (let tick = 0; tick < 160; tick += 1) {
+        battle = stepWorldSimulation(battle, bricks, 0.1, plan.structures)
+        const { destroyedIds } = resolveStructuralHitDestruction(
+          bricks, plan.structures ?? [], battle.events, processed, battle.elapsedSeconds, wear,
+        )
+        if (destroyedIds.size) bricks = bricks.filter(brick => !destroyedIds.has(brick.id))
+      }
+      return {
+        bricks: bricks.length,
+        units: battle.entities.map(({ transform, health, combat }) => ({ transform, health, totals: combat.totals })),
+      }
+    }
+    expect(replay(1)).toEqual(replay(-1))
+  }, 20_000)
+
   it('brings every castle battery into action as the walls take damage', () => {
     const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
     const { plan, world } = startWorldScenario(asset, deterministicIds())!
@@ -366,7 +393,8 @@ describe('world scenario import', () => {
       )
       if (destroyedIds.size) bricks = bricks.filter(({ id }) => !destroyedIds.has(id))
     }
-    expect(batteries).toHaveLength(12)
+    expect(batteries.filter(unit => unit.factionId === 'blue')).toHaveLength(6)
+    expect(batteries.filter(unit => unit.factionId === 'red')).toHaveLength(6)
     expect(batteries.filter(({ id }) => !batteriesThatFired.has(id)).map(({ name }) => name)).toEqual([])
     const redBatteries = battle.entities.filter(({ definitionId, factionId }) => definitionId === 'catapult' && factionId === 'red')
     expect(redBatteries.some(({ health, maxHealth }) => health < maxHealth)).toBe(true)

@@ -48,6 +48,7 @@ const relationshipDelta = (
     const repetition = repeated ? (current.repeatedInteractionCount ?? 0) + 1 : 0
     return Math.max(1, 5 - repetition)
   }
+  if (event.type === 'heal') return observerId === event.targetId ? 4 : 2
   if (event.type === 'revive') return observerId === event.targetId ? 18 : 10
   if (event.type === 'defeated') return observerId === event.targetId ? -24 : -5
   if (event.type === 'damage') return observerId === event.targetId ? -10 : -3
@@ -194,6 +195,7 @@ export const formatWorldEvent = (event: WorldEvent, locale: 'zh-CN' | 'en-US') =
     if (event.type === 'damage') return `${target} took ${event.amount ?? 0} damage from ${actor}.`
     if (event.type === 'miss') return `${actor}'s attack missed ${target}.`
     if (event.type === 'defeated') return `${actor} defeated ${target}.`
+    if (event.type === 'heal') return `${actor} restored ${event.amount ?? 0} health to ${target}.`
     if (event.type === 'revive') return `${actor} revived ${target} with ${event.amount ?? 0} health.`
     if (event.type === 'brick-hit') return `${actor} struck brick ${target}, but the structure was not damaged.`
     if (event.type === 'structure-hit') return `${actor} struck structure ${target}, but it remained intact.`
@@ -209,6 +211,7 @@ export const formatWorldEvent = (event: WorldEvent, locale: 'zh-CN' | 'en-US') =
   if (event.type === 'damage') return `${target}受到${actor}造成的 ${event.amount ?? 0} 点伤害。`
   if (event.type === 'miss') return `${actor}的攻击没有命中${target}。`
   if (event.type === 'defeated') return `${actor}击败了${target}。`
+  if (event.type === 'heal') return `${actor}为${target}恢复了 ${event.amount ?? 0} 点生命。`
   if (event.type === 'revive') return `${actor}复活了${target}，恢复 ${event.amount ?? 0} 点生命。`
   if (event.type === 'brick-hit') return `${actor}击中了砖块${target}，但建筑没有受损。`
   if (event.type === 'structure-hit') return `${actor}攻击了结构${target}，结构依然完好。`

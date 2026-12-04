@@ -1,3 +1,4 @@
+import { getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
@@ -42,7 +43,8 @@ const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.38
   if (kind === 'arrow-hit') return 0.34
   if (kind === 'shield-block') return 0.2
-  if (kind === 'heal') return 0.78
+  if (kind === 'heal') return 0.85
+  if (kind === 'revive') return 1.2
   return .95
 }
 
@@ -75,7 +77,7 @@ export const WorldCombatSkillVfx = ({
       const ev = events[i]
       const lightningDamage = ev.type === 'damage' && ev.projectileKind === 'spell' && ev.origin && ev.impactPoint
       const shieldBlocked = ev.type === 'damage' && Boolean(ev.blocked)
-      if ((ev.type !== 'attack' && ev.type !== 'revive' && !lightningDamage && !shieldBlocked) || elapsedSeconds - ev.timeSeconds > 3) continue
+      if ((ev.type !== 'attack' && ev.type !== 'revive' && ev.type !== 'heal' && !lightningDamage && !shieldBlocked) || elapsedSeconds - ev.timeSeconds > 3) continue
       const actor = entityById.get(ev.actorId)
       const target = ev.targetId ? entityById.get(ev.targetId) : undefined
       const actorDef = actor ? worldEntityDefinitionById.get(actor.definitionId) : undefined
@@ -105,22 +107,22 @@ export const WorldCombatSkillVfx = ({
         if (!lightningDamage) continue
       }
 
-      if (ev.type === 'revive') {
-        const pos = target?.transform ?? actor?.transform
+      if (ev.type === 'heal' || ev.type === 'revive') {
+        const pos = ev.impactPoint ?? target?.transform ?? actor?.transform
         if (!pos) continue
-        const duration = getSkillDuration('heal')
+        const duration = getSkillDuration(ev.type)
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
         items.push({
           eventId: ev.id,
           id: numericId,
-          kind: 'heal',
+          kind: ev.type,
           startTimeSeconds: ev.timeSeconds,
           durationSeconds: duration,
           x: pos.x,
           y: pos.y,
           z: pos.z,
           yaw: 0,
-          radius: 3.2,
+          radius: ev.type === 'revive' ? 3.2 : 2.1,
         })
         continue
       }
@@ -186,22 +188,7 @@ export const WorldCombatSkillVfx = ({
           yaw,
           radius: 1.4,
         })
-      } else if (roleId === 'priest') {
-        const duration = getSkillDuration('heal')
-        if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
-        items.push({
-          eventId: ev.id,
-          id: numericId,
-          kind: 'heal',
-          startTimeSeconds: ev.timeSeconds,
-          durationSeconds: duration,
-          x: impact.x,
-          y: Math.max(0, impact.y - 1.5),
-          z: impact.z,
-          yaw,
-          radius: 2.6,
-        })
-      } else {
+      } else if (roleId !== 'priest') {
         const duration = getSkillDuration('cleave')
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
         const isStructuralStrike = Boolean(ev.targetId && !target)
@@ -229,7 +216,7 @@ export const WorldCombatSkillVfx = ({
 
   const playedAudioIdsRef = useRef(new Set<string>())
   const debrisRef = useRef<DebrisFragment[]>([])
-  const collapseDust = useRef<ScheduledWorldSkillFx[]>([])
+  const debrisDust = useRef<ScheduledWorldSkillFx[]>([])
   const debrisVersion = useRef(0)
   const nextDebrisIdRef = useRef(50000)
 
@@ -247,12 +234,13 @@ export const WorldCombatSkillVfx = ({
       cue.maxDebris,
     )
     debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
-    if (cue.collapse && cue.destroyedIds.size >= 4) {
+    const masonry = cue.masonry ? getWorldMasonryDust(cue.bricks, cue.impact) : undefined
+    if (masonry || (cue.collapse && cue.destroyedIds.size >= 4)) {
       const id = nextDebrisIdRef.current++
-      collapseDust.current = [...collapseDust.current.slice(-3), {
-        id, eventId: `collapse-${id}`, kind: 'collapse-dust',
-        startTimeSeconds: visualTimeRef.current, durationSeconds: 1.45,
-        ...cue.impact, yaw: 0, radius: Math.min(5, 1.8 + Math.sqrt(cue.destroyedIds.size) * .42),
+      debrisDust.current = [...debrisDust.current.slice(-3), {
+        id, eventId: `debris-dust-${id}`, kind: masonry ? 'masonry-dust' : 'collapse-dust',
+        startTimeSeconds: visualTimeRef.current, durationSeconds: masonry ? worldMasonryDustSeconds : 1.45,
+        yaw: 0, ...(masonry ?? { ...cue.impact, radius: Math.min(5, 1.8 + Math.sqrt(cue.destroyedIds.size) * .42) }),
       }]
     }
     debrisVersion.current += 1
@@ -265,7 +253,7 @@ export const WorldCombatSkillVfx = ({
       visualTimeRef.current = elapsedSeconds
       playedAudioIdsRef.current.clear()
       debrisRef.current = []
-      collapseDust.current = []
+      debrisDust.current = []
       lastPausedFrame.current = undefined
     }
     lastWorldTime.current = elapsedSeconds
@@ -347,7 +335,7 @@ export const WorldCombatSkillVfx = ({
               if (fx.kind === 'blast') playExplosionSound(gain)
               else if (fx.kind === 'cleave') playSwordSwingSound(gain)
               else if (fx.kind === 'shield-block') playShieldBlockSound(gain)
-              else if (fx.kind === 'heal') playHealRepairSound(gain)
+              else if (fx.kind === 'heal' || fx.kind === 'revive') playHealRepairSound(gain)
               else if (fx.playLightningCast) playSpellCastSound(gain)
             }
           }
@@ -366,8 +354,8 @@ export const WorldCombatSkillVfx = ({
       }
     }
 
-    collapseDust.current = collapseDust.current.filter(fx => tNow - fx.startTimeSeconds < fx.durationSeconds)
-    for (const fx of collapseDust.current) nextEffects.push({ ...fx, age: Math.max(0, tNow - fx.startTimeSeconds) })
+    debrisDust.current = debrisDust.current.filter(fx => tNow - fx.startTimeSeconds < fx.durationSeconds)
+    for (const fx of debrisDust.current) nextEffects.push({ ...fx, age: Math.max(0, tNow - fx.startTimeSeconds) })
 
     if (debrisRef.current.length > 0 && !paused) {
       debrisRef.current = stepDebrisFragments(debrisRef.current, dt)
