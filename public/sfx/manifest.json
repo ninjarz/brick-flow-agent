@@ -1,0 +1,47 @@
+{
+  "brick-place": [
+    "brick-place-1.mp3",
+    "brick-place-2.mp3",
+    "brick-place-3.mp3"
+  ],
+  "brick-break": [
+    "brick-break-1.mp3",
+    "brick-break-2.mp3",
+    "brick-break-3.mp3"
+  ],
+  "sword": [
+    "sword-1.mp3",
+    "sword-2.mp3",
+    "sword-3.mp3"
+  ],
+  "shield": [
+    "shield-1.mp3",
+    "shield-2.mp3",
+    "shield-3.mp3"
+  ],
+  "arrow": [
+    "arrow-1.mp3",
+    "arrow-2.mp3",
+    "arrow-3.mp3"
+  ],
+  "spell": [
+    "spell-1.mp3",
+    "spell-2.mp3",
+    "spell-3.mp3"
+  ],
+  "heal": [
+    "heal-1.mp3",
+    "heal-2.mp3",
+    "heal-3.mp3"
+  ],
+  "catapult": [
+    "catapult-1.mp3",
+    "catapult-2.mp3",
+    "catapult-3.mp3"
+  ],
+  "explosion": [
+    "explosion-1.mp3",
+    "explosion-2.mp3",
+    "explosion-3.mp3"
+  ]
+}

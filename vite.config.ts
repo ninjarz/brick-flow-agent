@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react-swc'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { ldrawBinaryAssetsPlugin } from './server/ldrawBinaryAssets'
 import { llmProxyPlugin } from './server/llmProxy'
 import { getConstructionPhysicsRevision } from './server/constructionPhysicsRevision'
@@ -21,6 +21,17 @@ const webPublicAssetsPlugin = (): Plugin => ({
       fileName: 'favicon.svg',
       source: readFileSync(new URL('./public/favicon.svg', import.meta.url)),
     })
+    const sfxDir = new URL('./public/sfx/', import.meta.url)
+    if (existsSync(sfxDir)) {
+      for (const file of readdirSync(sfxDir)) {
+        if (!/\.(json|ogg|mp3|wav|m4a)$/i.test(file)) continue
+        this.emitFile({
+          type: 'asset',
+          fileName: `sfx/${file}`,
+          source: readFileSync(new URL(`./public/sfx/${file}`, import.meta.url)),
+        })
+      }
+    }
   },
 })
 

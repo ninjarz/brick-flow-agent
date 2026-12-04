@@ -9,6 +9,11 @@ import { BoundsOutline } from './BoundsOutline'
 
 const catapultCooldownSeconds = worldEntityDefinitionById.get('catapult')!.combat.cooldownSeconds
 const mageCombat = worldEntityDefinitionById.get('mage')!.combat
+const knightCombat = worldEntityDefinitionById.get('knight')!.combat
+const archerCombat = worldEntityDefinitionById.get('archer')!.combat
+const priestDefinition = worldEntityDefinitionById.get('priest')!
+const priestCombat = priestDefinition.combat
+const priestSupport = priestDefinition.support!
 
 const UnitSelectionBounds = ({ model }: { model?: Group }) => {
   const outline = useRef<Group>(null)
@@ -61,6 +66,8 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   const { invalidate } = useThree()
   const batchAnchor = useRef<Group>(null)
   const time = useRef(0)
+  const rightArmAngle = useRef(0)
+  const leftArmAngle = useRef(0)
   const previousCartPosition = useRef<Vector3>()
   const previousCartYaw = useRef<number>()
   useEffect(() => {
@@ -143,30 +150,75 @@ export const WorldEntityModel = memo(function WorldEntityModel({
       return
     }
     if (alive && (behaviorState === 'attacking' || behaviorState === 'reviving')) {
+      const smooth = 1 - Math.exp(-delta * 26)
       if (definitionId === 'archer') {
-        // Arm raised to -0.65 cancels weapon mount +0.65 so the bow stands cleanly vertical toward the target
-        joints[3].rotation.x = -.65 + Math.sin(time.current * 5) * .06
-      } else if (definitionId === 'priest') {
-        // Arm raised to -0.58 holds the staff upright & slightly forward while casting
-        joints[3].rotation.x = -.58 + Math.sin(time.current * 4.5) * .12
-      } else {
-        // Knight: clear wind-up -> fast forward downward slash toward opponent -> recovery
-        const phase = (time.current * 1.9) % 1
-        let slashAngle: number
-        if (phase < 0.35) {
-          const t = phase / 0.35
-          slashAngle = -.32 - t * .68 // wind up to -1.00
-        } else if (phase < 0.58) {
-          const t = (phase - 0.35) / 0.23
-          slashAngle = -1.0 + t * 1.36 // fast forward chop to +0.36
+        // Archer: synchronize bow draw -> release recoil -> nock with archerCombat cooldown & windup
+        // Right arm at -0.65 cancels weapon mount +0.65 so the bow stands cleanly vertical toward the target
+        const sinceShot = archerCombat.cooldownSeconds - cooldown
+        let targetRight = -0.52
+        let targetLeft = -0.2
+        if (sinceShot >= 0 && sinceShot < 0.22) {
+          const t = sinceShot / 0.22
+          targetRight = -0.82 + t * 0.17 // crisp release recoil settling back to -0.65
+          targetLeft = -0.25 + t * 0.15
+        } else if (cooldown <= archerCombat.windupSeconds) {
+          const t = 1 - Math.max(0, cooldown) / archerCombat.windupSeconds
+          targetRight = -0.65 // steady vertical aim while drawing
+          targetLeft = -0.2 - t * 0.68 // draw bowstring smoothly up to -0.88
         } else {
-          const t = (phase - 0.58) / 0.42
-          slashAngle = .36 - t * .68 // recover smoothly to -0.32
+          targetRight = -0.5 + Math.sin(time.current * 4) * 0.03 // nocking next arrow
+          targetLeft = -0.22
         }
-        joints[3].rotation.x = slashAngle
+        rightArmAngle.current += (targetRight - rightArmAngle.current) * smooth
+        leftArmAngle.current += (targetLeft - leftArmAngle.current) * smooth
+        joints[3].rotation.x = rightArmAngle.current
+        joints[2].rotation.x = leftArmAngle.current
+      } else if (definitionId === 'priest') {
+        // Priest: synchronize staff channel -> release pulse with combat/heal or revive cooldown & windup
+        const isReviveCooldown = behaviorState === 'reviving' && cooldown > priestCombat.cooldownSeconds + 0.05
+        const windup = isReviveCooldown ? priestSupport.reviveWindupSeconds : priestCombat.windupSeconds
+        const cd = isReviveCooldown ? priestSupport.reviveCooldownSeconds : priestCombat.cooldownSeconds
+        const sinceCast = cd - cooldown
+        let targetRight = -0.58 + Math.sin(time.current * 3) * 0.04
+        let targetLeft = -0.2
+        if (sinceCast >= 0 && sinceCast < 0.28) {
+          const t = sinceCast / 0.28
+          targetRight = -1.16 + t * 0.58 // release surge returning to upright staff (-0.58)
+          targetLeft = -0.78 + t * 0.58
+        } else if (cooldown <= windup) {
+          const t = 1 - Math.max(0, cooldown) / windup
+          targetRight = -0.58 - t * 0.54 // raise staff smoothly to -1.12 during windup/channel
+          targetLeft = -0.25 - t * 0.48
+        }
+        rightArmAngle.current += (targetRight - rightArmAngle.current) * smooth
+        leftArmAngle.current += (targetLeft - leftArmAngle.current) * smooth
+        joints[3].rotation.x = rightArmAngle.current
+        joints[2].rotation.x = leftArmAngle.current
+      } else {
+        // Knight: synchronize slash 1:1 with combat cooldown & windup
+        // (windup -> fast forward chop right when hit lands -> recovery -> ready stance)
+        const sinceStrike = knightCombat.cooldownSeconds - cooldown
+        let targetSlashAngle: number
+        if (sinceStrike >= 0 && sinceStrike < 0.16) {
+          const t = sinceStrike / 0.16
+          targetSlashAngle = -1.05 + t * 1.47 // fast downward chop to +0.42
+        } else if (sinceStrike >= 0.16 && sinceStrike < 0.48) {
+          const t = (sinceStrike - 0.16) / 0.32
+          targetSlashAngle = 0.42 - t * 0.77 // recover smoothly to -0.35
+        } else if (cooldown <= knightCombat.windupSeconds) {
+          const t = 1 - Math.max(0, cooldown) / knightCombat.windupSeconds
+          targetSlashAngle = -0.35 - t * 0.7 // wind up to -1.05 before next hit
+        } else {
+          targetSlashAngle = -0.35 + Math.sin(time.current * 4) * 0.04 // combat ready stance
+        }
+        rightArmAngle.current += (targetSlashAngle - rightArmAngle.current) * smooth
+        joints[3].rotation.x = rightArmAngle.current
         // Hold shield arm defensively forward
         joints[2].rotation.x = -.42 + Math.sin(time.current * 3.8) * .06
       }
+    } else {
+      rightArmAngle.current = swing * .65
+      leftArmAngle.current = -swing * .65
     }
   }, -2)
   return <>

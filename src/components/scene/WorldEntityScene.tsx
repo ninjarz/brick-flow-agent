@@ -1,19 +1,20 @@
 import { Billboard, Html, Text } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type RefCallback } from 'react'
-import { Color, DoubleSide, Object3D, Vector3, type Group, type InstancedMesh } from 'three'
+import { CanvasTexture, Color, DoubleSide, Object3D, SRGBColorSpace, Vector3, type Group, type InstancedMesh, type Sprite } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { useCombatNumberPlayback } from '../../hooks/useCombatNumberPlayback'
 import { useI18n } from '../../lib/i18n'
-import { getVisibleWorldCombatNumbers, getWorldCombatPresentationPhase, getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
+import { getVisibleWorldCombatNumbers, getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
 import { getWorldFactionPalette } from '../../lib/worldFactionStyle'
 import { layoutWorldSpeechBubbles, selectWorldSpeechEntities } from '../../lib/worldSpeechLayout'
 import type { WorldEntity, WorldEvent } from '../../types/world'
-import { CombatNumber } from '../CombatNumbers'
 import { WorldCombatSkillVfx } from './WorldCombatSkillVfx'
 import { WorldEntityModel } from './WorldEntityModel'
 import { WorldEntityModelBatch } from './WorldEntityModelBatch'
 import type { WorldEntityModelRegistry } from '../../lib/worldEntityRig'
+
+const HIT_RECOIL_AXIS = new Vector3(1, 0, 0)
 
 const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; color: string; inner?: boolean }) => (
   <mesh name={inner ? 'world-unit-min-attack-range' : 'world-unit-attack-range'}
@@ -84,14 +85,36 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
       body.position.y = pivotHeight
     }
     const movingBob = !fall && entity.behaviorState === 'moving' ? Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 : 0
-    const combatPhase = getWorldCombatPresentationPhase(entity, definition, elapsedSeconds)
-    const attackBob = !fall && entity.behaviorState === 'attacking'
-      ? combatPhase === 'windup'
-        ? -Math.abs(Math.sin(animationTimeRef.current * 8)) * 0.04
-        : Math.max(0, Math.sin(animationTimeRef.current * 18)) * 0.12
-      : !fall && entity.behaviorState === 'reviving' ? Math.sin(animationTimeRef.current * 7) * 0.1 : 0
+    let attackBob = 0
+    let attackLungeZ = 0
+    if (!fall && entity.behaviorState === 'attacking' && definition && definition.id !== 'catapult') {
+      const cd = definition.combat.cooldownSeconds
+      const windup = Math.max(0.05, definition.combat.windupSeconds)
+      const remaining = entity.combat.cooldownRemainingSeconds
+      const sinceStrike = cd - remaining
+      if (sinceStrike >= 0 && sinceStrike < 0.22) {
+        const pulse = Math.sin(Math.PI * sinceStrike / 0.22)
+        attackBob = pulse * 0.1
+        if (definition.role === 'melee') attackLungeZ = pulse * 0.18
+      } else if (remaining <= windup) {
+        const charge = 1 - Math.max(0, remaining) / windup
+        attackBob = -charge * 0.05
+      } else {
+        attackBob = Math.sin(animationTimeRef.current * 3.5) * 0.015
+      }
+    } else if (!fall && entity.behaviorState === 'reviving') {
+      attackBob = Math.sin(animationTimeRef.current * 4.5) * 0.06
+    }
     const hitAge = visualClockRef.current - (entity.combat.lastDamagedAtSeconds ?? -Infinity)
-    body.position.z = !fall && hitAge >= 0 && hitAge < .19 ? -.11 * Math.sin(Math.PI * hitAge / .19) : 0
+    if (!fall && hitAge >= 0 && hitAge < 0.22) {
+      const hitPulse = Math.sin(Math.PI * hitAge / 0.22)
+      const hitStrength = Math.min(1.65, Math.max(0.75, (entity.combat.lastDamageAmount ?? 10) / 14))
+      const pitchScale = definition?.body.shape === 'box' ? 0.08 : 0.24
+      body.quaternion.setFromAxisAngle(HIT_RECOIL_AXIS, -pitchScale * hitStrength * hitPulse)
+      body.position.z = attackLungeZ - 0.18 * hitStrength * hitPulse
+    } else {
+      body.position.z = attackLungeZ
+    }
     const targetY = entity.transform.y + movingBob + attackBob
     groupRef.current.position.y += (targetY - groupRef.current.position.y) * Math.min(1, interpolation * 1.35)
   }, -3)
@@ -128,7 +151,7 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
             alive={entity.health > 0}
             behaviorState={entity.behaviorState}
             blocking={Boolean(entity.combat.isBlocking)}
-            cooldown={entity.definitionId === 'catapult' || entity.definitionId === 'mage' ? entity.combat.cooldownRemainingSeconds : 0}
+            cooldown={entity.combat.cooldownRemainingSeconds}
             ghost={ghost}
             paused={paused}
             motionRoot={groupRef}
@@ -446,24 +469,121 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   )
 }
 
-// Each number is clipped against the camera using its own world position.
-const keepCombatOverlayVisible = () => undefined
+const combatNumberTextureCache = new Map<string, CanvasTexture>()
+const COMBAT_NUMBER_DURATION_SECONDS = 0.95
 
+const getCombatNumberTexture = (kind: 'damage' | 'heal', amount: number): CanvasTexture | null => {
+  if (typeof document === 'undefined') return null
+  const key = `${kind}:${amount}`
+  const cached = combatNumberTextureCache.get(key)
+  if (cached) return cached
+  const canvas = document.createElement('canvas')
+  canvas.width = 160
+  canvas.height = 72
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  const label = kind === 'heal' ? `+${amount}` : `-${amount}`
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+  ctx.font = '800 44px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 9
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)'
+  ctx.strokeText(label, canvas.width / 2, canvas.height / 2 + 2)
+  ctx.fillStyle = kind === 'heal' ? '#4ade80' : '#ff4d4f'
+  ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2)
+  const texture = new CanvasTexture(canvas)
+  texture.colorSpace = SRGBColorSpace
+  texture.needsUpdate = true
+  combatNumberTextureCache.set(key, texture)
+  return texture
+}
+
+const WorldCombatNumberSprite = ({
+  kind,
+  amount,
+  sequence,
+  position,
+  paused,
+  onFinish,
+}: {
+  kind: 'damage' | 'heal'
+  amount: number
+  sequence: number
+  position: { x: number; y: number; z: number }
+  paused: boolean
+  onFinish: () => void
+}) => {
+  const spriteRef = useRef<Sprite>(null)
+  const ageRef = useRef(0)
+  const finishedRef = useRef(false)
+  const onFinishRef = useRef(onFinish)
+  onFinishRef.current = onFinish
+  const texture = useMemo(() => getCombatNumberTexture(kind, amount), [amount, kind])
+  const jitterX = ((sequence % 3) - 1) * 0.28
+  const jitterZ = (((sequence >> 1) % 3) - 1) * 0.16
+
+  useFrame(({ camera }, deltaSeconds) => {
+    const sprite = spriteRef.current
+    if (!sprite || finishedRef.current) return
+    if (!paused) ageRef.current += Math.min(deltaSeconds, 0.05)
+    const progress = Math.min(1, ageRef.current / COMBAT_NUMBER_DURATION_SECONDS)
+    if (progress >= 1) {
+      finishedRef.current = true
+      sprite.visible = false
+      onFinishRef.current()
+      return
+    }
+    const easeOut = 1 - (1 - progress) * (1 - progress)
+    const y = position.y + easeOut * 1.25
+    sprite.position.set(position.x + jitterX, y, position.z + jitterZ)
+    const dist = Math.hypot(
+      sprite.position.x - camera.position.x,
+      sprite.position.y - camera.position.y,
+      sprite.position.z - camera.position.z,
+    )
+    const pop = progress < 0.15 ? 1 + (1 - progress / 0.15) * 0.22 : 1
+    const baseHeight = Math.max(0.75, Math.min(1.85, dist * 0.028)) * pop
+    sprite.scale.set(baseHeight * (160 / 72), baseHeight, 1)
+    const opacity = progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35)
+    sprite.material.opacity = opacity
+  })
+
+  if (!texture) return null
+  return (
+    <sprite
+      ref={spriteRef}
+      position={[position.x + jitterX, position.y, position.z + jitterZ]}
+      renderOrder={15}
+      raycast={() => null}
+    >
+      <spriteMaterial
+        map={texture}
+        transparent
+        depthTest={false}
+        depthWrite={false}
+      />
+    </sprite>
+  )
+}
+
+/**
+ * Pure GPU Sprite floating combat numbers (cached CanvasTextures, zero DOM/<Html> overhead).
+ * Displays every active damage and heal number without dropping any.
+ */
 const WorldCombatNumbersLayer = ({ entities, selectedId, elapsedSeconds, paused }: {
   entities: WorldEntity[]
   selectedId?: string
   elapsedSeconds: number
   paused: boolean
 }) => {
-  const overlayRef = useRef<HTMLDivElement>(null)
-  const projected = useRef(new Vector3())
   const candidates = useMemo(() =>
     entities.flatMap(entity => {
       const entries = getVisibleWorldCombatNumbers(entity.combat, elapsedSeconds)
       if (!entries.length) return []
       const definition = worldEntityDefinitionById.get(entity.definitionId)
       if (!definition) return []
-      // Capture the impact point before recoil or movement updates the unit position.
       const { x, y, z } = entity.transform
       const position = { x, y: y + definition.visual.heightStuds + 0.95, z }
       return entries.map(entry => ({
@@ -476,40 +596,24 @@ const WorldCombatNumbersLayer = ({ entities, selectedId, elapsedSeconds, paused 
       || right.entry.timeSeconds - left.entry.timeSeconds),
     [entities, elapsedSeconds, selectedId],
   )
-  const { active: numbers, finish } = useCombatNumberPlayback(candidates, elapsedSeconds, 96)
-
-  useFrame(({ camera, size }) => {
-    const overlay = overlayRef.current
-    if (!overlay) return
-    for (const [index, { position }] of numbers.entries()) {
-      const node = overlay.children[index] as HTMLDivElement | undefined
-      if (!node) continue
-      const point = projected.current.set(position.x, position.y, position.z)
-      const scale = Math.max(0.68, Math.min(1.1, 72 / point.distanceTo(camera.position)))
-      point.project(camera)
-      const visible = point.z >= -1 && point.z <= 1 && Math.abs(point.x) < 1.15 && Math.abs(point.y) < 1.15
-      const visibility = visible ? 'visible' : 'hidden'
-      if (node.style.visibility !== visibility) node.style.visibility = visibility
-      if (visible) {
-        const transform = `translate3d(${((point.x + 1) * size.width / 2).toFixed(1)}px, ${((1 - point.y) * size.height / 2).toFixed(1)}px, 0) scale(${scale.toFixed(2)})`
-        if (node.style.transform !== transform) node.style.transform = transform
-      }
-    }
-  })
+  // High cap (512) ensures every combat number is always shown even in 118-unit AoE clashes
+  const { active: numbers, finish } = useCombatNumberPlayback(candidates, elapsedSeconds, 512)
 
   if (numbers.length === 0) return null
   return (
-    <Html fullscreen calculatePosition={calculateSpeechOverlayPosition} zIndexRange={[9, 0]} style={{ pointerEvents: 'none' }}
-      onOcclude={keepCombatOverlayVisible}>
-      <div ref={overlayRef} className="world-combat-number-overlay" aria-hidden="true">
-        {numbers.map(({ key, entityId, entry }) => (
-          <div className="world-combat-number-anchor combat-number-stack" key={key}
-            data-entity-id={entityId} data-sequence={entry.sequence} data-paused={paused}>
-            <CombatNumber entry={entry} onFinish={() => finish(key)} />
-          </div>
-        ))}
-      </div>
-    </Html>
+    <group>
+      {numbers.map(({ key, entry, position }) => (
+        <WorldCombatNumberSprite
+          key={key}
+          kind={entry.kind}
+          amount={entry.amount}
+          sequence={entry.sequence}
+          position={position}
+          paused={paused}
+          onFinish={() => finish(key)}
+        />
+      ))}
+    </group>
   )
 }
 

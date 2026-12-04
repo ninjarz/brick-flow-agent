@@ -1769,6 +1769,7 @@ export const stepWorldSimulation = (
         frontalArrowBlocked = dot >= 0.45
       }
     }
+    const isShieldBlocked = frontalArrowBlocked || Boolean(victim.combat.isBlocking)
     const effectiveDamage = frontalArrowBlocked
       ? Math.max(1, Math.round(damage * 0.45))
       : victim.combat.isBlocking
@@ -1802,6 +1803,7 @@ export const stepWorldSimulation = (
         }
     const isLightningHop = options?.projectileKind === 'spell' && options.origin
     const event = makeEvent(timeSeconds, 'damage', actor.id, victim.id, effectiveDamage, isLightningHop ? options : undefined)
+    if (isShieldBlocked) event.blocked = true
     if (isLightningHop) event.id += `-${victim.id}`
     events.push(event)
     if (defeated) {
@@ -2131,7 +2133,7 @@ export const stepWorldSimulation = (
     // Support follows are reconsidered each step so a healer can cast as soon as it reaches range.
     if (previousSupportFollow) activeCommand = undefined
     const ruleRanged = entity.controller === 'rule' && Boolean(unitDefinition?.combat.projectileKind)
-    const holdingWallPost = ruleRanged && entity.definitionId === 'archer' && entity.transform.y >= 1.5
+    const holdingWallPost = ruleRanged && entity.definitionId !== 'catapult' && entity.transform.y >= 1.5
     const canShootNow = (candidate: WorldEntity) => {
       if (!unitDefinition) return false
       const highGroundBonus = entity.transform.y - candidate.transform.y >= 1.2 ? 2 : 0
@@ -2291,6 +2293,18 @@ export const stepWorldSimulation = (
         }
         if (injuredAllyIndex >= 0) {
           const ally = entities[injuredAllyIndex]
+          if (injuredAllyInRange) {
+            const healRotation = turnEntityToward(
+              entity,
+              ally.transform,
+              definition?.movement.turningRadiansPerSecond ?? Math.PI * 1.7,
+              deltaSeconds,
+            )
+            entity = {
+              ...entity,
+              transform: { ...entity.transform, rotationRadians: healRotation },
+            }
+          }
           if (injuredAllyInRange && entity.combat.cooldownRemainingSeconds <= 0) {
             healingAssignments.set(ally.id, 'treated')
             castHeal = true
@@ -2317,6 +2331,8 @@ export const stepWorldSimulation = (
           } else if (enemy && distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5)) {
             activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
             commandStarted = true
+          } else {
+            castHeal = true
           }
         } else if (knightCount > 0 && enemy) {
           // Hold a safe trailing position 3.8 studs behind the frontline knight cluster, away from the enemy
@@ -2628,9 +2644,39 @@ export const stepWorldSimulation = (
     const engagementPoint = activeCommand.type === 'guard' ? assignedTargetPoint
       : activeCommand.type === 'move' && activeCommand.engage ? entity.transform : undefined
     const engagementRadius = activeCommand.type === 'guard' ? guardDetectionRadiusStuds : advanceEngagementRadiusStuds
-    const nearbyEnemy = immediateEnemy ?? (engagementPoint
+    let nearbyEnemy = immediateEnemy ?? (engagementPoint
       ? findNearestGuardEnemy(entity, nearbyEntities(engagementPoint, engagementRadius), engagementPoint, hasLineOfSight, engagementRadius)
       : undefined)
+    // Generic reserve reinforcement: if a guarding melee unit's faction is actively taking hits nearby (<= 28 studs),
+    // sally out to reinforce the contested frontline instead of standing idle in the rear.
+    if (
+      !nearbyEnemy
+      && activeCommand.type === 'guard'
+      && entity.controller === 'rule'
+      && entity.factionId !== 'neutral'
+      && !unitDefinition?.combat.projectileKind
+      && activeCombatFactions.has(entity.factionId)
+    ) {
+      const reinforceRadius = 28
+      const nearby = nearbyEntities(entity.transform, reinforceRadius)
+      const injuredAllyNearby = nearby.some((ally) => (
+        ally.id !== entity.id
+        && ally.health > 0
+        && ally.factionId === entity.factionId
+        && (ally.combat.lastDamagedAtSeconds ?? -Infinity) + 4 >= timeSeconds
+      ))
+      if (injuredAllyNearby) {
+        nearbyEnemy = findNearestEntity(entity, nearby, (candidate) => (
+          candidate.id !== entity.id
+          && candidate.health > 0
+          && !hiddenEntityIds.has(candidate.id)
+          && sharesAutonomousStoryline(entity, candidate)
+          && candidate.factionId !== 'neutral'
+          && candidate.factionId !== entity.factionId
+          && Math.abs(candidate.transform.y - entity.transform.y) < 3.2
+        ))
+      }
+    }
     const target: WorldTargetRef = nearbyEnemy
       ? { kind: 'entity', id: nearbyEnemy.id }
       : assignedTarget
@@ -2725,12 +2771,17 @@ export const stepWorldSimulation = (
     )
       ? { entityById: targetLookup.entityById, allowWallSlide: entities.length > 16 }
       : undefined
-    if (isAttack && !seekFiringPosition && targetEntity && entity.transform.y < 1.5
-      && minimumRangeStuds > 0 && targetDistance < minimumRangeStuds) {
+    const kiteMinRangeStuds = minimumRangeStuds > 0
+      ? minimumRangeStuds
+      : definition?.kind === 'actor' && definition.combat.projectileKind === 'spell'
+        ? 3.2
+        : 0
+    if (isAttack && !seekFiringPosition && !holdingWallPost && targetEntity && entity.transform.y < 1.5
+      && kiteMinRangeStuds > 0 && targetDistance < kiteMinRangeStuds) {
       const retreat = moveEntityToward(
         entity,
         target,
-        computeRangedApproach() ?? getRetreatPoint(entity, targetPoint, minimumRangeStuds + combinedBodyRadius),
+        computeRangedApproach() ?? getRetreatPoint(entity, targetPoint, kiteMinRangeStuds + combinedBodyRadius),
         bricks,
         entityOccupancy,
         deltaSeconds,
@@ -2739,9 +2790,11 @@ export const stepWorldSimulation = (
         stepReplanDistance,
         steeringContext,
       )
-      entities[index] = retreat.entity
-      updateWorldEntityOccupancy(entityOccupancy, retreat.entity)
-      continue
+      if (definition?.kind !== 'actor' || retreat.entity.behaviorState !== 'blocked') {
+        entities[index] = retreat.entity
+        updateWorldEntityOccupancy(entityOccupancy, retreat.entity)
+        continue
+      }
     }
     const hasAttackLineOfSight = definition?.combat.projectileKind === 'stone' || !targetEntity || Boolean(nearbyEnemy)
       || hasLineOfSight(entity, targetEntity)

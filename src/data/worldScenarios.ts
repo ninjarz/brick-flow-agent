@@ -1128,15 +1128,15 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     factionId: 'blue',
     transform: { x, z, rotationRadians: Math.PI / 2 },
   }))
-  const siegeMage = (factionId: 'red' | 'blue', index: number, x: number, z: number) =>
+  const siegeMage = (factionId: 'red' | 'blue', index: number, x: number, z: number, y = 0) =>
     createWorldEntityDefinition('mage', {
       id: `siege-${factionId}-mage-${index + 1}`,
-      name: zh ? `${factionId === 'blue' ? '守城' : '攻城'}法师${index + 1}` : `${factionId === 'blue' ? 'Garrison' : 'Siege'} Mage ${index + 1}`,
-      description: zh ? '以闪电链支援战线。' : 'Supports the front line with chain lightning.',
+      name: zh ? `${factionId === 'blue' ? '高台' : '攻城'}法师${index + 1}` : `${factionId === 'blue' ? 'Parapet' : 'Siege'} Mage ${index + 1}`,
+      description: zh ? '居高施放闪电链压制密集敌群。' : 'Unleashes chain lightning against clustered foes.',
       factionId,
-      transform: { x, z, rotationRadians: (factionId === 'blue' ? 1 : -1) * Math.PI / 2 },
+      transform: { x, y, z, rotationRadians: (factionId === 'blue' ? 1 : -1) * Math.PI / 2 },
     })
-  const blueMages = [-13, 13].map((z, index) => siegeMage('blue', index, -33, z))
+  const blueMages = [-15, 9].map((z, index) => siegeMage('blue', index, innerFace - 1.75, z, innerCourses * courseHeight))
 
   const bluePriests = [-25, -17, -8, 0, 9, 18, 25].map((z, idx) => createWorldEntityDefinition('priest', {
     id: `siege-blue-priest-${idx + 1}`,

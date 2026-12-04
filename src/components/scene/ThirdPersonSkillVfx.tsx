@@ -7,7 +7,7 @@ import { DebrisBatch } from './DebrisBatch'
 
 export type SkillVfxEvent = {
   id: number
-  kind: 'blast' | 'collapse-dust' | 'cleave' | 'arrow-hit' | 'lightning' | 'heal' | 'ping-move' | 'ping-attack'
+  kind: 'blast' | 'collapse-dust' | 'cleave' | 'arrow-hit' | 'shield-block' | 'lightning' | 'heal' | 'ping-move' | 'ping-attack'
   x: number
   y: number
   z: number
@@ -246,6 +246,32 @@ export const ThirdPersonSkillVfx = ({
         }
 
         if (fx.kind === 'lightning' && fx.end) return <LightningArc key={fx.id} fx={fx} end={fx.end} />
+
+        if (fx.kind === 'shield-block') {
+          if (fx.age < 0 || fx.age >= 0.2) return null
+          const t = fx.age / 0.2
+          const alpha = (1 - t) * (1 - t)
+          const ringScale = 0.18 + t * 0.46
+          return (
+            <group key={fx.id} position={[fx.x, fx.y, fx.z]} rotation={[0, fx.yaw, 0]}>
+              <mesh scale={[ringScale, ringScale, 1]} raycast={() => null}>
+                <ringGeometry args={[0.62, 0.86, 18]} />
+                <meshBasicMaterial color="#fef08a" transparent opacity={alpha * 0.65} side={DoubleSide} depthWrite={false} />
+              </mesh>
+              {SPARK_OFFSETS.slice(0, 4).map(([sx, sy, sz], idx) => (
+                <mesh
+                  key={idx}
+                  position={[sx * t * 0.72, sy * t * 0.65, Math.abs(sz) * t * 0.55]}
+                  scale={[0.075 * alpha, 0.075 * alpha, 0.075 * alpha]}
+                  raycast={() => null}
+                >
+                  <octahedronGeometry args={[1, 0]} />
+                  <meshBasicMaterial color={idx % 2 === 0 ? '#fef08a' : '#bae6fd'} transparent opacity={alpha * 0.85} depthWrite={false} />
+                </mesh>
+              ))}
+            </group>
+          )
+        }
 
         if (fx.kind === 'arrow-hit') {
           const t = Math.min(1, fx.age / 0.36)

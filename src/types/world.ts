@@ -166,6 +166,7 @@ export type WorldEvent = {
   dialogueSpeakerId?: string
   dialogueListenerId?: string
   projectileKind?: WorldProjectileKind
+  blocked?: boolean
   origin?: { x: number; y: number; z: number }
   impactPoint?: { x: number; y: number; z: number }
 }

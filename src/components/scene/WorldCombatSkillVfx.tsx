@@ -15,6 +15,7 @@ import {
   playCatapultLaunchSound,
   playExplosionSound,
   playHealRepairSound,
+  playShieldBlockSound,
   playSpellCastSound,
   playSwordSwingSound,
 } from '../../lib/soundEffects'
@@ -38,9 +39,10 @@ type ScheduledWorldSkillFx = {
 }
 
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
-  if (kind === 'cleave') return 0.45
-  if (kind === 'arrow-hit') return 0.42
-  if (kind === 'heal') return 0.9
+  if (kind === 'cleave') return 0.38
+  if (kind === 'arrow-hit') return 0.34
+  if (kind === 'shield-block') return 0.2
+  if (kind === 'heal') return 0.78
   return .95
 }
 
@@ -72,7 +74,8 @@ export const WorldCombatSkillVfx = ({
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]
       const lightningDamage = ev.type === 'damage' && ev.projectileKind === 'spell' && ev.origin && ev.impactPoint
-      if ((ev.type !== 'attack' && ev.type !== 'revive' && !lightningDamage) || elapsedSeconds - ev.timeSeconds > 3) continue
+      const shieldBlocked = ev.type === 'damage' && Boolean(ev.blocked)
+      if ((ev.type !== 'attack' && ev.type !== 'revive' && !lightningDamage && !shieldBlocked) || elapsedSeconds - ev.timeSeconds > 3) continue
       const actor = entityById.get(ev.actorId)
       const target = ev.targetId ? entityById.get(ev.targetId) : undefined
       const actorDef = actor ? worldEntityDefinitionById.get(actor.definitionId) : undefined
@@ -81,6 +84,26 @@ export const WorldCombatSkillVfx = ({
       let numericId = 0
       for (let c = 0; c < ev.id.length; c++) numericId = (numericId * 31 + ev.id.charCodeAt(c)) | 0
       numericId = Math.abs(numericId) + 1
+
+      if (shieldBlocked && target && target.health > 0) {
+        const duration = getSkillDuration('shield-block')
+        if (elapsedSeconds - ev.timeSeconds <= duration) {
+          const facing = target.transform.rotationRadians
+          items.push({
+            eventId: `${ev.id}:block`,
+            id: numericId + 700000,
+            kind: 'shield-block',
+            startTimeSeconds: ev.timeSeconds,
+            durationSeconds: duration,
+            x: target.transform.x + Math.sin(facing) * 0.72,
+            y: target.transform.y + 2.35,
+            z: target.transform.z + Math.cos(facing) * 0.72,
+            yaw: facing,
+            radius: 0.65,
+          })
+        }
+        if (!lightningDamage) continue
+      }
 
       if (ev.type === 'revive') {
         const pos = target?.transform ?? actor?.transform
@@ -253,7 +276,9 @@ export const WorldCombatSkillVfx = ({
     } else {
       lastPausedFrame.current = undefined
     }
-    visualTimeRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + .1, visualTimeRef.current + (paused ? 0 : dt)))
+    // Allow visualTimeRef to coast up to 1.2s past elapsedSeconds so active VFX always finish and vanish cleanly
+    // even if simulation ticks slow down or stop at battle end.
+    visualTimeRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.2, visualTimeRef.current + (paused ? 0 : dt)))
     const tNow = visualTimeRef.current
 
     const nextProjectiles: ActiveBoulder[] = []
@@ -321,6 +346,7 @@ export const WorldCombatSkillVfx = ({
             if (gain > 0.01) {
               if (fx.kind === 'blast') playExplosionSound(gain)
               else if (fx.kind === 'cleave') playSwordSwingSound(gain)
+              else if (fx.kind === 'shield-block') playShieldBlockSound(gain)
               else if (fx.kind === 'heal') playHealRepairSound(gain)
               else if (fx.playLightningCast) playSpellCastSound(gain)
             }
