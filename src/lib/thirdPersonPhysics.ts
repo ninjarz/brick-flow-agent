@@ -3,6 +3,7 @@ import type { PlacedBrick } from '../types/bricks'
 import { getBrickLocalBounds } from './ldrawBounds'
 import { getLDrawSceneMatrix } from './ldrawSceneBatches'
 import { getWorldBrickBodyBounds } from './worldObstacleIndex'
+import { worldWalkingStepStuds } from './worldCoordinates'
 
 export type ThirdPersonObb = {
   ox: number; oy: number; oz: number
@@ -56,7 +57,7 @@ export const THIRD_PERSON_WALK_SPEED = 7.5
 export const THIRD_PERSON_SPRINT_SPEED = 11.5
 export const THIRD_PERSON_JUMP_VELOCITY = 10.2
 export const THIRD_PERSON_GRAVITY = -26
-export const THIRD_PERSON_STEP_UP_HEIGHT = 0.85
+export const THIRD_PERSON_STEP_UP_HEIGHT = worldWalkingStepStuds
 export const THIRD_PERSON_RADIUS = 0.42
 
 const COLLIDER_CELL_SIZE = 4
@@ -251,6 +252,19 @@ const resolveHorizontalTarget = (
 }
 
 const normalizeAngleDelta = (delta: number) => Math.atan2(Math.sin(delta), Math.cos(delta))
+
+export const advanceFirstPersonEyeBaseY = (
+  displayedY: number,
+  previous: ThirdPersonState,
+  next: ThirdPersonState,
+  deltaSeconds: number,
+) => {
+  const rise = next.y - previous.y
+  if (!previous.grounded || !next.grounded || rise < -EPS || rise > THIRD_PERSON_STEP_UP_HEIGHT + EPS) return next.y
+  const remaining = next.y - displayedY
+  if (remaining <= 0.005) return next.y
+  return displayedY + remaining * -Math.expm1(-24 * Math.max(0, deltaSeconds))
+}
 
 /**
  * Advances Minecraft-style 3rd-person character physics by one frame:

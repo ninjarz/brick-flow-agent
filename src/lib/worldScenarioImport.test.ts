@@ -457,4 +457,63 @@ describe('world scenario import', () => {
     }
     expect(firedFromRampart).toBe(true)
   })
+
+  it('lets both rear tower archers reposition and fire without leaving their decks', () => {
+    const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const { plan, world } = startWorldScenario(asset, deterministicIds())!
+    const archers = world.entities.filter(({ autonomy }) => autonomy.decisionKey?.startsWith('siege-blue-rear-archer-'))
+    expect(archers).toHaveLength(2)
+    const attacker = world.entities.find(({ factionId, definitionId }) => factionId === 'red' && definitionId === 'knight')!
+    const opponents = archers.map((archer, index) => ({
+      ...attacker, id: `tower-opponent-${index}`, controller: 'player' as const, activeCommand: undefined, commandQueue: [],
+      transform: {
+        ...attacker.transform,
+        x: archer.transform.x + 13.75,
+        z: archer.transform.z + (index === 0 ? 12 : -12),
+      },
+    }))
+    for (const [index, archer] of archers.entries()) {
+      const enemy = opponents[index]
+      expect(Math.hypot(archer.transform.x - enemy.transform.x, archer.transform.z - enemy.transform.z)).toBeGreaterThan(18)
+    }
+    let combat = { ...world, entities: [...archers, ...opponents] }
+    for (let step = 0; step < 40; step += 1) {
+      combat = stepWorldSimulation(combat, plan.bricks, 0.1, plan.structures)
+      for (const [index, archer] of archers.entries()) {
+        expect(combat.entities[index].transform.y, archer.name).toBeCloseTo(archer.transform.y)
+      }
+    }
+    for (const [index, archer] of archers.entries()) {
+      expect(combat.events).toContainEqual(expect.objectContaining({
+        type: 'attack', actorId: archer.id, targetId: opponents[index].id, projectileKind: 'arrow',
+      }))
+    }
+  })
+
+  it('brings both rear tower archers down the stairs and into the full castle battle', () => {
+    const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const { plan, world } = startWorldScenario(asset, deterministicIds())!
+    const archers = world.entities.filter(({ autonomy }) => autonomy.decisionKey?.startsWith('siege-blue-rear-archer-'))
+    const descending = new Set<string>()
+    const fired = new Set<string>()
+    const processed = new Set<string>()
+    const wear = new WeakMap()
+    let battle = world
+    let bricks = plan.bricks
+    for (let tick = 0; tick < 900 && fired.size < archers.length; tick += 1) {
+      battle = stepWorldSimulation(battle, bricks, 0.1, plan.structures)
+      for (const archer of archers) {
+        const current = battle.entities.find(({ id }) => id === archer.id)!
+        if (current.navigation.usesSteps && current.transform.y < archer.transform.y - 0.5) descending.add(archer.id)
+        if (descending.has(archer.id) && battle.events.some(event => event.type === 'attack' && event.actorId === archer.id)) {
+          fired.add(archer.id)
+        }
+      }
+      const { destroyedIds } = resolveStructuralHitDestruction(bricks, plan.structures ?? [], battle.events, processed, battle.elapsedSeconds, wear)
+      if (destroyedIds.size) bricks = bricks.filter(({ id }) => !destroyedIds.has(id))
+    }
+    expect(archers).toHaveLength(2)
+    expect(archers.filter(({ id }) => !descending.has(id)).map(({ name }) => name)).toEqual([])
+    expect(archers.filter(({ id }) => !fired.has(id)).map(({ name }) => name)).toEqual([])
+  }, 25_000)
 })

@@ -39,6 +39,7 @@ import {
 import {
   THIRD_PERSON_RADIUS,
   stepThirdPersonPhysics,
+  advanceFirstPersonEyeBaseY,
   syncThirdPersonCollider,
   type ThirdPersonCollider,
   type ThirdPersonState,
@@ -194,6 +195,7 @@ export const ThirdPersonCharacterController = ({
     sprint: false,
   })
   const stateRef = useRef<ThirdPersonState>()
+  const eyeBaseYRef = useRef(0)
   const entityRef = useRef<WorldEntity | undefined>(entity)
   const worldEntitiesRef = useRef<WorldEntity[]>(worldEntities)
   const bricksRef = useRef<PlacedBrick[]>(bricks)
@@ -323,6 +325,7 @@ export const ThirdPersonCharacterController = ({
     }
     firstPersonHudStore.triggerWeaponCooldown(Math.max(0, (nextSkillAtRef.current.get(entityId) ?? 0) - now))
     const { x, y, z, rotationRadians } = activeEntity.transform
+    eyeBaseYRef.current = y
     stateRef.current = {
       x,
       y,
@@ -553,8 +556,7 @@ export const ThirdPersonCharacterController = ({
     const current = stateRef.current
     if (!activeEntity || !current || !collider) return
 
-    // Apply first-person eye camera orientation before stepping movement
-    camera.position.set(current.x, current.y + eyeOffsetY, current.z)
+    // Movement needs the look direction, independent of the displayed eye height.
     camera.rotation.order = 'YXZ'
     camera.rotation.set(pitchRef.current, yawRef.current, 0)
     camera.updateMatrixWorld()
@@ -606,8 +608,10 @@ export const ThirdPersonCharacterController = ({
     activeEntity.transform.rotationRadians = lookYaw
     activeEntity.behaviorState = syncedNext.moving ? 'moving' : 'idle'
 
-    // Keep first-person camera anchored strictly to updated eye position
-    camera.position.set(syncedNext.x, syncedNext.y + eyeOffsetY, syncedNext.z)
+    const previousEyeY = eyeBaseYRef.current
+    const eyeY = advanceFirstPersonEyeBaseY(previousEyeY, current, syncedNext, deltaSeconds)
+    eyeBaseYRef.current = eyeY
+    camera.position.set(syncedNext.x, eyeY + eyeOffsetY, syncedNext.z)
     camera.rotation.order = 'YXZ'
     camera.rotation.set(pitchRef.current, yawRef.current, 0)
     camera.updateMatrixWorld()
@@ -1114,6 +1118,7 @@ export const ThirdPersonCharacterController = ({
       || !next.grounded
       || Math.abs(dx) > 1e-5
       || Math.abs(dy) > 1e-5
+      || Math.abs(eyeY - previousEyeY) > 1e-5
       || Math.abs(dz) > 1e-5
       || keys.jump
       || bouldersRef.current.length > 0

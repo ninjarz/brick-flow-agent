@@ -46,6 +46,7 @@ export type WorldEntityNavigationState = {
   status: 'idle' | 'planning' | 'moving' | 'blocked'
   target?: WorldTargetRef
   plannedTargetPoint?: { x: number; z: number }
+  usesSteps?: boolean
   path: Array<{ x: number; y: number; z: number }>
   pathIndex: number
 }

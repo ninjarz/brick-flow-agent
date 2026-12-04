@@ -50,6 +50,101 @@ describe('WorldEntity simulation', () => {
     }
   })
 
+  it.each(['archer', 'mage'])('moves a %s along a supported deck to gain a clear shot', (role) => {
+    const actor = createWorldEntity(worldEntityDefinitionById.get(role)!, {
+      id: 'defender', factionId: 'blue', transform: { x: 2, y: 2.4, z: 2 },
+    })
+    const enemy = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'target', factionId: 'red', controller: 'player', transform: { x: 12, z: 2 },
+    })
+    const bricks = [0, 4].flatMap(x => [0, 2, 4, 6].flatMap(z =>
+      [0, 1.2].map(y => makeBrick('brick-2x4', 'gray', x, y, z))))
+    bricks.push(...[2.4, 3.6, 4.8].map(y => makeBrick('brick-1x2', 'gray', 5, y, 1, 1)))
+    expect(hasWorldLineOfSight(actor, enemy, bricks)).toBe(false)
+    let world = { ...createEmptyWorldState('deck-shot'), entities: [actor, enemy] }
+    for (let step = 0; step < 50; step += 1) {
+      world = stepWorldSimulation(world, bricks)
+      expect(world.entities[0].transform.y).toBeCloseTo(2.4)
+    }
+    expect(world.entities[0].transform).not.toMatchObject({ x: 2, z: 2 })
+    expect(world.entities[1].health).toBeLessThan(enemy.health)
+  })
+
+  it('holds an isolated elevated platform and reevaluates when an enemy comes into range', () => {
+    const actor = createWorldEntity(worldEntityDefinitionById.get('archer')!, {
+      id: 'defender', factionId: 'blue', transform: { x: 2, y: 2.4, z: 1 },
+    })
+    const enemy = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'target', factionId: 'red', controller: 'player', transform: { x: 24, z: 1 },
+    })
+    const bricks = [
+      ...[0, 5].flatMap(x => [0, 1.2].map(y => makeBrick('brick-2x4', 'gray', x, y, 0))),
+      makeBrick('brick-2x4', 'gray', 28, 0, 4),
+    ]
+    let world = { ...createEmptyWorldState('gap'), entities: [actor, enemy] }
+    for (let step = 0; step < 30; step += 1) world = stepWorldSimulation(world, bricks)
+    expect(world.entities[0].transform).toMatchObject({ x: 2, y: 2.4, z: 1 })
+    expect(world.entities[1].health).toBe(enemy.health)
+    world.entities[1] = { ...enemy, transform: { ...enemy.transform, x: 19 } }
+    for (let step = 0; step < 35; step += 1) world = stepWorldSimulation(world, bricks)
+    expect(world.entities[0].transform.y).toBeCloseTo(2.4)
+    expect(world.entities[1].health).toBeLessThan(enemy.health)
+  })
+
+  it('stops a firing reposition when part of the deck is destroyed ahead', () => {
+    const actor = createWorldEntity(worldEntityDefinitionById.get('archer')!, {
+      id: 'defender', factionId: 'blue', transform: { x: 2, y: 2.4, z: 1, rotationRadians: Math.PI / 2 },
+    })
+    const enemy = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'target', factionId: 'red', controller: 'player', transform: { x: 24, z: 1 },
+    })
+    const deck = [
+      ...[0, 4, 8].flatMap(x => [0, 1.2].map(y => makeBrick('brick-2x4', 'gray', x, y, 0))),
+      makeBrick('brick-2x4', 'gray', 28, 0, 4),
+    ]
+    let world = stepWorldSimulation({ ...createEmptyWorldState('broken-deck'), entities: [actor, enemy] }, deck)
+    expect(world.entities[0].navigation.status).toBe('moving')
+    expect(world.entities[0].transform.x).toBeGreaterThan(2)
+    const brokenDeck = [...deck.slice(0, 2), ...deck.slice(4)]
+    for (let step = 0; step < 35; step += 1) {
+      world = stepWorldSimulation(world, brokenDeck)
+      expect(world.entities[0].transform.y).toBeCloseTo(2.4)
+      expect(world.entities[0].transform.x).toBeLessThanOrEqual(4 - getWorldEntityCollisionRadius(actor))
+    }
+    expect(world.entities[0].behaviorState).toBe('guarding')
+    expect(world.entities[1].health).toBe(enemy.health)
+  })
+
+  it('walks up and down brick-height steps without jumping', () => {
+    const walker = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'walker', transform: { x: -2, z: 1, rotationRadians: Math.PI / 2 },
+    })
+    const stairs = [0, 2, 4].flatMap((x, index) =>
+      Array.from({ length: index + 1 }, (_, course) => makeBrick('brick-2x4', 'gray', x, course * 1.2, -1, 1)))
+    let world = { ...createEmptyWorldState('stairs'), entities: [walker] }
+    for (const [x, y] of [[5, 3.6], [-2, 0]]) {
+      const direction = Math.sign(y - world.entities[0].transform.y)
+      const command = issueWorldEntityCommand(world, walker.id, {
+        type: 'move', target: { kind: 'waypoint', id: `point:${x},${y},1` },
+      }, () => true, 'replace')
+      expect(command.ok).toBe(true)
+      world = command.world
+      const levels = new Set<number>()
+      for (let tick = 0; tick < 90; tick += 1) {
+        const previousY = world.entities[0].transform.y
+        world = stepWorldSimulation(world, stairs)
+        expect(world.entities[0].physics?.combatJump).toBeUndefined()
+        expect((world.entities[0].transform.y - previousY) * direction).toBeGreaterThanOrEqual(0)
+        levels.add(Math.round(world.entities[0].transform.y * 10) / 10)
+        if (!world.entities[0].activeCommand && world.entities[0].commandQueue.length === 0) break
+      }
+      expect(world.entities[0].transform.x).toBeCloseTo(x)
+      expect(world.entities[0].transform.y).toBeCloseTo(y)
+      expect(levels).toEqual(new Set([0, 1.2, 2.4, 3.6]))
+      expect(world.entities[0].health).toBe(walker.health)
+    }
+  })
+
   it('chains from the previous enemy, respects walls, and caps a cast at three targets', () => {
     const mageDef = worldEntityDefinitionById.get('mage')!
     const archerDef = worldEntityDefinitionById.get('archer')!

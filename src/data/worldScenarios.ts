@@ -903,7 +903,14 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     addRoofBattlements(-66, cornerFace, z, z + 6, cornerCourses, 'blue')
     const sideZ = z < 0 ? z : z + 2
     stack(castleWall, [cornerFace, -26, sideZ, sideZ + 4], returnCourses)
-    for (let x = cornerFace; x < -26; x += 4) {
+    // Three brick-height risers link the roof opening to the side walk.
+    for (let tread = 0; tread < 2; tread += 1) {
+      const x = cornerFace + tread * 2
+      for (let course = returnCourses; course < cornerCourses - tread - 1; course += 1) {
+        layCourse(castleWall, [x, x + 2, sideZ, sideZ + 4], course, 'tan')
+      }
+    }
+    for (let x = cornerFace + 4; x < -26; x += 4) {
       addMerlon(x, z < 0 ? sideZ : sideZ + 3, returnCourses, 0)
     }
   }

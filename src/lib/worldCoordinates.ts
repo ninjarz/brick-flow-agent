@@ -1,6 +1,7 @@
 export const maxWorldCoordinate = 100_000
 // Leave enough room for a vehicle's full footprint to pass outside the outermost brick.
 export const worldNavigationPaddingStuds = 8
+export const worldWalkingStepStuds = 1.2
 export const isWorldCoordinate = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= maxWorldCoordinate
 export const clampWorldCoordinate = (value: number) =>

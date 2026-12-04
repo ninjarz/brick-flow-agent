@@ -1,7 +1,7 @@
 import { addWorldCombatTotals } from './worldCombatTotals'
 import { getWorldKnockdownRecoveryAt, recordWorldCombatNumber } from './worldCombatPresentation'
 import { stableEntityNumber } from './worldEntityCore'
-import { worldNavigationPaddingStuds } from './worldCoordinates'
+import { worldNavigationPaddingStuds, worldWalkingStepStuds } from './worldCoordinates'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { brickById } from '../data/basicBricks'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
@@ -36,6 +36,13 @@ const maxNavigationNodes = 3_000
 const maxEventHistory = 500
 const arrivalDistanceStuds = 0.35
 const blockedRangedRetrySeconds = 1.25
+const elevatedFiringSearchRadiusStuds = 7
+const elevatedFiringSearchNodes = 640
+const elevatedFiringRetrySeconds = 0.65
+const elevatedFiringTarget = { kind: 'waypoint', id: 'elevated-firing-position' } as const
+const maxWalkingStepStuds = worldWalkingStepStuds + 0.01
+const maximumStairSearchNodes = 1_600
+const maximumStairSearchStuds = 40
 const priestHealRangeStuds = 6.5
 const priestEscortRangeStuds = 4.2
 const guardDetectionRadiusStuds = 8
@@ -241,18 +248,14 @@ const findProjectileArcBrickImpact = (
   return undefined
 }
 
-const segmentIntersectsBounds = (start: Point, end: Point, bounds: BrickBounds) => (
-  segmentHitFraction(start, end, bounds) !== undefined
-)
-
-export const createWorldClearSegmentTest = (bricks: PlacedBrick[]) => {
+export const createWorldClearSegmentTest = (bricks: PlacedBrick[], margin = 0) => {
   const obstacleIndex = getCachedObstacleIndex(bricks)
   return (start: Point, end: Point) => !someWorldObstacleBounds(obstacleIndex, {
-    minX: Math.min(start.x, end.x),
-    maxX: Math.max(start.x, end.x),
-    minZ: Math.min(start.z, end.z),
-    maxZ: Math.max(start.z, end.z),
-  }, (item) => segmentIntersectsBounds(start, end, item))
+    minX: Math.min(start.x, end.x) - margin,
+    maxX: Math.max(start.x, end.x) + margin,
+    minZ: Math.min(start.z, end.z) - margin,
+    maxZ: Math.max(start.z, end.z) + margin,
+  }, (item) => segmentHitFraction(start, end, item, margin) !== undefined)
 }
 
 export const getWorldLightningPoint = (entity: WorldEntity): Point => {
@@ -294,8 +297,8 @@ export const getWorldLightningChain = (
   return chain
 }
 
-const createWorldLineOfSightTest = (bricks: PlacedBrick[]) => {
-  const isClear = createWorldClearSegmentTest(bricks)
+const createWorldLineOfSightTest = (bricks: PlacedBrick[], margin = 0) => {
+  const isClear = createWorldClearSegmentTest(bricks, margin)
   return (actor: WorldEntity, target: WorldEntity) => {
     const actorBody = worldEntityDefinitionById.get(actor.definitionId)?.body
     const targetBody = worldEntityDefinitionById.get(target.definitionId)?.body
@@ -681,6 +684,82 @@ const getEntitySupportSurfaceY = (
     }
   }
   return highest
+}
+
+const hasLevelFooting = (entity: WorldEntity, point: { x: number; z: number }, bricks: PlacedBrick[]) => {
+  const radius = getWorldEntityCollisionRadius(entity)
+  const { x, z } = point
+  const surface = queryWorldObstacleBounds(getCachedObstacleIndex(bricks), {
+    minX: x - radius, maxX: x + radius, minZ: z - radius, maxZ: z + radius,
+  }).filter((brick) => Math.abs(brick.maxY - entity.transform.y) < 0.05)
+  const supported = (dx: number, dz: number) => surface.some((brick) =>
+    x + dx >= brick.minX - 0.001 && x + dx <= brick.maxX + 0.001
+    && z + dz >= brick.minZ - 0.001 && z + dz <= brick.maxZ + 0.001)
+  const diagonal = radius * Math.SQRT1_2
+  return supported(0, 0) && supported(radius, 0) && supported(-radius, 0)
+    && supported(0, radius) && supported(0, -radius)
+    && supported(diagonal, diagonal) && supported(diagonal, -diagonal)
+    && supported(-diagonal, diagonal) && supported(-diagonal, -diagonal)
+}
+
+const getWalkingStep = (entity: WorldEntity, from: Point, point: GridNode, bricks: PlacedBrick[]) => {
+  const radius = getWorldEntityCollisionRadius(entity)
+  const nearby = queryWorldObstacleBounds(getCachedObstacleIndex(bricks), {
+    minX: point.x - radius, maxX: point.x + radius, minZ: point.z - radius, maxZ: point.z + radius,
+  })
+  const floorAt = (dx: number, dz: number) => {
+    let top = 0
+    const x = point.x + dx
+    const z = point.z + dz
+    for (const brick of nearby) {
+      if (brick.maxY <= from.y + maxWalkingStepStuds && brick.maxY > top
+        && x >= brick.minX - 0.001 && x <= brick.maxX + 0.001
+        && z >= brick.minZ - 0.001 && z <= brick.maxZ + 0.001) top = brick.maxY
+    }
+    return top
+  }
+  const y = floorAt(0, 0)
+  if (Math.abs(y - from.y) > maxWalkingStepStuds) return undefined
+  const diagonal = radius * Math.SQRT1_2
+  const footprint = [floorAt(radius, 0), floorAt(-radius, 0), floorAt(0, radius), floorAt(0, -radius),
+    floorAt(diagonal, diagonal), floorAt(diagonal, -diagonal), floorAt(-diagonal, diagonal), floorAt(-diagonal, -diagonal)]
+  if (Math.min(...footprint) < Math.max(y, ...footprint) - maxWalkingStepStuds) return undefined
+  const clearance = { ...entity, transform: { ...entity.transform, y: Math.max(y, ...footprint) } }
+  if (isWorldEntityGroundPointBlockedByBricks(clearance, point, bricks)) return undefined
+  return { ...point, y }
+}
+
+const findWalkingStepPath = (
+  entity: WorldEntity, bricks: PlacedBrick[], occupancy: WorldEntityOccupancyIndex,
+  bounds: WorldGroundBounds, radius: number, accepts: (point: Point) => boolean,
+) => {
+  const from = entity.transform
+  const start = getWalkingStep(entity, from, { x: fromGrid(toGrid(from.x)), z: fromGrid(toGrid(from.z)) }, bricks)
+  if (!start) return []
+  const queue = [{ point: start, previous: -1 }]
+  const key = (point: Point) => `${point.x}:${Math.round(point.y * 100)}:${point.z}`
+  const seen = new Set([key(start)])
+  const traversable = (point: Point) => !isWorldEntityPositionOccupied(occupancy, {
+    ...entity, transform: { ...entity.transform, y: point.y },
+  }, point, { allowSeparatingFromCurrent: true })
+  for (let index = 0; index < Math.min(queue.length, maximumStairSearchNodes); index += 1) {
+    const { point } = queue[index]
+    if (index > 0 && accepts(point)) {
+      const path: Point[] = []
+      for (let cursor = index; cursor >= 0; cursor = queue[cursor].previous) path.push(queue[cursor].point)
+      if (distance2d(from, start) < 0.001 && Math.abs(from.y - start.y) < 0.05) path.pop()
+      return path.reverse()
+    }
+    for (const [dx, dz] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+      const next = { x: point.x + dx * navigationGridStuds, z: point.z + dz * navigationGridStuds }
+      if (Math.hypot(next.x - from.x, next.z - from.z) > radius || !isEntityPointInsideGround(entity, next, bounds)) continue
+      const step = getWalkingStep(entity, point, next, bricks)
+      if (!step || seen.has(key(step)) || !traversable(step)) continue
+      seen.add(key(step))
+      queue.push({ point: step, previous: index })
+    }
+  }
+  return []
 }
 
 const combatJumpSeconds = 0.9
@@ -1400,6 +1479,26 @@ const isClearNavigationSegment = (from: Point, to: Point, isBlocked: (x: number,
   return true
 }
 
+const findElevatedFiringPath = (
+  entity: WorldEntity,
+  isUnsafe: (x: number, z: number) => boolean,
+  isObstructed: (x: number, z: number) => boolean,
+  hasShotAt: (x: number, z: number) => boolean,
+) => {
+  const { x, y, z } = entity.transform
+  const start = { x: fromGrid(toGrid(x)), y, z: fromGrid(toGrid(z)) }
+  const isBlocked = (x: number, z: number) => Math.hypot(x - start.x, z - start.z) > elevatedFiringSearchRadiusStuds
+    || isObstructed(x, z) || isUnsafe(x, z)
+  if (!isClearNavigationSegment(entity.transform, start, isBlocked)) return []
+  // Center the search on the shooter so all candidate positions are visited
+  // in path-cost order, independently of which enemy they can hit.
+  const path = findWorldPath(start, start, isBlocked, elevatedFiringSearchNodes, {
+    min: 0, max: elevatedFiringSearchRadiusStuds, accepts: hasShotAt,
+  }).map((point) => ({ ...point, y }))
+  if (path.length && distance2d(entity.transform, start) > 0.001) path.unshift(start)
+  return path
+}
+
 const moveEntityToward = (
   entity: WorldEntity,
   target: WorldTargetRef,
@@ -1412,11 +1511,17 @@ const moveEntityToward = (
   replanDistance = navigationGridStuds,
   steeringContext?: { entityById: ReadonlyMap<string, WorldEntity>; allowWallSlide: boolean },
   goalRange?: NavigationRange,
+  isUnsafeStep?: (x: number, z: number) => boolean,
 ) => {
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   if (!definition) return { entity: { ...entity, behaviorState: 'blocked' as const }, arrived: false }
   const boundedTargetPoint = goalRange ? targetPoint : { ...targetPoint, ...clampEntityPointToGround(entity, targetPoint, groundBounds) }
-  if (!goalRange && steeringContext && entity.navigation.path.length === 0) {
+  const targetChanged = entity.navigation.target?.kind !== target.kind || entity.navigation.target?.id !== target.id
+  const usesSteps = (!targetChanged && entity.navigation.usesSteps) || (
+    entity.kind === 'actor' && entity.activeCommand?.type === 'move' && target.kind === 'waypoint'
+    && Math.abs(entity.transform.y - targetPoint.y) > 0.05
+  )
+  if (!usesSteps && !goalRange && steeringContext && entity.navigation.path.length === 0) {
     const steered = tryTabsSteeringMove(
       entity,
       target,
@@ -1430,7 +1535,6 @@ const moveEntityToward = (
     )
     if (steered) return steered
   }
-  const targetChanged = entity.navigation.target?.kind !== target.kind || entity.navigation.target?.id !== target.id
   const plannedTargetPoint = entity.navigation.plannedTargetPoint
   const movingTargetChangedPosition = (target.kind === 'entity' || goalRange) && (
     !plannedTargetPoint
@@ -1445,7 +1549,12 @@ const moveEntityToward = (
   let path = shouldReplan ? [] : entity.navigation.path
   let pathIndex = shouldReplan ? 0 : entity.navigation.pathIndex
   let nextPlannedTargetPoint = shouldReplan ? undefined : plannedTargetPoint
-  if (path.length === 0 || pathIndex >= path.length) {
+  if (usesSteps && (path.length === 0 || pathIndex >= path.length)) {
+    path = findWalkingStepPath(entity, bricks, entityOccupancy, groundBounds, maximumStairSearchStuds, (point) =>
+      Math.abs(point.y - targetPoint.y) < 0.05 && distance2d(point, boundedTargetPoint) <= arrivalDistanceStuds)
+    pathIndex = 0
+    nextPlannedTargetPoint = { x: boundedTargetPoint.x, z: boundedTargetPoint.z }
+  } else if (path.length === 0 || pathIndex >= path.length) {
     const blocked = createObstacleTest(bricks, entity, entityOccupancy, groundBounds)
     path = findWorldPath(entity.transform, boundedTargetPoint, blocked,
       goalRange ? Math.max(maxPathNodes, 1_200) : maxPathNodes, goalRange)
@@ -1467,7 +1576,7 @@ const moveEntityToward = (
     nextPlannedTargetPoint = { x: boundedTargetPoint.x, z: boundedTargetPoint.z }
   }
   const lookAheadIndex = Math.min(path.length - 1, pathIndex + 3)
-  if (steeringContext && (!goalRange || pathIndex > 0) && lookAheadIndex > pathIndex) {
+  if (!usesSteps && steeringContext && (!goalRange || pathIndex > 0) && lookAheadIndex > pathIndex) {
     const corner = path[lookAheadIndex]
     const distance = distance2d(entity.transform, corner)
     if (distance > 0 && distance <= 2.1
@@ -1479,7 +1588,8 @@ const moveEntityToward = (
   const dx = destination.x - entity.transform.x
   const dz = destination.z - entity.transform.z
   const distance = Math.hypot(dx, dz)
-  if (!goalRange && distance <= arrivalDistanceStuds && pathIndex >= path.length - 1) {
+  if (!goalRange && distance <= (isUnsafeStep || usesSteps ? 0.001 : arrivalDistanceStuds)
+    && (!usesSteps || Math.abs(entity.transform.y - destination.y) < 0.05) && pathIndex >= path.length - 1) {
     return {
       entity: {
         ...entity,
@@ -1519,13 +1629,16 @@ const moveEntityToward = (
     z: entity.transform.z + dz / Math.max(distance, 0.0001) * step,
   }
   const nextPoint = clampEntityPointToGround(entity, unboundedNextPoint, groundBounds)
-  if (isWorldEntityGroundPointBlockedByBricks(entity, nextPoint, bricks) || isWorldEntityPositionOccupied(
+  const walkingStep = usesSteps ? getWalkingStep(entity, entity.transform, nextPoint, bricks) : undefined
+  const nextY = walkingStep?.y ?? entity.transform.y
+  if ((isUnsafeStep && !isClearNavigationSegment(entity.transform, { ...nextPoint, y: entity.transform.y }, isUnsafeStep))
+    || (usesSteps ? !walkingStep : isWorldEntityGroundPointBlockedByBricks(entity, nextPoint, bricks)) || isWorldEntityPositionOccupied(
     entityOccupancy,
-    entity,
+    walkingStep ? { ...entity, transform: { ...entity.transform, y: nextY } } : entity,
     nextPoint,
     { allowSeparatingFromCurrent: true },
   )) {
-    const steeredAround = steeringContext && tryTabsSteeringMove(entity, target, destination, bricks, entityOccupancy,
+    const steeredAround = !usesSteps && steeringContext && tryTabsSteeringMove(entity, target, destination, bricks, entityOccupancy,
       steeringContext.entityById, deltaSeconds, groundBounds, steeringContext.allowWallSlide)
     if (steeredAround) {
       return {
@@ -1551,6 +1664,7 @@ const moveEntityToward = (
       transform: {
         ...entity.transform,
         x: nextPoint.x,
+        y: nextY,
         z: nextPoint.z,
         rotationRadians: nextRotation,
       },
@@ -1558,6 +1672,7 @@ const moveEntityToward = (
         status: 'moving' as const,
         target,
         plannedTargetPoint: nextPlannedTargetPoint,
+        ...(usesSteps ? { usesSteps } : {}),
         path,
         pathIndex: nextPathIndex,
       },
@@ -1682,14 +1797,16 @@ export const stepWorldSimulation = (
     return { ...world, entities: world.entities.map((entity) => correctedById.get(entity.id) ?? entity) }
   }
   const timeSeconds = world.elapsedSeconds + deltaSeconds
-  const entities: WorldEntity[] = resolveOverlappingWorldEntities(boundedEntities, (entity, point) =>
-    !isEntityPointInsideGround(entity, point, groundBounds)
+  const entities: WorldEntity[] = resolveOverlappingWorldEntities(boundedEntities, (entity, point) => {
+    const midpoint = { x: (entity.transform.x + point.x) / 2, z: (entity.transform.z + point.z) / 2 }
+    return !isEntityPointInsideGround(entity, point, groundBounds)
       || isWorldEntityGroundPointBlockedByBricks(entity, point, bricks)
-      || isWorldEntityGroundPointBlockedByBricks(entity, {
-        x: (entity.transform.x + point.x) / 2,
-        z: (entity.transform.z + point.z) / 2,
-      }, bricks),
-  ).map((entity): WorldEntity => ({
+      || isWorldEntityGroundPointBlockedByBricks(entity, midpoint, bricks)
+      || (entity.controller === 'rule' && entity.transform.y >= 1.5
+        && Boolean(worldEntityDefinitionById.get(entity.definitionId)?.combat.projectileKind)
+        && hasLevelFooting(entity, entity.transform, bricks)
+        && (!hasLevelFooting(entity, midpoint, bricks) || !hasLevelFooting(entity, point, bricks)))
+  }).map((entity): WorldEntity => ({
     ...entity,
     transform: { ...entity.transform, ...clampEntityPointToGround(entity, entity.transform, groundBounds) },
     speech: entity.speech && entity.speech.expiresAtSeconds > timeSeconds ? entity.speech : undefined,
@@ -1723,6 +1840,7 @@ export const stepWorldSimulation = (
     structurePointById: new Map(),
   }
   const hasLineOfSight = createWorldLineOfSightTest(bricks)
+  const hasClearSpellPath = createWorldLineOfSightTest(bricks, 0.18)
   const entityOccupancy = createWorldEntityOccupancyIndex(entities)
   const nearbyEntities = (point: Point, radius: number) => queryWorldEntityOccupantIds(entityOccupancy, point, radius)
     .map(id => targetLookup.entityIndexById.get(id)!)
@@ -2135,14 +2253,16 @@ export const stepWorldSimulation = (
     if (previousSupportFollow) activeCommand = undefined
     const ruleRanged = entity.controller === 'rule' && Boolean(unitDefinition?.combat.projectileKind)
     const holdingWallPost = ruleRanged && entity.definitionId !== 'catapult' && entity.transform.y >= 1.5
-    const canShootNow = (candidate: WorldEntity) => {
+    const canShootFrom = (shooter: WorldEntity, candidate: WorldEntity) => {
       if (!unitDefinition) return false
-      const highGroundBonus = entity.transform.y - candidate.transform.y >= 1.2 ? 2 : 0
-      const range = distance2d(entity.transform, candidate.transform)
+      const highGroundBonus = shooter.transform.y - candidate.transform.y >= 1.2 ? 2 : 0
+      const range = distance2d(shooter.transform, candidate.transform)
       const stone = unitDefinition.combat.projectileKind === 'stone'
       return range <= unitDefinition.combat.attackRangeStuds + highGroundBonus
-        && (stone ? range >= (unitDefinition.combat.minimumRangeStuds ?? 0) : hasLineOfSight(entity, candidate))
+        && (stone ? range >= (unitDefinition.combat.minimumRangeStuds ?? 0)
+          : (unitDefinition.combat.projectileKind === 'spell' ? hasClearSpellPath : hasLineOfSight)(shooter, candidate))
     }
+    const canShootNow = (candidate: WorldEntity) => canShootFrom(entity, candidate)
     const canPursueEnemy = (candidate: WorldEntity) =>
       (entity.autonomy.rangedRetryAfter?.[candidate.id] ?? 0) <= timeSeconds
     const getLightningClusterBonus = unitDefinition?.combat.projectileKind === 'spell' ? (candidate: WorldEntity) => {
@@ -2152,7 +2272,7 @@ export const stepWorldSimulation = (
     const findShootableEnemy = () => findBestEnemy(entity,
       nearbyEntities(entity.transform, (unitDefinition?.combat.attackRangeStuds ?? 0) + 2),
       targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow, getLightningClusterBonus)
-    if (ruleRanged && activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
+    if (ruleRanged && !options.suspendAutomaticControllers && activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
       && (activeCommand.autonomous || !entity.mind.goals[0])) {
       const targetIndex = targetLookup.entityIndexById.get(activeCommand.target.id)
       const enemy = targetIndex === undefined ? undefined : entities[targetIndex]
@@ -2240,6 +2360,67 @@ export const stepWorldSimulation = (
         entities,
         ruleRanged ? canPursueEnemy : undefined,
       ))
+      if (holdingWallPost && definition && !reviveTarget && !localEnemy) {
+        const continuingQuery = entity.navigation.target?.id === elevatedFiringTarget.id
+        const isUnsafe = (x: number, z: number) => !hasLevelFooting(entity, { x, z }, bricks)
+        const queryPhase = stableEntityNumber(decisionKey(entity)) % 100 / 100 * elevatedFiringRetrySeconds
+        const retryDue = Math.floor((timeSeconds + queryPhase) / elevatedFiringRetrySeconds)
+          !== Math.floor((timeSeconds - deltaSeconds + queryPhase) / elevatedFiringRetrySeconds)
+        let path = continuingQuery && entity.navigation.status === 'moving'
+          && entity.navigation.pathIndex < entity.navigation.path.length ? entity.navigation.path : []
+        if (path.length || !continuingQuery || retryDue) {
+          const maxShotRange = definition.combat.attackRangeStuds + 2
+          const searchRadius = activeCombatFactions.has(entity.factionId) ? maximumStairSearchStuds : elevatedFiringSearchRadiusStuds
+          const candidates = nearbyEntities(entity.transform, maxShotRange + searchRadius)
+            .filter((candidate) => candidate.health > 0 && (entity.factionId === 'neutral'
+              ? candidate.id === entity.combat.lastAttackerId && (entity.combat.lastDamagedAtSeconds ?? -Infinity) + 8 >= timeSeconds
+              : candidate.factionId !== 'neutral' && candidate.factionId !== entity.factionId)
+              && !narrativeLockedEntityIds.has(candidate.id) && sharesAutonomousStoryline(entity, candidate)
+              && distance2d(entity.transform, candidate.transform) <= maxShotRange + searchRadius)
+          const hasShotAt = (point: Point) => {
+            const shooter = { ...entity, transform: { ...entity.transform, ...point } }
+            return candidates.some((candidate) => canShootFrom(shooter, candidate))
+          }
+          const endpoint = path.at(-1)
+          let usesSteps = Boolean(entity.navigation.usesSteps)
+          const reusePath = endpoint && hasShotAt(endpoint) && (usesSteps
+            ? hasLevelFooting({ ...entity, transform: { ...entity.transform, ...endpoint } }, endpoint, bricks)
+            : !isUnsafe(endpoint.x, endpoint.z) && !isWorldEntityGroundPointBlockedByBricks(entity, endpoint, bricks))
+          if (!reusePath) {
+            const localCandidates = candidates.some((candidate) =>
+              distance2d(entity.transform, candidate.transform) <= maxShotRange + elevatedFiringSearchRadiusStuds)
+            path = localCandidates
+              ? findElevatedFiringPath(entity, isUnsafe, createObstacleTest(bricks, entity, entityOccupancy, groundBounds),
+                  (x, z) => hasShotAt({ x, y: entity.transform.y, z }))
+              : []
+            usesSteps = false
+            if (!path.length && candidates.length && entity.kind === 'actor') {
+              const startY = entity.transform.y
+              path = findWalkingStepPath(entity, bricks, entityOccupancy, groundBounds, searchRadius, (point) =>
+                Math.abs(point.y - startY) > 0.05
+                && hasShotAt(point)
+                && hasLevelFooting({ ...entity, transform: { ...entity.transform, ...point } }, point, bricks))
+              usesSteps = path.length > 0
+            }
+          }
+          if (path.length) {
+            const movement = moveEntityToward({
+              ...entity, activeCommand, commandQueue,
+              combat: { ...entity.combat, attackTargetId: undefined },
+              navigation: { status: 'moving', target: elevatedFiringTarget, path, pathIndex: reusePath ? entity.navigation.pathIndex : 0, usesSteps },
+            }, elevatedFiringTarget, path[path.length - 1], bricks, entityOccupancy, deltaSeconds, groundBounds,
+            stepMaxPathNodes, stepReplanDistance, undefined, undefined, usesSteps ? undefined : isUnsafe)
+            if (!movement.arrived && movement.entity.navigation.status === 'moving') {
+              entities[index] = movement.entity
+              updateWorldEntityOccupancy(entityOccupancy, movement.entity)
+              continue
+            }
+          }
+          entity = { ...entity, navigation: { status: 'blocked', target: elevatedFiringTarget, path: [], pathIndex: 0 } }
+        }
+      } else if (entity.navigation.target?.id === elevatedFiringTarget.id) {
+        entity = { ...entity, navigation: { status: 'idle', path: [], pathIndex: 0 } }
+      }
       // Once a faction battle is underway, idle units reinforce across the whole battlefield instead of freezing out of range
       const factionInCombat = !localEnemy && !reviveTarget && !holdingWallPost && entity.factionId !== 'neutral' && (
         entity.combat.lastDamagedAtSeconds !== undefined

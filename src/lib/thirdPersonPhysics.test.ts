@@ -3,6 +3,7 @@ import { makeBrick } from './planUtils'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
 import {
   THIRD_PERSON_JUMP_VELOCITY,
+  advanceFirstPersonEyeBaseY,
   createThirdPersonCollider,
   stepThirdPersonPhysics,
   type ThirdPersonInput,
@@ -78,8 +79,7 @@ describe('thirdPersonPhysics', () => {
     expect(state.grounded).toBe(true)
   })
 
-  it('steps up onto low plates and is blocked by tall brick walls', () => {
-    // Low plate at z = -2 (height 0.4 <= stepUpHeight 0.85)
+  it('steps up onto plates and single bricks and is blocked by tall brick walls', () => {
     const lowPlate = makeBrick('plate-2x2', 'gray', -1, 0, -3)
     const plateCollider = createThirdPersonCollider([lowPlate])
     let state = createGroundedState(0, 0, -0.5)
@@ -91,6 +91,12 @@ describe('thirdPersonPhysics', () => {
     // Tall wall at z = -2 (2 bricks tall = 2.4 studs > stepUpHeight)
     const wallBottom = makeBrick('brick-2x4', 'gray', -2, 0, -3)
     const wallTop = makeBrick('brick-2x4', 'gray', -2, 1.2, -3)
+    const oneBrickCollider = createThirdPersonCollider([wallBottom])
+    let stepState = createGroundedState(0, 0, 0)
+    for (let i = 0; i < 10; i++) {
+      stepState = stepThirdPersonPhysics(stepState, { ...idleInput, forward: true }, oneBrickCollider, 0.03)
+    }
+    expect(stepState.y).toBeCloseTo(1.2)
     const wallCollider = createThirdPersonCollider([wallBottom, wallTop])
     let wallState = createGroundedState(0, 0, 0)
     for (let i = 0; i < 20; i++) {
@@ -98,6 +104,36 @@ describe('thirdPersonPhysics', () => {
     }
     // Blocked before penetrating the wall at z = -1
     expect(wallState.z).toBeGreaterThan(-1.5)
+  })
+
+  it('smooths successive stair rises without bobbing and settles after releasing movement', () => {
+    const staircase = [0, 1, 2].flatMap(tread =>
+      Array.from({ length: tread + 1 }, (_, course) => makeBrick('brick-2x4', 'gray', -2, course * 1.2, -3 - tread * 2)))
+    const collider = createThirdPersonCollider(staircase)
+    let state = createGroundedState(0, 0, 0)
+    let eyeY = 0
+    let intermediateFrames = 0
+    for (let frame = 0; frame < 48; frame += 1) {
+      const next = stepThirdPersonPhysics(state, { ...idleInput, forward: true }, collider, 1 / 60)
+      const nextEyeY = advanceFirstPersonEyeBaseY(eyeY, state, next, 1 / 60)
+      expect(next.grounded).toBe(true)
+      expect(next.y).toBeGreaterThanOrEqual(state.y)
+      expect(nextEyeY).toBeGreaterThanOrEqual(eyeY)
+      expect(nextEyeY - eyeY).toBeLessThan(0.5)
+      if (nextEyeY < next.y - 0.005) intermediateFrames += 1
+      eyeY = nextEyeY
+      state = next
+    }
+    expect(state.y).toBeCloseTo(3.6)
+    expect(intermediateFrames).toBeGreaterThan(3)
+    for (let frame = 0; frame < 30; frame += 1) {
+      const next = stepThirdPersonPhysics(state, idleInput, collider, 1 / 60)
+      eyeY = advanceFirstPersonEyeBaseY(eyeY, state, next, 1 / 60)
+      state = next
+    }
+    expect(eyeY).toBe(state.y)
+    const jump = stepThirdPersonPhysics(state, { ...idleInput, jump: true }, collider, 1 / 60)
+    expect(advanceFirstPersonEyeBaseY(eyeY, state, jump, 1 / 60)).toBe(jump.y)
   })
 
   it('uses tight OBBs for angled walls so empty AABB corners do not create invisible walls', () => {
