@@ -151,6 +151,8 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
             alive={entity.health > 0}
             behaviorState={entity.behaviorState}
             blocking={Boolean(entity.combat.isBlocking)}
+            hurt={entity.health > 0 && entity.combat.lastDamagedAtSeconds !== undefined && elapsedSeconds - entity.combat.lastDamagedAtSeconds < 0.75}
+            speaking={Boolean(entity.health > 0 && entity.speech && entity.speech.expiresAtSeconds > elapsedSeconds && entity.speech.message !== 'combat-hurt')}
             cooldown={entity.combat.cooldownRemainingSeconds}
             ghost={ghost}
             paused={paused}

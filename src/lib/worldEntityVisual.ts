@@ -1,10 +1,32 @@
 import { BufferAttribute, BufferGeometry, CircleGeometry, Color, BoxGeometry, CylinderGeometry, Group, Matrix3, Mesh, MeshStandardMaterial, OctahedronGeometry, Quaternion, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { getMinifigurePrint } from './minifigurePrints'
+import { getMinifigurePrint, MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from './minifigurePrints'
 import { getWorldFactionPalette } from './worldFactionStyle'
 import { loadLDrawPartGeometry } from './ldrawVisualGeometry'
 
 const sharedVertexColorMaterial = new MeshStandardMaterial({ vertexColors: true, roughness: .32, metalness: .02 })
+const sharedFaceGeometry = new CylinderGeometry(.652, .652, .91, 40, 1, true, -.95, 1.9)
+const sharedFaceMaterials = new Map<string, MeshStandardMaterial>()
+
+const getSharedFaceMaterial = (role: string, faction: string, expression: MinifigureExpression) => {
+  const key = `${role}:${expression}`
+  let mat = sharedFaceMaterials.get(key)
+  if (!mat) {
+    const map = getMinifigurePrint(role, 'face', faction, expression)
+    if (!map) return undefined
+    mat = new MeshStandardMaterial({
+      map,
+      transparent: true,
+      alphaTest: .02,
+      roughness: .42,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+    sharedFaceMaterials.set(key, mat)
+  }
+  return mat
+}
 const sharedGhostVertexColorMaterial = new MeshStandardMaterial({
   vertexColors: true,
   roughness: .32,
@@ -304,16 +326,23 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     ]), 3))
     torso.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), 2))
     torso.computeVertexNormals()
-    for (const [surface, geometry, y] of [
-      ['torso', torso, 0],
-      ['face', new CylinderGeometry(.652, .652, .91, 40, 1, true, -.95, 1.9), 4.12],
-    ] as const) {
-      const map = getMinifigurePrint(definitionId, surface, faction)
-      if (!map) continue
-      const print = new Mesh(geometry, new MeshStandardMaterial({ map, transparent: true, alphaTest: .02, roughness: .42, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
-      print.position.y = y
+    const torsoMap = getMinifigurePrint(definitionId, 'torso', faction)
+    if (torsoMap) {
+      const print = new Mesh(torso, new MeshStandardMaterial({ map: torsoMap, transparent: true, alphaTest: .02, roughness: .42, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
       root.add(print)
     }
+    const faceGroup = new Group()
+    faceGroup.name = 'face-expressions'
+    faceGroup.position.y = 4.12
+    for (const expression of MINIFIGURE_EXPRESSIONS) {
+      const mat = getSharedFaceMaterial(definitionId, faction, expression)
+      if (!mat) continue
+      const faceMesh = new Mesh(sharedFaceGeometry, mat)
+      faceMesh.name = `face-${expression}`
+      faceMesh.visible = expression === 'idle'
+      faceGroup.add(faceMesh)
+    }
+    if (faceGroup.children.length > 0) root.add(faceGroup)
   }
   const hair = archer ? '64807' : (priest || mage) ? '95225' : '21269'
   const hairGeometry = moulds.get(hair)!

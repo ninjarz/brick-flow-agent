@@ -1,11 +1,39 @@
 import { CanvasTexture, SRGBColorSpace } from 'three'
 
+export type MinifigureExpression =
+  | 'idle'
+  | 'happy'
+  | 'wink'
+  | 'blink'
+  | 'curious'
+  | 'chat'
+  | 'attack'
+  | 'hurt'
+  | 'dead'
+
+export const MINIFIGURE_EXPRESSIONS: readonly MinifigureExpression[] = [
+  'idle',
+  'happy',
+  'wink',
+  'blink',
+  'curious',
+  'chat',
+  'attack',
+  'hurt',
+  'dead',
+]
+
 const cache = new Map<string, CanvasTexture>()
 
 /** Printed artwork stays flat against the mould, like a decorated minifigure. */
-export const getMinifigurePrint = (role: string, surface: 'torso' | 'face' | 'shield', accent: string) => {
+export const getMinifigurePrint = (
+  role: string,
+  surface: 'torso' | 'face' | 'shield',
+  accent: string,
+  expression: MinifigureExpression = 'idle',
+) => {
   if (typeof document === 'undefined') return
-  const key = `${role}:${surface}:${accent}`
+  const key = surface === 'face' ? `${role}:${surface}:${expression}` : `${role}:${surface}:${accent}`
   const cached = cache.get(key)
   if (cached) return cached
   const canvas = document.createElement('canvas')
@@ -28,6 +56,19 @@ export const getMinifigurePrint = (role: string, surface: 'torso' | 'face' | 'sh
     ctx.arc(x, y, radius, 0, Math.PI * 2)
     ctx.fill()
   }
+  const blush = (alpha = 0.36, radiusX = 34, radiusY = 20) => {
+    ctx.fillStyle = `rgba(244, 114, 140, ${alpha})`
+    for (const x of [126, 386]) {
+      ctx.beginPath()
+      ctx.ellipse(x, 286, radiusX, radiusY, 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  const sparklyEye = (x: number, y: number, r = 24) => {
+    dot(x, y, r, '#272622')
+    dot(x - r * 0.28, y - r * 0.3, r * 0.3, '#fffdf7')
+    dot(x + r * 0.24, y + r * 0.26, r * 0.14, '#fffdf7')
+  }
   const gold = '#d2b370'
   const ink = '#272622'
   if (surface === 'shield') {
@@ -45,29 +86,197 @@ export const getMinifigurePrint = (role: string, surface: 'torso' | 'face' | 'sh
     line([[256, 180], [283, 247], [256, 325], [229, 247], [256, 180]], gold, 12)
     dot(256, 244, 12, '#f3df9a')
   } else if (surface === 'face') {
-    // Tiny white catchlights and asymmetric brows keep the expression readable.
-    for (const x of [173, 339]) {
-      dot(x, 232, 22, ink)
-      dot(x - 5, 225, 5, '#fff6df')
-    }
     const brow = role === 'priest' ? '#8a8072' : '#553b2d'
-    line([[139, 175], [166, 166], [196, 177]], brow, role === 'priest' ? 15 : 11)
-    line([[313, 176], [340, role === 'knight' ? 158 : 166], [370, 169]], brow, 11)
-    ctx.strokeStyle = ink
-    ctx.lineWidth = 8
-    ctx.beginPath()
-    ctx.ellipse(256, 313, 56, 27, 0, .12, Math.PI - .12)
-    ctx.stroke()
+    const browW = role === 'priest' ? 14 : 11
+
+    // Subtle role traits (freckles, lashes, stubble, priest beard) stay consistent across expressions
     if (role === 'archer') {
-      for (const x of [133, 152, 175, 337, 360, 379]) dot(x, 282 + x % 13, 4, '#bc8059')
-      line([[154, 225], [139, 213]], ink, 7)
-      line([[357, 225], [373, 213]], ink, 7)
+      for (const x of [133, 152, 175, 337, 360, 379]) dot(x, 286 + x % 11, 4, '#bc8059')
     } else if (role === 'knight') {
-      for (let x = 185; x <= 330; x += 22) line([[x, 360 + Math.abs(x - 256) * -.15], [x + 3, 370 + Math.abs(x - 256) * -.15]], '#9e7354', 3)
+      for (let x = 185; x <= 330; x += 22) line([[x, 378 + Math.abs(x - 256) * -.12], [x + 3, 386 + Math.abs(x - 256) * -.12]], '#9e7354', 3)
+    } else if (role === 'priest') {
+      line([[203, 368], [256, 396], [309, 368]], '#e8ddc5', 20)
+    }
+
+    if (expression === 'dead') {
+      // Cute KO face: bold "x x" eyes + 90-deg rotated "p" tongue-out mouth + dizzy blush
+      blush(0.42, 36, 20)
+      for (const cx of [173, 339]) {
+        const s = 26
+        line([[cx - s, 228 - s], [cx + s, 228 + s]], ink, 14)
+        line([[cx + s, 228 - s], [cx - s, 228 + s]], ink, 14)
+      }
+      // Droopy sad brows
+      line([[142, 178], [198, 162]], brow, browW)
+      line([[370, 178], [314, 162]], brow, browW)
+      // Horizontal mouth line with a cute pink tongue hanging out on the right side (rotated "p")
+      ctx.fillStyle = '#fb7185'
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 10
+      ctx.beginPath()
+      ctx.moveTo(272, 314)
+      ctx.lineTo(272, 354)
+      ctx.arc(301, 354, 29, Math.PI, 0, true)
+      ctx.lineTo(330, 314)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      // Cute center crease on the tongue
+      line([[301, 326], [301, 360]], '#e11d48', 6)
+      // Main horizontal mouth bar (top stroke of rotated "p")
+      line([[188, 314], [340, 314]], ink, 12)
+    } else if (expression === 'hurt') {
+      // Cute squeezed-shut "> <" eyes + wavy "ouch!" mouth + flushed cheeks + sweat drop
+      blush(0.48, 38, 22)
+      line([[146, 204], [196, 232], [146, 258]], ink, 14)
+      line([[366, 204], [316, 232], [366, 258]], ink, 14)
+      line([[144, 174], [198, 186]], brow, browW)
+      line([[368, 174], [314, 186]], brow, browW)
+      // Cute wavy ouch mouth
+      line([[206, 324], [228, 308], [256, 324], [284, 308], [306, 324]], ink, 11)
+      // Tiny blue sweat drop on upper right forehead
+      ctx.fillStyle = '#7dd3fc'
+      ctx.beginPath()
+      ctx.moveTo(392, 134)
+      ctx.quadraticCurveTo(410, 164, 392, 176)
+      ctx.quadraticCurveTo(374, 164, 392, 134)
+      ctx.fill()
+    } else if (expression === 'attack') {
+      // Cute determined battle face: angled V-brows, sparkly focused eyes, energetic battle shout "D"
+      blush(0.32, 32, 18)
+      sparklyEye(173, 234, 24)
+      sparklyEye(339, 234, 24)
+      line([[138, 168], [202, 192]], brow, browW + 2)
+      line([[374, 168], [310, 192]], brow, browW + 2)
+      // Cute energetic open shout mouth
+      ctx.fillStyle = '#7f1d1d'
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 9
+      ctx.beginPath()
+      ctx.moveTo(212, 306)
+      ctx.lineTo(300, 306)
+      ctx.quadraticCurveTo(298, 356, 256, 356)
+      ctx.quadraticCurveTo(214, 356, 212, 306)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      // Little pink tongue inside shout
+      ctx.fillStyle = '#fb7185'
+      ctx.beginPath()
+      ctx.ellipse(256, 344, 24, 10, 0, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (expression === 'happy') {
+      // Cute "^ ^" happy curved eyes + wide joyful smile + bright blush
+      blush(0.45, 36, 20)
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 14
+      ctx.lineCap = 'round'
+      for (const cx of [173, 339]) {
+        ctx.beginPath()
+        ctx.arc(cx, 244, 28, Math.PI * 1.15, Math.PI * 1.85)
+        ctx.stroke()
+      }
+      line([[142, 174], [172, 162], [200, 172]], brow, browW)
+      line([[312, 172], [340, 162], [370, 174]], brow, browW)
+      // Joyful open smile
+      ctx.fillStyle = '#be123c'
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 9
+      ctx.beginPath()
+      ctx.moveTo(202, 304)
+      ctx.lineTo(310, 304)
+      ctx.quadraticCurveTo(306, 358, 256, 358)
+      ctx.quadraticCurveTo(206, 358, 202, 304)
+      ctx.closePath()
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#fda4af'
+      ctx.beginPath()
+      ctx.ellipse(256, 344, 28, 11, 0, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (expression === 'wink') {
+      // Playful wink: left sparkly eye + right "<" wink + cute ":3" cat smile + rosy cheeks
+      blush(0.44, 36, 20)
+      sparklyEye(173, 232, 24)
+      line([[362, 212], [318, 232], [362, 250]], ink, 13)
+      line([[140, 172], [172, 162], [200, 172]], brow, browW)
+      line([[314, 176], [344, 166], [372, 176]], brow, browW)
+      // Cute ":3" cat mouth
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 10
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.arc(234, 316, 22, 0.12 * Math.PI, 0.92 * Math.PI)
+      ctx.stroke()
+      ctx.beginPath()
+      ctx.arc(278, 316, 22, 0.08 * Math.PI, 0.88 * Math.PI)
+      ctx.stroke()
+    } else if (expression === 'blink') {
+      // Soft natural blink: relaxed downward arcs + gentle smile
+      blush(0.32, 32, 18)
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 12
+      ctx.lineCap = 'round'
+      for (const cx of [173, 339]) {
+        ctx.beginPath()
+        ctx.arc(cx, 222, 26, 0.15 * Math.PI, 0.85 * Math.PI)
+        ctx.stroke()
+      }
+      line([[140, 178], [172, 170], [200, 178]], brow, browW)
+      line([[312, 178], [340, 170], [372, 178]], brow, browW)
+      ctx.lineWidth = 9
+      ctx.beginPath()
+      ctx.ellipse(256, 312, 48, 22, 0, 0.15, Math.PI - 0.15)
+      ctx.stroke()
+    } else if (expression === 'curious') {
+      // Cute curious / surprised look: big sparkly eyes + tiny round "o" mouth
+      blush(0.36, 32, 18)
+      sparklyEye(173, 232, 27)
+      sparklyEye(339, 232, 27)
+      line([[142, 160], [173, 148], [202, 160]], brow, browW)
+      line([[310, 160], [339, 148], [370, 160]], brow, browW)
+      ctx.fillStyle = '#9f1239'
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 9
+      ctx.beginPath()
+      ctx.ellipse(256, 322, 20, 24, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    } else if (expression === 'chat') {
+      // Happy talking expression: bright eyes + open rounded talking mouth + rosy cheeks
+      blush(0.42, 35, 20)
+      sparklyEye(173, 230, 24)
+      sparklyEye(339, 230, 24)
+      line([[140, 168], [170, 158], [200, 168]], brow, browW)
+      line([[312, 168], [342, 158], [372, 168]], brow, browW)
+      ctx.fillStyle = '#be123c'
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 9
+      ctx.beginPath()
+      ctx.ellipse(256, 324, 34, 26, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.fillStyle = '#fda4af'
+      ctx.beginPath()
+      ctx.ellipse(256, 338, 20, 10, 0, 0, Math.PI * 2)
+      ctx.fill()
     } else {
-      line([[187, 312], [205, 286], [240, 295]], '#e8ddc5', 16)
-      line([[272, 295], [307, 286], [325, 312]], '#e8ddc5', 16)
-      line([[203, 355], [256, 386], [309, 355]], '#e8ddc5', 21)
+      // Default cute idle smile: big sparkly eyes, rosy blush, warm smile
+      blush(0.34, 32, 18)
+      sparklyEye(173, 232, 24)
+      sparklyEye(339, 232, 24)
+      if (role === 'archer') {
+        line([[152, 224], [136, 212]], ink, 7)
+        line([[360, 224], [376, 212]], ink, 7)
+      }
+      line([[139, 175], [166, 166], [196, 177]], brow, browW)
+      line([[313, 176], [340, role === 'knight' ? 160 : 166], [370, 169]], brow, browW)
+      ctx.strokeStyle = ink
+      ctx.lineWidth = 9
+      ctx.lineCap = 'round'
+      ctx.beginPath()
+      ctx.ellipse(256, 312, 52, 25, 0, .14, Math.PI - .14)
+      ctx.stroke()
     }
   } else {
     ctx.fillStyle = role === 'mage' ? '#413361' : role === 'knight' ? '#6b2330' : role === 'archer' ? '#345745' : '#e7ddc1'

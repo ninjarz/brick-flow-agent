@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Box3, Matrix4, Mesh, Vector3, type Group } from 'three'
+import { Box3, Matrix4, Mesh, Vector3, type Group, type Object3D } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from '../../lib/minifigurePrints'
 import { catapultLoadedArmAngle, createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
 import type { WorldEntity } from '../../types/world'
 import { registerWorldEntityRig, type WorldEntityModelRegistry } from '../../lib/worldEntityRig'
@@ -46,7 +47,7 @@ const UnitSelectionBounds = ({ model }: { model?: Group }) => {
 }
 
 export const WorldEntityModel = memo(function WorldEntityModel({
-  id, definitionId, factionId, alive, behaviorState, blocking, cooldown, ghost, paused, motionRoot, fallAmount, registry, selected,
+  id, definitionId, factionId, alive, behaviorState, blocking, hurt = false, speaking = false, cooldown, ghost, paused, motionRoot, fallAmount, registry, selected,
 }: {
   id: string
   definitionId: WorldEntity['definitionId']
@@ -54,6 +55,8 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   alive: boolean
   behaviorState: WorldEntity['behaviorState']
   blocking: boolean
+  hurt?: boolean
+  speaking?: boolean
   cooldown: number
   ghost: boolean
   paused: boolean
@@ -70,6 +73,24 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   const leftArmAngle = useRef(0)
   const previousCartPosition = useRef<Vector3>()
   const previousCartYaw = useRef<number>()
+  const activeFaceRef = useRef<MinifigureExpression>('idle')
+  const idleMoodRef = useRef<MinifigureExpression>('idle')
+  const nextMoodAtRef = useRef(0)
+  const nextBlinkAtRef = useRef(0)
+  const blinkUntilRef = useRef(0)
+  const chatPhaseRef = useRef(0)
+  const rngSeedRef = useRef(0)
+  useLayoutEffect(() => {
+    let hash = 2166136261
+    for (let i = 0; i < id.length; i += 1) {
+      hash ^= id.charCodeAt(i)
+      hash = Math.imul(hash, 16777619)
+    }
+    rngSeedRef.current = (hash >>> 0) || 1
+    const unit = ((hash >>> 0) % 1000) / 1000
+    nextMoodAtRef.current = 0.8 + unit * 3.2
+    nextBlinkAtRef.current = 1.2 + ((unit * 7.3) % 1) * 3.5
+  }, [id])
   useEffect(() => {
     let canceled = false
     void loadMinifigureMoulds().then(() => {
@@ -96,9 +117,72 @@ export const WorldEntityModel = memo(function WorldEntityModel({
       wheels: ['front-axle', 'rear-axle'].flatMap(name => model.getObjectByName(name)!.children),
     }
   }, [isCatapult, model])
+  const faceMeshes = useMemo(() => {
+    if (!model || ghost) return undefined
+    const faceGroup = model.getObjectByName('face-expressions')
+    if (!faceGroup) return undefined
+    const map = new Map<MinifigureExpression, Object3D>()
+    for (const expression of MINIFIGURE_EXPRESSIONS) {
+      const child = faceGroup.getObjectByName(`face-${expression}`)
+      if (child) map.set(expression, child)
+    }
+    return map.size > 0 ? map : undefined
+  }, [ghost, model])
+  useLayoutEffect(() => {
+    activeFaceRef.current = 'idle'
+  }, [faceMeshes])
   useFrame((_state, delta) => {
-    if (!model || paused || ghost) return
+    if (!model || ghost) return
+    const nextRand = () => {
+      let s = rngSeedRef.current
+      s ^= s << 13
+      s ^= s >>> 17
+      s ^= s << 5
+      rngSeedRef.current = (s >>> 0) || 1
+      return (rngSeedRef.current % 10000) / 10000
+    }
+    if (faceMeshes) {
+      const t = time.current
+      if (!paused) {
+        if (t >= nextMoodAtRef.current) {
+          const r = nextRand()
+          idleMoodRef.current = r < 0.4 ? 'idle' : r < 0.64 ? 'happy' : r < 0.84 ? 'wink' : 'curious'
+          nextMoodAtRef.current = t + 2.4 + nextRand() * 3.6
+        }
+        if (t >= nextBlinkAtRef.current) {
+          blinkUntilRef.current = t + 0.14
+          nextBlinkAtRef.current = t + 2.6 + nextRand() * 3.2
+        }
+        if (speaking) chatPhaseRef.current += Math.min(delta, 0.05)
+      }
+      let nextFace: MinifigureExpression
+      if (!alive) {
+        nextFace = 'dead'
+      } else if (hurt) {
+        nextFace = 'hurt'
+      } else if (speaking) {
+        const beat = Math.floor(chatPhaseRef.current * 4.2) % 4
+        nextFace = beat === 0 || beat === 2 ? 'chat' : beat === 1 ? 'happy' : 'wink'
+      } else if (behaviorState === 'reviving') {
+        nextFace = 'happy'
+      } else if (behaviorState === 'attacking') {
+        nextFace = 'attack'
+      } else if (t < blinkUntilRef.current) {
+        nextFace = 'blink'
+      } else {
+        nextFace = idleMoodRef.current
+      }
+      if (nextFace !== activeFaceRef.current) {
+        const prevMesh = faceMeshes.get(activeFaceRef.current)
+        if (prevMesh) prevMesh.visible = false
+        const nextMesh = faceMeshes.get(nextFace)
+        if (nextMesh) nextMesh.visible = true
+        activeFaceRef.current = nextFace
+      }
+    }
+    if (paused) return
     if (cart) {
+      time.current += Math.min(delta, .05)
       const chassis = motionRoot.current
       if (chassis) {
         const previous = previousCartPosition.current ??= chassis.position.clone()
