@@ -15,7 +15,7 @@ const profiles = {
   heal: { count: 4, duration: .85, color: new Color('#a7f3d0') },
   revive: { count: 8, duration: 1.2, color: new Color('#fef08a') },
   'shield-block': { count: 4, duration: .2, color: new Color('#fef08a') },
-  'arrow-hit': { count: 5, duration: .36, color: new Color('#a7f3d0') },
+  'arrow-hit': { count: 5, duration: .36, color: new Color('#cbd5e1') },
 }
 const shieldAccent = new Color('#bae6fd')
 const sparkProfile = (kind: SkillVfxEvent['kind']) => profiles[kind as keyof typeof profiles]
@@ -115,7 +115,7 @@ export const CombatSparkBatch = ({ effects }: { effects: readonly SkillVfxEvent[
             break
           case 'heal':
           case 'revive':
-            size = .16 * (1 - t * .5)
+            size = (fx.kind === 'revive' ? .22 : .24) * (1 - t * .5)
             alpha = fade * .95
             transform.position.set(x * (.8 + t), .3 + y * 1.5 + t * (fx.kind === 'revive' ? 4.8 : 2.8), z * (.8 + t))
             break

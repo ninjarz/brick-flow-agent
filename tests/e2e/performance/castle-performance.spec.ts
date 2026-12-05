@@ -135,7 +135,6 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
   expect(metrics.peakActionSpeechBubbles).toBe(0)
   expect(metrics.projectWrites).toBeGreaterThan(0)
   expect(metrics.compatibilityWrites).toBe(0)
-  if (cpuSlowdown > 1) expect(metrics.peakDistantUnits).toBeGreaterThan(0)
   expect(errors).toEqual([])
   await writeFile(testInfo.outputPath('battle-profile.json'), JSON.stringify({
     ...metrics, cpuSlowdown, elapsed: draft.elapsed, removed: draft.removed,
@@ -163,6 +162,12 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
     const element = canvas as HTMLCanvasElement
     return element.width / element.getBoundingClientRect().width
   })
+  const distantUnits = () => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(resource => resource.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    return _roots.get(canvas)?.store.getState().scene.getObjectByName('world-unit-model-batch')?.userData.distantUnits
+  })
   await page.getByRole('button', { name: '暂停世界', exact: true }).click()
   await expect.poll(pixelRatio).toBeGreaterThanOrEqual(0.99)
   const initialRatio = await pixelRatio()
@@ -172,14 +177,10 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
     window.requestAnimationFrame = callback => request(now => callback(now * 2))
   })
   await expect.poll(pixelRatio, { timeout: 12_000 }).toBeLessThan(initialRatio * .94)
+  await expect.poll(distantUnits).toBeGreaterThan(0)
   await page.getByRole('button', { name: '暂停世界', exact: true }).click()
   await expect.poll(pixelRatio).toBeGreaterThanOrEqual(initialRatio - 0.01)
-  await expect.poll(() => page.evaluate(async () => {
-    const entry = performance.getEntriesByType('resource').find(resource => resource.name.includes('/@react-three_fiber.js'))!
-    const { _roots } = await import(entry.name)
-    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
-    return _roots.get(canvas)?.store.getState().scene.getObjectByName('world-unit-model-batch')?.userData.distantUnits
-  })).toBe(0)
+  await expect.poll(distantUnits).toBe(0)
   expect(errors).toEqual([])
 
   await expect.poll(() => page.evaluate(async ({ elapsed, brickCount }) => {

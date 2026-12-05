@@ -209,9 +209,12 @@ test('frames first-person weapons and only animates attacks that deal damage', a
         const deadline = performance.now() + 700
         while (highestCount < 3 && performance.now() < deadline) {
           await new Promise(resolve => requestAnimationFrame(resolve))
-          scene.traverse((object: { name: string; userData: { arcCount?: number }; children: unknown[] }) => {
+          scene.traverse((object: { name: string; userData: { arcCount?: number }; children: Array<{ name: string; count?: number }> }) => {
             if (object.name === 'lightning-batch' && object.userData.arcCount === 3) {
               if (object.children.length !== 3) throw new Error('Expected three instanced lightning layers')
+              if (object.children.find(layer => layer.name === 'lightning-impact-sparks')?.count !== 15) {
+                throw new Error('Expected five impact sparks per lightning arc')
+              }
               highestCount = 3
             }
           })

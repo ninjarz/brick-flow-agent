@@ -19,6 +19,8 @@ test('shows common roster stats and restores the entire scenario for a replay', 
         impactPoint: { x: -24, y: 4, z: 15 } },
       { id: 'spectator-revive', timeSeconds: 97.8, type: 'revive', actorId: world.entities[1].id, targetId: world.entities[3].id,
         impactPoint: { x: -23, y: 4, z: 14 } },
+      { id: 'spectator-lightning', timeSeconds: 97.9, type: 'attack', actorId: world.entities[1].id, targetId: world.entities[3].id,
+        projectileKind: 'spell', origin: { x: 55, y: 9, z: 27 }, impactPoint: { x: 43, y: 12, z: 39 } },
     )
     world.events.push(...Array.from({ length: 8 }, (_, i) => ({
       id: `spectator-second-front-${i}`, timeSeconds: 100.6, type: 'structure-hit' as const,
@@ -99,11 +101,17 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
     const scene = _roots.get(canvas)?.store.getState().scene
     const sparks = scene?.getObjectByName('combat-spark-instances')
+    const lightning = scene?.getObjectByName('lightning-impact-sparks')
+    const lightningCore = scene?.getObjectByName('lightning-core')
+    const firstSegment = lightningCore?.instanceMatrix.array
     return {
       supportEffects: ['world-heal-light', 'world-revive-light'].every(name => Boolean(scene?.getObjectByName(name))),
       sparkInstances: sparks?.isInstancedMesh ? sparks.count : 0,
+      lightningSparks: lightning?.isInstancedMesh ? lightning.count : 0,
+      lightningScaledForDistance: Boolean(firstSegment && Math.hypot(firstSegment[0], firstSegment[1], firstSegment[2]) > 0.05),
     }
-  })).toEqual({ supportEffects: true, sparkInstances: 12 })
+  })).toEqual({ supportEffects: true, sparkInstances: 12, lightningSparks: 5, lightningScaledForDistance: true })
+  await page.screenshot({ path: testInfo.outputPath('siege-skill-effects.png') })
   const battleFocus = page.getByRole('button', { name: '交战焦点', exact: true })
   await expect(battleFocus).toBeEnabled()
   await battleFocus.click()

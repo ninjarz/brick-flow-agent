@@ -109,7 +109,7 @@ export const ThirdPersonSkillVfx = ({
             <group key={fx.id} position={[fx.x, fx.y, fx.z]}>
               <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[scale, scale, 1]} raycast={() => null}>
                 <ringGeometry args={[.6, .95, 20]} />
-                <meshBasicMaterial color="#34d399" transparent opacity={alpha * 0.85} side={DoubleSide} depthWrite={false} />
+                <meshBasicMaterial color="#94a3b8" transparent opacity={alpha * 0.6} side={DoubleSide} depthWrite={false} />
               </mesh>
             </group>
           )
