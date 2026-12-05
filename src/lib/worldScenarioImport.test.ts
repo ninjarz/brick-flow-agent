@@ -299,20 +299,11 @@ describe('world scenario import', () => {
     }
   })
 
-  it('gives the 82 castle reinforcements clear spawn space', () => {
+  it('gives all 200 castle units clear spawn space before importing the scene', () => {
     const { plan, world } = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
-    const previousCounts: Record<string, number> = {
-      'blue-knight': 18, 'blue-priest': 7, 'blue-mage': 2, 'blue-courtyard-archer': 0,
-      'red-knight': 33, 'red-priest': 5, 'red-mage': 2, 'red-archer': 11,
-    }
-    const reinforcements = world.entities.filter(({ id }) => {
-      const match = /^siege-(.+)-(\d+)$/.exec(id)
-      if (!match || previousCounts[match[1]] === undefined) return false
-      return Number(match[2]) > previousCounts[match[1]]
-    })
-    expect(reinforcements).toHaveLength(82)
+    expect(world.entities).toHaveLength(200)
     const spawnIssues: string[] = []
-    for (const unit of reinforcements) {
+    for (const unit of world.entities) {
       if (isWorldEntityGroundPointBlockedByBricks(unit, unit.transform, plan.bricks)) spawnIssues.push(unit.name + ' / bricks')
       const overlap = world.entities.find(other => other.id !== unit.id
         && Math.abs(unit.transform.y - other.transform.y) < 1
@@ -353,6 +344,13 @@ describe('world scenario import', () => {
     const curtains = plan.structures!.filter(({ id }) => id.endsWith('-curtain'))
     expect(curtains).toHaveLength(2)
     const redUnits = world.entities.filter(({ factionId }) => factionId === 'red')
+    const northCurtainBattery = redUnits.find(({ id }) => id === 'siege-red-catapult-2')!
+    const northCurtain = curtains.find(({ id }) => id.endsWith('-north-curtain'))!
+    const northOutpost = plan.structures!.find(({ id }) => id.endsWith('-outpost-1'))!
+    expect(northCurtainBattery.commandQueue).toEqual([
+      { type: 'attack', target: { kind: 'structure', id: northCurtain.id } },
+      { type: 'attack', target: { kind: 'structure', id: northOutpost.id } },
+    ])
     for (const curtain of curtains) {
       expect(redUnits.some(({ definitionId, commandQueue }) => definitionId === 'catapult' &&
         commandQueue.some(command => command.type === 'attack' && command.target.id === curtain.id))).toBe(true)

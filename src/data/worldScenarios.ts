@@ -1191,7 +1191,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     [-29, -27], [-29, -24], [-29, -21], [-29, -18], [-29, -14],
     [-29, -4], [-29, 0], [-29, 4],
     [-29, 14], [-29, 18], [-29, 21], [-29, 24], [-29, 27],
-    [-48, 5], [-48, 8], [-48, 11], [-48, 14], [-48, 17],
+    [-48, 5], [-48, 9], [-48, 11], [-48, 14], [-48, 17],
     ...[-28, -20, -17.5, -10, -7, -4, -1, 2, 5, 8, 11, 19, 28].map((z): [number, number] => [-31.7, z]),
     ...[-27, -24, -21, -18, -15, -12, 12, 15, 18, 21, 24, 27].map((z): [number, number] => [-50.75, z]),
   ]
@@ -1224,7 +1224,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     { number: 1, x: -20, z: -36 },
     { number: 2, x: -34.5, z: -24 },
     { number: 3, x: -34.5, z: -14 },
-    { number: 5, x: -34.5, z: 14 },
+    { number: 5, x: -33.5, z: 15 },
     { number: 6, x: -34.5, z: 24 },
     { number: 7, x: -20, z: 36 },
   ]
@@ -1237,7 +1237,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   }))
 
   // Stagger the batteries in front of the camp mantlets, with room for each carriage to turn.
-  const redCatapultPositions = [[-8, -30], [-7, -19], [-7, 1], [-8, 14], [-7, 27], [0, 33]]
+  const redCatapultPositions = [[-8, -30], [-7, -19.5], [-7, 1], [-5.5, 14], [-7, 27], [0, 33]]
   const redCatapults = redCatapultPositions.map(([x, z], idx) => createWorldEntityDefinition('catapult', {
     id: `siege-red-catapult-${idx + 1}`,
     name: idx === 2 ? (zh ? '破门投石车' : 'Gatebreaker Catapult')
@@ -1261,7 +1261,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
 
   const reserveRankSize = 14
   const redAssaultPositions: Array<[number, number]> = [
-    [-5.5, -26], [-5.5, -22], [-5.5, -18], [-5.5, -14], [-5.5, -10], [-5.5, -6], [-5.5, -3], [-5.5, 0], [-5.5, 3], [-5.5, 6], [-5.5, 10], [-5.5, 14], [-5.5, 18], [-5.5, 22],
+    [-5.5, -26], [-5.5, -22], [-5.5, -18], [-5.5, -14], [-5.5, -10], [-5.5, -6], [-5.5, -3], [-5.5, 0], [-5.5, 3], [-5.5, 6], [-5.5, 10], [-5.5, 13.5], [-5.5, 18], [-5.5, 22],
     [-2.5, -23], [-2.5, -19], [-2.5, -15], [-2.5, -11], [-2.5, -7], [-2.5, -4], [-2.5, -1], [-2.5, 2], [-2.5, 5], [-2.5, 9], [-2.5, 13], [-2.5, 17],
     [0.5, -20], [0.5, -16], [0.5, -12], [0.5, -8], [0.5, 8], [0.5, 12], [0.5, 16],
     ...[5.5, 8.5].flatMap((x, row) => Array.from({ length: reserveRankSize }, (_, slot): [number, number] => [x, -21 + slot * 3.2 + row * 1.2])),
@@ -1288,7 +1288,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     name: zh ? `红衣祭司${idx + 1}` : `Crimson Priest ${idx + 1}`,
     description: zh ? '随攻城军团推进的红方战地祭司。' : 'Red field priest supporting the siege army.',
     factionId: 'red',
-    transform: { x: idx < frontPriestZ.length ? 5.5 : 19, z, rotationRadians: -Math.PI / 2 },
+    transform: { x: idx < frontPriestZ.length ? 5 : 19, z, rotationRadians: -Math.PI / 2 },
   }))
 
   const strikeStructure = ({ id }: { id: string }): WorldEntityCommand => ({ type: 'attack', target: { kind: 'structure', id } })
@@ -1300,7 +1300,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   const [northOutpost, centralOutpost, southOutpost] = forwardOutposts
   const [northCurtain, southCurtain] = wallBreachSites
   const siegeTargets = [
-    [northGate, northOutpost], [northCurtain], [mainGate, centralOutpost],
+    [northGate, northOutpost], [northCurtain, northOutpost], [mainGate, centralOutpost],
     [southCurtain], [southGate, southOutpost], [southCurtain, southGate],
   ]
   redCatapults.forEach((catapult, index) => {
