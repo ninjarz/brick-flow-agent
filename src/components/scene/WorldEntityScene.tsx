@@ -388,6 +388,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: Wo
       }
       layoutDirtyRef.current = true
       layoutElapsedRef.current = speechLayoutIntervalSeconds
+      invalidate()
     })
     resizeObserverRef.current = observer
     for (const bubble of bubbleRefs.current.values()) observer.observe(bubble)
@@ -395,7 +396,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: Wo
       observer.disconnect()
       resizeObserverRef.current = null
     }
-  }, [])
+  }, [invalidate])
 
   useFrame(({ camera, size }, deltaSeconds) => {
     layoutElapsedRef.current += Math.min(deltaSeconds, 0.05)
@@ -496,6 +497,8 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: Wo
       if (!activeIds.has(id)) displayPositionsRef.current.delete(id)
     }
     const layout = layoutWorldSpeechBubbles(inputs, size, targetLayoutOffsetsRef.current)
+    // A paused, demand-rendered scene needs another frame to display the first placement.
+    if (paused && layout.some(item => !targetLayoutOffsetsRef.current.has(item.id))) invalidate()
     for (const item of layout) {
       targetLayoutOffsetsRef.current.set(item.id, item)
     }
