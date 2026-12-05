@@ -1,4 +1,5 @@
 import { findWorldBattleFocus, type BattleFocusPoint } from './lib/worldBattleFocus'
+import { countBattleFactions, getWorldBattleResult } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
 import { createCumulativeManualView } from './lib/manualPresentation'
 import { createKeyboardMoveSession } from './lib/keyboardMoveSession'
@@ -18,7 +19,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { WorldUnitRoster } from './components/WorldUnitRoster'
@@ -206,6 +207,9 @@ const isTypingElement = (target: EventTarget | null) => {
   if (!(target instanceof HTMLElement)) return false
   return target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
 }
+
+const findResettableScenario = (locale: Parameters<typeof createDefaultWorldScenarios>[0], planId: string, title: string, assetId?: string) =>
+  createDefaultWorldScenarios(locale).find(scenario => scenario.id === assetId || scenario.plan.id === planId || scenario.plan.title === title)
 
 function App() {
   useModalFocus()
@@ -457,11 +461,7 @@ function App() {
     const currentPlanId = planRef.current.id
     const currentPlanTitle = planRef.current.title
     const activeScenarioAssetId = worldRef.current.scenarioAssetId ?? worldRef.current.scenarios[0]?.assetId
-    const matchedScenario = createDefaultWorldScenarios(locale).find((scenario) => (
-      scenario.id === activeScenarioAssetId
-      || scenario.plan.id === currentPlanId
-      || scenario.plan.title === currentPlanTitle
-    ))
+    const matchedScenario = findResettableScenario(locale, currentPlanId, currentPlanTitle, activeScenarioAssetId)
     if (matchedScenario) {
       const fresh = startWorldScenario(matchedScenario)
       if (fresh) {
@@ -698,6 +698,22 @@ function App() {
       : world.entities.filter((entity) => !worldHiddenTargets.hiddenEntityIds.has(entity.id)),
     [showHiddenScenarioObjects, world.entities, worldHiddenTargets],
   )
+  const battleResult = useMemo(() => {
+    const combatants = worldHiddenTargets.hiddenEntityIds.size > 0
+      ? world.entities.filter(entity => !worldHiddenTargets.hiddenEntityIds.has(entity.id))
+      : world.entities
+    return getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts)
+  }, [world.entities, world.pendingImpacts, worldHiddenTargets.hiddenEntityIds])
+  const battleResultLabel = battleResult === 'draw' ? t('worldEntity.rosterDraw')
+    : battleResult ? t('worldEntity.rosterVictory', { faction: t(`worldEntity.faction.${battleResult}`) }) : undefined
+  const replaySnapshot = worldResetSnapshotRef.current
+  const replayCounts = battleResult && replaySnapshot?.planId === plan.id
+    ? countBattleFactions(replaySnapshot.world.entities) : undefined
+  const resetScenarioAssetId = world.scenarioAssetId ?? world.scenarios[0]?.assetId
+  const canReplayBuiltInBattle = useMemo(() => Boolean(battleResult
+    && findResettableScenario(locale, plan.id, plan.title, resetScenarioAssetId)),
+  [battleResult, locale, plan.id, plan.title, resetScenarioAssetId])
+  const canReplayBattle = Boolean(battleResult && (canReplayBuiltInBattle || (replayCounts?.blue.alive && replayCounts.red.alive)))
   const canFollowBattle = viewerFullscreen && !activeControlledWorldEntityId && !placementSession
   const followingBattle = canFollowBattle && battleFocus?.planId === plan.id
   const readBattleFocus = useCallback((previous?: BattleFocusPoint) => {
@@ -3581,12 +3597,15 @@ function App() {
                     )}
                     <button
                       type="button"
+                      className={battleResultLabel ? 'world-roster-result-ready' : undefined}
+                      title={battleResultLabel}
+                      aria-label={t('worldEntity.roster')}
                       aria-expanded={isWorldRosterOpen}
                       aria-controls="world-entity-roster"
                       onClick={() => setIsWorldRosterOpen((open) => !open)}
                     >
-                      <Globe2 size={14} />
-                      {t('worldEntity.roster')}
+                      {battleResultLabel ? <Trophy size={14} /> : <Globe2 size={14} />}
+                      {battleResultLabel ?? t('worldEntity.roster')}
                     </button>
                     <button
                       type="button"
@@ -3681,6 +3700,8 @@ function App() {
                     </button>
                   </header>
                   <WorldUnitRoster
+                    resultLabel={battleResultLabel}
+                    onReplay={canReplayBattle ? resetWorldScene : undefined}
                     entities={visibleWorldEntities}
                     parties={world.parties}
                     selectedId={selectedWorldEntityId}

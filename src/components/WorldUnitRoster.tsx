@@ -1,17 +1,20 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useI18n } from '../lib/i18n'
+import { battleFactions, countBattleFactions } from '../lib/worldBattleResult'
+import { RotateCcw } from 'lucide-react'
 import type { WorldCombatTotals, WorldEntity, WorldParty } from '../types/world'
 
 const factions = ['all', 'neutral', 'blue', 'red'] as const
-const battleFactions = ['blue', 'red'] as const
 const metrics = ['damage', 'healing', 'defeats'] as const
 
-export function WorldUnitRoster({ entities, parties, selectedId, onSelect, children }: {
+export function WorldUnitRoster({ entities, parties, selectedId, onSelect, children, resultLabel, onReplay }: {
   entities: readonly WorldEntity[]
   parties: readonly WorldParty[]
   selectedId?: string
   onSelect: (id: string) => void
   children: ReactNode
+  resultLabel?: string
+  onReplay?: () => void
 }) {
   const { t, locale } = useI18n()
   const [faction, setFaction] = useState<typeof factions[number]>('all')
@@ -19,15 +22,7 @@ export function WorldUnitRoster({ entities, parties, selectedId, onSelect, child
   const format = useMemo(() => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }), [locale])
   const names = useMemo(() => new Intl.Collator(locale, { numeric: true }), [locale])
   const partyNames = useMemo(() => new Map(parties.map(party => [party.id, party.name])), [parties])
-  const battleCounts = useMemo(() => {
-    const counts = { blue: { alive: 0, total: 0 }, red: { alive: 0, total: 0 } }
-    for (const { factionId, health } of entities) {
-      if (factionId !== 'blue' && factionId !== 'red') continue
-      counts[factionId].total += 1
-      if (health > 0) counts[factionId].alive += 1
-    }
-    return counts
-  }, [entities])
+  const battleCounts = useMemo(() => countBattleFactions(entities), [entities])
   const isBattle = battleCounts.blue.total > 0 && battleCounts.red.total > 0
   const downedFactions = isBattle ? battleFactions.filter(id => battleCounts[id].alive === 0) : []
   const battleStatus = downedFactions.length === 2 ? t('worldEntity.rosterBothDown')
@@ -60,7 +55,12 @@ export function WorldUnitRoster({ entities, parties, selectedId, onSelect, child
                 )
               })}
             </div>
-            <div className="world-roster-battle-status" role="status">{battleStatus}</div>
+            {resultLabel ? (
+              <div className="world-roster-result">
+                <strong role="status">{resultLabel}</strong>
+                {onReplay && <button type="button" onClick={onReplay}><RotateCcw size={14} />{t('worldEntity.rosterReplay')}</button>}
+              </div>
+            ) : <div className="world-roster-battle-status" role="status">{battleStatus}</div>}
           </>
         )}
         <div className="world-roster-filters">

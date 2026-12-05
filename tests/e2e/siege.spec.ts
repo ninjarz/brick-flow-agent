@@ -212,5 +212,37 @@ test('reports when all units on one team are down without altering the world', a
   await page.getByRole('button', { name: '单位名册', exact: true }).click()
   const roster = page.getByRole('region', { name: '单位名册', exact: true })
   await expect(roster.getByRole('status')).toHaveText('红方已全员倒下')
+  await expect(roster.getByRole('button', { name: '再战一场', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '继续世界', exact: true })).toBeVisible()
+})
+
+test('announces a battle result in the common roster and replays from the opening snapshot', async ({ browser, baseURL, page }) => {
+  const fixture = await browser.newPage()
+  await fixture.goto(new URL('?preset=robot', baseURL).href)
+  const draft = await fixture.evaluate(async (root) => {
+    const { createEmptyWorldState, createWorldEntity } = await import(root + 'src/lib/worldEntity.ts')
+    const { worldEntityDefinitionById } = await import(root + 'src/data/worldEntityDefinitions.ts')
+    const plan = { id: 'battle-result-test', title: 'Battle', prompt: '', source: 'template-local', bricks: [], steps: [] }
+    const knight = worldEntityDefinitionById.get('knight')
+    const blue = createWorldEntity(knight, { id: 'blue', factionId: 'blue', transform: { x: 1, z: 2, rotationRadians: Math.PI / 2 } })
+    const red = createWorldEntity(knight, { id: 'red', factionId: 'red', controller: 'player', transform: { x: 3.5, z: 2 } })
+    blue.activeCommand = { type: 'attack', target: { kind: 'entity', id: red.id } }
+    red.health = 1
+    return { plan, prompt: '', world: { ...createEmptyWorldState(plan.id), paused: true, entities: [blue, red] } }
+  }, baseURL)
+  await fixture.close()
+  await page.addInitScript(data => {
+    localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
+    localStorage.setItem('brick-flow-agent:workspace-draft:v1', JSON.stringify(data))
+  }, draft)
+  await page.goto('./?preset=robot')
+  await page.getByRole('button', { name: '继续世界', exact: true }).click()
+  const rosterButton = page.getByRole('button', { name: '单位名册', exact: true })
+  await expect(rosterButton).toHaveText('蓝方获胜')
+  await rosterButton.click()
+  const roster = page.getByRole('region', { name: '单位名册', exact: true })
+  await expect(roster.getByRole('status')).toHaveText('蓝方获胜')
+  await roster.getByRole('button', { name: '再战一场', exact: true }).click()
+  await expect(roster.getByText('存活 2 / 2', { exact: true })).toBeVisible()
+  await expect(rosterButton).toHaveText('单位名册')
 })
