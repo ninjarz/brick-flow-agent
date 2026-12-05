@@ -3,7 +3,7 @@ import type { WorldEntity } from '../types/world'
 
 type RigPart = { mesh: Mesh; parent: Matrix4; local?: Matrix4 }
 type RigJoint = { object: Object3D; parent: Matrix4; offset?: Matrix4; matrix: Matrix4 }
-type RigVisual = { role: string; faction: string; height: number }
+type RigVisual = { role: string; faction: string; height: number; visibilityRadius: number }
 type RigPose = { root: Group; pivot: Group; offset: Matrix4 }
 
 export type WorldEntityRig = {
@@ -15,6 +15,7 @@ export type WorldEntityRig = {
   visual?: RigVisual
   pose?: RigPose
   distant: boolean
+  offscreen: boolean
 }
 export type WorldEntityModelRegistry = Map<Group, WorldEntityRig>
 export type WorldEntityFrame = {
@@ -30,7 +31,7 @@ export function registerWorldEntityRig(
   registry: WorldEntityModelRegistry, id: string, model: Group, anchor: Group, animatedParts: readonly Object3D[], visual?: RigVisual,
   pose?: Pick<RigPose, 'root' | 'pivot'>,
 ) {
-  const rig: WorldEntityRig = { id, anchor, rootMatrix: new Matrix4(), joints: [], parts: {}, visual, distant: false }
+  const rig: WorldEntityRig = { id, anchor, rootMatrix: new Matrix4(), joints: [], parts: {}, visual, distant: false, offscreen: false }
   if (pose && pose.pivot.parent === pose.root) {
     const offset = new Matrix4()
     let part: Object3D | null = anchor
@@ -80,7 +81,7 @@ export function updateWorldEntityRigRoot(rig: WorldEntityRig, batchInverse: Matr
 }
 
 export function updateWorldEntityRigJoints(rig: WorldEntityRig) {
-  if (rig.distant) return
+  if (rig.distant || rig.offscreen) return
   for (const { object, parent, offset, matrix } of rig.joints) {
     object.updateMatrix()
     if (offset) matrix.multiplyMatrices(parent, offset).multiply(object.matrix)

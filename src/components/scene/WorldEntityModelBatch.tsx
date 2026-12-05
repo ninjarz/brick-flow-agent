@@ -1,6 +1,6 @@
 import { useFrame } from '@react-three/fiber'
 import { useLayoutEffect, useRef } from 'react'
-import { DynamicDrawUsage, InstancedMesh, Matrix4, PerspectiveCamera, Vector3, type Group } from 'three'
+import { DynamicDrawUsage, Frustum, InstancedMesh, Matrix4, PerspectiveCamera, Sphere, Vector3, type Group } from 'three'
 
 import { updateWorldEntityRigJoints, updateWorldEntityRigRoot, type WorldEntityModelRegistry, type WorldEntityRig } from '../../lib/worldEntityRig'
 import { getDistantWorldEntityVisual } from '../../lib/worldEntityVisual'
@@ -8,10 +8,13 @@ import { getDistantWorldEntityVisual } from '../../lib/worldEntityVisual'
 type BatchEntry = WorldEntityRig['parts'][string][number] & { rig: WorldEntityRig; distant: boolean }
 
 type Batch = { mesh: InstancedMesh; capacity: number; ids: string[] }
+// Keep an extra margin for camera smoothing and figures near the edges.
+const paddedProjection = new Matrix4().makeScale(.92, .92, 1)
 
-export function WorldEntityModelBatch({ registry, renderScale, selectedId, onSelect }: {
+export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, selectedId, onSelect }: {
   registry: WorldEntityModelRegistry
   renderScale: number
+  cullOffscreen: boolean
   selectedId?: string
   onSelect?: (id: string) => void
 }) {
@@ -25,6 +28,9 @@ export function WorldEntityModelBatch({ registry, renderScale, selectedId, onSel
   const matrix = useRef(new Matrix4())
   const batchToCamera = useRef(new Matrix4())
   const anchorPosition = useRef(new Vector3())
+  const batchToClip = useRef(new Matrix4())
+  const frustum = useRef(new Frustum())
+  const actorBounds = useRef(new Sphere())
 
   useLayoutEffect(() => {
     const activeBatches = batches.current
@@ -46,15 +52,30 @@ export function WorldEntityModelBatch({ registry, renderScale, selectedId, onSel
     if (!group) return
     group.updateWorldMatrix(true, false)
     inverse.current.copy(group.matrixWorld).invert()
-    if (adaptiveDetail) {
+    if (adaptiveDetail || cullOffscreen) {
       camera.updateWorldMatrix(true, false)
       batchToCamera.current.multiplyMatrices(camera.matrixWorldInverse, group.matrixWorld)
+    }
+    if (cullOffscreen) {
+      batchToClip.current.multiplyMatrices(camera.projectionMatrix, batchToCamera.current).premultiply(paddedProjection)
+      frustum.current.setFromProjectionMatrix(batchToClip.current)
     }
     const halfPixelHeight = camera.projectionMatrix.elements[5] * size.height / 2
     const minimumDetailPixels = 38 / renderScale
     let distantUnits = 0
+    let culledUnits = 0
     for (const rig of registry.values()) {
       updateWorldEntityRigRoot(rig, inverse.current, group)
+      rig.offscreen = false
+      if (cullOffscreen && rig.visual && rig.id !== selectedId) {
+        actorBounds.current.center.set(0, rig.visual.height / 2, 0).applyMatrix4(rig.rootMatrix)
+        actorBounds.current.radius = rig.visual.visibilityRadius
+        rig.offscreen = !frustum.current.intersectsSphere(actorBounds.current)
+      }
+      if (rig.offscreen) {
+        culledUnits += 1
+        continue
+      }
       let distant = false
       if (adaptiveDetail && rig.visual && rig.id !== selectedId) {
         const pos = anchorPosition.current.setFromMatrixPosition(rig.rootMatrix).applyMatrix4(batchToCamera.current)
@@ -66,6 +87,7 @@ export function WorldEntityModelBatch({ registry, renderScale, selectedId, onSel
       if (distant) distantUnits += 1
     }
     group.userData.distantUnits = distantUnits
+    group.userData.culledUnits = culledUnits
   }, -2.5)
 
   useFrame(() => {
@@ -121,7 +143,7 @@ export function WorldEntityModelBatch({ registry, renderScale, selectedId, onSel
       }
       let count = 0
       for (const entry of entries) {
-        if (!entry.mesh.visible || entry.rig.distant !== entry.distant) continue
+        if (entry.rig.offscreen || !entry.mesh.visible || entry.rig.distant !== entry.distant) continue
         batch.mesh.setMatrixAt(count, entry.local ? matrix.current.multiplyMatrices(entry.parent, entry.local) : entry.parent)
         batch.ids[count] = entry.rig.id
         count += 1

@@ -111,8 +111,12 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     if (!registry || !model || !batchAnchor.current) return
     const animatedParts = cart ? [cart.arm, ...cart.wheels] : joints
     const pose = motionRoot.current && bodyPivot.current ? { root: motionRoot.current, pivot: bodyPivot.current } : undefined
+    const visual = worldEntityDefinitionById.get(definitionId)?.visual
+    const height = visual?.heightStuds ?? 5
     const unregister = registerWorldEntityRig(registry, id, model, batchAnchor.current, animatedParts, {
-      role: definitionId, faction: factionId, height: worldEntityDefinitionById.get(definitionId)?.visual.heightStuds ?? 5,
+      role: definitionId, faction: factionId, height,
+      // Include swung weapons and the catapult's moving arm around the model center.
+      visibilityRadius: .9 + Math.hypot(height, visual?.widthStuds ?? 2, visual?.depthStuds ?? 1.5) / 2,
     }, pose)
     invalidate()
     return unregister
@@ -135,7 +139,8 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     if (!model || ghost) return
     const frame = readFrame?.(id)
     const actor = frame?.entity ?? entity
-    if (registry && registry.get(model)?.distant) {
+    const rig = registry?.get(model)
+    if (rig?.distant || rig?.offscreen) {
       if (!(frame?.paused ?? initialPaused)) time.current += Math.min(delta, 0.05)
       previousCartPosition.current = undefined
       return

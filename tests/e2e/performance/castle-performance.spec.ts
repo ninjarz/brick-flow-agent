@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test'
 test('profiles the 200-unit castle siege after the first breaches', async ({ browser, baseURL, page }, testInfo) => {
   test.setTimeout(90_000)
   const cpuSlowdown = Number(process.env.CASTLE_PROFILE_CPU_RATE ?? 1)
+  const closeView = process.env.CASTLE_PROFILE_CLOSE_VIEW === '1'
   if (!Number.isFinite(cpuSlowdown) || cpuSlowdown < 1) throw new Error('CASTLE_PROFILE_CPU_RATE must be at least 1')
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -47,6 +48,26 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
   await page.goto('./?preset=robot')
   await expect(page.getByRole('button', { name: '继续世界', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '全屏观战', exact: true }).click()
+  let wideCamera: { position: number[]; target: number[] } | undefined
+  if (closeView) {
+    await expect(page.locator('.viewer [data-geometry-ready="true"]')).toBeAttached({ timeout: 20_000 })
+    wideCamera = await page.evaluate(async impact => {
+      const entry = performance.getEntriesByType('resource').find(resource => resource.name.includes('/@react-three_fiber.js'))!
+      const { _roots } = await import(entry.name)
+      const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+      const { camera, controls, invalidate } = _roots.get(canvas)!.store.getState()
+      const wide = { position: camera.position.toArray(), target: controls.target.toArray() }
+      const heading = camera.position.clone().sub(controls.target)
+      heading.y = 0
+      heading.setLength(11)
+      heading.y = 15
+      controls.target.set(impact.x, impact.y + 1.5, impact.z)
+      camera.position.copy(controls.target).add(heading)
+      controls.update()
+      invalidate()
+      return wide
+    }, draft.masonryCue!.impact)
+  }
   const collectCpuProfile = process.env.CASTLE_PROFILE_TRACE === '1'
   const cpuSession = cpuSlowdown > 1 || collectCpuProfile ? await page.context().newCDPSession(page) : undefined
   await cpuSession?.send('Emulation.setCPUThrottlingRate', { rate: cpuSlowdown })
@@ -67,10 +88,12 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
     const speechOverlay = document.querySelector('.world-entity-speech-overlay')
     const frames: number[] = []
     const calls: number[] = []
+    const triangles: number[] = []
     let peakProjectileLayers = 0
     let peakCombatNumbers = 0
     let peakCombatNumberPages = 0
     let peakDistantUnits = 0
+    let peakCulledUnits = 0
     let peakActionSpeechBubbles = 0
     let measureStorage = false
     let projectWrites = 0
@@ -95,6 +118,7 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
           measureStorage = true
           frames.push(now - previous)
           calls.push(gl.info.render.calls)
+          triangles.push(gl.info.render.triangles)
           const layers = projectiles?.children.filter((layer: { visible: boolean }) => layer.visible).length ?? 0
           peakProjectileLayers = Math.max(peakProjectileLayers, layers)
           const labelPages = combatNumbers?.children.filter((layer: { visible: boolean }) => layer.visible) ?? []
@@ -102,6 +126,7 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
           peakCombatNumbers = Math.max(peakCombatNumbers, labelPages.reduce((sum: number, layer: { geometry: { instanceCount: number } }) =>
             sum + layer.geometry.instanceCount, 0))
           peakDistantUnits = Math.max(peakDistantUnits, actorBatch?.userData.distantUnits ?? 0)
+          peakCulledUnits = Math.max(peakCulledUnits, actorBatch?.userData.culledUnits ?? 0)
           peakActionSpeechBubbles = Math.max(peakActionSpeechBubbles,
             speechOverlay?.querySelectorAll('[data-action-speech]').length ?? 0)
         }
@@ -114,10 +139,11 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
     IDBObjectStore.prototype.put = put
     Storage.prototype.setItem = setItem
     return {
-      samples: frames.length, peakProjectileLayers, peakCombatNumbers, peakCombatNumberPages, peakDistantUnits, peakActionSpeechBubbles,
+      samples: frames.length, peakProjectileLayers, peakCombatNumbers, peakCombatNumberPages, peakDistantUnits, peakCulledUnits, peakActionSpeechBubbles,
       projectWrites, compatibilityWrites,
       medianFrameMs: percentile(frames, .5), p95FrameMs: percentile(frames, .95),
       medianDrawCalls: percentile(calls, .5), p95DrawCalls: percentile(calls, .95),
+      medianTriangles: percentile(triangles, .5),
     }
   })
   if (collectCpuProfile) {
@@ -132,14 +158,40 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
   expect(metrics.peakProjectileLayers).toBeLessThanOrEqual(12)
   expect(metrics.peakCombatNumbers).toBeGreaterThan(10)
   expect(metrics.peakCombatNumberPages).toBeLessThan(metrics.peakCombatNumbers)
-  expect(metrics.peakActionSpeechBubbles).toBe(0)
+  expect(metrics.peakActionSpeechBubbles).toBeLessThanOrEqual(closeView ? 1 : 0)
   expect(metrics.projectWrites).toBeGreaterThan(0)
   expect(metrics.compatibilityWrites).toBe(0)
   expect(errors).toEqual([])
   await writeFile(testInfo.outputPath('battle-profile.json'), JSON.stringify({
-    ...metrics, cpuSlowdown, elapsed: draft.elapsed, removed: draft.removed,
+    ...metrics, cpuSlowdown, closeView, elapsed: draft.elapsed, removed: draft.removed,
   }, null, 2))
   await page.screenshot({ path: testInfo.outputPath('castle-mid-battle.png') })
+  if (wideCamera) {
+    expect(metrics.peakCulledUnits).toBeGreaterThan(0)
+    await page.getByRole('button', { name: '暂停世界', exact: true }).click()
+    await page.evaluate(async wide => {
+      const entry = performance.getEntriesByType('resource').find(resource => resource.name.includes('/@react-three_fiber.js'))!
+      const { _roots } = await import(entry.name)
+      const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+      const { camera, controls, invalidate } = _roots.get(canvas)!.store.getState()
+      camera.position.fromArray(wide.position)
+      controls.target.fromArray(wide.target)
+      controls.update()
+      invalidate()
+    }, wideCamera)
+    await expect.poll(() => page.evaluate(async () => {
+      const entry = performance.getEntriesByType('resource').find(resource => resource.name.includes('/@react-three_fiber.js'))!
+      const { _roots } = await import(entry.name)
+      const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+      const actorBatch = _roots.get(canvas)?.store.getState().scene.getObjectByName('world-unit-model-batch')
+      const ids = new Set<string>()
+      actorBatch?.traverse((object: { userData: { entityIds?: string[] } }) => {
+        for (const id of object.userData.entityIds ?? []) ids.add(id)
+      })
+      return { rendered: ids.size, culled: actorBatch?.userData.culledUnits }
+    })).toEqual({ rendered: 200, culled: 0 })
+    return
+  }
   // Replay a real breach cue independently of the moment at which the browser receives a new breach.
   expect(draft.masonryCue).toBeDefined()
   await page.evaluate(async cue => {

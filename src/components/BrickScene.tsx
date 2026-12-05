@@ -2973,6 +2973,7 @@ export const BrickScene = ({
           showSpeechBubbles={showWorldSpeechBubbles}
           showNameplates={showWorldNameplates}
           renderScale={battleRenderScale}
+          cullOffscreenModels={worldEntities.length >= crowdedBattleEntityThreshold && !enableRealtimeShadows}
           onSelect={sceneCallbacks.onSelectWorldEntity}
         />
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}

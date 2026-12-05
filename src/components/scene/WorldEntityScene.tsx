@@ -543,7 +543,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: Wo
   )
 }
 
-export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, renderScale, onSelect }: {
+export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, renderScale, cullOffscreenModels, onSelect }: {
   entities: WorldEntity[]
   events: WorldEvent[]
   elapsedSeconds: number
@@ -557,6 +557,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   showSpeechBubbles?: boolean
   showNameplates?: boolean
   renderScale: number
+  cullOffscreenModels: boolean
   onSelect?: (id: string) => void
 }) => {
   const renderedEntities = useMemo(
@@ -594,7 +595,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
           readFrame={batchModels && !hiddenEntityIdSet.has(entity.id) ? readFrame : undefined}
         />
       ))}
-      {batchModels && <WorldEntityModelBatch registry={registry.current} renderScale={renderScale} selectedId={selectedId}
+      {batchModels && <WorldEntityModelBatch registry={registry.current} renderScale={renderScale} cullOffscreen={cullOffscreenModels} selectedId={selectedId}
         onSelect={placementActive ? undefined : onSelect} />}
       <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
       <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
