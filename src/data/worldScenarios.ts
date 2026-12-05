@@ -1248,28 +1248,38 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     transform: { x, z, rotationRadians: -Math.PI / 2 },
   }))
 
-  const redKnightCoords: Array<[number, number]> = [
+  const siegeArcherAt = (index: number, x: number, z: number) => createWorldEntityDefinition('archer', {
+    id: `siege-red-archer-${index + 1}`,
+    name: zh ? `攻城射手${index + 1}` : `Siege Archer ${index + 1}`,
+    description: zh ? '与加高城墙及前哨蓝方弓手对射压制的红方射手。' : 'Red marksman suppressing heightened wall and tower archers.',
+    factionId: 'red',
+    transform: { x, z, rotationRadians: -Math.PI / 2 },
+  })
+  const frontArcherZ = [-28, -22, -18, -10, -6, -2, 2, 6, 10, 18, 22]
+  const redArchers = [...frontArcherZ, -21, -17, -13, -9, -5, -1, 3, 7, 11, 15]
+    .map((z, index) => siegeArcherAt(index, index < frontArcherZ.length ? 6.5 : 16, z))
+
+  const reserveRankSize = 14
+  const redAssaultPositions: Array<[number, number]> = [
     [-5.5, -26], [-5.5, -22], [-5.5, -18], [-5.5, -14], [-5.5, -10], [-5.5, -6], [-5.5, -3], [-5.5, 0], [-5.5, 3], [-5.5, 6], [-5.5, 10], [-5.5, 14], [-5.5, 18], [-5.5, 22],
     [-2.5, -23], [-2.5, -19], [-2.5, -15], [-2.5, -11], [-2.5, -7], [-2.5, -4], [-2.5, -1], [-2.5, 2], [-2.5, 5], [-2.5, 9], [-2.5, 13], [-2.5, 17],
     [0.5, -20], [0.5, -16], [0.5, -12], [0.5, -8], [0.5, 8], [0.5, 12], [0.5, 16],
-    ...[5.5, 8.5].flatMap((x, row) => Array.from({ length: 14 }, (_, slot): [number, number] => [x, -21 + slot * 3.2 + row * 1.2])),
+    ...[5.5, 8.5].flatMap((x, row) => Array.from({ length: reserveRankSize }, (_, slot): [number, number] => [x, -21 + slot * 3.2 + row * 1.2])),
   ]
-  const redKnights = redKnightCoords.map(([x, z], idx) => createWorldEntityDefinition('knight', {
-    id: `siege-red-knight-${idx + 1}`,
-    name: idx === 0 ? (zh ? '攻城统帅·黑岩' : 'Warlord Blackrock') : (zh ? `攻城骑士${idx + 1}` : `Siege Knight ${idx + 1}`),
-    description: zh ? '劈开拒马与木门、多线强攻加高城堡的红方重骑。' : 'Red assault knight hacking through barricades and heightened gates.',
-    factionId: 'red',
-    transform: { x: x + 4, z, rotationRadians: -Math.PI / 2 },
-  }))
-
-  const frontArcherZ = [-28, -22, -18, -10, -6, -2, 2, 6, 10, 18, 22]
-  const redArchers = [...frontArcherZ, -21, -17, -13, -9, -5, -1, 3, 7, 11, 15].map((z, idx) => createWorldEntityDefinition('archer', {
-    id: `siege-red-archer-${idx + 1}`,
-    name: zh ? `攻城射手${idx + 1}` : `Siege Archer ${idx + 1}`,
-    description: zh ? '与加高城墙及前哨蓝方弓手对射压制的红方射手。' : 'Red marksman suppressing heightened wall and tower archers.',
-    factionId: 'red',
-    transform: { x: idx < frontArcherZ.length ? 6.5 : 16, z, rotationRadians: -Math.PI / 2 },
-  }))
+  // Interleave reserve archers with the last row so the assault can sustain
+  // covering fire after the first wave enters the breaches.
+  const rearArcherSlots = [3, 6, 10, 13]
+  const redAssaultFormation = redAssaultPositions.map(([x, z], index) => {
+    const reserveArcher = rearArcherSlots.indexOf(index - (redAssaultPositions.length - reserveRankSize))
+    if (reserveArcher >= 0) return siegeArcherAt(redArchers.length + reserveArcher, x + 4, z)
+    return createWorldEntityDefinition('knight', {
+      id: `siege-red-knight-${index + 1}`,
+      name: index === 0 ? (zh ? '攻城统帅·黑岩' : 'Warlord Blackrock') : (zh ? `攻城骑士${index + 1}` : `Siege Knight ${index + 1}`),
+      description: zh ? '劈开拒马与木门、多线强攻加高城堡的红方重骑。' : 'Red assault knight hacking through barricades and heightened gates.',
+      factionId: 'red',
+      transform: { x: x + 4, z, rotationRadians: -Math.PI / 2 },
+    })
+  })
   const redMages = [-14, 14, -25, 21].map((z, index) => siegeMage('red', index, index < 2 ? 6.5 : 16, z))
 
   const frontPriestZ = [-18, -6, 6, 18, 26]
@@ -1305,7 +1315,8 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   }
 
   // Gate squads strike timber. Curtain squads take the route opened by their battery.
-  for (const [index, knight] of redKnights.entries()) {
+  for (const [index, knight] of redAssaultFormation.entries()) {
+    if (knight.definitionId !== 'knight') continue
     const z = knight.transform.z
     const objective = z >= -20 && z <= -12 ? northCurtain
       : z >= 12 && z <= 20 ? southCurtain
@@ -1340,7 +1351,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
       ...blueCatapults,
       ...blueMages,
       ...redCatapults,
-      ...redKnights,
+      ...redAssaultFormation,
       ...redArchers,
       ...redPriests,
       ...redMages,
