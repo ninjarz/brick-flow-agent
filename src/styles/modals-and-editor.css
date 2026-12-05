@@ -2430,6 +2430,28 @@ button:disabled {
 .world-entity-speech-bubble[data-faction='red'] .world-entity-speech-speaker { color: #b91c1c; }
 .world-entity-speech-bubble[data-faction='neutral'] .world-entity-speech-speaker { color: #7c3f12; }
 
+.world-entity-speech-bubble[data-battle-milestone] {
+  --milestone-color: #fde68a;
+  max-width: min(220px, calc(100vw - 32px));
+  gap: 1px;
+  padding: 4px 8px 5px;
+  border-color: #526078;
+  border-radius: 7px;
+  background: rgba(23, 32, 51, 0.94);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.24);
+  color: #f8fafc;
+  font-size: 11px;
+}
+
+.world-entity-speech-bubble[data-battle-milestone][data-faction='blue'] { --milestone-color: #93c5fd; }
+.world-entity-speech-bubble[data-battle-milestone][data-faction='red'] { --milestone-color: #fda4af; }
+
+.world-entity-speech-bubble[data-battle-milestone] .world-entity-speech-speaker {
+  padding: 0;
+  border: 0;
+  color: var(--milestone-color);
+}
+
 .world-entity-speech-bubble::after {
   position: absolute;
   bottom: -7px;
@@ -2449,6 +2471,18 @@ button:disabled {
   border: 0;
   border-top: 1px solid #64748b;
   border-left: 1px solid #64748b;
+}
+
+.world-entity-speech-bubble[data-battle-milestone]::after {
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  border-color: #526078;
+}
+
+.world-entity-speech-bubble[data-battle-milestone][data-tail-side='top']::after {
+  top: -5px;
+  bottom: auto;
 }
 
 .world-combat-number-overlay {

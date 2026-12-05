@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import type { createWorkspaceSession } from '../../src/lib/workspaceSession'
+import type { WorldEntity } from '../../src/types/world'
 
 test('shows common roster stats and restores the entire scenario for a replay', async ({ browser, baseURL, page }, testInfo) => {
   const fixturePage = await browser.newPage()
@@ -29,7 +31,21 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     world.entities[0].health = 0
     world.entities[0].combat.totals = { damage: 99, healing: 0, defeats: 1 }
     world.entities[1].combat.totals = { damage: 42, healing: 20, defeats: 0 }
-    return { plan: { ...plan, bricks: plan.bricks.slice(1) }, world, prompt: plan.prompt }
+    const speechFixtures = [
+      { message: 'combat-attack', text: '常规攻击喊话', expiresAtSeconds: 98.25 },
+      { message: 'combat-victory', text: '击倒确认', expiresAtSeconds: 98.25 },
+      { message: 'revive-success', text: '救援成功', expiresAtSeconds: 98.25 },
+      { message: 'scenario-dialogue', text: '守住这条通道。', expiresAtSeconds: 98.25 },
+    ] as const
+    const speakers = world.entities.slice(12, 16) as WorldEntity[]
+    speakers.forEach((entity, index) => {
+      entity.transform = { ...entity.transform, x: -29 + index * 2.5, y: 4, z: 14 }
+    })
+    return {
+      plan: { ...plan, bricks: plan.bricks.slice(1) }, world, prompt: plan.prompt,
+      routineSpeaker: speakers[0].name,
+      speechById: Object.fromEntries(speakers.map((entity, index) => [entity.id, speechFixtures[index]])),
+    }
   }, baseURL)
   await fixturePage.close()
   const redCount = draft.world.entities.filter(({ factionId }: { factionId: string }) => factionId === 'red').length
@@ -40,6 +56,14 @@ test('shows common roster stats and restores the entire scenario for a replay', 
       localStorage.setItem('brick-flow-agent:workspace-draft:v1', JSON.stringify(draft))
     }
   }, draft)
+  // Speech is transient and intentionally discarded while hydrating a project.
+  await page.route(/\/src\/hooks\/useWorkspace\.ts(?:\?.*)?$/, async route => {
+    const response = await route.fetch()
+    const source = await response.text()
+    const anchor = 'const snapshot = useSyncExternalStore'
+    expect(source).toContain(anchor)
+    await route.fulfill({ response, body: source.replace(anchor, `window.siegeTestSession = session; ${anchor}`) })
+  })
   await page.goto('./?preset=robot')
   await expect(page.getByRole('region', { name: '城堡攻防', exact: true })).toHaveCount(0)
   const fullscreen = page.getByRole('button', { name: '全屏观战', exact: true })
@@ -127,6 +151,25 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     }
   })
   await expect.poll(orbitView).toEqual({ target: [-25, 5.5, 14], distance: 27 })
+  await page.evaluate(speechById => {
+    const { siegeTestSession } = window as Window & { siegeTestSession: ReturnType<typeof createWorkspaceSession> }
+    siegeTestSession.setWorld(world => ({
+      ...world,
+      entities: world.entities.map(entity => speechById[entity.id] ? { ...entity, speech: speechById[entity.id] } : entity),
+    }))
+  }, draft.speechById)
+  const speech = page.locator('.world-entity-speech-overlay')
+  const milestone = speech.locator('[data-battle-milestone]')
+  await expect(milestone).toHaveCount(1)
+  await expect(milestone).toBeVisible()
+  await expect(speech.getByText('守住这条通道。', { exact: true })).toBeVisible()
+  await expect(speech.getByText('常规攻击喊话', { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('siege-milestone-speech.png') })
+  await page.getByRole('button', { name: '单位名册', exact: true }).click()
+  await roster.getByRole('listitem').filter({ hasText: draft.routineSpeaker }).getByRole('button').first().click()
+  await expect(speech.getByText('常规攻击喊话', { exact: true })).toBeVisible()
+  await roster.getByRole('button', { name: '关闭', exact: true }).click()
+  await page.locator('.world-entity-editor').getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '继续世界', exact: true }).click()
   await expect.poll(async () => (await orbitView()).target[0], { timeout: 15_000 }).toBeGreaterThan(25)
   await page.screenshot({ path: testInfo.outputPath('siege-follow-camera.png') })

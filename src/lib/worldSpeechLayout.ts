@@ -170,9 +170,28 @@ export const layoutWorldSpeechBubbles = (
   return placed
 }
 
-const battleMilestones = new Set<NonNullable<WorldEntity['speech']>['message']>([
-  'combat-victory', 'revive-success', 'revived',
-])
+const battleMilestonePriority: Partial<Record<NonNullable<WorldEntity['speech']>['message'], number>> = {
+  'revive-success': 2, revived: 2, 'combat-victory': 1,
+}
+
+export const getWorldBattleSpeechPriority = (speech: WorldEntity['speech']) =>
+  speech ? battleMilestonePriority[speech.message] ?? 0 : 0
+
+export type VisibleBattleSpeaker = { id: string; priority: number; viewDistance: number; expiresAt: number }
+
+/** Stay with a visible line until it expires. Prefer revivals when choosing the next one. */
+export const chooseCrowdedBattleSpeaker = (speakers: readonly VisibleBattleSpeaker[], previousId: string | undefined) => {
+  let best: VisibleBattleSpeaker | undefined
+  for (const speaker of speakers) {
+    if (speaker.id === previousId) return speaker.id
+    if (!best || speaker.priority > best.priority || (
+      speaker.priority === best.priority && (speaker.viewDistance < best.viewDistance || (
+        speaker.viewDistance === best.viewDistance && speaker.expiresAt > best.expiresAt
+      ))
+    )) best = speaker
+  }
+  return best?.id
+}
 
 export const isWorldActionSpeech = (speech: WorldEntity['speech']) => Boolean(speech && (
   speech.message !== 'scenario-dialogue' && !speech.message.startsWith('chat-')
@@ -198,7 +217,7 @@ export const selectWorldSpeechEntities = (
       const message = entity.speech?.message
       const priority = entity.id === selectedId ? 0
         : message === 'scenario-dialogue' ? 1
-          : message && battleMilestones.has(message) ? 2 : 3
+          : getWorldBattleSpeechPriority(entity.speech) > 0 ? 2 : 3
       return { entity, index, priority }
     })
     .sort((left, right) => left.priority - right.priority || left.index - right.index)

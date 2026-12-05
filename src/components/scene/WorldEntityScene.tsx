@@ -6,7 +6,8 @@ import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { useI18n } from '../../lib/i18n'
 import { getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
 import { getWorldFactionPalette } from '../../lib/worldFactionStyle'
-import { isWorldActionSpeech, isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from '../../lib/worldSpeechLayout'
+import { crowdedBattleEntityThreshold } from '../../lib/scenePerformance'
+import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeech, isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities, type VisibleBattleSpeaker } from '../../lib/worldSpeechLayout'
 import type { WorldEntity, WorldEvent } from '../../types/world'
 import { WorldCombatNumbersLayer } from './WorldCombatNumbersLayer'
 import { WorldCombatSkillVfx } from './WorldCombatSkillVfx'
@@ -312,8 +313,9 @@ const calculateSpeechOverlayPosition = (
   size: { width: number; height: number },
 ) => [size.width / 2, size.height / 2] as [number, number]
 
-const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntity[]; selectedId?: string }) => {
+const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: WorldEntity[]; selectedId?: string; paused: boolean }) => {
   const { t } = useI18n()
+  const invalidate = useThree(state => state.invalidate)
   const bubbleRefs = useRef(new Map<string, HTMLDivElement>())
   const bubbleSizeRefs = useRef(new Map<string, { width: number; height: number }>())
   const displayPositionsRef = useRef(new Map<string, { x: number; y: number; z: number }>())
@@ -326,12 +328,29 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   const lastStylesRef = useRef(new Map<string, { transform: string; visibility: string; tailOffsetX: string; tailSide: string }>())
   const projectedPoint = useMemo(() => new Vector3(), [])
   const [closeActionSpeakers, setCloseActionSpeakers] = useState<ReadonlySet<string>>(() => new Set())
-  const actionSpeakers = useMemo(() => entities.filter(entity => entity.id !== selectedId
-    && entity.health > 0 && isWorldActionSpeech(entity.speech)), [entities, selectedId])
+  const crowdedBattle = entities.length >= crowdedBattleEntityThreshold
+  const actionSpeakers = useMemo(() => {
+    const speakers: Array<{ entity: WorldEntity; priority: number; expiresAt: number }> = []
+    for (const entity of entities) {
+      if (entity.id === selectedId || entity.health <= 0 || !entity.speech || !isWorldActionSpeech(entity.speech)) continue
+      const priority = getWorldBattleSpeechPriority(entity.speech)
+      if (crowdedBattle && !priority) continue
+      speakers.push({ entity, priority, expiresAt: entity.speech.expiresAtSeconds })
+    }
+    return speakers
+  }, [crowdedBattle, entities, selectedId])
+  useLayoutEffect(() => {
+    if (!paused || !actionSpeakers.length) return
+    layoutDirtyRef.current = true
+    invalidate()
+  }, [actionSpeakers, invalidate, paused])
+  const visibleMilestoneId = crowdedBattle ? closeActionSpeakers.values().next().value : undefined
   const ambientSpeechLimit = useThree(({ size }) => Math.max(1, Math.min(4, Math.floor(size.width * size.height / 155_000))))
   const speakingEntities = useMemo(
-    () => selectWorldSpeechEntities(entities, selectedId, 8, ambientSpeechLimit, closeActionSpeakers),
-    [ambientSpeechLimit, closeActionSpeakers, entities, selectedId],
+    () => selectWorldSpeechEntities(entities, selectedId, 8, ambientSpeechLimit, closeActionSpeakers)
+      .filter(entity => !crowdedBattle || entity.id === selectedId
+        || !isWorldActionSpeech(entity.speech) || entity.id === visibleMilestoneId && getWorldBattleSpeechPriority(entity.speech) > 0),
+    [ambientSpeechLimit, closeActionSpeakers, crowdedBattle, entities, selectedId, visibleMilestoneId],
   )
   const getBubbleRef = useCallback((entityId: string) => {
     const existing = bubbleRefCallbacksRef.current.get(entityId)
@@ -383,17 +402,25 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
     const shouldLayout = layoutDirtyRef.current || layoutElapsedRef.current >= speechLayoutIntervalSeconds
     if (shouldLayout && (actionSpeakers.length > 0 || closeActionSpeakers.size > 0)) {
       const nearby = new Set<string>()
-      for (const entity of actionSpeakers) {
+      const visibleMilestones: VisibleBattleSpeaker[] = []
+      for (const { entity, priority, expiresAt } of actionSpeakers) {
         const definition = worldEntityDefinitionById.get(entity.definitionId)
         if (!definition) continue
         const { x, y, z } = entity.transform
         projectedPoint.set(x, y + definition.visual.heightStuds, z).project(camera)
         if (projectedPoint.z < -1 || projectedPoint.z > 1
           || Math.abs(projectedPoint.x) > 1 || Math.abs(projectedPoint.y) > 1) continue
+        const headX = projectedPoint.x
         const headY = projectedPoint.y
         projectedPoint.set(x, y, z).project(camera)
         const height = (headY - projectedPoint.y) * size.height / 2
-        if (isWorldActionSpeechClose(height, closeActionSpeakers.has(entity.id))) nearby.add(entity.id)
+        if (!isWorldActionSpeechClose(height, closeActionSpeakers.has(entity.id))) continue
+        if (crowdedBattle) visibleMilestones.push({ id: entity.id, priority, viewDistance: headX ** 2 + headY ** 2, expiresAt })
+        else nearby.add(entity.id)
+      }
+      if (crowdedBattle) {
+        const speaker = chooseCrowdedBattleSpeaker(visibleMilestones, closeActionSpeakers.values().next().value)
+        if (speaker) nearby.add(speaker)
       }
       if (nearby.size !== closeActionSpeakers.size || [...nearby].some(id => !closeActionSpeakers.has(id))) {
         setCloseActionSpeakers(nearby)
@@ -497,6 +524,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
               data-entity-id={entity.id}
               data-faction={entity.factionId}
               data-action-speech={isWorldActionSpeech(entity.speech) || undefined}
+              data-battle-milestone={crowdedBattle && entity.id !== selectedId && getWorldBattleSpeechPriority(entity.speech) > 0 || undefined}
               data-tail-side="bottom"
               role="status"
               aria-label={`${entity.name}: ${speechText}`}
@@ -567,7 +595,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
         onSelect={placementActive ? undefined : onSelect} />}
       <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
       <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
-      {showSpeechBubbles && <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} />}
+      {showSpeechBubbles && <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} paused={paused} />}
       {preview && <WorldEntityMesh entity={preview} ghost />}
       <WorldCombatSkillVfx
         events={events}

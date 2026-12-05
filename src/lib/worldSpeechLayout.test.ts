@@ -2,7 +2,7 @@ import type { WorldEntity } from '../types/world'
 import { createWorldEntity } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { describe, expect, it } from 'vitest'
-import { isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
+import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
 
 const overlaps = (
   left: ReturnType<typeof layoutWorldSpeechBubbles>[number]['rect'],
@@ -125,5 +125,16 @@ describe('world speech bubble layout', () => {
     expect(isWorldActionSpeechClose(70, true)).toBe(true)
     expect(isWorldActionSpeechClose(63, true)).toBe(false)
     expect(isWorldActionSpeechClose(70, false)).toBe(false)
+  })
+
+  it('holds a visible milestone and then favors the revival nearest the viewport center', () => {
+    expect(getWorldBattleSpeechPriority({ message: 'combat-attack', expiresAtSeconds: 4 })).toBe(0)
+    const victory = { id: 'victory', priority: 1, viewDistance: .1, expiresAt: 5 }
+    const sideRevival = { id: 'side-revival', priority: 2, viewDistance: .6, expiresAt: 7 }
+    const centerRevival = { id: 'center-revival', priority: 2, viewDistance: .2, expiresAt: 6 }
+    expect(chooseCrowdedBattleSpeaker([victory, sideRevival, centerRevival], 'victory')).toBe('victory')
+    expect(chooseCrowdedBattleSpeaker([sideRevival, centerRevival], 'victory')).toBe('center-revival')
+    expect(chooseCrowdedBattleSpeaker([victory, centerRevival], undefined)).toBe('center-revival')
+    expect(chooseCrowdedBattleSpeaker([], 'center-revival')).toBeUndefined()
   })
 })
