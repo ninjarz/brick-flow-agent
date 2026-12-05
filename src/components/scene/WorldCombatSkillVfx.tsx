@@ -47,6 +47,7 @@ type ScheduledWorldSkillFx = {
   z: number
   yaw: number
   radius: number
+  masonryShape?: SkillVfxEvent['masonryShape']
   end?: SkillVfxEvent['end']
   playLightningCast?: boolean
 }
@@ -333,6 +334,7 @@ export const WorldCombatSkillVfx = ({
           z: fx.z,
           yaw: fx.yaw,
           radius: fx.radius,
+          masonryShape: fx.masonryShape,
           end: fx.end,
           age,
         })

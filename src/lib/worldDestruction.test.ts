@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { makeBrick } from './planUtils'
-import { resolveStructuralHitDestruction } from './worldDestruction'
+import { getWorldMasonryDust, resolveStructuralHitDestruction } from './worldDestruction'
 import type { WorldEvent } from '../types/world'
 
 describe('resolveStructuralHitDestruction', () => {
@@ -50,5 +50,21 @@ describe('resolveStructuralHitDestruction', () => {
     for (let i = 0; i < 7; i += 1) expect(fire(i).destroyedIds.size).toBe(0)
     expect(fire(6).destroyedIds.size).toBe(0)
     expect(fire(7).destroyedIds).toEqual(new Set([wall.id]))
+  })
+})
+
+describe('masonry dust', () => {
+  it('follows a horizontal breach and rises higher from stacked courses', () => {
+    const impact = { x: 1, y: 3, z: 2 }
+    const across = [0, 2, 4].map(z => makeBrick('brick-2x2', 'gray', 0, 0, z))
+    const stacked = [2.4, 3.6, 4.8].map(y => makeBrick('brick-2x2', 'gray', 0, y, 0))
+    const low = getWorldMasonryDust(across, impact)!.masonryShape
+    const high = getWorldMasonryDust(stacked, impact)!.masonryShape
+    expect(low.spreadZ).toBeGreaterThan(low.spreadX)
+    expect(high.spreadZ).toBeCloseTo(high.spreadX)
+    expect(high.rise).toBeGreaterThan(low.rise)
+    expect(low.baseY).toBeCloseTo(.28)
+    expect(high.baseY).toBeCloseTo(2.68)
+    expect(getWorldMasonryDust(across.slice(0, 2), impact)).toBeUndefined()
   })
 })

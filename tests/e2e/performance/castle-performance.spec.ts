@@ -154,8 +154,16 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
     const { _roots } = await import(entry.name)
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
     const dust = _roots.get(canvas)?.store.getState().scene.getObjectByName('siege-masonry-dust')
-    return dust?.isInstancedMesh && dust.count >= 2
+    if (!dust?.isInstancedMesh || dust.count < 4) return false
+    const profile = dust.geometry.getAttribute('puffMasonryProfile')
+    const animation = dust.geometry.getAttribute('puffAgeSeed')
+    const activeRows = Array.from({ length: dust.count }, (_, index) => ({
+      rise: profile.getZ(index), lift: profile.getW(index), age: animation.getX(index),
+    })).filter(row => row.age >= .19 && row.age <= .6)
+    return activeRows.filter(row => row.rise > 0 && row.lift === 0).length >= 2
+      && activeRows.filter(row => row.rise > 0 && row.lift === 1).length >= 2
   }), { intervals: [30] }).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('castle-masonry-break.png') })
 
   // One long frame in eight should trigger adaptation even with a good average.
   const pixelRatio = () => page.locator('.viewer canvas').evaluate(canvas => {

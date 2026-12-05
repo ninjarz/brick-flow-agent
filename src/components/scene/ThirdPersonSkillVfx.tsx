@@ -5,6 +5,7 @@ import { LightningBatch } from './LightningBatch'
 import { ProjectileBatch } from './ProjectileBatch'
 import { CombatSparkBatch } from './CombatSparkBatch'
 import { DebrisBatch } from './DebrisBatch'
+import type { WorldMasonryDustShape } from '../../lib/worldDestruction'
 
 export type SkillVfxEvent = {
   id: number
@@ -16,6 +17,7 @@ export type SkillVfxEvent = {
   pitch?: number
   radius: number
   age: number
+  masonryShape?: WorldMasonryDustShape
   end?: CatapultVec3
 }
 

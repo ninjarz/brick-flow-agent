@@ -15,17 +15,31 @@ const isDustKind = (kind: SkillVfxEvent['kind']): kind is DustKind => Object.has
 const vertexShader = /* glsl */ `
   attribute vec4 puffPositionRadius;
   attribute vec2 puffAgeSeed;
+  attribute vec4 puffMasonryProfile;
   varying vec2 vPoint;
   varying vec2 vAgeSeed;
+  varying float vLift;
   void main() {
     vPoint = position.xy * 2.0;
     vAgeSeed = puffAgeSeed;
+    vLift = puffMasonryProfile.w;
     float age = puffAgeSeed.x;
     float radius = puffPositionRadius.w;
     float spread = radius * (.55 + sqrt(age) * 1.7);
     vec3 origin = puffPositionRadius.xyz + vec3(0.0, .3 + age * radius * .72, 0.0);
+    vec2 extent = vec2(2.2, 1.4) * spread;
+    if (puffMasonryProfile.z > 0.0) {
+      // The footprint follows the broken section of masonry, even when the camera rotates.
+      float across = length(vec2(modelViewMatrix[0].x, modelViewMatrix[2].x) * puffMasonryProfile.xy);
+      float growth = sqrt(age);
+      origin = puffPositionRadius.xyz + vec3(0.0, mix(.12 + age * .45, (.13 + age * .95) * puffMasonryProfile.z, vLift), 0.0);
+      extent = mix(
+        vec2(max(radius, across * 2.0) * (.75 + growth * 1.08), radius * (.42 + growth * .54)),
+        vec2(max(radius, across) * (.66 + growth * 1.0), puffMasonryProfile.z * (.62 + growth * .68)),
+        vLift);
+    }
     vec4 center = modelViewMatrix * vec4(origin, 1.0);
-    center.xy += position.xy * vec2(2.2, 1.4) * spread;
+    center.xy += position.xy * extent;
     gl_Position = projectionMatrix * center;
   }
 `
@@ -33,6 +47,7 @@ const vertexShader = /* glsl */ `
 const fragmentShader = /* glsl */ `
   varying vec2 vPoint;
   varying vec2 vAgeSeed;
+  varying float vLift;
   uniform float uHeat;
   uniform float uMasonry;
 
@@ -59,9 +74,11 @@ const fragmentShader = /* glsl */ `
     float cloud = 1.0 - smoothstep(.24, .96, edge + (turbulence - .5) * .56);
     float fade = smoothstep(0.0, .12, age) * (1.0 - smoothstep(.32, 1.0, age));
     vec3 dust = mix(vec3(.23, .18, .14), vec3(.69, .56, .42), turbulence);
-    dust = mix(dust, mix(vec3(.35, .35, .33), vec3(.80, .77, .68), turbulence), uMasonry);
+    vec3 masonrySand = mix(vec3(.28, .23, .17), vec3(.78, .68, .54), turbulence);
+    dust = mix(dust, mix(masonrySand, masonrySand + vec3(.06, .06, .05), vLift), uMasonry);
     dust = mix(dust, vec3(1.0, .42, .12), uHeat * (1.0 - smoothstep(0.0, .27, age)) * cloud);
-    gl_FragColor = vec4(dust, cloud * fade * (.31 + turbulence * .33));
+    float opacity = mix(.31 + turbulence * .33, mix(.38, .24, vLift) + turbulence * .16, uMasonry);
+    gl_FragColor = vec4(dust, cloud * fade * opacity);
     #include <colorspace_fragment>
   }
 `
@@ -106,7 +123,7 @@ export function ImpactDustBatch({ effects }: { effects: readonly SkillVfxEvent[]
 
     for (const layer of resources.current) {
       const items = clouds[layer.kind]
-      const count = items.length
+      const count = items.reduce((total, item) => total + (item.masonryShape ? 2 : 1), 0)
       if (count && (!layer.mesh || layer.mesh.instanceMatrix.count < count)) {
         layer.mesh?.removeFromParent()
         layer.mesh?.geometry.dispose()
@@ -115,6 +132,7 @@ export function ImpactDustBatch({ effects }: { effects: readonly SkillVfxEvent[]
         const geometry = new PlaneGeometry()
         geometry.setAttribute('puffPositionRadius', new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage))
         geometry.setAttribute('puffAgeSeed', new InstancedBufferAttribute(new Float32Array(capacity * 2), 2).setUsage(DynamicDrawUsage))
+        geometry.setAttribute('puffMasonryProfile', new InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(DynamicDrawUsage))
         const mesh = new InstancedMesh(geometry, layer.material, capacity)
         mesh.name = layer.name
         mesh.frustumCulled = false
@@ -135,15 +153,24 @@ export function ImpactDustBatch({ effects }: { effects: readonly SkillVfxEvent[]
         center.y += fx.y
         center.z += fx.z
       }
-      center.divideScalar(count)
+      center.divideScalar(items.length)
       const positions = mesh.geometry.getAttribute('puffPositionRadius')
       const animation = mesh.geometry.getAttribute('puffAgeSeed')
-      items.forEach((fx, index) => {
-        positions.setXYZW(index, fx.x - center.x, fx.y - center.y, fx.z - center.z, fx.radius)
+      const profile = mesh.geometry.getAttribute('puffMasonryProfile')
+      let index = 0
+      for (const fx of items) {
+        const shape = fx.masonryShape
+        positions.setXYZW(index, fx.x - center.x, (shape?.baseY ?? fx.y) - center.y, fx.z - center.z, fx.radius)
         animation.setXY(index, fx.age / layer.duration, fx.id % 67)
-      })
+        profile.setXYZW(index++, shape?.spreadX ?? 0, shape?.spreadZ ?? 0, shape?.rise ?? 0, 0)
+        if (!shape) continue
+        positions.setXYZW(index, fx.x - center.x, fx.y - center.y, fx.z - center.z, fx.radius)
+        animation.setXY(index, fx.age / layer.duration, (fx.id + 37) % 67)
+        profile.setXYZW(index++, shape.spreadX, shape.spreadZ, shape.rise, 1)
+      }
       positions.needsUpdate = true
       animation.needsUpdate = true
+      profile.needsUpdate = true
     }
   }, [camera, effects])
 

@@ -75,25 +75,47 @@ export const resolveStructuralHitDestruction = (
   return { destroyedIds, bursts }
 }
 
-export const worldMasonryDustSeconds = 1.25
+export const worldMasonryDustSeconds = 1.4
+
+export type WorldMasonryDustShape = {
+  spreadX: number
+  spreadZ: number
+  rise: number
+  baseY: number
+}
 
 export const getWorldMasonryDust = (bricks: PlacedBrick[], impact: NonNullable<WorldEvent['impactPoint']>) => {
   if (bricks.length < 3) return undefined
   let x = 0, y = 0, z = 0, count = 0
+  let minX = Infinity, minY = Infinity, minZ = Infinity
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity
   for (const brick of bricks) {
     const bounds = getWorldBrickBodyBounds(brick)
     if (!bounds) continue
     x += (bounds.minX + bounds.maxX) / 2
     y += (bounds.minY + bounds.maxY) / 2
     z += (bounds.minZ + bounds.maxZ) / 2
+    minX = Math.min(minX, bounds.minX)
+    minY = Math.min(minY, bounds.minY)
+    minZ = Math.min(minZ, bounds.minZ)
+    maxX = Math.max(maxX, bounds.maxX)
+    maxY = Math.max(maxY, bounds.maxY)
+    maxZ = Math.max(maxZ, bounds.maxZ)
     count += 1
   }
-  if (!count) return undefined
+  if (count < 3) return undefined
+  const masonryShape: WorldMasonryDustShape = {
+    spreadX: Math.min(4.2, .65 + (maxX - minX) * .46),
+    spreadZ: Math.min(4.2, .65 + (maxZ - minZ) * .46),
+    rise: Math.min(3.6, .75 + (maxY - minY) * .48),
+    baseY: minY + .28,
+  }
   return {
     x: (x / count + impact.x) / 2,
     y: (y / count + impact.y) / 2,
     z: (z / count + impact.z) / 2,
     radius: Math.min(3.6, 1.35 + Math.sqrt(count) * 0.38),
+    masonryShape,
   }
 }
 
