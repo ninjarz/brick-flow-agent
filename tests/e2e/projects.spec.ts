@@ -60,11 +60,45 @@ test('opens a shared siege in a disposable tab and returns to the saved work aft
 
   const visitor = await browser.newPage()
   await visitor.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'en-US'))
-  await visitor.goto(sharedUrl)
-  await expect(visitor.getByText('200 active units', { exact: true })).toBeVisible()
-  await expect(visitor.getByRole('button', { name: 'Pause world', exact: true })).toBeVisible()
-  await visitor.close()
+  let releaseHeadMould!: () => void
+  const headMould = new Promise<void>(resolve => { releaseHeadMould = resolve })
+  let headMouldRequested = false
+  await visitor.route(/\/chunk-56(?:\.bin\.gz|\.ts)(?:\?|$)/, async route => {
+    headMouldRequested = true
+    await headMould
+    await route.continue()
+  })
+  const simulationWorkers: string[] = []
+  visitor.on('worker', worker => {
+    if (worker.url().includes('worldSimulationWorker')) simulationWorkers.push(worker.url())
+  })
+  try {
+    await visitor.goto(sharedUrl, { waitUntil: 'domcontentloaded' })
+    await expect(visitor.getByText('200 active units', { exact: true })).toBeVisible()
+    await expect.poll(() => headMouldRequested).toBe(true)
+    await expect(visitor.getByRole('button', { name: 'Preparing scene', exact: true })).toBeDisabled()
+    expect(simulationWorkers).toHaveLength(0)
+    releaseHeadMould()
+    await expect(visitor.getByRole('button', { name: 'Pause world', exact: true })).toBeEnabled({ timeout: 25_000 })
+    await expect.poll(() => simulationWorkers.length).toBe(1)
+  } finally {
+    releaseHeadMould()
+    await visitor.close()
+  }
 })
+
+test('a failed castle brick asset starts the preview with simplified geometry', async ({ page }) => {
+  const slopeChunk = /\/chunk-0?6(?:\.bin\.gz|\.ts)(?:\?|$)/
+  await page.route(slopeChunk, route => route.abort())
+  const failedChunk = page.waitForEvent('requestfailed', request => slopeChunk.test(request.url()))
+  await page.goto('./?scenario=scenario-castle-siege')
+  await failedChunk
+  await expect(page.getByText('200 active units', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Pause world', exact: true })).toBeEnabled({ timeout: 25_000 })
+  await expect(page.locator('[data-geometry-ready="false"]')).toBeVisible()
+  await expect(page.getByRole('progressbar')).toBeHidden()
+})
+
 test('transactions reject stale saves, deletion resurrection and quota failures', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const modulePath = '/brick-flow-agent/src/lib/projectStore.ts'

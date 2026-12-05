@@ -4,6 +4,7 @@ import type { BattleFocusPoint } from '../lib/worldBattleFocus'
 import { BoundsOutline } from './scene/BoundsOutline'
 import { worldNavigationPaddingStuds } from '../lib/worldCoordinates'
 import { WorldEntityScene } from './scene/WorldEntityScene'
+import { loadMinifigureMoulds } from '../lib/worldEntityVisual'
 import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
@@ -71,6 +72,7 @@ export type BrickSelectionOptions = {
 }
 
 export type BrickSceneProps = {
+  onPreviewReady?: () => void
   building?: boolean
   buildingLabel?: string
   framingBricks?: PlacedBrick[]
@@ -2445,8 +2447,19 @@ const emptySceneBricks: PlacedBrick[] = []
 const emptySceneEntities: WorldEntity[] = []
 const emptySceneEvents: NonNullable<BrickSceneProps['worldEvents']> = []
 
+const PreviewFirstFrame = ({ onReady }: { onReady: () => void }) => {
+  const reported = useRef(false)
+  useFrame(() => {
+    if (reported.current) return
+    reported.current = true
+    onReady()
+  })
+  return null
+}
+
 export const BrickScene = ({
   bricks,
+  onPreviewReady,
   building = false,
   buildingLabel,
   framingBricks,
@@ -2560,6 +2573,17 @@ export const BrickScene = ({
   const [loadingPercent, setLoadingPercent] = useState(0)
   const [ldrawBoundsVersion, setLDrawBoundsVersion] = useState(0)
   const [preparedDefinitionIds, setPreparedDefinitionIds] = useState(() => new Set<string>())
+  const [failedDefinitionIdsKey, setFailedDefinitionIdsKey] = useState<string>()
+  const [previewMouldsSettled, setPreviewMouldsSettled] = useState(false)
+  const previewNeedsMoulds = Boolean(onPreviewReady) && worldEntities.length > 0
+  useEffect(() => {
+    if (!previewNeedsMoulds || previewMouldsSettled) return
+    let cancelled = false
+    const finish = () => { if (!cancelled) setPreviewMouldsSettled(true) }
+    // The actor renderer keeps its silhouettes if local moulds are unavailable.
+    void loadMinifigureMoulds().then(finish, finish)
+    return () => { cancelled = true }
+  }, [previewNeedsMoulds, previewMouldsSettled])
   useEffect(() => { if (visibleBricks.length === 0) clearPreparedLDrawScenes() }, [visibleBricks.length])
   const visibleBricksRef = useRef(visibleBricks)
   visibleBricksRef.current = visibleBricks
@@ -2573,13 +2597,15 @@ export const BrickScene = ({
     const definition = brickById.get(brick.brickId)
     return definition?.pack === 'lego' ? [definition.id] : []
   }))).sort().join('|'), [visibleBricks])
+  const ldrawPreparationFailed = failedDefinitionIdsKey === renderLDrawDefinitionIdsKey
+  const ldrawDefinitionsPrepared = !renderLDrawDefinitionIdsKey || renderLDrawDefinitionIdsKey.split('|').every(id => preparedDefinitionIds.has(id))
   const performanceSettings = getScenePerformanceSettings(visibleBricks.length, viewMode)
   const worldAnimationFps = getWorldAnimationFps(bricks.length, worldEntities.length)
   const battleRenderScale = useBattleRenderScale(worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
   const enableRealtimeShadows = performanceSettings.enableRealtimeShadows
-  const scenePreparationBricks = placementSourceBrickIds.length === 0 && visibleBricks.length >= 800
+  const scenePreparationBricks = !ldrawPreparationFailed && placementSourceBrickIds.length === 0 && visibleBricks.length >= 800
     && Math.abs(visibleBricks.length - displayedSceneRef.current.bricks.length) > 128 && preparedSceneBricks !== visibleBricks ? visibleBricks : undefined
-  const preferDetailedGeometry = !scenePreparationBricks && ldrawBoundsVersion > 0 && (visibleBricks.length < 800 || renderLDrawDefinitionIdsKey.split('|').every(id => preparedDefinitionIds.has(id)))
+  const preferDetailedGeometry = !ldrawPreparationFailed && !scenePreparationBricks && ldrawBoundsVersion > 0 && (visibleBricks.length < 800 || ldrawDefinitionsPrepared)
   const displayedBricks = scenePreparationBricks ? displayedSceneRef.current.bricks : visibleBricks
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry }
@@ -2604,7 +2630,7 @@ export const BrickScene = ({
   const orbitTargetKeyRef = useRef('')
 
   useEffect(() => {
-    if (!scenePreparationBricks && renderLDrawDefinitionIdsKey.split('|').every(id => preparedDefinitionIds.has(id))) return
+    if (ldrawPreparationFailed || (!scenePreparationBricks && ldrawDefinitionsPrepared)) return
     let cancelled = false
     let staged: PreparedLDrawResources | undefined
     let installed = false
@@ -2634,6 +2660,13 @@ export const BrickScene = ({
         }
       }
       if (!cancelled) { setPreparedDefinitionIds(previous => new Set([...previous, ...renderLDrawDefinitionIdsKey.split('|')])); setLDrawBoundsVersion((version) => version + 1) }
+    }).catch(error => {
+      if (staged && !installed) releasePreparedLDrawResources(staged)
+      if (cancelled) return
+      console.warn('Could not prepare detailed brick geometry', error)
+      setSceneUpload(undefined)
+      setPreparedResources(undefined)
+      setFailedDefinitionIdsKey(renderLDrawDefinitionIdsKey)
     })
 
     return () => {
@@ -2642,7 +2675,7 @@ export const BrickScene = ({
       // effect is cleaned up. Its resource hook releases unclaimed objects.
       if (staged && !installed) releasePreparedLDrawResources(staged)
     }
-  }, [renderLDrawDefinitionIdsKey, preparedDefinitionIds, scenePreparationBricks])
+  }, [renderLDrawDefinitionIdsKey, ldrawDefinitionsPrepared, ldrawPreparationFailed, scenePreparationBricks])
 
   // Combat removes bricks from the plan without replacing surviving pieces.
   // Reuse their bounds across terrain updates until detailed geometry changes.
@@ -2833,11 +2866,14 @@ export const BrickScene = ({
       {...canvasGestureHandlers}
       onPointerMissed={clearBackgroundSelection}
     >
-      {(building || !preferDetailedGeometry && visibleBricks.some(brick => brickById.get(brick.brickId)?.pack === 'lego')) && <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]} style={{ pointerEvents: 'none' }}><div className="scene-loading-progress" role="progressbar" data-building-parts={building ? bricks.length : undefined} aria-label={(building ? buildingLabel ?? t('scene.building') : t('scene.loading'))} aria-valuemin={0} aria-valuemax={100} aria-valuenow={building ? undefined : loadingPercent}>
+      {(building || !ldrawPreparationFailed && !preferDetailedGeometry && renderLDrawDefinitionIdsKey) && <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]} style={{ pointerEvents: 'none' }}><div className="scene-loading-progress" role="progressbar" data-building-parts={building ? bricks.length : undefined} aria-label={(building ? buildingLabel ?? t('scene.building') : t('scene.loading'))} aria-valuemin={0} aria-valuemax={100} aria-valuenow={building ? undefined : loadingPercent}>
         <div className="scene-loading-progress-label"><span>{(building ? buildingLabel ?? t('scene.building') : t('scene.loading'))}</span>{!building && <span>{loadingPercent}%</span>}</div>
         <div className="scene-loading-progress-track"><div className={building ? 'scene-building-indeterminate' : undefined} style={building ? undefined : { width: `${loadingPercent}%` }} /></div>
       </div></Html>}
       <PreparedSceneUpload request={sceneUpload} />
+      {onPreviewReady && !building && !scenePreparationBricks && (ldrawDefinitionsPrepared || ldrawPreparationFailed)
+        && (!previewNeedsMoulds || previewMouldsSettled) && deferredCameraFrameKey === cameraFrameKey
+        && <PreviewFirstFrame onReady={onPreviewReady} />}
       <color attach="background" args={['#eef2f5']} />
       <SceneLighting
         centerX={gridFrame.centerX}
@@ -2878,7 +2914,7 @@ export const BrickScene = ({
             onConfirmPlacement={confirmScenePlacement}
             onCancelPlacement={sceneCallbacks.onCancelPlacement}
           />
-        ) : useSimplifiedInteractionView ? (
+        ) : ldrawPreparationFailed || useSimplifiedInteractionView ? (
           <SimplifiedBrickScene
             bricks={visibleBricks}
             selectedId={selectedId}

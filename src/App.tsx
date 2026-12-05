@@ -228,7 +228,14 @@ function App() {
   const linkedScenario = worldScenarios.find(scenario => scenario.id === launchParams.get('scenario'))
   const useRobotPreset = launchParams.get('preset') === 'robot'
   const shouldLoadDefaultHogwarts = !workspaceDraft && !useRobotPreset && !linkedScenario
-  const [sharedScenarioPlaying, setSharedScenarioPlaying] = useState(false)
+  const [sharedScenarioStatus, setSharedScenarioStatus] = useState<'idle' | 'launching' | 'preparing' | 'playing'>(
+    linkedScenario ? 'launching' : 'idle',
+  )
+  const isPreparingSharedScenario = sharedScenarioStatus === 'preparing'
+  const sharedScenarioPlaying = isPreparingSharedScenario || sharedScenarioStatus === 'playing'
+  const markSharedScenarioReady = useCallback(() => {
+    setSharedScenarioStatus(current => current === 'preparing' ? 'playing' : current)
+  }, [])
   const [initialPlan] = useState(() => synchronizePlanVoxelBlockStates(
     workspaceDraft?.plan
       ?? (useRobotPreset || linkedScenario
@@ -468,6 +475,7 @@ function App() {
     if (matchedScenario) {
       const fresh = startWorldScenario(matchedScenario)
       if (fresh) {
+        setSharedScenarioStatus(current => current === 'playing' ? 'preparing' : current)
         worldResetSnapshotRef.current = {
           planId: fresh.plan.id,
           plan: JSON.parse(JSON.stringify(fresh.plan)) as BuildPlan,
@@ -930,12 +938,12 @@ function App() {
   useEffect(() => {
     if (!linkedScenario || !workspaceStorage.hydrated || linkedScenarioStarted.current) return
     const result = startWorldScenario(linkedScenario)
-    if (!result) return
     linkedScenarioStarted.current = true
+    if (!result) { setSharedScenarioStatus('idle'); return }
     resetBeforeLinkedScenario.current = worldResetSnapshotRef.current
     clearDestructionHistory()
+    setSharedScenarioStatus('preparing')
     workspaceSession.beginPlaytest(result.world, { plan: result.plan, prompt: result.plan.prompt })
-    setSharedScenarioPlaying(true)
   }, [clearDestructionHistory, linkedScenario, workspaceSession, workspaceStorage.hydrated])
   const exitSharedScenario = () => {
     if (document.fullscreenElement === viewerRef.current) void document.exitFullscreen().catch(() => {})
@@ -947,7 +955,7 @@ function App() {
     setControlledWorldEntityId('')
     setPlacementSession(undefined)
     setWorldEntityPlacement(undefined)
-    setSharedScenarioPlaying(false)
+    setSharedScenarioStatus('idle')
     const url = new URL(window.location.href)
     url.searchParams.delete('scenario')
     window.history.replaceState(window.history.state, '', url)
@@ -1076,7 +1084,8 @@ function App() {
   }, [isContinuousAiDirectorEnabled, setWorld, worldRef, workspaceStorage.hydrated])
 
   useWorldSimulationLoop({
-    active: workspaceStorage.hydrated && !workspaceStorage.busy && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement,
+    active: workspaceStorage.hydrated && !workspaceStorage.busy && sharedScenarioStatus !== 'launching' && !isPreparingSharedScenario
+      && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement,
     enableAi: llmConfigComplete,
     readPlan: () => planRef.current,
     readWorld: () => worldRef.current,
@@ -3650,12 +3659,12 @@ function App() {
                     </button>
                     <button
                       type="button"
-                      aria-label={world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
-                      title={world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
+                      disabled={isPreparingSharedScenario}
+                      title={isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
                       onClick={() => setWorld((current) => ({ ...current, paused: !current.paused }))}
                     >
                       {world.paused ? <Play size={14} /> : <Pause size={14} />}
-                      {world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
+                      {isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
                     </button>
                     <button
                       type="button"
@@ -3841,6 +3850,7 @@ function App() {
             <Suspense fallback={<div className="scene-loading">{t('scene.loading')}</div>}>
               <BrickScene
               bricks={generationPreview?.bricks ?? plan.bricks}
+              onPreviewReady={isPreparingSharedScenario ? markSharedScenarioReady : undefined}
               preserveDrawingBuffer={llmConfig.buildMode === 'agentic'}
               building={isLoadingDefaultHogwarts || isLoadingAsset || isGenerating || isManualPreparing || isExportingPlan}
               buildingLabel={isLoadingDefaultHogwarts || isLoadingAsset ? t('asset.loadingModel') : isGenerating ? generationLabel : isExportingPlan ? (locale === 'zh-CN' ? '正在导出' : 'Exporting') : (locale === 'zh-CN' ? '正在准备手册' : 'Preparing manual')}
@@ -3858,13 +3868,13 @@ function App() {
               worldEvents={world.events}
               worldStructures={plan.structures}
               worldElapsedSeconds={world.elapsedSeconds}
-              worldPaused={world.paused}
+              worldPaused={world.paused || isPreparingSharedScenario}
               hiddenBrickIds={hiddenScenarioBrickIds}
               hiddenWorldEntityIds={hiddenScenarioEntityIds}
               showHiddenObjects={showHiddenScenarioObjects}
               showWorldSpeechBubbles={worldSettings.showSpeechBubbles}
               showWorldNameplates={worldSettings.showNameplates}
-              onUnsupportedBricksChange={gravityCollapseEnabled && !world.paused && !placementSession && world.entities.length > 0 ? handleUnsupportedBricksDetected : undefined}
+              onUnsupportedBricksChange={gravityCollapseEnabled && !world.paused && !isPreparingSharedScenario && !placementSession && world.entities.length > 0 ? handleUnsupportedBricksDetected : undefined}
               worldEntityPlacementPreview={worldEntityPlacement?.entity}
               selectedWorldEntityId={selectedWorldEntityId}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
