@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { battleRenderScales, recordBattleRenderWindow } from '../lib/scenePerformance'
+import { battleLongFrameMs, battleRenderScales, recordBattleRenderWindow } from '../lib/scenePerformance'
 
 export const useBattleRenderScale = (enabled: boolean) => {
   const [tier, setTier] = useState(0)
@@ -10,11 +10,13 @@ export const useBattleRenderScale = (enabled: boolean) => {
     let previous: number | undefined
     let windowDuration = 0
     let frames = 0
+    let longFrames = 0
     let frameId = 0
     const resetSample = () => {
       previous = undefined
       windowDuration = 0
       frames = 0
+      longFrames = 0
       state = { ...state, slowWindows: 0, fastWindows: 0 }
     }
     const sample = (now: number) => {
@@ -25,12 +27,14 @@ export const useBattleRenderScale = (enabled: boolean) => {
         else {
           windowDuration += duration
           frames += 1
+          if (duration >= battleLongFrameMs) longFrames += 1
           if (windowDuration >= 850) {
-            const next = recordBattleRenderWindow(state, windowDuration / frames)
+            const next = recordBattleRenderWindow(state, windowDuration / frames, longFrames / frames)
             if (next.tier !== state.tier) setTier(next.tier)
             state = next
             windowDuration = 0
             frames = 0
+            longFrames = 0
           }
         }
       }

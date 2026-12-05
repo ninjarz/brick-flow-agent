@@ -157,7 +157,7 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
     return dust?.isInstancedMesh && dust.count >= 2
   }), { intervals: [30] }).toBe(true)
 
-  // Give the animation monitor repeatable slow frame timestamps to verify both transitions.
+  // One long frame in eight should trigger adaptation even with a good average.
   const pixelRatio = () => page.locator('.viewer canvas').evaluate(canvas => {
     const element = canvas as HTMLCanvasElement
     return element.width / element.getBoundingClientRect().width
@@ -174,7 +174,16 @@ test('profiles the 200-unit castle siege after the first breaches', async ({ bro
   await page.getByRole('button', { name: '继续世界', exact: true }).click()
   await page.evaluate(() => {
     const request = window.requestAnimationFrame.bind(window)
-    window.requestAnimationFrame = callback => request(now => callback(now * 2))
+    let frame = 0
+    let previous = -1
+    let sampledTime = performance.now()
+    window.requestAnimationFrame = callback => request(now => {
+      if (now !== previous) {
+        previous = now
+        sampledTime += ++frame % 8 === 0 ? 47 : 17
+      }
+      callback(sampledTime)
+    })
   })
   await expect.poll(pixelRatio, { timeout: 12_000 }).toBeLessThan(initialRatio * .94)
   await expect.poll(distantUnits).toBeGreaterThan(0)

@@ -57,6 +57,16 @@ describe('scene performance policy', () => {
     expect(recordBattleRenderWindow(state, 16).tier).toBe(1)
   })
 
+  it('responds to frequent long frames even with a reasonable average', () => {
+    const baseline = { tier: 0, slowWindows: 0, fastWindows: 0 }
+    expect(recordBattleRenderWindow(baseline, 20, .03)).toEqual({ ...baseline, fastWindows: 1 })
+    const firstWindow = recordBattleRenderWindow(baseline, 23, .12)
+    expect(firstWindow).toEqual({ ...baseline, slowWindows: 1 })
+    expect(recordBattleRenderWindow(firstWindow, 23, .09).tier).toBe(1)
+    const recovering = { tier: 1, slowWindows: 0, fastWindows: 4 }
+    expect(recordBattleRenderWindow(recovering, 19, .05)).toEqual({ ...recovering, fastWindows: 0 })
+  })
+
   it('instances repeated voxel materials only when batching saves draw calls', () => {
     expect(shouldInstanceVoxelGroup(voxelInstanceThreshold - 1)).toBe(false)
     expect(shouldInstanceVoxelGroup(voxelInstanceThreshold)).toBe(true)

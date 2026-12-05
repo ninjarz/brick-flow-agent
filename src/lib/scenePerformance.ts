@@ -32,9 +32,14 @@ export const battleRenderScales = [1, 0.88, 0.75] as const
 
 export type BattleRenderPressure = { tier: number; slowWindows: number; fastWindows: number }
 
-export const recordBattleRenderWindow = (state: BattleRenderPressure, averageFrameMs: number): BattleRenderPressure => {
-  const slowWindows = averageFrameMs >= 27 ? state.slowWindows + 1 : 0
-  const fastWindows = averageFrameMs <= 20 ? state.fastWindows + 1 : 0
+export const battleLongFrameMs = 42
+
+export const recordBattleRenderWindow = (state: BattleRenderPressure, averageFrameMs: number, longFrameShare = 0): BattleRenderPressure => {
+  // A busy renderer can alternate smooth frames and visible stalls while its
+  // average still looks acceptable. Ignore isolated stalls in either direction.
+  const underPressure = averageFrameMs >= 27 || longFrameShare >= .08
+  const slowWindows = underPressure ? state.slowWindows + 1 : 0
+  const fastWindows = averageFrameMs <= 20 && longFrameShare < .04 ? state.fastWindows + 1 : 0
   if (slowWindows >= 2 && state.tier < battleRenderScales.length - 1) {
     return { tier: state.tier + 1, slowWindows: 0, fastWindows: 0 }
   }
