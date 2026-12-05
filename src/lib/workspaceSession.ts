@@ -22,7 +22,7 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
   let epoch = 0
   let revision = 0
   let editRevision = 0
-  let checkpoint: { snapshot: WorkspaceSnapshot; history: WorkspaceHistory } | undefined
+  let checkpoint: { snapshot: WorkspaceSnapshot; history: WorkspaceHistory; disposablePlan: boolean } | undefined
   const listeners = new Set<() => void>()
   const replacementListeners = new Set<(snapshot: WorkspaceSnapshot) => void>()
   const invalidationListeners = new Set<() => void>()
@@ -38,8 +38,11 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
     history = { past: [...history.past.slice(-49), { snapshot, scope }], future: [] }
   }
   const replace = (next: WorkspaceSnapshot, record = true) => {
-    if (checkpoint) { snapshot = checkpoint.snapshot; history = checkpoint.history; checkpoint = undefined }
-    if (record) { replacementListeners.forEach(listener => listener(snapshot)); remember('workspace') }
+    if (checkpoint && !checkpoint.disposablePlan) { snapshot = checkpoint.snapshot; history = checkpoint.history; checkpoint = undefined }
+    if (record) {
+      if (!checkpoint) replacementListeners.forEach(listener => listener(snapshot))
+      remember('workspace')
+    }
     else history = { past: [], future: [] }
     invalidate()
     commit({ ...next, plan: synchronizePlanVoxelBlockStates(next.plan) })
@@ -107,12 +110,12 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
     },
     undo: () => travel('undo'),
     redo: () => travel('redo'),
-    beginPlaytest: (world: WorldState) => {
+    beginPlaytest: (world: WorldState, disposablePlan?: Pick<WorkspaceSnapshot, 'plan' | 'prompt'>) => {
       if (checkpoint) return
-      checkpoint = { snapshot, history }
+      checkpoint = { snapshot, history, disposablePlan: Boolean(disposablePlan) }
       history = { past: [], future: [] }
       invalidate()
-      commit({ ...snapshot, world })
+      commit({ ...snapshot, ...disposablePlan, world })
     },
     restorePlaytest: () => {
       if (!checkpoint) return

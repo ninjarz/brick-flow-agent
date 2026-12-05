@@ -280,6 +280,10 @@ export const AssetLibraryModal = ({
                       <Plus size={15} />
                       {t('asset.addScenario')}
                     </button>
+                    <a className="asset-link-button" href={`?scenario=${encodeURIComponent(scenario.id)}`} target="_blank" rel="noreferrer">
+                      <Link size={15} />
+                      {t('asset.previewScenario')}
+                    </a>
                   </div>
                 </article>
               ))}

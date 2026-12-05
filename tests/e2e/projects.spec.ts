@@ -30,6 +30,41 @@ test('two tabs detect stale writes and preserve conflict via save-as', async ({ 
   await expect(page.getByLabel('Current work title', { exact: true })).toHaveText('Tab A draft')
   await other.close()
 })
+
+test('opens a shared siege in a disposable tab and returns to the saved work after a replay', async ({ browser, page }) => {
+  await renameCurrentWork(page, 'My saved build')
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('brick-flow-agent:workspace-draft:v1')!).plan.title))
+    .toBe('My saved build')
+  await page.getByRole('button', { name: 'Work & Library', exact: true }).click()
+  await page.getByRole('button', { name: 'World Scenes', exact: true }).click()
+  const castle = page.getByRole('article').filter({ hasText: 'Grand Castle Siege (200 Units)' })
+  const previewLink = castle.getByRole('link', { name: 'Try in New Tab', exact: true })
+  const [preview] = await Promise.all([
+    page.waitForEvent('popup'),
+    previewLink.click(),
+  ])
+  const sharedUrl = preview.url()
+  await expect(preview.getByText('200 active units', { exact: true })).toBeVisible()
+  await expect(preview.getByRole('button', { name: 'Pause world', exact: true })).toBeVisible()
+  await preview.getByRole('button', { name: 'Reset world and bricks', exact: true }).click()
+  await expect(preview.getByText('200 active units', { exact: true })).toBeVisible()
+  await preview.getByRole('button', { name: 'Watch fullscreen', exact: true }).click()
+  await expect(preview.getByRole('button', { name: 'Exit fullscreen', exact: true })).toBeVisible()
+  await preview.getByRole('button', { name: 'Exit Preview', exact: true }).click()
+  await expect(preview.getByLabel('Current work title', { exact: true })).toHaveText('My saved build')
+  await expect.poll(() => preview.evaluate(() => Boolean(document.fullscreenElement))).toBe(false)
+  await expect(preview).not.toHaveURL(/scenario=/)
+  await preview.reload()
+  await expect(preview.getByLabel('Current work title', { exact: true })).toHaveText('My saved build')
+  await preview.close()
+
+  const visitor = await browser.newPage()
+  await visitor.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'en-US'))
+  await visitor.goto(sharedUrl)
+  await expect(visitor.getByText('200 active units', { exact: true })).toBeVisible()
+  await expect(visitor.getByRole('button', { name: 'Pause world', exact: true })).toBeVisible()
+  await visitor.close()
+})
 test('transactions reject stale saves, deletion resurrection and quota failures', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const modulePath = '/brick-flow-agent/src/lib/projectStore.ts'

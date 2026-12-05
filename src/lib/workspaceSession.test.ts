@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createWorkspaceSession } from './workspaceSession'
 import { createEmptyWorldState, createWorldEntity } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -74,6 +74,24 @@ describe('workspace transactions', () => {
     session.replace(initial())
     expect(controller.signal.aborted).toBe(true)
     expect(session.getEpoch()).not.toBe(epoch)
+  })
+
+  it('keeps a shared scene and its replacements out of the project until the preview exits', () => {
+    const saved = initial()
+    const session = createWorkspaceSession(saved)
+    const preview = { ...saved, plan: { ...saved.plan, id: 'preview' }, world: createEmptyWorldState('preview') }
+    const replacement = { ...saved, plan: { ...saved.plan, id: 'replay' }, world: createEmptyWorldState('replay') }
+    const onReplace = vi.fn()
+    session.onReplace(onReplace)
+    session.beginPlaytest(preview.world, { plan: preview.plan, prompt: preview.prompt })
+    expect(session.getSnapshot().plan.id).toBe('preview')
+    expect(session.getPersistentSnapshot().plan.id).toBe(saved.plan.id)
+    session.replace(replacement)
+    expect(session.getSnapshot().plan.id).toBe('replay')
+    expect(session.getPersistentSnapshot().plan.id).toBe(saved.plan.id)
+    expect(onReplace).not.toHaveBeenCalled()
+    session.restorePlaytest()
+    expect(session.getSnapshot()).toEqual(saved)
   })
 
   it('persists object toggles and their consumption marker in the same snapshot', () => {

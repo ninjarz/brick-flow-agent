@@ -223,14 +223,15 @@ function App() {
     importedPlanTitle: t('manual.importedPlanTitle'),
     importedStepTitle: (stepNumber) => t('manual.importedStepTitle', { step: stepNumber }),
   }), [t])
-  const useRobotPreset = useMemo(
-    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('preset') === 'robot',
-    [],
-  )
-  const shouldLoadDefaultHogwarts = !workspaceDraft && !useRobotPreset
+  const [launchParams] = useState(() => new URLSearchParams(window.location.search))
+  const worldScenarios = useMemo(() => createDefaultWorldScenarios(locale), [locale])
+  const linkedScenario = worldScenarios.find(scenario => scenario.id === launchParams.get('scenario'))
+  const useRobotPreset = launchParams.get('preset') === 'robot'
+  const shouldLoadDefaultHogwarts = !workspaceDraft && !useRobotPreset && !linkedScenario
+  const [sharedScenarioPlaying, setSharedScenarioPlaying] = useState(false)
   const [initialPlan] = useState(() => synchronizePlanVoxelBlockStates(
     workspaceDraft?.plan
-      ?? (useRobotPreset
+      ?? (useRobotPreset || linkedScenario
         ? generateBuildPlan({ prompt: defaultPrompt })
         : createEmptyBuildPlan({ title: locale === 'zh-CN' ? 'LEGO 71043 霍格沃茨城堡' : 'LEGO 71043 Hogwarts Castle' })),
   ))
@@ -390,6 +391,8 @@ function App() {
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const worldResetSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
+  const linkedScenarioStarted = useRef(false)
+  const resetBeforeLinkedScenario = useRef<typeof worldResetSnapshotRef.current>(null)
   const clearFirstPersonSelections = useCallback(() => {
     setBattleFocus(undefined)
     setSelectedWorldEntityId('')
@@ -924,7 +927,31 @@ function App() {
       return matchesCategory && matchesQuery
     })
   }, [assetCategoryFilter, assetQuery, localizedFinishedAssets])
-  const worldScenarios = useMemo(() => createDefaultWorldScenarios(locale), [locale])
+  useEffect(() => {
+    if (!linkedScenario || !workspaceStorage.hydrated || linkedScenarioStarted.current) return
+    const result = startWorldScenario(linkedScenario)
+    if (!result) return
+    linkedScenarioStarted.current = true
+    resetBeforeLinkedScenario.current = worldResetSnapshotRef.current
+    clearDestructionHistory()
+    workspaceSession.beginPlaytest(result.world, { plan: result.plan, prompt: result.plan.prompt })
+    setSharedScenarioPlaying(true)
+  }, [clearDestructionHistory, linkedScenario, workspaceSession, workspaceStorage.hydrated])
+  const exitSharedScenario = () => {
+    if (document.fullscreenElement === viewerRef.current) void document.exitFullscreen().catch(() => {})
+    firstPersonHudStore.reset()
+    clearDestructionHistory()
+    worldResetSnapshotRef.current = resetBeforeLinkedScenario.current
+    workspaceSession.restorePlaytest()
+    clearWorkspaceSelection()
+    setControlledWorldEntityId('')
+    setPlacementSession(undefined)
+    setWorldEntityPlacement(undefined)
+    setSharedScenarioPlaying(false)
+    const url = new URL(window.location.href)
+    url.searchParams.delete('scenario')
+    window.history.replaceState(window.history.state, '', url)
+  }
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
     if (!query) return worldScenarios
@@ -3561,9 +3588,12 @@ function App() {
           className={`viewer${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
           ref={viewerRef}
         >
-          {(world.entities.length > 0 || world.hiddenTargets.length > 0) && (
+          {(world.entities.length > 0 || world.hiddenTargets.length > 0 || sharedScenarioPlaying) && (
             <>
               <div className="world-simulation-toolbar" role="status">
+                {sharedScenarioPlaying && <button type="button" onClick={exitSharedScenario}>
+                  <X size={14} />{t('asset.exitScenarioPreview')}
+                </button>}
                 <span>{t('worldEntity.worldCount', { count: visibleWorldEntities.length })}</span>
                 {world.entities.length > 0 && (
                   <>
