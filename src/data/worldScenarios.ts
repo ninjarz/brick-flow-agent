@@ -1260,11 +1260,16 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     .map((z, index) => siegeArcherAt(index, index < frontArcherZ.length ? 6.5 : 16, z))
 
   const reserveRankSize = 14
+  const southernReservePositions: Array<[number, number]> = [[3.5, 25], [3.5, 28.5], [3.5, 31.5]]
   const redAssaultPositions: Array<[number, number]> = [
     [-5.5, -26], [-5.5, -22], [-5.5, -18], [-5.5, -14], [-5.5, -10], [-5.5, -6], [-5.5, -3], [-5.5, 0], [-5.5, 3], [-5.5, 6], [-5.5, 10], [-5.5, 13.5], [-5.5, 18], [-5.5, 22],
     [-2.5, -23], [-2.5, -19], [-2.5, -15], [-2.5, -11], [-2.5, -7], [-2.5, -4], [-2.5, -1], [-2.5, 2], [-2.5, 5], [-2.5, 9], [-2.5, 13], [-2.5, 17],
     [0.5, -20], [0.5, -16], [0.5, -12], [0.5, -8], [0.5, 8], [0.5, 12], [0.5, 16],
-    ...[5.5, 8.5].flatMap((x, row) => Array.from({ length: reserveRankSize }, (_, slot): [number, number] => [x, -21 + slot * 3.2 + row * 1.2])),
+    ...[5.5, 8.5].flatMap((x, row) => Array.from({ length: reserveRankSize }, (_, slot): [number, number] => (
+      row === 1 && slot < southernReservePositions.length
+        ? southernReservePositions[slot]
+        : [x, -21 + slot * 3.2 + row * 1.2]
+    ))),
   ]
   // Interleave reserve archers with the last row so the assault can sustain
   // covering fire after the first wave enters the breaches.
@@ -1301,7 +1306,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   const [northCurtain, southCurtain] = wallBreachSites
   const siegeTargets = [
     [northGate, northOutpost], [northCurtain, northOutpost], [mainGate, centralOutpost],
-    [southCurtain], [southGate, southOutpost], [southCurtain, southGate],
+    [southCurtain], [southGate, southOutpost], [southOutpost, southCurtain],
   ]
   redCatapults.forEach((catapult, index) => {
     catapult.commandQueue = siegeTargets[index].map(strikeStructure)

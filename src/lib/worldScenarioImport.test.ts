@@ -351,6 +351,20 @@ describe('world scenario import', () => {
       { type: 'attack', target: { kind: 'structure', id: northCurtain.id } },
       { type: 'attack', target: { kind: 'structure', id: northOutpost.id } },
     ])
+    const southReserveBattery = redUnits.find(({ id }) => id === 'siege-red-catapult-6')!
+    const southOutpost = plan.structures!.find(({ id }) => id.endsWith('-outpost-3'))!
+    const southCurtain = curtains.find(({ id }) => id.endsWith('-south-curtain'))!
+    expect(southReserveBattery.commandQueue).toEqual([
+      { type: 'attack', target: { kind: 'structure', id: southOutpost.id } },
+      { type: 'attack', target: { kind: 'structure', id: southCurtain.id } },
+    ])
+    for (const number of [48, 49, 50]) {
+      const reserve = redUnits.find(({ id }) => id === `siege-red-knight-${number}`)!
+      expect(reserve.transform.z).toBeGreaterThan(24)
+      expect(reserve.commandQueue).toContainEqual({
+        type: 'attack', target: { kind: 'structure', id: 'scenario-castle-siege-south-gate' },
+      })
+    }
     for (const curtain of curtains) {
       expect(redUnits.some(({ definitionId, commandQueue }) => definitionId === 'catapult' &&
         commandQueue.some(command => command.type === 'attack' && command.target.id === curtain.id))).toBe(true)
