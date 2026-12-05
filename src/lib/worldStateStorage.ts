@@ -114,6 +114,7 @@ const parseStoredCommand = (value: unknown): WorldEntityCommand | undefined => {
   }
   if (value.type === 'move') return {
     type: 'move', target, ...(value.engage === true ? { engage: true } : {}),
+    ...(value.autonomous === true ? { autonomous: true } : {}),
   }
   if (value.type === 'interact') {
     const speechText = typeof value.speechText === 'string' ? value.speechText.trim().slice(0, 180) : ''

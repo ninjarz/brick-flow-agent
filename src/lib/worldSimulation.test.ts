@@ -1100,6 +1100,39 @@ describe('WorldEntity simulation', () => {
     expect(next.events.some(event => event.type === 'revive')).toBe(false)
   })
 
+  it('leaves a stalled support position to heal in range and honors a manually assigned move', () => {
+    const priest = createWorldEntity(worldEntityDefinitionById.get('priest')!, {
+      id: 'stalled-priest', factionId: 'blue', transform: { x: 0, z: 0 },
+    })
+    const wounded = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'wounded', factionId: 'blue', controller: 'player', transform: { x: -3, z: 0 },
+    })
+    wounded.health = 40
+    const target = { kind: 'waypoint' as const, id: 'point:12,0,0' }
+    const actor = {
+      ...priest,
+      activeCommand: { type: 'move' as const, target, autonomous: true },
+      behaviorState: 'blocked' as const,
+      navigation: { status: 'blocked' as const, target, path: [], pathIndex: 0, blockedSinceSeconds: 0 },
+    }
+    const wall = Array.from({ length: 81 }, (_, i) => makeBrick('brick-2x2', 'gray', 2, 0, i * 2 - 80))
+    const world = { ...createEmptyWorldState('stalled-support-retask'), entities: [actor, wounded] }
+    expect(stepWorldSimulation(world, wall, .1).entities[0].activeCommand).toEqual(actor.activeCommand)
+    const stopped = stepWorldSimulation({ ...world, elapsedSeconds: 2 }, wall, .1)
+    expect(stopped.entities[0].activeCommand).toBeUndefined()
+    const healed = stepWorldSimulation(stopped, wall, .1)
+    expect(healed.entities[0].activeCommand).toBeUndefined()
+    expect(healed.entities[1].health).toBe(50)
+    expect(healed.events).toContainEqual(expect.objectContaining({ type: 'heal', actorId: priest.id, targetId: wounded.id }))
+
+    const assignedMove = { type: 'move' as const, target }
+    const assigned = stepWorldSimulation({
+      ...world, entities: [{ ...actor, activeCommand: assignedMove }, wounded],
+    }, wall, .1)
+    expect(assigned.entities[0].activeCommand).toEqual(assignedMove)
+    expect(assigned.entities[1].health).toBe(40)
+  })
+
   it('does not acquire hostile units outside its perception radius', () => {
     const knight = worldEntityDefinitionById.get('knight')!
     const observer = createWorldEntity(knight, {

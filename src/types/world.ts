@@ -14,7 +14,7 @@ export type WorldTargetRef =
 export type WorldEntityCommand =
   | { type: 'stop' }
   | { type: 'wander'; seed?: number }
-  | { type: 'move'; target: WorldTargetRef; engage?: boolean }
+  | { type: 'move'; target: WorldTargetRef; engage?: boolean; autonomous?: boolean }
   | { type: 'attack'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; autonomous?: boolean }
   | { type: 'revive'; target: WorldTargetRef & { kind: 'entity' }; autonomous?: boolean }
   | { type: 'guard'; target: WorldTargetRef }
@@ -47,6 +47,7 @@ export type WorldEntityNavigationState = {
   target?: WorldTargetRef
   plannedTargetPoint?: { x: number; z: number }
   usesSteps?: boolean
+  blockedSinceSeconds?: number
   path: Array<{ x: number; y: number; z: number }>
   pathIndex: number
 }
@@ -122,6 +123,7 @@ export type WorldEntity = {
     nextDecisionAtSeconds: number
     reviveRetryAfter?: Record<string, number>
     rangedRetryAfter?: Record<string, number>
+    supportRepositionRetryAtSeconds?: number
     home: { x: number; z: number }
   }
   physics?: {

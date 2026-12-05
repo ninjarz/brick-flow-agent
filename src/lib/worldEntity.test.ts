@@ -470,6 +470,7 @@ describe('WorldEntity foundation', () => {
       entities: [{ ...entity, transform: { ...entity.transform, x: Number.NaN } }],
     }, world.planId)).toBeUndefined()
 
+    const automatedMove = { type: 'move', autonomous: true, target: { kind: 'waypoint', id: 'point:5,0,2' } } as const
     const restored = parseStoredWorldState({
       ...world,
       randomSeed: Number.POSITIVE_INFINITY,
@@ -477,6 +478,7 @@ describe('WorldEntity foundation', () => {
         ...entity,
         navigation: null,
         autonomy: undefined,
+        activeCommand: automatedMove,
         commandQueue: [
           { type: 'move', target: { kind: 'entity', id: 'target' } },
           { type: 'teleport', x: 999 },
@@ -496,6 +498,7 @@ describe('WorldEntity foundation', () => {
     expect(restored).toBeDefined()
     expect(restored?.randomSeed).toBe(1)
     expect(restored?.entities[0].navigation).toEqual({ status: 'idle', path: [], pathIndex: 0 })
+    expect(restored?.entities[0].activeCommand).toEqual(automatedMove)
     expect(restored?.entities[0].commandQueue).toEqual([{ type: 'move', target: { kind: 'entity', id: 'target' } }])
     expect(restored?.entities[0].autonomy.nextDecisionAtSeconds).toBeGreaterThanOrEqual(2)
     expect(restored?.pendingImpacts).toEqual([])

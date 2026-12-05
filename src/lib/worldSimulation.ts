@@ -45,6 +45,8 @@ const maximumStairSearchNodes = 1_600
 const maximumStairSearchStuds = 40
 const priestHealRangeStuds = 6.5
 const priestEscortRangeStuds = 4.2
+const supportRepositionStallSeconds = 1.5
+const supportRepositionRetrySeconds = 3
 const guardDetectionRadiusStuds = 8
 const advanceEngagementRadiusStuds = 3.6
 const commandSpeechDurationSeconds = 3
@@ -2269,7 +2271,6 @@ export const stepWorldSimulation = (
         activeCommand = undefined
       }
     }
-    // Support follows are reconsidered each step so a healer can cast as soon as it reaches range.
     if (previousSupportFollow) activeCommand = undefined
     const ruleRanged = entity.controller === 'rule' && Boolean(unitDefinition?.combat.projectileKind)
     const holdingWallPost = ruleRanged && entity.definitionId !== 'catapult' && entity.transform.y >= 1.5
@@ -2541,7 +2542,7 @@ export const stepWorldSimulation = (
           } else {
             castHeal = true
           }
-        } else if (knightCount > 0 && enemy) {
+        } else if (knightCount > 0 && enemy && (entity.autonomy.supportRepositionRetryAtSeconds ?? 0) <= timeSeconds) {
           // Hold a safe trailing position 3.8 studs behind the frontline knight cluster, away from the enemy
           const cx = knightSumX / knightCount
           const cz = knightSumZ / knightCount
@@ -2552,7 +2553,10 @@ export const stepWorldSimulation = (
             ? clampEntityPointToGround(entity, { x: cx + (awayX / awayLen) * 3.8, z: cz + (awayZ / awayLen) * 3.8 }, groundBounds)
             : { x: cx, z: cz }
           if (Math.hypot(safePoint.x - entity.transform.x, safePoint.z - entity.transform.z) > 2.2) {
-            activeCommand = { type: 'move', target: { kind: 'waypoint', id: `point:${safePoint.x.toFixed(2)},0,${safePoint.z.toFixed(2)}` } }
+            activeCommand = {
+              type: 'move', autonomous: true,
+              target: { kind: 'waypoint', id: `point:${safePoint.x.toFixed(2)},0,${safePoint.z.toFixed(2)}` },
+            }
             commandStarted = true
           } else if (distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5)) {
             activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
@@ -3269,7 +3273,18 @@ export const stepWorldSimulation = (
       steeringContext,
       firingRange ?? supportRange ?? contactRange,
     )
+    const previousNavigation = entity.navigation
     entity = movement.entity
+    if (activeCommand.type === 'move' && activeCommand.autonomous && entity.definitionId === 'priest'
+      && entity.navigation.status === 'blocked') {
+      // Let an ally briefly occupying the lane pass before giving up the support post.
+      const blockedSince = previousNavigation.target?.kind === target.kind && previousNavigation.target.id === target.id
+        ? previousNavigation.blockedSinceSeconds ?? timeSeconds : timeSeconds
+      entity = timeSeconds - blockedSince >= supportRepositionStallSeconds ? {
+        ...entity, activeCommand: undefined,
+        autonomy: { ...entity.autonomy, supportRepositionRetryAtSeconds: timeSeconds + supportRepositionRetrySeconds },
+      } : { ...entity, navigation: { ...entity.navigation, blockedSinceSeconds: blockedSince } }
+    }
     if (canBreakThrough && (entity.behaviorState === 'blocked'
       || (movement.arrived && (!breachOnAdvance || centerDistance > navigationGridStuds)))) {
       const projectileKind = definition.combat.projectileKind
