@@ -1,6 +1,6 @@
 import { useBattleRenderScale } from '../hooks/useBattleRenderScale'
 import { BattleFocusCamera } from './scene/BattleFocusCamera'
-import type { BattleFocusPoint } from '../lib/worldBattleFocus'
+import type { BattleFocusShot } from '../lib/worldBattleFocus'
 import { BoundsOutline } from './scene/BoundsOutline'
 import { worldNavigationPaddingStuds } from '../lib/worldCoordinates'
 import { WorldEntityScene } from './scene/WorldEntityScene'
@@ -83,7 +83,7 @@ export type BrickSceneProps = {
   blockedCollisionIds?: string[]
   hiddenPrintBrickIds?: string[]
   cameraFollowStepKey?: string
-  battleFocus?: BattleFocusPoint
+  battleFocus?: BattleFocusShot
   onBattleFocusInterrupt?: () => void
   cameraFrameKey?: string
   cameraFocusBrickIds?: string[]

@@ -1,4 +1,4 @@
-import { findWorldBattleFocus, type BattleFocusPoint } from './lib/worldBattleFocus'
+import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type PendingBattleFocus } from './lib/worldBattleFocus'
 import { countBattleFactions, getWorldBattleResult } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
 import { createCumulativeManualView } from './lib/manualPresentation'
@@ -323,7 +323,7 @@ function App() {
   const [isTavernOpen, setIsTavernOpen] = useState(false)
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => worldSettings.autoOpenStoryDock)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
-  const [battleFocus, setBattleFocus] = useState<{ planId: string; point: BattleFocusPoint; movedAt: number }>()
+  const [battleFocus, setBattleFocus] = useState<BattleFocusFrame & { planId: string }>()
   const [hasBattleFocus, setHasBattleFocus] = useState(false)
   const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
@@ -730,19 +730,19 @@ function App() {
   const readBattleFocus = useCallback((previous?: BattleFocusPoint) => {
     const snapshot = workspaceSession.getSnapshot()
     if (snapshot.plan.id !== plan.id) return
-    const { world } = snapshot
-    const hidden = new Set([...worldHiddenTargets.hiddenEntityIds, ...worldHiddenTargets.hiddenBrickIds,
-      ...worldHiddenTargets.hiddenStructureIds])
+    const { world, plan: currentPlan } = snapshot
+    const targets = createWorldHiddenTargetIndex(world.hiddenTargets, currentPlan.structures ?? [])
+    const hidden = new Set([...targets.hiddenEntityIds, ...targets.hiddenBrickIds, ...targets.hiddenStructureIds])
     const point = findWorldBattleFocus(world.events, world.entities, world.elapsedSeconds, hidden, previous)
     return { point, elapsed: world.elapsedSeconds, paused: world.paused }
-  }, [plan.id, workspaceSession, worldHiddenTargets])
+  }, [plan.id, workspaceSession])
   useEffect(() => {
     if (!canFollowBattle) {
       setHasBattleFocus(false)
       stopBattleFocus()
       return
     }
-    let candidate: BattleFocusPoint | undefined
+    let pending: PendingBattleFocus | undefined
     const sample = () => {
       const view = readBattleFocus(followingBattle ? battleFocus?.point : undefined)
       if (!view) return
@@ -751,16 +751,10 @@ function App() {
         setHasBattleFocus(Boolean(point))
         return
       }
-      if (paused || elapsed - battleFocus.movedAt < 3.8) return
-      if (!point || Math.hypot(point.x - battleFocus.point.x, point.y - battleFocus.point.y, point.z - battleFocus.point.z) < 8) {
-        candidate = undefined
-        return
-      }
-      if (!candidate || Math.hypot(point.x - candidate.x, point.y - candidate.y, point.z - candidate.z) >= 8) {
-        candidate = point
-        return
-      }
-      setBattleFocus({ planId: plan.id, point, movedAt: elapsed })
+      if (paused) return
+      const decision = sampleBattleFocus(battleFocus, point, elapsed, pending)
+      pending = decision.pending
+      if (decision.frame) setBattleFocus({ planId: plan.id, ...decision.frame })
     }
     sample()
     const interval = window.setInterval(sample, 500)
@@ -3711,7 +3705,7 @@ function App() {
                       if (followingBattle) stopBattleFocus()
                       else {
                         const view = readBattleFocus()
-                        if (view?.point) setBattleFocus({ planId: plan.id, point: view.point, movedAt: view.elapsed })
+                        if (view?.point) setBattleFocus({ planId: plan.id, point: view.point, movedAt: view.elapsed, switchedAt: view.elapsed })
                       }
                     }}>
                     <Crosshair size={14} />

@@ -116,15 +116,20 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(battleFocus).toBeEnabled()
   await battleFocus.click()
   await expect(battleFocus).toHaveAttribute('aria-pressed', 'true')
-  const orbitTarget = () => page.evaluate(async () => {
+  const orbitView = () => page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
     const { _roots } = await import(entry.name)
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
-    return _roots.get(canvas)?.store.getState().controls.target.toArray().map((value: number) => Math.round(value * 10) / 10)
+    const { camera, controls } = _roots.get(canvas)!.store.getState()
+    return {
+      target: controls.target.toArray().map((value: number) => Math.round(value * 10) / 10),
+      distance: Math.round(camera.position.distanceTo(controls.target) * 10) / 10,
+    }
   })
-  await expect.poll(orbitTarget).toEqual([-25, 5.5, 14])
+  await expect.poll(orbitView).toEqual({ target: [-25, 5.5, 14], distance: 27 })
   await page.getByRole('button', { name: '继续世界', exact: true }).click()
-  await expect.poll(async () => (await orbitTarget())[0], { timeout: 12_000 }).toBeGreaterThan(25)
+  await expect.poll(async () => (await orbitView()).target[0], { timeout: 15_000 }).toBeGreaterThan(25)
+  await page.screenshot({ path: testInfo.outputPath('siege-follow-camera.png') })
   await page.locator('.viewer canvas').hover({ position: { x: 200, y: 250 } })
   await page.mouse.wheel(0, 120)
   await expect(battleFocus).toHaveAttribute('aria-pressed', 'false')
