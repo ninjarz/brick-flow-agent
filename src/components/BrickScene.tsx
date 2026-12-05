@@ -82,6 +82,7 @@ export type BrickSceneProps = {
   hiddenPrintBrickIds?: string[]
   cameraFollowStepKey?: string
   battleFocus?: BattleFocusPoint
+  onBattleFocusInterrupt?: () => void
   cameraFrameKey?: string
   cameraFocusBrickIds?: string[]
   preserveDrawingBuffer?: boolean
@@ -2455,6 +2456,7 @@ export const BrickScene = ({
   hiddenPrintBrickIds = emptySceneIds,
   cameraFrameKey,
   battleFocus,
+  onBattleFocusInterrupt,
   analysisPaused = false,
   cameraFollowStepKey,
   cameraFocusBrickIds,
@@ -2934,6 +2936,7 @@ export const BrickScene = ({
           showHiddenObjects={showHiddenObjects}
           showSpeechBubbles={showWorldSpeechBubbles}
           showNameplates={showWorldNameplates}
+          renderScale={battleRenderScale}
           onSelect={sceneCallbacks.onSelectWorldEntity}
         />
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}
@@ -2990,7 +2993,8 @@ export const BrickScene = ({
         frameKey={cameraFrameRequestKey}
         azimuthDegrees={initialCameraAzimuthDegrees}
       />
-      <BattleFocusCamera key={cameraFrameRequestKey} focus={placementActive || controlledWorldEntityId ? undefined : battleFocus} />
+      <BattleFocusCamera key={cameraFrameRequestKey} focus={placementActive || controlledWorldEntityId ? undefined : battleFocus}
+        onInterrupt={onBattleFocusInterrupt} />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds} />

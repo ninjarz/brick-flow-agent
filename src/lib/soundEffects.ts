@@ -22,12 +22,10 @@ export type SfxCategory =
   | 'heal'
   | 'shield'
 
-const lastCategoryPlay = new Map<SfxCategory, { timeMs: number; gain: number }>()
-let lastGlobalSpatialPlayMs = 0
-let lastExplosionPlayMs = 0
+const lastDirectCategoryPlay = new Map<SfxCategory, number>()
 let activeSpatialVoices = 0
-const MAX_ACTIVE_SPATIAL_VOICES = 4
-const recentBattleEventsMs: number[] = []
+const maxSpatialSampleVoices = 3
+let lastBattleBedPulseMs = -Infinity
 
 let battleBedGain: GainNode | null = null
 let battleBedFadeTimer: ReturnType<typeof setTimeout> | null = null
@@ -75,9 +73,8 @@ const ensureBattleAmbienceBed = (ctx: AudioContext): GainNode => {
 }
 
 const pulseBattleAmbienceBed = (ctx: AudioContext, intensity: number) => {
-  if (muted) return
   const bed = ensureBattleAmbienceBed(ctx)
-  const target = Math.min(0.055, Math.max(0.0001, intensity * 0.055))
+  const target = 0.0001 + intensity * 0.023
   const t = ctx.currentTime
   bed.gain.cancelScheduledValues(t)
   bed.gain.setTargetAtTime(target, t, 0.35)
@@ -196,9 +193,8 @@ const playSampleIfAvailable = (
   const bank = sampleBanks.get(category)
   if (!bank || bank.buffers.length === 0) return false
   const isPlayerDirect = gainScale >= 0.99
-  if (!isPlayerDirect && category !== 'explosion' && activeSpatialVoices >= MAX_ACTIVE_SPATIAL_VOICES) {
-    return true // Respect RTS polyphony cap cleanly without falling back to synth
-  }
+  const voiceLimit = category === 'explosion' ? maxSpatialSampleVoices : maxSpatialSampleVoices - 1
+  if (!isPlayerDirect && activeSpatialVoices >= voiceLimit) return true
   let index = Math.floor(Math.random() * bank.buffers.length)
   if (bank.buffers.length > 1 && index === bank.lastIndex) {
     index = (index + 1 + Math.floor(Math.random() * (bank.buffers.length - 1))) % bank.buffers.length
@@ -208,20 +204,15 @@ const playSampleIfAvailable = (
   source.buffer = bank.buffers[index]
   source.playbackRate.value = jitterPitch(pitchSpread)
 
-  // HDR-style ducking: minor spatial hits step aside briefly after a major catapult explosion
-  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
-  const explosionDuck = !isPlayerDirect && category !== 'explosion' && category !== 'catapult' && nowMs - lastExplosionPlayMs < 650
-    ? 0.58
-    : 1
   const gain = ctx.createGain()
-  gain.gain.value = Math.min(1, Math.max(0.01, baseVolume * gainScale * explosionDuck))
+  gain.gain.value = Math.min(1, Math.max(0.01, baseVolume * gainScale))
 
   if (!isPlayerDirect) {
     // Distance-based air absorption: faraway hits sound warmer/darker instead of bright/fatiguing
     const distanceNorm = Math.min(1, Math.max(0, gainScale / 0.48))
     const airFilter = ctx.createBiquadFilter()
     airFilter.type = 'lowpass'
-    airFilter.frequency.value = 680 + distanceNorm * 1650
+    airFilter.frequency.value = 620 + distanceNorm * 1550
     airFilter.Q.value = 0.5
     source.connect(airFilter)
     airFilter.connect(gain)
@@ -276,37 +267,22 @@ const ensureAudioUnlockListeners = () => {
 
 ensureAudioUnlockListeners()
 
-/**
- * RTS-grade concurrency & density governor:
- * - Tracks rolling battle density (1.2s window) and swells a soft low-frequency battle bed during large clashes.
- * - Dynamically widens spatial pacing from 120ms -> 230ms as unit density climbs so dense battles stay calm & readable.
- * - Direct first-person player sounds (gainScale >= 0.99) always play immediately.
- */
-const allowCategorySound = (category: SfxCategory, minIntervalMs: number, gainScale: number): boolean => {
-  const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
-  const isPlayerDirect = gainScale >= 0.99
-  if (!isPlayerDirect) {
-    recentBattleEventsMs.push(now)
-    while (recentBattleEventsMs.length > 0 && now - recentBattleEventsMs[0] > 1200) {
-      recentBattleEventsMs.shift()
-    }
-    const density = Math.min(1, Math.max(0, (recentBattleEventsMs.length - 3) / 14))
-    if (density > 0.05 && audioCtx && audioCtx.state === 'running') {
-      pulseBattleAmbienceBed(audioCtx, density * Math.min(1, gainScale / 0.35))
-    }
-    const dynamicGlobalGap = 120 + density * 110
-    if (now - lastGlobalSpatialPlayMs < dynamicGlobalGap) {
-      if (!(category === 'explosion' && now - lastGlobalSpatialPlayMs >= 65)) return false
-    }
-    if (category !== 'explosion' && activeSpatialVoices >= MAX_ACTIVE_SPATIAL_VOICES) return false
-  }
-  const prev = lastCategoryPlay.get(category)
-  const effectiveInterval = isPlayerDirect ? Math.min(25, minIntervalMs) : minIntervalMs
-  if (prev && now - prev.timeMs < effectiveInterval) return false
-  lastCategoryPlay.set(category, { timeMs: now, gain: gainScale })
-  if (!isPlayerDirect) lastGlobalSpatialPlayMs = now
-  if (category === 'explosion') lastExplosionPlayMs = now
+// Spatial voices are selected together by the battle mixer. Direct cues have
+// their own debounce, so a nearby autonomous event cannot swallow player feedback.
+const allowDirectSound = (category: SfxCategory, gainScale: number) => {
+  if (gainScale < 0.99) return true
+  const now = performance.now()
+  if (now - (lastDirectCategoryPlay.get(category) ?? -Infinity) < 25) return false
+  lastDirectCategoryPlay.set(category, now)
   return true
+}
+
+export const updateBattleAmbience = (density: number) => {
+  if (muted || density < .15 || audioCtx?.state !== 'running') return
+  const now = performance.now()
+  if (now - lastBattleBedPulseMs < 200) return
+  lastBattleBedPulseMs = now
+  pulseBattleAmbienceBed(audioCtx, density)
 }
 
 const jitterPitch = (spread = 0.08) => 1 + (Math.random() * 2 - 1) * spread
@@ -449,12 +425,12 @@ export const getSpatialSoundGain = (distanceStuds: number, maxDistance = 135) =>
   if (distanceStuds >= maxDistance) return 0
   const distanceFactor = 1 / (1 + Math.max(0, distanceStuds) / 36)
   const edgeFade = Math.min(1, (maxDistance - distanceStuds) / 25)
-  return Math.min(0.48, Math.max(0.06, distanceFactor * edgeFade * 0.48))
+  return distanceFactor * edgeFade * 0.48
 }
 
 /** Wooden catapult arm launch twang. */
 export const playCatapultLaunchSound = (gainScale = 1) => {
-  if (gainScale <= 0.01 || !allowCategorySound('catapult', 280, gainScale)) return
+  if (gainScale <= 0.01 || !allowDirectSound('catapult', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
   if (playSampleIfAvailable(ctx, 'catapult', gainScale, 0.72, 0.06)) return
@@ -477,7 +453,7 @@ export const playCatapultLaunchSound = (gainScale = 1) => {
 
 /** Deep boulder impact boom + gentle brick clatter. */
 export const playExplosionSound = (gainScale = 1) => {
-  if (gainScale <= 0.01 || !allowCategorySound('explosion', 260, gainScale)) return
+  if (gainScale <= 0.01 || !allowDirectSound('explosion', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
   if (playSampleIfAvailable(ctx, 'explosion', gainScale, 0.85, 0.07)) return
@@ -501,7 +477,7 @@ export const playExplosionSound = (gainScale = 1) => {
 
 /** Soft bowstring release for archer. */
 export const playArrowShotSound = (gainScale = 1) => {
-  if (gainScale <= 0.01 || !allowCategorySound('arrow', 180, gainScale)) return
+  if (gainScale <= 0.01 || !allowDirectSound('arrow', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
   if (playSampleIfAvailable(ctx, 'arrow', gainScale, 0.62, 0.08)) return
@@ -523,7 +499,7 @@ export const playArrowShotSound = (gainScale = 1) => {
 }
 
 export const playSpellCastSound = (gainScale = 1) => {
-  if (gainScale <= 0.01 || !allowCategorySound('spell', 240, gainScale)) return
+  if (gainScale <= 0.01 || !allowDirectSound('spell', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
   if (playSampleIfAvailable(ctx, 'spell', gainScale, 0.68, 0.06)) return
@@ -548,7 +524,7 @@ export const playSpellCastSound = (gainScale = 1) => {
 
 /** Soft low-mid sword whoosh for knight. */
 export const playSwordSwingSound = (gainScale = 1) => {
-  if (gainScale <= 0.01 || !allowCategorySound('sword', 200, gainScale)) return
+  if (gainScale <= 0.01 || !allowDirectSound('sword', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
   if (playSampleIfAvailable(ctx, 'sword', gainScale, 0.64, 0.08)) return
@@ -571,7 +547,7 @@ export const playSwordSwingSound = (gainScale = 1) => {
 
 /** Gentle warm chime for priest repair & healing. */
 export const playHealRepairSound = (gainScale = 1) => {
-  if (gainScale <= 0.01 || !allowCategorySound('heal', 320, gainScale)) return
+  if (gainScale <= 0.01 || !allowDirectSound('heal', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
   if (playSampleIfAvailable(ctx, 'heal', gainScale, 0.6, 0.04)) return
@@ -594,7 +570,7 @@ export const playHealRepairSound = (gainScale = 1) => {
 
 /** Muted wooden/iron shield thud when blocking an incoming hit. */
 export const playShieldBlockSound = (gainScale = 1) => {
-  if (gainScale <= 0.01 || !allowCategorySound('shield', 240, gainScale)) return
+  if (gainScale <= 0.01 || !allowDirectSound('shield', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
   if (playSampleIfAvailable(ctx, 'shield', gainScale, 0.66, 0.08)) return

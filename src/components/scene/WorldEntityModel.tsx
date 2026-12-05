@@ -5,7 +5,7 @@ import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from '../../lib/minifigurePrints'
 import { catapultLoadedArmAngle, createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
 import type { WorldEntity } from '../../types/world'
-import { registerWorldEntityRig, type WorldEntityModelRegistry } from '../../lib/worldEntityRig'
+import { registerWorldEntityRig, type WorldEntityFrameReader, type WorldEntityModelRegistry } from '../../lib/worldEntityRig'
 import { BoundsOutline } from './BoundsOutline'
 
 const catapultCooldownSeconds = worldEntityDefinitionById.get('catapult')!.combat.cooldownSeconds
@@ -47,26 +47,22 @@ const UnitSelectionBounds = ({ model }: { model?: Group }) => {
 }
 
 export const WorldEntityModel = memo(function WorldEntityModel({
-  id, definitionId, factionId, alive, behaviorState, blocking, hurt = false, speaking = false, cooldown, ghost, paused, motionRoot, fallAmount, registry, selected,
+  entity, elapsedSeconds, ghost, paused: initialPaused, motionRoot, bodyPivot, fallAmount, registry, selected, readFrame,
 }: {
-  id: string
-  definitionId: WorldEntity['definitionId']
-  factionId: WorldEntity['factionId']
-  alive: boolean
-  behaviorState: WorldEntity['behaviorState']
-  blocking: boolean
-  hurt?: boolean
-  speaking?: boolean
-  cooldown: number
+  entity: WorldEntity
+  elapsedSeconds: number
   ghost: boolean
   paused: boolean
   motionRoot: RefObject<Group>
+  bodyPivot: RefObject<Group>
   fallAmount: RefObject<number>
   registry?: WorldEntityModelRegistry
   selected?: boolean
+  readFrame?: WorldEntityFrameReader
 }) {
+  const { id, definitionId, factionId } = entity
   const [ready, setReady] = useState(false)
-  const { invalidate } = useThree()
+  const invalidate = useThree(state => state.invalidate)
   const batchAnchor = useRef<Group>(null)
   const time = useRef(0)
   const rightArmAngle = useRef(0)
@@ -99,12 +95,6 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     return () => { canceled = true }
   }, [invalidate, definitionId])
   const model = useMemo(() => ready || definitionId === 'catapult' ? createWorldEntityVisual(definitionId, factionId, ghost) : undefined, [ready, definitionId, factionId, ghost])
-  useLayoutEffect(() => {
-    if (!registry || !model || !batchAnchor.current) return
-    const unregister = registerWorldEntityRig(registry, id, model, batchAnchor.current)
-    invalidate()
-    return unregister
-  }, [id, invalidate, model, registry])
   const isCatapult = definitionId === 'catapult'
   const joints = useMemo(() => model && !isCatapult
     ? ['left-leg', 'right-leg', 'left-arm', 'right-arm'].map(name => model.getObjectByName(name) as Group)
@@ -117,6 +107,16 @@ export const WorldEntityModel = memo(function WorldEntityModel({
       wheels: ['front-axle', 'rear-axle'].flatMap(name => model.getObjectByName(name)!.children),
     }
   }, [isCatapult, model])
+  useLayoutEffect(() => {
+    if (!registry || !model || !batchAnchor.current) return
+    const animatedParts = cart ? [cart.arm, ...cart.wheels] : joints
+    const pose = motionRoot.current && bodyPivot.current ? { root: motionRoot.current, pivot: bodyPivot.current } : undefined
+    const unregister = registerWorldEntityRig(registry, id, model, batchAnchor.current, animatedParts, {
+      role: definitionId, faction: factionId, height: worldEntityDefinitionById.get(definitionId)?.visual.heightStuds ?? 5,
+    }, pose)
+    invalidate()
+    return unregister
+  }, [bodyPivot, cart, definitionId, factionId, id, invalidate, joints, model, motionRoot, registry])
   const faceMeshes = useMemo(() => {
     if (!model || ghost) return undefined
     const faceGroup = model.getObjectByName('face-expressions')
@@ -133,6 +133,21 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   }, [faceMeshes])
   useFrame((_state, delta) => {
     if (!model || ghost) return
+    const frame = readFrame?.(id)
+    const actor = frame?.entity ?? entity
+    if (registry && registry.get(model)?.distant) {
+      if (!(frame?.paused ?? initialPaused)) time.current += Math.min(delta, 0.05)
+      previousCartPosition.current = undefined
+      return
+    }
+    const alive = actor.health > 0
+    const { behaviorState, speech, combat } = actor
+    const blocking = Boolean(combat.isBlocking)
+    const cooldown = combat.cooldownRemainingSeconds
+    const paused = frame?.paused ?? initialPaused
+    const elapsed = frame?.elapsedSeconds ?? elapsedSeconds
+    const hurt = alive && combat.lastDamagedAtSeconds !== undefined && elapsed - combat.lastDamagedAtSeconds < .75
+    const speaking = alive && speech && speech.expiresAtSeconds > elapsed && speech.message !== 'combat-hurt'
     const nextRand = () => {
       let s = rngSeedRef.current
       s ^= s << 13

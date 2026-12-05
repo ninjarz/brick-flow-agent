@@ -1,0 +1,147 @@
+import { useLayoutEffect, useRef } from 'react'
+import {
+  Color, DynamicDrawUsage, Euler, InstancedBufferAttribute, InstancedMesh,
+  Object3D, OctahedronGeometry, ShaderMaterial, Vector3, type Group,
+} from 'three'
+import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
+
+const sparkOffsets = [
+  [.9, .2, .4], [-.85, .5, .6], [.5, .8, -.8], [-.6, .3, -.75],
+  [1.1, .65, -.2], [-1.05, .75, .15], [.15, .95, .95], [-.2, .4, -1.05],
+] as const
+
+const profiles = {
+  cleave: { count: 6, duration: .34, color: new Color('#bae6fd') },
+  heal: { count: 4, duration: .85, color: new Color('#a7f3d0') },
+  revive: { count: 8, duration: 1.2, color: new Color('#fef08a') },
+  'shield-block': { count: 4, duration: .2, color: new Color('#fef08a') },
+  'arrow-hit': { count: 5, duration: .36, color: new Color('#a7f3d0') },
+}
+const shieldAccent = new Color('#bae6fd')
+const sparkProfile = (kind: SkillVfxEvent['kind']) => profiles[kind as keyof typeof profiles]
+
+const resourcesForSparks = () => ({
+  geometry: new OctahedronGeometry(1, 0),
+  material: new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      attribute float instanceOpacity;
+      varying vec4 vTint;
+      void main() {
+        vTint = vec4(instanceColor, instanceOpacity);
+        gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec4 vTint;
+      void main() {
+        gl_FragColor = vTint;
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  }),
+  mesh: undefined as InstancedMesh | undefined,
+  transform: new Object3D(),
+  origin: new Vector3(),
+  rotation: new Euler(0, 0, 0, 'YXZ'),
+})
+
+export const CombatSparkBatch = ({ effects }: { effects: readonly SkillVfxEvent[] }) => {
+  const root = useRef<Group>(null)
+  const resources = useRef<ReturnType<typeof resourcesForSparks>>()
+
+  useLayoutEffect(() => {
+    const cache = resourcesForSparks()
+    resources.current = cache
+    return () => {
+      cache.mesh?.removeFromParent()
+      cache.mesh?.dispose()
+      cache.geometry.dispose()
+      cache.material.dispose()
+      resources.current = undefined
+    }
+  }, [])
+
+  useLayoutEffect(() => {
+    const cache = resources.current
+    if (!cache || !root.current) return
+    const count = effects.reduce((total, effect) => {
+      const profile = sparkProfile(effect.kind)
+      return profile && effect.age >= 0 && effect.age < profile.duration ? total + profile.count : total
+    }, 0)
+    if (count && (!cache.mesh || cache.mesh.instanceMatrix.count < count)) {
+      cache.mesh?.removeFromParent()
+      cache.mesh?.dispose()
+      cache.geometry.dispose()
+      const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, count)))
+      const mesh = new InstancedMesh(cache.geometry, cache.material, capacity)
+      mesh.name = 'combat-spark-instances'
+      mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+      mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(DynamicDrawUsage)
+      cache.geometry.setAttribute('instanceOpacity', new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage))
+      mesh.frustumCulled = false
+      mesh.raycast = () => {}
+      root.current.add(mesh)
+      cache.mesh = mesh
+    }
+    const { mesh, transform, origin, rotation } = cache
+    if (!mesh) return
+    mesh.count = count
+    mesh.visible = count > 0
+    if (!count) return
+
+    const opacity = cache.geometry.getAttribute('instanceOpacity')
+    let index = 0
+    for (const fx of effects) {
+      const profile = sparkProfile(fx.kind)
+      if (!profile || fx.age < 0 || fx.age >= profile.duration) continue
+      const t = fx.age / profile.duration
+      const fade = 1 - t
+      origin.set(fx.x, fx.y, fx.z)
+      rotation.set(fx.kind === 'cleave' ? -(fx.pitch ?? 0) : 0,
+        fx.kind === 'cleave' || fx.kind === 'shield-block' ? fx.yaw : 0, 0)
+      transform.quaternion.setFromEuler(rotation)
+      for (let spark = 0; spark < profile.count; spark += 1) {
+        const [x, y, z] = sparkOffsets[spark]
+        let size = 0
+        let alpha = fade
+        switch (fx.kind) {
+          case 'cleave':
+            size = .14 * fade
+            alpha = fade ** 1.3
+            transform.position.set(x * (.6 + t * 1.7), y * (.4 + t * 1.1), Math.abs(z) * (.6 + t * 1.7))
+            break
+          case 'heal':
+          case 'revive':
+            size = .16 * (1 - t * .5)
+            alpha = fade * .95
+            transform.position.set(x * (.8 + t), .3 + y * 1.5 + t * (fx.kind === 'revive' ? 4.8 : 2.8), z * (.8 + t))
+            break
+          case 'shield-block':
+            size = .075 * fade ** 2
+            alpha = fade ** 2 * .85
+            transform.position.set(x * t * .72, y * t * .65, Math.abs(z) * t * .55)
+            break
+          case 'arrow-hit':
+            size = .11 * fade
+            transform.position.set(x * t * 1.5, y * t * 1.4, z * t * 1.5)
+            break
+        }
+        transform.position.applyQuaternion(transform.quaternion).add(origin)
+        transform.scale.setScalar(size)
+        transform.updateMatrix()
+        mesh.setMatrixAt(index, transform.matrix)
+        mesh.setColorAt(index, fx.kind === 'shield-block' && spark % 2 ? shieldAccent : profile.color)
+        opacity.setX(index, alpha)
+        index += 1
+      }
+    }
+    mesh.instanceMatrix.needsUpdate = true
+    mesh.instanceColor!.needsUpdate = true
+    opacity.needsUpdate = true
+  }, [effects])
+
+  return <group ref={root} userData={{ ignoreFirstPersonRaycast: true }} />
+}

@@ -1,8 +1,12 @@
 import type { BuildPlan } from '../types/bricks'
-import type { WorldState } from '../types/world'
+import type { WorldEntity, WorldState } from '../types/world'
+import {
+  applyWorldHistoryPatch, applyWorldNarrativePatch, createWorldHistoryPatch, createWorldNarrativePatch,
+  type WorldHistoryPatch, type WorldNarrativePatch,
+} from './worldNarrativePatch'
 import type { WorldSimulationRuntimeOptions } from './worldSimulationRuntime'
 
-export const worldSimulationWorkerProtocolVersion = 3
+export const worldSimulationWorkerProtocolVersion = 5
 export const maxWorldSimulationBacklogSteps = 3
 
 type WorldSimulationPlan = Pick<BuildPlan, 'bricks' | 'structures'>
@@ -14,7 +18,7 @@ type WorldSimulationPlanDelta = {
 export type WorldSimulationWorkerRequest = {
   protocolVersion: typeof worldSimulationWorkerProtocolVersion
   requestId: number
-  world: WorldState
+  world: { snapshot: WorldState } | { previousRequestId: number }
   planRevision: number
   plan?: WorldSimulationPlan
   planDelta?: WorldSimulationPlanDelta
@@ -27,7 +31,63 @@ export type WorldSimulationWorkerResponse = {
   requestId: number
   worldId: string
   planRevision: number
-  world: WorldState
+  worldPatch: WorldSimulationWorldPatch
+}
+
+type WorldSimulationWorldPatch = {
+  fields: Partial<Omit<WorldState, 'events' | 'narrative'>>
+  removed?: Array<'scenarioAssetId' | 'appliedObjectEventIds'>
+  events?: WorldHistoryPatch<WorldState['events'][number]>
+  narrative?: WorldNarrativePatch
+  entities?: Array<{ index: number; fields: Partial<WorldEntity>; removed?: Array<keyof WorldEntity> }>
+}
+
+export const createWorldSimulationWorldPatch = (base: WorldState, next: WorldState): WorldSimulationWorldPatch => {
+  const fields: WorldSimulationWorldPatch['fields'] = {}
+  const sameRoster = base.entities !== next.entities && base.entities.length === next.entities.length
+    && next.entities.every((entity, index) => entity.id === base.entities[index].id)
+  const copyChangedField = <Key extends keyof typeof fields>(key: Key) => {
+    if (base[key] !== next[key] || !(key in base)) fields[key] = next[key]
+  }
+  for (const key of Object.keys(next) as Array<keyof WorldState>) {
+    if (key !== 'events' && key !== 'narrative' && !(key === 'entities' && sameRoster)) copyChangedField(key)
+  }
+  const removed = (['scenarioAssetId', 'appliedObjectEventIds'] as const).filter(key => key in base && !(key in next))
+  const patch: WorldSimulationWorldPatch = { fields, ...(removed.length > 0 ? { removed } : {}) }
+  if (sameRoster) {
+    const changed: NonNullable<WorldSimulationWorldPatch['entities']> = []
+    for (const [index, entity] of next.entities.entries()) {
+      const previous = base.entities[index]
+      if (entity === previous) continue
+      const fields: Partial<WorldEntity> = {}
+      const copyEntityField = <Key extends keyof WorldEntity>(key: Key) => {
+        if (entity[key] !== previous[key] || !(key in previous)) fields[key] = entity[key]
+      }
+      for (const key of Object.keys(entity) as Array<keyof WorldEntity>) copyEntityField(key)
+      const removed = (Object.keys(previous) as Array<keyof WorldEntity>).filter(key => !(key in entity))
+      if (removed.length || Object.keys(fields).length) changed.push({ index, fields, ...(removed.length ? { removed } : {}) })
+    }
+    if (changed.length) patch.entities = changed
+  }
+  if (next.narrative !== base.narrative) patch.narrative = createWorldNarrativePatch(base.narrative, next.narrative)
+  if (next.events !== base.events) patch.events = createWorldHistoryPatch(base.events, next.events)
+  return patch
+}
+
+export const applyWorldSimulationWorldPatch = (base: WorldState, patch: WorldSimulationWorldPatch): WorldState => {
+  const next = { ...base, ...patch.fields }
+  for (const key of patch.removed ?? []) delete next[key]
+  if (patch.entities) {
+    next.entities = [...base.entities]
+    for (const { index, fields, removed } of patch.entities) {
+      const entity = { ...base.entities[index], ...fields }
+      for (const key of removed ?? []) delete (entity as Partial<WorldEntity>)[key]
+      next.entities[index] = entity
+    }
+  }
+  if (patch.narrative) next.narrative = applyWorldNarrativePatch(base.narrative, patch.narrative)
+  if (patch.events) next.events = applyWorldHistoryPatch(base.events, patch.events)
+  return next
 }
 
 /** Terrain destruction keeps surviving bricks in order, so it can send only the removed positions. */
@@ -79,7 +139,7 @@ export const isExpectedWorldSimulationWorkerResponse = (
   && response.requestId === requestId
   && response.worldId === worldId
   && response.planRevision === planRevision
-  && response.world.id === worldId
+  && (response.worldPatch.fields.id ?? worldId) === worldId
 
 export const isWorldSimulationSnapshotCurrent = (
   sent: { world: WorldState; plan: Pick<BuildPlan, 'bricks' | 'structures'>; options: WorldSimulationRuntimeOptions },

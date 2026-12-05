@@ -369,7 +369,7 @@ const findNearestOpenGoalNode = (
   return undefined
 }
 
-type NavigationRange = { min: number; max: number; accepts?: (x: number, z: number) => boolean }
+type NavigationRange = { min: number; max: number; accepts?: (x: number, z: number) => boolean; searchNodes?: number }
 
 export const findWorldPath = (
   start: Point,
@@ -877,9 +877,8 @@ const findNearestEntity = (
   let nearest: WorldEntity | undefined
   let nearestDistance = Infinity
   for (const candidate of entities) {
-    if (!predicate(candidate)) continue
     const distance = distance2d(entity.transform, candidate.transform)
-    if (distance >= nearestDistance) continue
+    if (distance >= nearestDistance || !predicate(candidate)) continue
     nearest = candidate
     nearestDistance = distance
   }
@@ -1383,8 +1382,9 @@ const tryTabsSteeringMove = (
   // Boids separation from nearby living entities, clamped so seek ALWAYS dominates forward progress (never walks outward)
   const myRadius = getWorldEntityCollisionRadius(entity)
   const neighborIds = queryWorldEntityOccupantIds(entityOccupancy, entity.transform, myRadius * 2 + 1.5)
-  let sepX = 0
-  let sepZ = 0
+  const separationPrecision = 1_000_000_000
+  let separationX = 0
+  let separationZ = 0
   for (let i = 0; i < neighborIds.length; i += 1) {
     const otherId = neighborIds[i]
     if (otherId === entity.id) continue
@@ -1397,10 +1397,13 @@ const tryTabsSteeringMove = (
     const desiredGap = myRadius + getWorldEntityCollisionRadius(other) + 0.55
     if (d > 0.0001 && d < desiredGap) {
       const weight = (desiredGap - d) / desiredGap
-      sepX += (ox / d) * weight
-      sepZ += (oz / d) * weight
+      // Accumulate fixed-point weights so spatial bucket order cannot change steering.
+      separationX += Math.round(ox / d * weight * separationPrecision)
+      separationZ += Math.round(oz / d * weight * separationPrecision)
     }
   }
+  let sepX = separationX / separationPrecision
+  let sepZ = separationZ / separationPrecision
   const sepMag = Math.hypot(sepX, sepZ)
   if (sepMag > 0.45) {
     const clampScale = 0.45 / sepMag
@@ -1517,10 +1520,26 @@ const moveEntityToward = (
   if (!definition) return { entity: { ...entity, behaviorState: 'blocked' as const }, arrived: false }
   const boundedTargetPoint = goalRange ? targetPoint : { ...targetPoint, ...clampEntityPointToGround(entity, targetPoint, groundBounds) }
   const targetChanged = entity.navigation.target?.kind !== target.kind || entity.navigation.target?.id !== target.id
+  const stagingMove = entity.controller === 'rule' && entity.activeCommand?.type === 'move'
+    && target.kind === 'waypoint' && !entity.activeCommand.engage && steeringContext?.allowWallSlide
+  const retryCrowdedWaypoint = stagingMove && !targetChanged && entity.navigation.status === 'blocked'
   const usesSteps = (!targetChanged && entity.navigation.usesSteps) || (
     entity.kind === 'actor' && entity.activeCommand?.type === 'move' && target.kind === 'waypoint'
     && Math.abs(entity.transform.y - targetPoint.y) > 0.05
   )
+  // Units can clear a staging point as a group, but only from its open side.
+  if (stagingMove && !usesSteps && !goalRange
+    && distance2d(entity.transform, boundedTargetPoint) <= 1.65
+    && isClearNavigationSegment(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, undefined, groundBounds))) {
+    return {
+      entity: {
+        ...entity,
+        behaviorState: 'idle' as const,
+        navigation: { status: 'idle' as const, target, path: [], pathIndex: 0 },
+      },
+      arrived: true,
+    }
+  }
   if (!usesSteps && !goalRange && steeringContext && entity.navigation.path.length === 0) {
     const steered = tryTabsSteeringMove(
       entity,
@@ -1557,14 +1576,15 @@ const moveEntityToward = (
   } else if (path.length === 0 || pathIndex >= path.length) {
     const blocked = createObstacleTest(bricks, entity, entityOccupancy, groundBounds)
     path = findWorldPath(entity.transform, boundedTargetPoint, blocked,
-      goalRange ? Math.max(maxPathNodes, 1_200) : maxPathNodes, goalRange)
+      goalRange ? Math.max(maxPathNodes, goalRange.searchNodes ?? 1_200) : maxPathNodes, goalRange)
     if (path.length === 0 && (goalRange || (entity.activeCommand?.type === 'move' && steeringContext?.allowWallSlide))) {
       // Moving units can briefly fill a gate. Plan for the permanent geometry
       // and let local movement yield to the units currently in the lane.
       path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, undefined, groundBounds),
-        goalRange ? Math.max(maxPathNodes, 2_400) : Math.max(maxPathNodes, 360), goalRange)
+        goalRange ? Math.max(maxPathNodes, (goalRange.searchNodes ?? 1_200) * 2)
+          : Math.max(maxPathNodes, retryCrowdedWaypoint ? 1_200 : 360), goalRange)
     }
-    if (goalRange && path.length > 0) {
+    if ((goalRange || retryCrowdedWaypoint) && path.length > 0) {
       // Reach the rounded start cell before following its grid edges.
       const { x, y, z } = entity.transform
       const start = { x: fromGrid(toGrid(x)), y, z: fromGrid(toGrid(z)) }
@@ -2397,7 +2417,7 @@ export const stepWorldSimulation = (
             if (!path.length && candidates.length && entity.kind === 'actor') {
               const startY = entity.transform.y
               path = findWalkingStepPath(entity, bricks, entityOccupancy, groundBounds, searchRadius, (point) =>
-                Math.abs(point.y - startY) > 0.05
+                (searchRadius > elevatedFiringSearchRadiusStuds || Math.abs(point.y - startY) > 0.05)
                 && hasShotAt(point)
                 && hasLevelFooting({ ...entity, transform: { ...entity.transform, ...point } }, point, bricks))
               usesSteps = path.length > 0
@@ -2853,7 +2873,7 @@ export const stepWorldSimulation = (
         && (ally.combat.lastDamagedAtSeconds ?? -Infinity) + 4 >= timeSeconds
       ))
       if (injuredAllyNearby) {
-        nearbyEnemy = findNearestEntity(entity, nearby, (candidate) => (
+        const canReinforceAgainst = (candidate: WorldEntity) => (
           candidate.id !== entity.id
           && candidate.health > 0
           && !hiddenEntityIds.has(candidate.id)
@@ -2861,7 +2881,11 @@ export const stepWorldSimulation = (
           && candidate.factionId !== 'neutral'
           && candidate.factionId !== entity.factionId
           && Math.abs(candidate.transform.y - entity.transform.y) < 3.2
-        ))
+        )
+        // Favor an open approach before pursuing a threat across a wall.
+        nearbyEnemy = findNearestEntity(entity, nearby, candidate =>
+          canReinforceAgainst(candidate) && hasLineOfSight(entity, candidate))
+          ?? findNearestEntity(entity, nearby, canReinforceAgainst)
       }
     }
     const target: WorldTargetRef = nearbyEnemy
@@ -3196,14 +3220,35 @@ export const stepWorldSimulation = (
       min: targetEntity ? minimumRangeStuds + 0.35 : 0,
       max: definition.combat.attackRangeStuds + highGroundRangeBonus - 0.55,
     } : undefined
-    if (firingRange && entity.navigation.status === 'blocked'
+    const reinforcementTarget = activeCommand.type === 'guard' ? nearbyEnemy : undefined
+    const contactRange = ruleMelee && reinforcementTarget
+      && Math.abs(targetPoint.y - entity.transform.y) < 0.6 && !hasLineOfSight(entity, reinforcementTarget) ? {
+        min: combinedBodyRadius + 0.1,
+        max: combinedBodyRadius + ruleMelee.combat.attackRangeStuds - 0.15,
+        searchNodes: 420,
+        accepts: (x: number, z: number) => hasLineOfSight({
+          ...entity, transform: { ...entity.transform, x, z },
+        }, reinforcementTarget),
+      } : undefined
+    if ((firingRange || contactRange) && entity.navigation.status === 'blocked'
       && entity.navigation.target?.kind === target.kind && entity.navigation.target.id === target.id
       && Math.floor(timeSeconds * 2) === Math.floor((timeSeconds - deltaSeconds) * 2)) {
       entities[index] = entity
       continue
     }
     const supportRange = supportFollowRange === undefined ? undefined : { min: 0, max: supportFollowRange - 0.25 }
-    const movementTargetPoint = firingRange || supportRange ? targetPoint : isAttack && targetEntity && definition && !definition.combat.projectileKind
+    if (activeCommand.type === 'move' && !activeCommand.engage && target.kind === 'waypoint'
+      && steeringContext?.allowWallSlide && entity.controller === 'rule' && entity.navigation.status === 'blocked'
+      && entity.navigation.target?.id === target.id && Math.abs(targetPoint.y - entity.transform.y) <= 0.05) {
+      // Stagger larger detour searches so a crowd at the same doorway
+      // does not request every path on the same simulation update.
+      const stagger = stableEntityNumber(decisionKey(entity)) / 0xffffffff * 0.5
+      if (Math.floor((timeSeconds + stagger) * 2) === Math.floor((timeSeconds + stagger - deltaSeconds) * 2)) {
+        entities[index] = entity
+        continue
+      }
+    }
+    const movementTargetPoint = firingRange || supportRange || contactRange ? targetPoint : isAttack && targetEntity && definition && !definition.combat.projectileKind
       ? getContactAttackApproachPoint(
           entity,
           targetEntity,
@@ -3222,7 +3267,7 @@ export const stepWorldSimulation = (
       stepMaxPathNodes,
       stepReplanDistance,
       steeringContext,
-      firingRange ?? supportRange,
+      firingRange ?? supportRange ?? contactRange,
     )
     entity = movement.entity
     if (canBreakThrough && (entity.behaviorState === 'blocked'

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createWorkspaceSession, type WorkspaceSnapshot } from '../lib/workspaceSession'
 import { createEmptyWorldState } from '../lib/worldEntity'
 import type { Project } from '../lib/projectStore'
+import { makeBrick } from '../lib/planUtils'
 import { useWorkspacePersistence } from './useWorkspacePersistence'
 
 const mocks = vi.hoisted(() => ({
@@ -61,8 +62,62 @@ describe('workspace persistence across asynchronous storage', () => {
       mocks.store.save.mockClear()
       session.setWorld(world => ({ ...world, paused: true, elapsedSeconds: 5 }))
       await vi.advanceTimersByTimeAsync(120)
-      await persistence.retry()
+      await persistence.refresh()
       expect(mocks.store.save.mock.calls.at(-1)?.[2].world).toMatchObject({ paused: true, elapsedSeconds: 5 })
+    } finally {
+      if (typeof cleanup === 'function') cleanup()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('saves live simulation progress to the project without rewriting the compatibility draft on every tick', async () => {
+    mocks.hydrated = true
+    const battle = project('Battle')
+    battle.snapshot.plan.bricks = [
+      makeBrick('brick-2x4', 'gray', 0, 0, 0),
+      makeBrick('brick-2x4', 'gray', 4, 0, 0),
+    ]
+    mocks.store.initialize.mockResolvedValueOnce(battle)
+    const session = createWorkspaceSession(battle.snapshot)
+    const persistence = useWorkspacePersistence(session)
+    mocks.effects[0]()
+    await persistence.retry()
+    vi.useFakeTimers()
+    vi.stubGlobal('window', { setTimeout, clearTimeout, setInterval, clearInterval })
+    vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+    let cleanup: void | (() => void) = undefined
+    try {
+      cleanup = mocks.effects[1]()
+      await persistence.refresh()
+      mocks.store.save.mockClear()
+      mocks.backup.mockClear()
+      session.setWorld(world => ({ ...world, paused: false, elapsedSeconds: 1 }))
+      const editRevision = session.getEditRevision()
+      session.applyBattleDamage(plan => ({ ...plan, bricks: plan.bricks.slice(1) }))
+      expect(session.getEditRevision()).toBe(editRevision)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(mocks.store.save).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(mocks.store.save.mock.calls.at(-1)?.[2].world.elapsedSeconds).toBe(1)
+      expect(mocks.store.save.mock.calls.at(-1)?.[2].plan.bricks).toHaveLength(1)
+      expect(mocks.backup).not.toHaveBeenCalled()
+
+      await persistence.retry()
+      expect(mocks.store.save).toHaveBeenCalledTimes(1)
+      expect(mocks.backup.mock.calls.at(-1)?.[2].elapsedSeconds).toBe(1)
+
+      session.setPrompt('Edited during battle')
+      session.setWorld(world => ({ ...world, elapsedSeconds: 2 }))
+      await vi.advanceTimersByTimeAsync(120)
+      expect(mocks.backup.mock.calls.at(-1)?.slice(1)).toEqual([
+        'Edited during battle', expect.objectContaining({ elapsedSeconds: 2 }),
+      ])
+
+      session.undo()
+      await vi.advanceTimersByTimeAsync(120)
+      expect(mocks.store.save.mock.calls.at(-1)?.[2].plan.bricks).toHaveLength(2)
+      expect(mocks.store.save.mock.calls.at(-1)?.[2].world.elapsedSeconds).toBe(2)
     } finally {
       if (typeof cleanup === 'function') cleanup()
       vi.useRealTimers()

@@ -743,7 +743,7 @@ const createSiegeTeamBattleScenario = (locale: Locale): WorldScenarioAsset => {
 
 const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
-  const title = zh ? '大型城堡攻防战 (118人)' : 'Grand Castle Siege (118 Units)'
+  const title = zh ? '大型城堡攻防战 (200人)' : 'Grand Castle Siege (200 Units)'
   const prompt = zh ? '有可破坏城门、双层防线和城墙弓手的积木要塞' : 'A brick fortress with destructible gates, two defensive lines and rampart archers'
 
   type Bricks = ReturnType<typeof makeBrick>[]
@@ -753,6 +753,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   const towerCourses = 10
   const innerCourses = 6
   const returnCourses = 6
+  const flankTurretX: [number, number] = [-42, -36]
   const cornerCourses = 9
   const keepCourses = 13
   const outpostCourses = 5
@@ -838,6 +839,32 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     }
   }
 
+  const addFlankTurret = (sideZ: number, north: boolean) => {
+    const [minX, maxX] = flankTurretX
+    const minZ = north ? sideZ - 4 : sideZ + 4
+    const maxZ = minZ + 4
+    stack(castleWall, [minX, maxX, minZ, maxZ], returnCourses)
+    // Tie the turret into the outside stud of the parapet. The inner three
+    // studs of the wall remain open for the route down from the rear tower.
+    const outsideEdge = north ? minZ : maxZ - 1
+    layCourse(castleWall, [minX, maxX, outsideEdge, outsideEdge + 1], returnCourses, 'tan')
+    for (let x = minX; x < maxX; x += 2) {
+      castleWall.push(makeBrick('brick-2x4', 'tan', x, returnCourses * courseHeight, north ? minZ + 1 : minZ - 1, 1))
+    }
+    for (let course = returnCourses + 1; course <= returnCourses + 3; course += 1) {
+      layCourse(castleWall, [minX, minX + 2, minZ, maxZ], course, 'gray')
+      layCourse(castleWall, [maxX - 2, maxX, minZ, maxZ], course, 'gray')
+      // A recessed dark bay between the two stone piers reads as a slit from either flank.
+      layCourse(castleWall, [minX + 2, maxX - 2, minZ + 1, maxZ - 1], course, 'black')
+    }
+    layCourse(castleWall, [minX, maxX, minZ, maxZ], returnCourses + 4, 'tan')
+    for (const x of [minX, minX + 2, minX + 4]) {
+      const y = (returnCourses + 5) * courseHeight
+      castleWall.push(makeBrick('slope-2x2', 'blue', x, y, minZ, 2))
+      castleWall.push(makeBrick('slope-2x2', 'blue', x, y, maxZ - 2))
+    }
+  }
+
   const gateOpenings = [
     { id: 'scenario-castle-siege-north-gate', z: -26, width: 4, name: zh ? '北侧门' : 'North Sally Port' },
     { id: 'scenario-castle-siege-gate', z: -3, width: 6, name: zh ? '城堡主门' : 'Castle Main Gate' },
@@ -903,6 +930,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     addRoofBattlements(-66, cornerFace, z, z + 6, cornerCourses, 'blue')
     const sideZ = z < 0 ? z : z + 2
     stack(castleWall, [cornerFace, -26, sideZ, sideZ + 4], returnCourses)
+    addFlankTurret(sideZ, z < 0)
     // Three brick-height risers link the roof opening to the side walk.
     for (let tread = 0; tread < 2; tread += 1) {
       const x = cornerFace + tread * 2
@@ -911,7 +939,9 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
       }
     }
     for (let x = cornerFace + 4; x < -26; x += 4) {
-      addMerlon(x, z < 0 ? sideZ : sideZ + 3, returnCourses, 0)
+      if (x + 2 <= flankTurretX[0] || x >= flankTurretX[1]) {
+        addMerlon(x, z < 0 ? sideZ : sideZ + 3, returnCourses, 0)
+      }
     }
   }
   stack(castleWall, [-66, -62, -28, 28], returnCourses)
@@ -936,8 +966,15 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   addLintels(-54, keepFace, -4, 6)
   for (const z of [-6, 4]) layCourse(castleWall, [-54, keepFace, z, z + 2], 6, 'gray')
   for (let course = 7; course < keepCourses - 1; course += 1) {
-    layCourse(castleWall, [-54, keepFace, -6, 6], course,
-      course === 9 ? 'blue' : course === 10 ? 'tan' : 'gray')
+    if (course === 8 || course === 9) {
+      for (const z of [-6, -2, 2]) {
+        layCourse(castleWall, [-54, -53, z, z + 4], course, 'black')
+        layCourse(castleWall, [-53, keepFace, z, z + 1], course, 'tan')
+        layCourse(castleWall, [-53, keepFace, z + 3, z + 4], course, 'tan')
+      }
+    } else {
+      layCourse(castleWall, [-54, keepFace, -6, 6], course, course === 10 ? 'tan' : 'gray')
+    }
   }
   const roofY = (keepCourses - 1) * courseHeight
   for (let z = -6; z < 6; z += 2) {
@@ -1006,6 +1043,10 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     }
   }
   for (const z of [-32, 30]) addButtress(frontFace, z)
+  // Keep the crest between the two firing lanes over the main arch.
+  layCourse(castleWall, [frontFace, frontFace + 2, 0, 2], frontCourses, 'blue')
+  layCourse(castleWall, [frontFace, frontFace + 2, 0, 2], frontCourses + 1, 'tan')
+  castleWall.push(makeBrick('plate-1x2', 'yellow', frontFace + 1, (frontCourses + 2) * courseHeight, 0, 1))
   addButtress(frontFace, -18, wallBreachSites[0].bricks)
   addButtress(frontFace, 16, wallBreachSites[1].bricks)
 
@@ -1143,11 +1184,16 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
         towerFace - 1.75, postZ, towerCourses)
     }))
 
+  const blueCourtyardArchers = [-29, -19, -10, -6, -2, 2, 6, 10, 19, 29].map((z, index) =>
+    archerAt(`courtyard-archer-${index + 1}`, zh ? `庭院弓手${index + 1}` : `Courtyard Archer ${index + 1}`, -34.8, z, 0))
+
   const blueKnightCoords: Array<[number, number]> = [
     [-29, -27], [-29, -24], [-29, -21], [-29, -18], [-29, -14],
     [-29, -4], [-29, 0], [-29, 4],
     [-29, 14], [-29, 18], [-29, 21], [-29, 24], [-29, 27],
     [-48, 5], [-48, 8], [-48, 11], [-48, 14], [-48, 17],
+    ...[-28, -20, -17.5, -10, -7, -4, -1, 2, 5, 8, 11, 19, 28].map((z): [number, number] => [-31.7, z]),
+    ...[-27, -24, -21, -18, -15, -12, 12, 15, 18, 21, 24, 27].map((z): [number, number] => [-50.75, z]),
   ]
   const blueKnights = blueKnightCoords.map(([x, z], idx) => createWorldEntityDefinition('knight', {
     id: `siege-blue-knight-${idx + 1}`,
@@ -1164,9 +1210,9 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
       factionId,
       transform: { x, y, z, rotationRadians: (factionId === 'blue' ? 1 : -1) * Math.PI / 2 },
     })
-  const blueMages = [-15, 9].map((z, index) => siegeMage('blue', index, innerFace - 1.75, z, innerCourses * courseHeight))
+  const blueMages = [-15, 9, -19, -3].map((z, index) => siegeMage('blue', index, innerFace - 1.75, z, innerCourses * courseHeight))
 
-  const bluePriests = [-25, -17, -8, 0, 9, 18, 25].map((z, idx) => createWorldEntityDefinition('priest', {
+  const bluePriests = [-25, -17, -8, 0, 9, 18, 25, -29, 29].map((z, idx) => createWorldEntityDefinition('priest', {
     id: `siege-blue-priest-${idx + 1}`,
     name: zh ? `圣堂牧师${idx + 1}` : `Sanctuary Priest ${idx + 1}`,
     description: zh ? '在内城后排治疗并复活守军的蓝方牧师。' : 'Blue priest healing and reviving defenders.',
@@ -1206,6 +1252,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     [-5.5, -26], [-5.5, -22], [-5.5, -18], [-5.5, -14], [-5.5, -10], [-5.5, -6], [-5.5, -3], [-5.5, 0], [-5.5, 3], [-5.5, 6], [-5.5, 10], [-5.5, 14], [-5.5, 18], [-5.5, 22],
     [-2.5, -23], [-2.5, -19], [-2.5, -15], [-2.5, -11], [-2.5, -7], [-2.5, -4], [-2.5, -1], [-2.5, 2], [-2.5, 5], [-2.5, 9], [-2.5, 13], [-2.5, 17],
     [0.5, -20], [0.5, -16], [0.5, -12], [0.5, -8], [0.5, 8], [0.5, 12], [0.5, 16],
+    ...[5.5, 8.5].flatMap((x, row) => Array.from({ length: 14 }, (_, slot): [number, number] => [x, -21 + slot * 3.2 + row * 1.2])),
   ]
   const redKnights = redKnightCoords.map(([x, z], idx) => createWorldEntityDefinition('knight', {
     id: `siege-red-knight-${idx + 1}`,
@@ -1215,21 +1262,23 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     transform: { x: x + 4, z, rotationRadians: -Math.PI / 2 },
   }))
 
-  const redArchers = [-28, -22, -18, -10, -6, -2, 2, 6, 10, 18, 22].map((z, idx) => createWorldEntityDefinition('archer', {
+  const frontArcherZ = [-28, -22, -18, -10, -6, -2, 2, 6, 10, 18, 22]
+  const redArchers = [...frontArcherZ, -21, -17, -13, -9, -5, -1, 3, 7, 11, 15].map((z, idx) => createWorldEntityDefinition('archer', {
     id: `siege-red-archer-${idx + 1}`,
     name: zh ? `攻城射手${idx + 1}` : `Siege Archer ${idx + 1}`,
     description: zh ? '与加高城墙及前哨蓝方弓手对射压制的红方射手。' : 'Red marksman suppressing heightened wall and tower archers.',
     factionId: 'red',
-    transform: { x: 6.5, z, rotationRadians: -Math.PI / 2 },
+    transform: { x: idx < frontArcherZ.length ? 6.5 : 16, z, rotationRadians: -Math.PI / 2 },
   }))
-  const redMages = [-14, 14].map((z, index) => siegeMage('red', index, 6.5, z))
+  const redMages = [-14, 14, -25, 21].map((z, index) => siegeMage('red', index, index < 2 ? 6.5 : 16, z))
 
-  const redPriests = [-18, -6, 6, 18, 26].map((z, idx) => createWorldEntityDefinition('priest', {
+  const frontPriestZ = [-18, -6, 6, 18, 26]
+  const redPriests = [...frontPriestZ, -16, 0, 16].map((z, idx) => createWorldEntityDefinition('priest', {
     id: `siege-red-priest-${idx + 1}`,
     name: zh ? `红衣祭司${idx + 1}` : `Crimson Priest ${idx + 1}`,
     description: zh ? '随攻城军团推进的红方战地祭司。' : 'Red field priest supporting the siege army.',
     factionId: 'red',
-    transform: { x: 5.5, z, rotationRadians: -Math.PI / 2 },
+    transform: { x: idx < frontPriestZ.length ? 5.5 : 19, z, rotationRadians: -Math.PI / 2 },
   }))
 
   const strikeStructure = ({ id }: { id: string }): WorldEntityCommand => ({ type: 'attack', target: { kind: 'structure', id } })
@@ -1285,6 +1334,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
       ...blueCitadelArchers,
       ...blueRearArchers,
       ...blueMidWallArchers,
+      ...blueCourtyardArchers,
       ...blueKnights,
       ...bluePriests,
       ...blueCatapults,
@@ -1302,8 +1352,8 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     title,
     category: zh ? '攻城场景' : 'Castle Siege',
     description: zh
-      ? '118 人攻城战（61 对 57）。阶梯蓝顶的中央主堡俯瞰庭院，三座双层木门可分别攻破。前哨和城墙弓手互相支援，侧翼投石车牵制红方炮队，预备队驻守内墙通道。'
-      : 'A 118-unit siege (61 vs 57). A stepped, blue-roofed keep overlooks a courtyard with three independently breachable double gates. Outposts support the ramparts, flank batteries counter the attackers, and a reserve guards the inner passage.',
+      ? '200 人攻城战，红蓝各 100 人。红方分队强攻城门和墙段，第二梯队从营地跟进。蓝方前哨、城墙和庭院火力互相支援，内城预备队守住通道。'
+      : 'A 200-unit siege with 100 per side. Red assault squads advance on the gates and curtains, with a second wave following from camp. Blue outposts, ramparts and courtyard archers support one another while the inner reserve holds the passage.',
     plan,
     world,
   }

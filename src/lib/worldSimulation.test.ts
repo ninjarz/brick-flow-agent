@@ -443,6 +443,37 @@ describe('WorldEntity simulation', () => {
     expect(world.entities[0].transform.z).toBeGreaterThan(5)
   })
 
+  it('finds a longer detour for a stalled staging move in a crowded world', () => {
+    const knight = worldEntityDefinitionById.get('knight')!
+    const target = { kind: 'waypoint' as const, id: 'point:4,0,3' }
+    const actor = createWorldEntity(knight, {
+      id: 'stalled-staging', transform: { x: -0.8, z: 0, rotationRadians: Math.PI / 2 },
+    })
+    actor.activeCommand = { type: 'move', target }
+    actor.behaviorState = 'blocked'
+    actor.navigation = { status: 'blocked', target, path: [], pathIndex: 0 }
+    const wall = Array.from({ length: 11 }, (_, i) => makeBrick('brick-2x2', 'gray', 0, 0, i * 2 - 12))
+    const spectators = Array.from({ length: 24 }, (_, i) => createWorldEntity(knight, {
+      id: `spectator-${i}`, controller: 'player', transform: { x: -8 - i * 2, z: -16 },
+    }))
+    let world = { ...createEmptyWorldState('staging-detour'), entities: [actor, ...spectators] }
+    for (let step = 0; step < 15 && world.entities[0].navigation.path.length === 0; step += 1) {
+      world = stepWorldSimulation(world, wall, 0.1)
+    }
+    expect(world.entities[0].navigation.path.some(point => point.z > 10)).toBe(true)
+    expect(world.entities[0].activeCommand).toEqual(actor.activeCommand)
+
+    const stagingTarget = { kind: 'waypoint' as const, id: 'point:0.2,0,0' }
+    const stagingCommand = { type: 'move' as const, target: stagingTarget }
+    const staged = { ...actor, activeCommand: stagingCommand, transform: { ...actor.transform, x: -1.43 } }
+    const ally = createWorldEntity(knight, { id: 'at-staging', controller: 'player', transform: { x: 0.2, z: 0 } })
+    const atStaging = { ...world, entities: [staged, ally, ...spectators], events: [] }
+    const complete = stepWorldSimulation(atStaging, [], 0.1)
+    expect(complete.entities[0].activeCommand).toBeUndefined()
+    const separated = stepWorldSimulation({ ...atStaging, entities: [staged, ...spectators] }, wall, 0.1)
+    expect(separated.entities[0].activeCommand).toEqual(stagingCommand)
+  })
+
   it.each(['player', 'rule'] as const)('opens a route through masonry for a %s-controlled advance', (controller) => {
     const knight = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
       id: 'vanguard', factionId: 'red', controller, transform: { x: -1.2, z: 1, rotationRadians: Math.PI / 2 },
@@ -1456,6 +1487,37 @@ describe('WorldEntity simulation', () => {
     const guarding = stepWorldSimulation(safeWorld, [], 0.1)
     expect(guarding.entities[0].activeCommand).toEqual(guard.activeCommand)
     expect(guarding.entities[0].behaviorState).toBe('guarding')
+  })
+
+  it('sends a reserve guard toward an open front instead of the nearest enemy behind a wall', () => {
+    const knight = worldEntityDefinitionById.get('knight')!
+    const guard = createWorldEntity(knight, {
+      id: 'reserve', factionId: 'blue', transform: { x: 0, z: 0, rotationRadians: -Math.PI / 2 },
+    })
+    guard.activeCommand = { type: 'guard', target: { kind: 'waypoint', id: 'point:0,0,0' } }
+    const ally = createWorldEntity(knight, {
+      id: 'frontline', factionId: 'blue', controller: 'player', transform: { x: -7, z: 3 },
+    })
+    ally.combat.lastDamagedAtSeconds = 0
+    const hiddenEnemy = createWorldEntity(knight, {
+      id: 'behind-wall', factionId: 'red', controller: 'player', transform: { x: 7, z: 0 },
+    })
+    const openEnemy = createWorldEntity(knight, {
+      id: 'open-front', factionId: 'red', controller: 'player', transform: { x: -11, z: 0 },
+    })
+    const wall = [0, 1.2, 2.4, 3.6].map(y => makeBrick('brick-2x2', 'gray', 3, y, -1))
+    const world = { ...createEmptyWorldState('guard-reinforcement'), entities: [guard, ally, hiddenEnemy, openEnemy] }
+    const next = stepWorldSimulation(world, wall, 0.1)
+
+    expect(next.entities[0].navigation.target?.id).toBe(openEnemy.id)
+    expect(next.entities[0].transform.x).toBeLessThan(guard.transform.x)
+    expect(next.entities[0].activeCommand).toEqual(guard.activeCommand)
+
+    const detour = stepWorldSimulation({ ...world, entities: [guard, ally, hiddenEnemy] }, wall, 0.1)
+    const endpoint = detour.entities[0].navigation.path.at(-1)!
+    expect(endpoint).toBeDefined()
+    expect(hasWorldLineOfSight({ ...guard, transform: { ...guard.transform, ...endpoint } }, hiddenEnemy, wall)).toBe(true)
+    expect(detour.entities[0].activeCommand).toEqual(guard.activeCommand)
   })
 
   it('keeps a guard order after a delayed projectile defeats an intruder', () => {

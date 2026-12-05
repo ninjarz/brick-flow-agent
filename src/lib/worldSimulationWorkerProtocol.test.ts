@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { makeBrick } from './planUtils'
-import { createEmptyWorldState } from './worldEntity'
+import { createEmptyWorldState, createWorldEntity } from './worldEntity'
+import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { stepWorldSimulation } from './worldSimulation'
+import { ingestWorldEvents } from './worldNarrative'
 import {
   appendWorldSimulationBacklog,
   applyWorldSimulationPlanDelta,
+  applyWorldSimulationWorldPatch,
   createWorldSimulationPlanDelta,
+  createWorldSimulationWorldPatch,
   isExpectedWorldSimulationWorkerResponse,
   isWorldSimulationSnapshotCurrent,
   worldSimulationWorkerProtocolVersion,
@@ -24,12 +29,100 @@ describe('world simulation worker protocol', () => {
       requestId: 7,
       planRevision: 1,
       worldId: world.id,
-      world,
+      worldPatch: createWorldSimulationWorldPatch(world, world),
     } satisfies WorldSimulationWorkerResponse
     expect(isExpectedWorldSimulationWorkerResponse(response, 7, world.id, 1)).toBe(true)
     expect(isExpectedWorldSimulationWorkerResponse(response, 6, world.id, 1)).toBe(false)
     expect(isExpectedWorldSimulationWorkerResponse(response, 7, 'another-world', 1)).toBe(false)
     expect(isExpectedWorldSimulationWorkerResponse(response, 7, world.id, 2)).toBe(false)
+  })
+
+  it('sends only new world events and preserves the common suffix after history is trimmed', () => {
+    const events = [0, 1, 2, 3].map(timeSeconds => ({
+      id: `event-${timeSeconds}`, actorId: 'actor', timeSeconds, type: 'command-complete' as const,
+    }))
+    const base = { ...createEmptyWorldState('worker-plan'), events: events.slice(0, 3), scenarioAssetId: 'siege' }
+    const next = { ...base, elapsedSeconds: 3, events: events.slice(1) }
+    const patch = structuredClone(createWorldSimulationWorldPatch(base, next))
+    expect(patch.events).toEqual({ retained: 2, appended: [events[3]] })
+    const applied = applyWorldSimulationWorldPatch(base, patch)
+    expect(applied).toEqual(next)
+    expect(applied.events[0]).toBe(base.events[1])
+    expect(applied.parties).toBe(base.parties)
+    expect(applied.narrative).toBe(base.narrative)
+    const reset = createEmptyWorldState('worker-plan')
+    expect(applyWorldSimulationWorldPatch(base, createWorldSimulationWorldPatch(base, reset))).toStrictEqual(reset)
+  })
+
+  it('patches changed actors and falls back to a full roster when order or membership changes', () => {
+    const definition = worldEntityDefinitionById.get('knight')!
+    const first = {
+      ...createWorldEntity(definition, { id: 'first' }),
+      activeCommand: { type: 'stop' as const },
+    }
+    const second = createWorldEntity(definition, { id: 'second' })
+    const base = { ...createEmptyWorldState('worker-plan'), entities: [first, second] }
+    const { activeCommand, ...idle } = first
+    expect(activeCommand.type).toBe('stop')
+    const next = { ...base, entities: [{ ...idle, health: 30, partyId: undefined }, second] }
+    const patch = structuredClone(createWorldSimulationWorldPatch(base, next))
+    expect(patch.fields.entities).toBeUndefined()
+    expect(patch.entities).toStrictEqual([{ index: 0, fields: { health: 30, partyId: undefined }, removed: ['activeCommand'] }])
+    const applied = applyWorldSimulationWorldPatch(base, patch)
+    expect(applied).toStrictEqual(next)
+    expect(applied.entities[0].mind).toBe(first.mind)
+    expect(applied.entities[1]).toBe(second)
+    for (const entities of [[second, first], [first]]) {
+      const altered = { ...base, entities }
+      const fullPatch = createWorldSimulationWorldPatch(base, altered)
+      expect(fullPatch.fields.entities).toBe(entities)
+      expect(applyWorldSimulationWorldPatch(base, fullPatch)).toStrictEqual(altered)
+    }
+  })
+
+  it('reconstructs successive combat ticks exactly from incrementally cloned patches', () => {
+    const definition = worldEntityDefinitionById.get('knight')!
+    let world = {
+      ...createEmptyWorldState('worker-plan'),
+      entities: [
+        createWorldEntity(definition, { id: 'red', factionId: 'red', transform: { z: -1 } }),
+        createWorldEntity(definition, { id: 'blue', factionId: 'blue', transform: { z: 1 } }),
+      ],
+    }
+    let reconstructed = structuredClone(world)
+    for (let tick = 0; tick < 30; tick += 1) {
+      const stepped = stepWorldSimulation(world, [])
+      const patch = structuredClone(createWorldSimulationWorldPatch(world, stepped))
+      reconstructed = applyWorldSimulationWorldPatch(reconstructed, patch)
+      expect(reconstructed).toStrictEqual(stepped)
+      world = stepped
+    }
+    expect(world.events.some(event => event.type === 'damage')).toBe(true)
+  })
+
+  it('sends new memories without resending retained history or unaffected observers', () => {
+    const ids = new Set(['red', 'blue', 'spectator'])
+    const event = (timeSeconds: number, actorId = 'red') => ({
+      id: `memory-test-${timeSeconds}`, actorId, targetId: 'blue', timeSeconds, type: 'damage' as const, amount: 10,
+    })
+    const empty = createEmptyWorldState('worker-plan')
+    const base = {
+      ...empty,
+      narrative: ingestWorldEvents(empty.narrative, [
+        event(0, 'spectator'),
+        ...Array.from({ length: 40 }, (_, index) => event(index + 1)),
+      ], ids),
+    }
+    const next = { ...base, narrative: ingestWorldEvents(base.narrative, [event(41)], ids) }
+    const patch = structuredClone(createWorldSimulationWorldPatch(base, next))
+    expect(patch.fields).not.toHaveProperty('narrative')
+    expect(patch.narrative?.memories?.changed.map(([id, value]) => [id, value.retained, value.appended.length]))
+      .toEqual([['blue', 39, 1], ['red', 39, 1]])
+    expect(patch.narrative?.processed).toEqual({ retained: 41, appended: ['memory-test-41'] })
+    const applied = applyWorldSimulationWorldPatch(base, patch)
+    expect(applied).toStrictEqual(next)
+    expect(applied.narrative.memoriesByEntityId.spectator).toBe(base.narrative.memoriesByEntityId.spectator)
+    expect(applyWorldSimulationWorldPatch(next, structuredClone(createWorldSimulationWorldPatch(next, empty)))).toStrictEqual(empty)
   })
 
   it('patches deletion-only terrain and falls back for combined edits or reordering', () => {

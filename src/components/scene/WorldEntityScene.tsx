@@ -1,18 +1,18 @@
 import { Billboard, Html, Text } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Suspense, useCallback, useLayoutEffect, useMemo, useRef, type CSSProperties, type RefCallback } from 'react'
-import { CanvasTexture, Color, DoubleSide, Object3D, SRGBColorSpace, Vector3, type Group, type InstancedMesh, type Sprite } from 'three'
+import { memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefCallback } from 'react'
+import { Color, DoubleSide, Object3D, Vector3, type Group, type InstancedMesh } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
-import { useCombatNumberPlayback } from '../../hooks/useCombatNumberPlayback'
 import { useI18n } from '../../lib/i18n'
-import { getVisibleWorldCombatNumbers, getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
+import { getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
 import { getWorldFactionPalette } from '../../lib/worldFactionStyle'
-import { layoutWorldSpeechBubbles, selectWorldSpeechEntities } from '../../lib/worldSpeechLayout'
+import { isWorldActionSpeech, isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from '../../lib/worldSpeechLayout'
 import type { WorldEntity, WorldEvent } from '../../types/world'
+import { WorldCombatNumbersLayer } from './WorldCombatNumbersLayer'
 import { WorldCombatSkillVfx } from './WorldCombatSkillVfx'
 import { WorldEntityModel } from './WorldEntityModel'
 import { WorldEntityModelBatch } from './WorldEntityModelBatch'
-import type { WorldEntityModelRegistry } from '../../lib/worldEntityRig'
+import type { WorldEntityFrame, WorldEntityFrameReader, WorldEntityModelRegistry } from '../../lib/worldEntityRig'
 
 const HIT_RECOIL_AXIS = new Vector3(1, 0, 0)
 
@@ -26,7 +26,7 @@ const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; col
   </mesh>
 )
 
-const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplate = true, placementActive = false, paused = false, elapsedSeconds = 0, onSelect, registry }: {
+const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, ghost = false, selected = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, registry, readFrame }: {
   entity: WorldEntity
   ghost?: boolean
   selected?: boolean
@@ -36,7 +36,11 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
   elapsedSeconds?: number
   onSelect?: (id: string) => void
   registry?: WorldEntityModelRegistry
-}) => {
+  readFrame?: WorldEntityFrameReader
+}) {
+  const entity = initialEntity
+  const elapsedSeconds = initialElapsed
+  const paused = initialPaused
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   const groupRef = useRef<Group>(null)
   const bodyPivotRef = useRef<Group>(null)
@@ -54,6 +58,10 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
   }, [entity.id, ghost])
   useFrame((_state, deltaSeconds) => {
     if (!groupRef.current || !bodyPivotRef.current || ghost) return
+    const frame = readFrame?.(initialEntity.id)
+    const entity = frame?.entity ?? initialEntity
+    const paused = frame?.paused ?? initialPaused
+    const elapsedSeconds = frame?.elapsedSeconds ?? initialElapsed
     const dt = Math.min(deltaSeconds, 0.05)
     if (!paused) animationTimeRef.current += dt
     const interpolation = 1 - Math.exp(-dt * 18)
@@ -145,21 +153,16 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
       <group ref={bodyPivotRef} position={[0, pivotHeight, 0]}>
         <group position={[0, -pivotHeight, 0]}>
           <WorldEntityModel
-            id={entity.id}
-            definitionId={entity.definitionId}
-            factionId={entity.factionId}
-            alive={entity.health > 0}
-            behaviorState={entity.behaviorState}
-            blocking={Boolean(entity.combat.isBlocking)}
-            hurt={entity.health > 0 && entity.combat.lastDamagedAtSeconds !== undefined && elapsedSeconds - entity.combat.lastDamagedAtSeconds < 0.75}
-            speaking={Boolean(entity.health > 0 && entity.speech && entity.speech.expiresAtSeconds > elapsedSeconds && entity.speech.message !== 'combat-hurt')}
-            cooldown={entity.combat.cooldownRemainingSeconds}
+            entity={entity}
+            elapsedSeconds={elapsedSeconds}
             ghost={ghost}
             paused={paused}
             motionRoot={groupRef}
+            bodyPivot={bodyPivotRef}
             fallAmount={fallAmountRef}
             registry={registry}
             selected={selected}
+            readFrame={readFrame}
           />
         </group>
       </group>
@@ -174,7 +177,20 @@ const WorldEntityMesh = ({ entity, ghost = false, selected = false, showNameplat
       )}
     </group>
   )
-}
+}, (before, after) => {
+  if (before.readFrame !== after.readFrame || before.registry !== after.registry
+    || before.ghost !== after.ghost || before.selected !== after.selected
+    || before.showNameplate !== after.showNameplate || before.placementActive !== after.placementActive
+    || before.onSelect !== after.onSelect) return false
+  if (!after.readFrame) return before.entity === after.entity
+    && before.elapsedSeconds === after.elapsedSeconds && before.paused === after.paused
+  // Batched actors receive the live simulation state in their frame callbacks.
+  const previous = before.entity
+  const next = after.entity
+  return previous.id === next.id && previous.definitionId === next.definitionId
+    && previous.factionId === next.factionId && previous.name === next.name
+    && (!(after.selected || after.showNameplate) || (previous.health > 0) === (next.health > 0))
+})
 
 const MAX_BATCHED_ENTITY_INDICATORS = 256
 const tempIndicatorDummy = new Object3D()
@@ -309,10 +325,13 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   const layoutDirtyRef = useRef(true)
   const lastStylesRef = useRef(new Map<string, { transform: string; visibility: string; tailOffsetX: string; tailSide: string }>())
   const projectedPoint = useMemo(() => new Vector3(), [])
+  const [closeActionSpeakers, setCloseActionSpeakers] = useState<ReadonlySet<string>>(() => new Set())
+  const actionSpeakers = useMemo(() => entities.filter(entity => entity.id !== selectedId
+    && entity.health > 0 && isWorldActionSpeech(entity.speech)), [entities, selectedId])
   const ambientSpeechLimit = useThree(({ size }) => Math.max(1, Math.min(4, Math.floor(size.width * size.height / 155_000))))
   const speakingEntities = useMemo(
-    () => selectWorldSpeechEntities(entities, selectedId, 8, ambientSpeechLimit),
-    [ambientSpeechLimit, entities, selectedId],
+    () => selectWorldSpeechEntities(entities, selectedId, 8, ambientSpeechLimit, closeActionSpeakers),
+    [ambientSpeechLimit, closeActionSpeakers, entities, selectedId],
   )
   const getBubbleRef = useCallback((entityId: string) => {
     const existing = bubbleRefCallbacksRef.current.get(entityId)
@@ -362,6 +381,24 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   useFrame(({ camera, size }, deltaSeconds) => {
     layoutElapsedRef.current += Math.min(deltaSeconds, 0.05)
     const shouldLayout = layoutDirtyRef.current || layoutElapsedRef.current >= speechLayoutIntervalSeconds
+    if (shouldLayout && (actionSpeakers.length > 0 || closeActionSpeakers.size > 0)) {
+      const nearby = new Set<string>()
+      for (const entity of actionSpeakers) {
+        const definition = worldEntityDefinitionById.get(entity.definitionId)
+        if (!definition) continue
+        const { x, y, z } = entity.transform
+        projectedPoint.set(x, y + definition.visual.heightStuds, z).project(camera)
+        if (projectedPoint.z < -1 || projectedPoint.z > 1
+          || Math.abs(projectedPoint.x) > 1 || Math.abs(projectedPoint.y) > 1) continue
+        const headY = projectedPoint.y
+        projectedPoint.set(x, y, z).project(camera)
+        const height = (headY - projectedPoint.y) * size.height / 2
+        if (isWorldActionSpeechClose(height, closeActionSpeakers.has(entity.id))) nearby.add(entity.id)
+      }
+      if (nearby.size !== closeActionSpeakers.size || [...nearby].some(id => !closeActionSpeakers.has(id))) {
+        setCloseActionSpeakers(nearby)
+      }
+    }
     const inputs = speakingEntities.flatMap((entity) => {
       const bubble = bubbleRefs.current.get(entity.id)
       const definition = worldEntityDefinitionById.get(entity.definitionId)
@@ -447,8 +484,11 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
       <div className="world-entity-speech-overlay" aria-live="polite">
         {speakingEntities.map((entity) => {
           if (!entity.speech) return null
+          const targetName = entity.speech.targetName
           const speechText = entity.speech.text
-            ?? t(`worldEntity.speech.${entity.speech.message}`, { target: entity.speech.targetName ?? entity.name })
+            ?? t(`worldEntity.speech.${entity.speech.message}`, {
+              target: targetName?.startsWith('point:') ? t('worldEntity.speech.destination') : targetName ?? entity.name,
+            })
           return (
             <div
               key={entity.id}
@@ -456,6 +496,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
               className="world-entity-speech-bubble"
               data-entity-id={entity.id}
               data-faction={entity.factionId}
+              data-action-speech={isWorldActionSpeech(entity.speech) || undefined}
               data-tail-side="bottom"
               role="status"
               aria-label={`${entity.name}: ${speechText}`}
@@ -471,155 +512,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId }: { entities: WorldEntit
   )
 }
 
-const combatNumberTextureCache = new Map<string, CanvasTexture>()
-const COMBAT_NUMBER_DURATION_SECONDS = 0.95
-
-const getCombatNumberTexture = (kind: 'damage' | 'heal', amount: number): CanvasTexture | null => {
-  if (typeof document === 'undefined') return null
-  const key = `${kind}:${amount}`
-  const cached = combatNumberTextureCache.get(key)
-  if (cached) return cached
-  const canvas = document.createElement('canvas')
-  canvas.width = 160
-  canvas.height = 72
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  const label = kind === 'heal' ? `+${amount}` : `-${amount}`
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-  ctx.font = '800 44px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.lineJoin = 'round'
-  ctx.lineWidth = 9
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)'
-  ctx.strokeText(label, canvas.width / 2, canvas.height / 2 + 2)
-  ctx.fillStyle = kind === 'heal' ? '#4ade80' : '#ff4d4f'
-  ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 2)
-  const texture = new CanvasTexture(canvas)
-  texture.colorSpace = SRGBColorSpace
-  texture.needsUpdate = true
-  combatNumberTextureCache.set(key, texture)
-  return texture
-}
-
-const WorldCombatNumberSprite = ({
-  kind,
-  amount,
-  sequence,
-  position,
-  paused,
-  onFinish,
-}: {
-  kind: 'damage' | 'heal'
-  amount: number
-  sequence: number
-  position: { x: number; y: number; z: number }
-  paused: boolean
-  onFinish: () => void
-}) => {
-  const spriteRef = useRef<Sprite>(null)
-  const ageRef = useRef(0)
-  const finishedRef = useRef(false)
-  const onFinishRef = useRef(onFinish)
-  onFinishRef.current = onFinish
-  const texture = useMemo(() => getCombatNumberTexture(kind, amount), [amount, kind])
-  const jitterX = ((sequence % 3) - 1) * 0.28
-  const jitterZ = (((sequence >> 1) % 3) - 1) * 0.16
-
-  useFrame(({ camera }, deltaSeconds) => {
-    const sprite = spriteRef.current
-    if (!sprite || finishedRef.current) return
-    if (!paused) ageRef.current += Math.min(deltaSeconds, 0.05)
-    const progress = Math.min(1, ageRef.current / COMBAT_NUMBER_DURATION_SECONDS)
-    if (progress >= 1) {
-      finishedRef.current = true
-      sprite.visible = false
-      onFinishRef.current()
-      return
-    }
-    const easeOut = 1 - (1 - progress) * (1 - progress)
-    const y = position.y + easeOut * 1.25
-    sprite.position.set(position.x + jitterX, y, position.z + jitterZ)
-    const dist = Math.hypot(
-      sprite.position.x - camera.position.x,
-      sprite.position.y - camera.position.y,
-      sprite.position.z - camera.position.z,
-    )
-    const pop = progress < 0.15 ? 1 + (1 - progress / 0.15) * 0.22 : 1
-    const baseHeight = Math.max(0.75, Math.min(1.85, dist * 0.028)) * pop
-    sprite.scale.set(baseHeight * (160 / 72), baseHeight, 1)
-    const opacity = progress < 0.65 ? 1 : Math.max(0, 1 - (progress - 0.65) / 0.35)
-    sprite.material.opacity = opacity
-  })
-
-  if (!texture) return null
-  return (
-    <sprite
-      ref={spriteRef}
-      position={[position.x + jitterX, position.y, position.z + jitterZ]}
-      renderOrder={15}
-      raycast={() => null}
-    >
-      <spriteMaterial
-        map={texture}
-        transparent
-        depthTest={false}
-        depthWrite={false}
-      />
-    </sprite>
-  )
-}
-
-/**
- * Pure GPU Sprite floating combat numbers (cached CanvasTextures, zero DOM/<Html> overhead).
- * Displays every active damage and heal number without dropping any.
- */
-const WorldCombatNumbersLayer = ({ entities, selectedId, elapsedSeconds, paused }: {
-  entities: WorldEntity[]
-  selectedId?: string
-  elapsedSeconds: number
-  paused: boolean
-}) => {
-  const candidates = useMemo(() =>
-    entities.flatMap(entity => {
-      const entries = getVisibleWorldCombatNumbers(entity.combat, elapsedSeconds)
-      if (!entries.length) return []
-      const definition = worldEntityDefinitionById.get(entity.definitionId)
-      if (!definition) return []
-      const { x, y, z } = entity.transform
-      const position = { x, y: y + definition.visual.heightStuds + 0.95, z }
-      return entries.map(entry => ({
-        key: `${entity.id}:${entry.sequence}`,
-        entityId: entity.id,
-        entry,
-        position,
-      }))
-    }).sort((left, right) => Number(right.entityId === selectedId) - Number(left.entityId === selectedId)
-      || right.entry.timeSeconds - left.entry.timeSeconds),
-    [entities, elapsedSeconds, selectedId],
-  )
-  // High cap (512) ensures every combat number is always shown even in 118-unit AoE clashes
-  const { active: numbers, finish } = useCombatNumberPlayback(candidates, elapsedSeconds, 512)
-
-  if (numbers.length === 0) return null
-  return (
-    <group>
-      {numbers.map(({ key, entry, position }) => (
-        <WorldCombatNumberSprite
-          key={key}
-          kind={entry.kind}
-          amount={entry.amount}
-          sequence={entry.sequence}
-          position={position}
-          paused={paused}
-          onFinish={() => finish(key)}
-        />
-      ))}
-    </group>
-  )
-}
-
-export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, onSelect }: {
+export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, renderScale, onSelect }: {
   entities: WorldEntity[]
   events: WorldEvent[]
   elapsedSeconds: number
@@ -632,6 +525,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   showHiddenObjects: boolean
   showSpeechBubbles?: boolean
   showNameplates?: boolean
+  renderScale: number
   onSelect?: (id: string) => void
 }) => {
   const renderedEntities = useMemo(
@@ -645,6 +539,13 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   const showAllNameplates = showNameplates && solidRenderedEntities.length <= 24
   const registry = useRef<WorldEntityModelRegistry>(new Map())
   const batchModels = entities.length >= 32
+  const frameData = useRef(new Map<string, WorldEntityFrame>())
+  useLayoutEffect(() => {
+    frameData.current = batchModels
+      ? new Map(solidRenderedEntities.map(entity => [entity.id, { entity, elapsedSeconds, paused }]))
+      : new Map()
+  }, [batchModels, elapsedSeconds, paused, solidRenderedEntities])
+  const readFrame = useCallback<WorldEntityFrameReader>(id => frameData.current.get(id), [])
   return (
     <group>
       {renderedEntities.map((entity) => (
@@ -659,9 +560,11 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
           ghost={hiddenEntityIdSet.has(entity.id)}
           onSelect={onSelect}
           registry={batchModels && !hiddenEntityIdSet.has(entity.id) ? registry.current : undefined}
+          readFrame={batchModels && !hiddenEntityIdSet.has(entity.id) ? readFrame : undefined}
         />
       ))}
-      {batchModels && <WorldEntityModelBatch registry={registry.current} onSelect={placementActive ? undefined : onSelect} />}
+      {batchModels && <WorldEntityModelBatch registry={registry.current} renderScale={renderScale} selectedId={selectedId}
+        onSelect={placementActive ? undefined : onSelect} />}
       <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
       <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
       {showSpeechBubbles && <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} />}

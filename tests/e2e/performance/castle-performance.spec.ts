@@ -1,8 +1,10 @@
 import { writeFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 
-test('profiles the 118-unit castle siege after the first breaches', async ({ browser, baseURL, page }, testInfo) => {
+test('profiles the 200-unit castle siege after the first breaches', async ({ browser, baseURL, page }, testInfo) => {
   test.setTimeout(90_000)
+  const cpuSlowdown = Number(process.env.CASTLE_PROFILE_CPU_RATE ?? 1)
+  if (!Number.isFinite(cpuSlowdown) || cpuSlowdown < 1) throw new Error('CASTLE_PROFILE_CPU_RATE must be at least 1')
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => {
@@ -34,7 +36,7 @@ test('profiles the 118-unit castle siege after the first breaches', async ({ bro
     return { plan: { ...plan, bricks }, world: { ...battle, paused: true }, prompt: plan.prompt, masonryCue, elapsed: battle.elapsedSeconds, removed: plan.bricks.length - bricks.length }
   })
   await fixturePage.close()
-  expect(draft.world.entities).toHaveLength(118)
+  expect(draft.world.entities).toHaveLength(200)
   expect(draft.removed).toBeGreaterThan(0)
   await page.addInitScript(snapshot => {
     localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
@@ -45,6 +47,13 @@ test('profiles the 118-unit castle siege after the first breaches', async ({ bro
   await page.goto('./?preset=robot')
   await expect(page.getByRole('button', { name: '继续世界', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '全屏观战', exact: true }).click()
+  const collectCpuProfile = process.env.CASTLE_PROFILE_TRACE === '1'
+  const cpuSession = cpuSlowdown > 1 || collectCpuProfile ? await page.context().newCDPSession(page) : undefined
+  await cpuSession?.send('Emulation.setCPUThrottlingRate', { rate: cpuSlowdown })
+  if (collectCpuProfile) {
+    await cpuSession!.send('Profiler.enable')
+    await cpuSession!.send('Profiler.start')
+  }
   await page.getByRole('button', { name: '继续世界', exact: true }).click()
   await expect(page.getByRole('button', { name: '暂停世界', exact: true })).toBeVisible()
   const metrics = await page.evaluate(async () => {
@@ -53,19 +62,48 @@ test('profiles the 118-unit castle siege after the first breaches', async ({ bro
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
     const { gl, scene } = _roots.get(canvas)!.store.getState()
     const projectiles = scene.getObjectByName('combat-projectile-batch')
+    const combatNumbers = scene.getObjectByName('world-combat-numbers')
+    const actorBatch = scene.getObjectByName('world-unit-model-batch')
+    const speechOverlay = document.querySelector('.world-entity-speech-overlay')
     const frames: number[] = []
     const calls: number[] = []
     let peakProjectileLayers = 0
+    let peakCombatNumbers = 0
+    let peakCombatNumberPages = 0
+    let peakDistantUnits = 0
+    let peakActionSpeechBubbles = 0
+    let measureStorage = false
+    let projectWrites = 0
+    let compatibilityWrites = 0
+    const put = IDBObjectStore.prototype.put
+    const setItem = Storage.prototype.setItem
+    IDBObjectStore.prototype.put = function (value, key) {
+      if (measureStorage && this.name === 'project-content') projectWrites += 1
+      if (measureStorage && key === 'workspace-draft:v1') compatibilityWrites += 1
+      return put.call(this, value, key)
+    }
+    Storage.prototype.setItem = function (key, value) {
+      if (measureStorage && key === 'brick-flow-agent:workspace-draft:v1') compatibilityWrites += 1
+      return setItem.call(this, key, value)
+    }
     const percentile = (values: number[], percentile: number) => values.sort((a, b) => a - b)[Math.ceil(values.length * percentile) - 1]
     await new Promise<void>(resolve => {
       let start = 0, previous = 0
       const sample = (now: number) => {
         if (!start) start = now
         if (now - start >= 1500 && previous > 0) {
+          measureStorage = true
           frames.push(now - previous)
           calls.push(gl.info.render.calls)
           const layers = projectiles?.children.filter((layer: { visible: boolean }) => layer.visible).length ?? 0
           peakProjectileLayers = Math.max(peakProjectileLayers, layers)
+          const labelPages = combatNumbers?.children.filter((layer: { visible: boolean }) => layer.visible) ?? []
+          peakCombatNumberPages = Math.max(peakCombatNumberPages, labelPages.length)
+          peakCombatNumbers = Math.max(peakCombatNumbers, labelPages.reduce((sum: number, layer: { geometry: { instanceCount: number } }) =>
+            sum + layer.geometry.instanceCount, 0))
+          peakDistantUnits = Math.max(peakDistantUnits, actorBatch?.userData.distantUnits ?? 0)
+          peakActionSpeechBubbles = Math.max(peakActionSpeechBubbles,
+            speechOverlay?.querySelectorAll('[data-action-speech]').length ?? 0)
         }
         previous = now
         if (now - start < 8500) requestAnimationFrame(sample)
@@ -73,31 +111,51 @@ test('profiles the 118-unit castle siege after the first breaches', async ({ bro
       }
       requestAnimationFrame(sample)
     })
+    IDBObjectStore.prototype.put = put
+    Storage.prototype.setItem = setItem
     return {
-      samples: frames.length, peakProjectileLayers,
+      samples: frames.length, peakProjectileLayers, peakCombatNumbers, peakCombatNumberPages, peakDistantUnits, peakActionSpeechBubbles,
+      projectWrites, compatibilityWrites,
       medianFrameMs: percentile(frames, .5), p95FrameMs: percentile(frames, .95),
       medianDrawCalls: percentile(calls, .5), p95DrawCalls: percentile(calls, .95),
     }
   })
+  if (collectCpuProfile) {
+    const { profile } = await cpuSession!.send('Profiler.stop')
+    await writeFile(testInfo.outputPath('battle-profile.cpuprofile'), JSON.stringify(profile))
+  }
+  await cpuSession?.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+  await cpuSession?.detach()
   expect(metrics.samples).toBeGreaterThan(5)
   expect(metrics.medianDrawCalls).toBeGreaterThan(0)
   expect(metrics.peakProjectileLayers).toBeGreaterThan(0)
   expect(metrics.peakProjectileLayers).toBeLessThanOrEqual(12)
+  expect(metrics.peakCombatNumbers).toBeGreaterThan(10)
+  expect(metrics.peakCombatNumberPages).toBeLessThan(metrics.peakCombatNumbers)
+  expect(metrics.peakActionSpeechBubbles).toBe(0)
+  expect(metrics.projectWrites).toBeGreaterThan(0)
+  expect(metrics.compatibilityWrites).toBe(0)
+  if (cpuSlowdown > 1) expect(metrics.peakDistantUnits).toBeGreaterThan(0)
   expect(errors).toEqual([])
-  await writeFile(testInfo.outputPath('battle-profile.json'), JSON.stringify({ ...metrics, elapsed: draft.elapsed, removed: draft.removed }, null, 2))
+  await writeFile(testInfo.outputPath('battle-profile.json'), JSON.stringify({
+    ...metrics, cpuSlowdown, elapsed: draft.elapsed, removed: draft.removed,
+  }, null, 2))
   await page.screenshot({ path: testInfo.outputPath('castle-mid-battle.png') })
   // Replay a real breach cue independently of the moment at which the browser receives a new breach.
   expect(draft.masonryCue).toBeDefined()
   await page.evaluate(async cue => {
     const root = new URL('./src/', location.href).href
     const { firstPersonHudStore } = await import(root + 'stores/firstPersonHudStore.ts')
-    firstPersonHudStore.emitDebrisBurst({ ...cue, destroyedIds: new Set(cue.destroyedIds) })
+    const burst = { ...cue, destroyedIds: new Set(cue.destroyedIds) }
+    firstPersonHudStore.emitDebrisBurst(burst)
+    firstPersonHudStore.emitDebrisBurst({ ...burst, impact: { ...burst.impact, x: burst.impact.x + 2 } })
   }, draft.masonryCue!)
   await expect.poll(() => page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(resource => resource.name.includes('/@react-three_fiber.js'))!
     const { _roots } = await import(entry.name)
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
-    return Boolean(_roots.get(canvas)?.store.getState().scene.getObjectByName('siege-masonry-dust'))
+    const dust = _roots.get(canvas)?.store.getState().scene.getObjectByName('siege-masonry-dust')
+    return dust?.isInstancedMesh && dust.count >= 2
   }), { intervals: [30] }).toBe(true)
 
   // Give the animation monitor repeatable slow frame timestamps to verify both transitions.
@@ -116,6 +174,29 @@ test('profiles the 118-unit castle siege after the first breaches', async ({ bro
   await expect.poll(pixelRatio, { timeout: 12_000 }).toBeLessThan(initialRatio * .94)
   await page.getByRole('button', { name: '暂停世界', exact: true }).click()
   await expect.poll(pixelRatio).toBeGreaterThanOrEqual(initialRatio - 0.01)
+  await expect.poll(() => page.evaluate(async () => {
+    const entry = performance.getEntriesByType('resource').find(resource => resource.name.includes('/@react-three_fiber.js'))!
+    const { _roots } = await import(entry.name)
+    const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
+    return _roots.get(canvas)?.store.getState().scene.getObjectByName('world-unit-model-batch')?.userData.distantUnits
+  })).toBe(0)
   expect(errors).toEqual([])
 
+  await expect.poll(() => page.evaluate(async ({ elapsed, brickCount }) => {
+    const modulePath = new URL('./src/lib/projectStore.ts', location.href).href
+    const { projectStore } = await import(/* @vite-ignore */ modulePath)
+    const [index] = await projectStore.list()
+    const { snapshot } = await projectStore.read(index.id)
+    return {
+      paused: snapshot.world.paused,
+      advanced: snapshot.world.elapsedSeconds > elapsed,
+      entities: snapshot.world.entities.length,
+      damageRetained: snapshot.plan.bricks.length <= brickCount,
+    }
+  }, { elapsed: draft.elapsed, brickCount: draft.plan.bricks.length })).toEqual({
+    paused: true, advanced: true, entities: 200, damageRetained: true,
+  })
+  await page.reload()
+  await expect(page.getByRole('button', { name: '继续世界', exact: true })).toBeVisible()
+  await expect(page.getByText('200 个活动单位', { exact: true })).toBeVisible()
 })

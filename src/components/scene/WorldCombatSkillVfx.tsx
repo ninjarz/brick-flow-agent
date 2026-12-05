@@ -19,10 +19,22 @@ import {
   playShieldBlockSound,
   playSpellCastSound,
   playSwordSwingSound,
+  updateBattleAmbience,
 } from '../../lib/soundEffects'
+import { createBattleAudioMixer, type BattleSound, type BattleSoundCue } from '../../lib/worldBattleAudio'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import type { WorldEntity, WorldEvent } from '../../types/world'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
+
+const playBattleSound: Record<BattleSound, (gain: number) => void> = {
+  arrow: playArrowShotSound,
+  catapult: playCatapultLaunchSound,
+  explosion: playExplosionSound,
+  heal: playHealRepairSound,
+  shield: playShieldBlockSound,
+  spell: playSpellCastSound,
+  sword: playSwordSwingSound,
+}
 
 type ScheduledWorldSkillFx = {
   eventId: string
@@ -214,7 +226,7 @@ export const WorldCombatSkillVfx = ({
   const lastWorldTime = useRef(elapsedSeconds)
   const lastPausedFrame = useRef<{ events: WorldEvent[]; debrisVersion: number; elapsedSeconds: number }>()
 
-  const playedAudioIdsRef = useRef(new Set<string>())
+  const battleAudioRef = useRef<ReturnType<typeof createBattleAudioMixer>>()
   const debrisRef = useRef<DebrisFragment[]>([])
   const debrisDust = useRef<ScheduledWorldSkillFx[]>([])
   const debrisVersion = useRef(0)
@@ -251,7 +263,7 @@ export const WorldCombatSkillVfx = ({
     const dt = Math.min(delta, 0.05)
     if (elapsedSeconds < lastWorldTime.current) {
       visualTimeRef.current = elapsedSeconds
-      playedAudioIdsRef.current.clear()
+      battleAudioRef.current = createBattleAudioMixer()
       debrisRef.current = []
       debrisDust.current = []
       lastPausedFrame.current = undefined
@@ -268,6 +280,13 @@ export const WorldCombatSkillVfx = ({
     // even if simulation ticks slow down or stop at battle end.
     visualTimeRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.2, visualTimeRef.current + (paused ? 0 : dt)))
     const tNow = visualTimeRef.current
+    const audioCues: BattleSoundCue[] = []
+    const queueAudio = (id: string, kind: BattleSound, point: { x: number; y: number; z: number }) => {
+      const gain = getSpatialSoundGain(Math.hypot(
+        point.x - camera.position.x, point.y - camera.position.y, point.z - camera.position.z,
+      ))
+      audioCues.push({ id, kind, gain })
+    }
 
     const nextProjectiles: ActiveBoulder[] = []
     for (let i = 0; i < projectiles.length; i++) {
@@ -275,26 +294,7 @@ export const WorldCombatSkillVfx = ({
       const age = tNow - p.createdAtSeconds
       if (age < 0 || age >= p.lifetimeSeconds) continue
       const pos = sampleWorldProjectilePosition(p, tNow)
-      if (!paused && age < 0.25) {
-        const audioKey = `launch:${p.id}`
-        if (!playedAudioIdsRef.current.has(audioKey)) {
-          playedAudioIdsRef.current.add(audioKey)
-          if (playedAudioIdsRef.current.size > 200) {
-            playedAudioIdsRef.current.clear()
-            playedAudioIdsRef.current.add(audioKey)
-          }
-          const dist = Math.hypot(
-            pos.x - camera.position.x,
-            pos.y - camera.position.y,
-            pos.z - camera.position.z,
-          )
-          const gain = getSpatialSoundGain(dist)
-          if (gain > 0.01) {
-            if (p.kind === 'stone') playCatapultLaunchSound(gain)
-            else playArrowShotSound(gain)
-          }
-        }
-      }
+      if (!paused && age < .25) queueAudio(`launch:${p.id}`, p.kind === 'stone' ? 'catapult' : 'arrow', p.start)
       const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, tNow + 0.02))
       const invStep = 1 / 0.02
       let numericId = 0
@@ -317,28 +317,13 @@ export const WorldCombatSkillVfx = ({
       const fx = scheduled[i]
       const age = tNow - fx.startTimeSeconds
       if (age >= 0 && age < fx.durationSeconds) {
-        if (!paused && age < 0.25) {
-          const audioKey = `fx:${fx.eventId}`
-          if (!playedAudioIdsRef.current.has(audioKey)) {
-            playedAudioIdsRef.current.add(audioKey)
-            if (playedAudioIdsRef.current.size > 200) {
-              playedAudioIdsRef.current.clear()
-              playedAudioIdsRef.current.add(audioKey)
-            }
-            const dist = Math.hypot(
-              fx.x - camera.position.x,
-              fx.y - camera.position.y,
-              fx.z - camera.position.z,
-            )
-            const gain = getSpatialSoundGain(dist)
-            if (gain > 0.01) {
-              if (fx.kind === 'blast') playExplosionSound(gain)
-              else if (fx.kind === 'cleave') playSwordSwingSound(gain)
-              else if (fx.kind === 'shield-block') playShieldBlockSound(gain)
-              else if (fx.kind === 'heal' || fx.kind === 'revive') playHealRepairSound(gain)
-              else if (fx.playLightningCast) playSpellCastSound(gain)
-            }
-          }
+        if (!paused && age < .25) {
+          const kind: BattleSound | undefined = fx.kind === 'blast' ? 'explosion'
+            : fx.kind === 'cleave' ? 'sword'
+              : fx.kind === 'shield-block' ? 'shield'
+                : fx.kind === 'heal' || fx.kind === 'revive' ? 'heal'
+                  : fx.playLightningCast ? 'spell' : undefined
+          if (kind) queueAudio(`fx:${fx.eventId}`, kind, fx)
         }
         nextEffects.push({
           id: fx.id,
@@ -352,6 +337,13 @@ export const WorldCombatSkillVfx = ({
           age,
         })
       }
+    }
+
+    if (audioCues.length) {
+      battleAudioRef.current ??= createBattleAudioMixer()
+      const audio = battleAudioRef.current(tNow, audioCues)
+      if (audio?.selected) playBattleSound[audio.selected.kind](audio.selected.gain)
+      if (audio) updateBattleAmbience(audio.density)
     }
 
     debrisDust.current = debrisDust.current.filter(fx => tNow - fx.startTimeSeconds < fx.durationSeconds)

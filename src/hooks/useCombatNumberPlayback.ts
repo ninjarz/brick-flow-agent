@@ -36,8 +36,8 @@ export const useCombatNumberPlayback = <T extends PlaybackEntry>(
     }
   }, [candidates, elapsedSeconds, limit])
 
-  const finish = useCallback((key: string) => {
-    setActive(current => current.filter(item => item.key !== key))
+  const finish = useCallback((keys: string | ReadonlySet<string>) => {
+    setActive(current => current.filter(item => typeof keys === 'string' ? item.key !== keys : !keys.has(item.key)))
   }, [])
 
   return { active, finish }

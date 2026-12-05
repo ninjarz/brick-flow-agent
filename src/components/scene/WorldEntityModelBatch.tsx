@@ -1,21 +1,30 @@
 import { useFrame } from '@react-three/fiber'
 import { useLayoutEffect, useRef } from 'react'
-import { DynamicDrawUsage, InstancedMesh, Matrix4, type Mesh, type Group } from 'three'
+import { DynamicDrawUsage, InstancedMesh, Matrix4, PerspectiveCamera, Vector3, type Group } from 'three'
 
-import type { WorldEntityModelRegistry, WorldEntityRig } from '../../lib/worldEntityRig'
+import { updateWorldEntityRigJoints, updateWorldEntityRigRoot, type WorldEntityModelRegistry, type WorldEntityRig } from '../../lib/worldEntityRig'
+import { getDistantWorldEntityVisual } from '../../lib/worldEntityVisual'
+
+type BatchEntry = WorldEntityRig['parts'][string][number] & { rig: WorldEntityRig; distant: boolean }
 
 type Batch = { mesh: InstancedMesh; capacity: number; ids: string[] }
 
-export function WorldEntityModelBatch({ registry, onSelect }: {
+export function WorldEntityModelBatch({ registry, renderScale, selectedId, onSelect }: {
   registry: WorldEntityModelRegistry
+  renderScale: number
+  selectedId?: string
   onSelect?: (id: string) => void
 }) {
+  const adaptiveDetail = renderScale < 1
   const groupRef = useRef<Group>(null)
   const batches = useRef(new Map<string, Batch>())
-  const groups = useRef(new Map<string, Array<{ mesh: Mesh; id: string }>>())
+  const groups = useRef(new Map<string, BatchEntry[]>())
   const lastRigs = useRef<WorldEntityRig[]>([])
+  const lastAdaptive = useRef(false)
   const inverse = useRef(new Matrix4())
   const matrix = useRef(new Matrix4())
+  const batchToCamera = useRef(new Matrix4())
+  const anchorPosition = useRef(new Vector3())
 
   useLayoutEffect(() => {
     const activeBatches = batches.current
@@ -31,19 +40,56 @@ export function WorldEntityModelBatch({ registry, onSelect }: {
     }
   }, [])
 
+  // Pick the current frame's detail level after root motion and before limb animation.
+  useFrame(({ camera, size }) => {
+    const group = groupRef.current
+    if (!group) return
+    group.updateWorldMatrix(true, false)
+    inverse.current.copy(group.matrixWorld).invert()
+    if (adaptiveDetail) {
+      camera.updateWorldMatrix(true, false)
+      batchToCamera.current.multiplyMatrices(camera.matrixWorldInverse, group.matrixWorld)
+    }
+    const halfPixelHeight = camera.projectionMatrix.elements[5] * size.height / 2
+    const minimumDetailPixels = 38 / renderScale
+    let distantUnits = 0
+    for (const rig of registry.values()) {
+      updateWorldEntityRigRoot(rig, inverse.current, group)
+      let distant = false
+      if (adaptiveDetail && rig.visual && rig.id !== selectedId) {
+        const pos = anchorPosition.current.setFromMatrixPosition(rig.rootMatrix).applyMatrix4(batchToCamera.current)
+        const height = halfPixelHeight * rig.visual.height
+        const pixels = camera instanceof PerspectiveCamera ? height / Math.max(.01, -pos.z) : height
+        distant = pixels < minimumDetailPixels + (rig.distant ? 7 : 0)
+      }
+      rig.distant = distant
+      if (distant) distantUnits += 1
+    }
+    group.userData.distantUnits = distantUnits
+  }, -2.5)
+
   useFrame(() => {
     const group = groupRef.current
     if (!group) return
     const allBatches = batches.current
     const currentGroups = groups.current
     const rigs = Array.from(registry.values())
-    if (rigs.length !== lastRigs.current.length || rigs.some((rig, index) => rig !== lastRigs.current[index])) {
+    if (lastAdaptive.current !== adaptiveDetail || rigs.length !== lastRigs.current.length
+      || rigs.some((rig, index) => rig !== lastRigs.current[index])) {
       lastRigs.current = rigs
+      lastAdaptive.current = adaptiveDetail
       currentGroups.clear()
       for (const rig of rigs) {
-        for (const [key, meshes] of Object.entries(rig.meshes)) {
+        for (const [key, meshes] of Object.entries(rig.parts)) {
           const entries = currentGroups.get(key) ?? []
-          for (const mesh of meshes) entries.push({ mesh, id: rig.id })
+          for (const part of meshes) entries.push({ ...part, rig, distant: false })
+          currentGroups.set(key, entries)
+        }
+        if (adaptiveDetail && rig.visual) {
+          const mesh = getDistantWorldEntityVisual(rig.visual.role, rig.visual.faction)
+          const key = `distant:${mesh.geometry.id}`
+          const entries = currentGroups.get(key) ?? []
+          entries.push({ mesh, rig, parent: rig.rootMatrix, distant: true })
           currentGroups.set(key, entries)
         }
       }
@@ -54,15 +100,7 @@ export function WorldEntityModelBatch({ registry, onSelect }: {
         allBatches.delete(key)
       }
     }
-    group.updateWorldMatrix(true, false)
-    inverse.current.copy(group.matrixWorld).invert()
-    for (const { model, anchor } of rigs) {
-      // The source rig is detached, so the renderer never walks the same bones twice.
-      anchor.updateWorldMatrix(true, false)
-      model.updateMatrix()
-      model.matrixWorld.multiplyMatrices(anchor.matrixWorld, model.matrix)
-      for (const child of model.children) child.updateMatrixWorld(true)
-    }
+    for (const rig of rigs) updateWorldEntityRigJoints(rig)
     for (const [key, entries] of currentGroups) {
       let batch = allBatches.get(key)
       if (!batch || batch.capacity < entries.length) {
@@ -72,6 +110,7 @@ export function WorldEntityModelBatch({ registry, onSelect }: {
         const capacity = 2 ** Math.ceil(Math.log2(entries.length))
         const mesh = new InstancedMesh(source.geometry, source.material, capacity)
         mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+        if (entries[0].distant) mesh.name = 'world-distant-unit-batch'
         mesh.castShadow = source.castShadow
         mesh.receiveShadow = source.receiveShadow
         mesh.frustumCulled = false
@@ -82,19 +121,20 @@ export function WorldEntityModelBatch({ registry, onSelect }: {
       }
       let count = 0
       for (const entry of entries) {
-        if (!entry.mesh.visible) continue
-        batch.mesh.setMatrixAt(count, matrix.current.multiplyMatrices(inverse.current, entry.mesh.matrixWorld))
-        batch.ids[count] = entry.id
+        if (!entry.mesh.visible || entry.rig.distant !== entry.distant) continue
+        batch.mesh.setMatrixAt(count, entry.local ? matrix.current.multiplyMatrices(entry.parent, entry.local) : entry.parent)
+        batch.ids[count] = entry.rig.id
         count += 1
       }
       batch.ids.length = count
       batch.mesh.count = count
+      batch.mesh.visible = count > 0
       batch.mesh.boundingSphere = null
       if (count > 0) batch.mesh.instanceMatrix.needsUpdate = true
     }
   }, -1)
 
-  return <group ref={groupRef} onClick={onSelect ? event => {
+  return <group ref={groupRef} name="world-unit-model-batch" onClick={onSelect ? event => {
     if (event.instanceId === undefined) return
     const id = (event.object.userData.entityIds as string[] | undefined)?.[event.instanceId]
     if (!id) return

@@ -2,7 +2,7 @@ import type { WorldEntity } from '../types/world'
 import { createWorldEntity } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { describe, expect, it } from 'vitest'
-import { layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
+import { isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
 
 const overlaps = (
   left: ReturnType<typeof layoutWorldSpeechBubbles>[number]['rect'],
@@ -110,10 +110,20 @@ describe('world speech bubble layout', () => {
     }))
     speakers[5].speech = { message: 'scenario-dialogue', text: 'Hold the gate.', expiresAtSeconds: 10 }
     speakers[0].speech = { message: 'move', expiresAtSeconds: 10 }
+    speakers[3].speech = { message: 'attack', expiresAtSeconds: 10 }
     speakers[6].speech = { message: 'follow', expiresAtSeconds: 10 }
 
     expect(selectWorldSpeechEntities(speakers, 'actor-7', 8, 2).map(({ id }) => id))
       .toEqual(['actor-7', 'actor-5', 'actor-1', 'actor-2'])
+
+    expect(selectWorldSpeechEntities(speakers, 'actor-7', 8, 2, new Set(['actor-4', 'actor-6'])).map(({ id }) => id))
+      .toEqual(['actor-7', 'actor-5', 'actor-4', 'actor-6'])
   })
 
+  it('keeps combat bubbles stable across small camera movements', () => {
+    expect(isWorldActionSpeechClose(76, false)).toBe(true)
+    expect(isWorldActionSpeechClose(70, true)).toBe(true)
+    expect(isWorldActionSpeechClose(63, true)).toBe(false)
+    expect(isWorldActionSpeechClose(70, false)).toBe(false)
+  })
 })

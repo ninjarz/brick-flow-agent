@@ -4,7 +4,7 @@ import { Vector3 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import type { BattleFocusPoint } from '../../lib/worldBattleFocus'
 
-export const BattleFocusCamera = ({ focus }: { focus?: BattleFocusPoint }) => {
+export const BattleFocusCamera = ({ focus, onInterrupt }: { focus?: BattleFocusPoint; onInterrupt?: () => void }) => {
   const { camera, controls, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
   const transition = useRef<{
@@ -26,14 +26,14 @@ export const BattleFocusCamera = ({ focus }: { focus?: BattleFocusPoint }) => {
       fromTarget: orbit.target.clone(), fromCamera: camera.position.clone(),
       toTarget: target, toCamera: target.clone().add(offset), progress: 0,
     }
-    const interrupt = () => { transition.current = undefined }
+    const interrupt = () => { transition.current = undefined; onInterrupt?.() }
     orbit.addEventListener('start', interrupt)
     invalidate()
     return () => {
       orbit.removeEventListener('start', interrupt)
-      interrupt()
+      transition.current = undefined
     }
-  }, [camera, focus, invalidate, orbit])
+  }, [camera, focus, invalidate, onInterrupt, orbit])
 
   useFrame((_state, dt) => {
     const move = transition.current

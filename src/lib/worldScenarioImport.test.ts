@@ -10,6 +10,7 @@ import { createBuildGraph, getBlockingBuildPlanIssues, makeBrick, validateBuildP
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
 import { createWorldObstacleIndex } from './worldObstacleIndex'
 import { resolveStructuralHitDestruction } from './worldDestruction'
+import { getWorldEntityCollisionRadius } from './worldEntityCollision'
 import { hasWorldLineOfSight, isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from './worldSimulation'
 
 const deterministicIds = () => {
@@ -298,6 +299,30 @@ describe('world scenario import', () => {
     }
   })
 
+  it('gives the 82 castle reinforcements clear spawn space', () => {
+    const { plan, world } = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
+    const previousCounts: Record<string, number> = {
+      'blue-knight': 18, 'blue-priest': 7, 'blue-mage': 2, 'blue-courtyard-archer': 0,
+      'red-knight': 33, 'red-priest': 5, 'red-mage': 2, 'red-archer': 11,
+    }
+    const reinforcements = world.entities.filter(({ id }) => {
+      const match = /^siege-(.+)-(\d+)$/.exec(id)
+      if (!match || previousCounts[match[1]] === undefined) return false
+      return Number(match[2]) > previousCounts[match[1]]
+    })
+    expect(reinforcements).toHaveLength(82)
+    const spawnIssues: string[] = []
+    for (const unit of reinforcements) {
+      if (isWorldEntityGroundPointBlockedByBricks(unit, unit.transform, plan.bricks)) spawnIssues.push(unit.name + ' / bricks')
+      const overlap = world.entities.find(other => other.id !== unit.id
+        && Math.abs(unit.transform.y - other.transform.y) < 1
+        && Math.hypot(unit.transform.x - other.transform.x, unit.transform.z - other.transform.z)
+          < getWorldEntityCollisionRadius(unit) + getWorldEntityCollisionRadius(other) - .02)
+      if (overlap) spawnIssues.push(unit.name + ' / ' + overlap.name)
+    }
+    expect(spawnIssues).toEqual([])
+  })
+
   it('keeps the castle rampart grounded when its three independently targeted gates are breached', () => {
     const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
     const { plan } = asset
@@ -405,8 +430,10 @@ describe('world scenario import', () => {
     await loadLDrawGeneratedVisual(['3001', '3002', '3003', '3004', '3007'])
     const asset = createDefaultWorldScenarios('zh-CN').find(({ id }) => id === 'scenario-castle-siege')!
     const { plan, world } = startWorldScenario(asset, deterministicIds())!
-    const archers = world.entities.filter(({ definitionId, factionId }) => definitionId === 'archer' && factionId === 'blue')
-    expect(world.entities).toHaveLength(118)
+    const archers = world.entities.filter(({ definitionId, factionId, transform }) => definitionId === 'archer' && factionId === 'blue' && transform.y > 0)
+    expect(world.entities).toHaveLength(200)
+    expect(world.entities.filter(({ factionId }) => factionId === 'blue')).toHaveLength(100)
+    expect(world.entities.filter(({ factionId }) => factionId === 'red')).toHaveLength(100)
     expect(archers).toHaveLength(28)
     const bounds = createWorldObstacleIndex(plan.bricks).bounds
     const { body } = worldEntityDefinitionById.get('archer')!

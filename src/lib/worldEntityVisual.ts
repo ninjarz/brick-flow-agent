@@ -103,6 +103,65 @@ const mergeColoredMeshes = (meshes: Mesh[], ghost: boolean): Mesh => {
 }
 
 const moulds = new Map<string, BufferGeometry>()
+const distantModels = new Map<string, Mesh>()
+
+export function getDistantWorldEntityVisual(role: string, faction: string) {
+  const key = `${role}:${faction}`
+  const cached = distantModels.get(key)
+  if (cached) return cached
+  const palette = getWorldFactionPalette(faction)
+  const parts: Mesh[] = []
+  const piece = (geometry: BufferGeometry, color: string, x: number, y: number, z: number) => {
+    const mesh = new Mesh(geometry, new MeshStandardMaterial({ color }))
+    mesh.position.set(x, y, z)
+    parts.push(mesh)
+    return mesh
+  }
+  const box = (w: number, h: number, d: number, color: string, x: number, y: number, z: number) =>
+    piece(new BoxGeometry(w, h, d), color, x, y, z)
+  if (role === 'catapult') {
+    box(2.5, .58, 3.35, palette.catapultHull, 0, .73, 0)
+    for (const x of [-1.23, 1.23]) for (const z of [-.96, .96]) {
+      piece(new CylinderGeometry(.56, .56, .31, 8), '#34323a', x, .56, z).rotation.z = Math.PI / 2
+    }
+    box(.31, 2.1, .29, '#855735', 0, 1.58, -.35).rotation.x = -.55
+    piece(new SphereGeometry(.43, 7, 5), '#616e80', 0, 2.55, -.88)
+    box(1, .8, .63, palette.knightTunic, 0, 1.43, .88)
+    piece(new CylinderGeometry(.31, .31, .5, 7), '#efc59c', 0, 2.05, .88)
+  } else {
+    const archer = role === 'archer'
+    const mage = role === 'mage'
+    const priest = role === 'priest'
+    const shirt = mage ? '#413361' : priest ? '#e7ddc1' : archer ? palette.archerTunic : palette.knightTunic
+    const trousers = archer ? '#55402d' : '#293443'
+    for (const x of [-.43, .43]) box(.76, 1.94, .85, trousers, x, .97, 0)
+    box(1.67, 1.65, .97, shirt, 0, 2.7, 0)
+    for (const x of [-1, 1]) box(.42, 1.3, .49, shirt, x, 2.73, .18)
+    box(archer ? 1.81 : 2.13, archer ? 1.72 : 2.45, .16, palette.cape, 0, archer ? 2.42 : 2.05, -.55)
+    piece(new CylinderGeometry(.66, .66, .98, 8), '#efc59c', 0, 4.1, 0)
+    piece(new CylinderGeometry(.67, .76, .37, 8), archer ? '#456445'
+      : mage ? '#423361' : priest ? '#d1ccc0' : '#47332b', 0, 4.8, -.06)
+    if (archer) {
+      piece(new TorusGeometry(.68, .085, 4, 8, Math.PI), '#73492b', -1.03, 2.65, .34).rotation.z = -Math.PI / 2
+      box(.29, 1.67, .41, '#73492b', .7, 3.1, -.72).rotation.z = -.23
+    } else if (mage || priest) {
+      box(.15, 2.5, .15, '#73492b', -.98, 2.52, .45)
+      piece(new OctahedronGeometry(.23), mage ? '#a674ed' : '#70c7cf', -.98, 3.86, .45)
+      if (mage) piece(new CylinderGeometry(.08, .76, .78, 8), '#423361', 0, 5.06, -.06)
+    } else {
+      box(.17, 1.4, .1, '#c9d1d6', -1.08, 3.1, .48).rotation.z = .24
+      piece(new CylinderGeometry(.66, .66, .13, 8), '#b49657', .97, 2.47, .43).rotation.x = Math.PI / 2
+    }
+  }
+  const model = mergeColoredMeshes(parts, false)
+  for (const part of parts) {
+    part.geometry.dispose()
+    const material = part.material as MeshStandardMaterial
+    material.dispose()
+  }
+  distantModels.set(key, model)
+  return model
+}
 const mouldCenters = new Map<string, Vector3>()
 // Source frames for the wrist and grip references in 3818/3819/3820.dat.
 const handPartOrigins: Record<string, [number, number, number]> = {
@@ -348,7 +407,15 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const hairGeometry = moulds.get(hair)!
   hairGeometry.computeBoundingBox()
   const hairHeight = hairGeometry.boundingBox!.max.y - hairGeometry.boundingBox!.min.y
-  staticBodyMeshes.push(native(root, hair, archer ? '#83472b' : (priest || mage) ? '#d1ccc0' : '#47332b', 0, 5.08 - hairHeight / 2, -.025))
+  staticBodyMeshes.push(native(root, hair, archer ? '#83472b' : (priest || mage) ? '#d1ccc0' : '#47332b', 0,
+    (archer ? 4.96 : 5.08) - hairHeight / 2, -.025))
+  if (archer) {
+    const cap = add(root, new SphereGeometry(.78, 16, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#456445', 0, 4.77, -.08)
+    cap.scale.set(1.02, .41, 1.07)
+    const brim = add(root, new CylinderGeometry(.83, .89, .1, 16), '#334e36', 0, 4.78, -.04)
+    brim.rotation.z = -.09
+    staticBodyMeshes.push(cap, brim)
+  }
   if (mage) {
     staticBodyMeshes.push(
       add(root, new CylinderGeometry(.98, 1.06, .13, 24), '#302448', 0, 4.79, .035),
@@ -365,7 +432,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   capeGeometry.computeBoundingBox()
   const capeSize = capeGeometry.boundingBox!.getSize(new Vector3())
   const cape = native(root, '50231c01', capeColor, 0, 2.2, -.48)
-  cape.scale.set(2.45 / capeSize.x, 2.55 / capeSize.y, 1)
+  cape.scale.set((archer ? 1.98 : 2.45) / capeSize.x, (archer ? 1.88 : 2.55) / capeSize.y, 1)
   staticBodyMeshes.push(cape)
   // Minifigure faces +Z: character's right side is -X (holds weapon), left side is +X (holds shield).
   for (const [side, x, part] of [['left', .96, '3818'], ['right', -.96, '3819']] as const) {
@@ -455,13 +522,15 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     }
   }
   if (archer) {
-    const quiver = add(root, new CylinderGeometry(.23, .2, 1.3, 10), '#6c4025', .65, 2.8, -.78)
-    quiver.rotation.z = -.2
-    staticBodyMeshes.push(quiver)
-    for (const x of [.55, .7, .85]) {
+    const quiver = add(root, new CylinderGeometry(.25, .19, 1.57, 10), '#73492b', .6, 3.01, -.84)
+    quiver.rotation.z = -.31
+    const rim = add(root, new CylinderGeometry(.27, .27, .12, 10), '#c09356', .83, 3.75, -.84)
+    rim.rotation.z = quiver.rotation.z
+    staticBodyMeshes.push(quiver, rim)
+    for (const [x, z] of [[.78, -.94], [.9, -.78], [.99, -.9]]) {
       staticBodyMeshes.push(
-        add(root, new CylinderGeometry(.018, .018, .75, 5), '#c8b58a', x, 3.5, -.78),
-        add(root, new BoxGeometry(.09, .23, .04), '#ddd0ad', x, 3.85, -.78),
+        add(root, new CylinderGeometry(.023, .023, .78, 5), '#c8b58a', x, 3.98, z),
+        add(root, new BoxGeometry(.13, .27, .045), '#ece0b8', x, 4.31, z),
       )
     }
   }

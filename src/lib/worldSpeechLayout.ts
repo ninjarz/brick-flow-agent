@@ -174,15 +174,26 @@ const battleMilestones = new Set<NonNullable<WorldEntity['speech']>['message']>(
   'combat-victory', 'revive-success', 'revived',
 ])
 
+export const isWorldActionSpeech = (speech: WorldEntity['speech']) => Boolean(speech && (
+  speech.message !== 'scenario-dialogue' && !speech.message.startsWith('chat-')
+))
+
+// Use separate thresholds so camera drift at the edge of a close-up won't flash bubbles.
+export const isWorldActionSpeechClose = (projectedHeight: number, wasClose: boolean) =>
+  projectedHeight >= (wasClose ? 64 : 76)
+
 /** Keep dense crowds readable while preserving the selected actor and authored/AI dialogue. */
 export const selectWorldSpeechEntities = (
   entities: WorldEntity[],
   selectedId?: string,
   limit = 8,
   ambientLimit = limit,
+  closeActionSpeakers?: ReadonlySet<string>,
 ) => {
   const candidates = entities
-    .filter((entity) => entity.speech && entity.health > 0)
+    .filter((entity) => entity.speech && entity.health > 0 && (
+      entity.id === selectedId || !closeActionSpeakers || !isWorldActionSpeech(entity.speech) || closeActionSpeakers.has(entity.id)
+    ))
     .map((entity, index) => {
       const message = entity.speech?.message
       const priority = entity.id === selectedId ? 0

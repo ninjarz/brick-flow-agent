@@ -1,9 +1,9 @@
-import { worldMasonryDustSeconds } from '../../lib/worldDestruction'
-import { ImpactDust } from './ImpactDust'
+import { ImpactDustBatch } from './ImpactDust'
 import { DoubleSide } from 'three'
 import type { ActiveBoulder, CatapultVec3, DebrisFragment } from '../../lib/catapultBallistics'
 import { LightningBatch } from './LightningBatch'
 import { ProjectileBatch } from './ProjectileBatch'
+import { CombatSparkBatch } from './CombatSparkBatch'
 import { DebrisBatch } from './DebrisBatch'
 
 export type SkillVfxEvent = {
@@ -19,17 +19,6 @@ export type SkillVfxEvent = {
   end?: CatapultVec3
 }
 
-const SPARK_OFFSETS: [number, number, number][] = [
-  [0.9, 0.2, 0.4],
-  [-0.85, 0.5, 0.6],
-  [0.5, 0.8, -0.8],
-  [-0.6, 0.3, -0.75],
-  [1.1, 0.65, -0.2],
-  [-1.05, 0.75, 0.15],
-  [0.15, 0.95, 0.95],
-  [-0.2, 0.4, -1.05],
-]
-
 export const ThirdPersonSkillVfx = ({
   projectiles,
   effects,
@@ -43,6 +32,8 @@ export const ThirdPersonSkillVfx = ({
     <group>
       <LightningBatch effects={effects} />
       <ProjectileBatch projectiles={projectiles} />
+      <CombatSparkBatch effects={effects} />
+      <ImpactDustBatch effects={effects} />
 
       {/* Multi-layered class skill impact effects */}
       {effects.map((fx) => {
@@ -65,17 +56,6 @@ export const ThirdPersonSkillVfx = ({
                     <meshBasicMaterial color="#f0f9ff" transparent opacity={alpha * 0.95} side={DoubleSide} depthWrite={false} />
                   </mesh>
                 </group>
-                {SPARK_OFFSETS.slice(0, 6).map(([sx, sy, sz], idx) => (
-                  <mesh
-                    key={idx}
-                    position={[sx * (0.6 + t * 1.7), sy * (0.4 + t * 1.1), Math.abs(sz) * (0.6 + t * 1.7)]}
-                    scale={[0.14 * (1 - t), 0.14 * (1 - t), 0.14 * (1 - t)]}
-                    raycast={() => null}
-                  >
-                    <octahedronGeometry args={[1, 0]} />
-                    <meshBasicMaterial color="#bae6fd" transparent opacity={alpha} depthWrite={false} />
-                  </mesh>
-                ))}
               </group>
             </group>
           )
@@ -100,15 +80,6 @@ export const ThirdPersonSkillVfx = ({
                 <meshBasicMaterial color={revive ? '#facc15' : '#34d399'} transparent opacity={(1 - t) * .88}
                   side={DoubleSide} depthWrite={false} />
               </mesh>
-              {SPARK_OFFSETS.slice(0, revive ? 8 : 4).map(([sx, sy, sz], idx) => (
-                <mesh key={idx}
-                  position={[sx * (.8 + t), .3 + sy * 1.5 + t * (revive ? 4.8 : 2.8), sz * (.8 + t)]}
-                  scale={.16 * (1 - t * .5)} raycast={() => null}>
-                  <octahedronGeometry args={[1, 0]} />
-                  <meshBasicMaterial color={revive ? '#fef08a' : '#a7f3d0'}
-                    transparent opacity={(1 - t) * .95} depthWrite={false} />
-                </mesh>
-              ))}
             </group>
           )
         }
@@ -126,17 +97,6 @@ export const ThirdPersonSkillVfx = ({
                 <ringGeometry args={[0.62, 0.86, 18]} />
                 <meshBasicMaterial color="#fef08a" transparent opacity={alpha * 0.65} side={DoubleSide} depthWrite={false} />
               </mesh>
-              {SPARK_OFFSETS.slice(0, 4).map(([sx, sy, sz], idx) => (
-                <mesh
-                  key={idx}
-                  position={[sx * t * 0.72, sy * t * 0.65, Math.abs(sz) * t * 0.55]}
-                  scale={[0.075 * alpha, 0.075 * alpha, 0.075 * alpha]}
-                  raycast={() => null}
-                >
-                  <octahedronGeometry args={[1, 0]} />
-                  <meshBasicMaterial color={idx % 2 === 0 ? '#fef08a' : '#bae6fd'} transparent opacity={alpha * 0.85} depthWrite={false} />
-                </mesh>
-              ))}
             </group>
           )
         }
@@ -151,17 +111,6 @@ export const ThirdPersonSkillVfx = ({
                 <ringGeometry args={[.6, .95, 20]} />
                 <meshBasicMaterial color="#34d399" transparent opacity={alpha * 0.85} side={DoubleSide} depthWrite={false} />
               </mesh>
-              {SPARK_OFFSETS.slice(0, 5).map(([sx, sy, sz], idx) => (
-                <mesh
-                  key={idx}
-                  position={[sx * t * 1.5, sy * t * 1.4, sz * t * 1.5]}
-                  scale={[0.11 * alpha, 0.11 * alpha, 0.11 * alpha]}
-                  raycast={() => null}
-                >
-                  <octahedronGeometry args={[1, 0]} />
-                  <meshBasicMaterial color="#a7f3d0" transparent opacity={alpha} depthWrite={false} />
-                </mesh>
-              ))}
             </group>
           )
         }
@@ -194,11 +143,7 @@ export const ThirdPersonSkillVfx = ({
           )
         }
 
-        if (fx.kind === 'collapse-dust' || fx.kind === 'masonry-dust') {
-          const masonry = fx.kind === 'masonry-dust'
-          return <ImpactDust key={fx.id} {...fx} progress={Math.min(1, fx.age / (masonry ? worldMasonryDustSeconds : 1.45))}
-            seed={fx.id} heated={false} masonry={masonry} />
-        }
+        if (fx.kind === 'collapse-dust' || fx.kind === 'masonry-dust') return null
 
         // A fast flash and ring lead into the longer-lived dust plume.
         const duration = 0.68
@@ -218,7 +163,6 @@ export const ThirdPersonSkillVfx = ({
               <torusGeometry args={[1, 0.11, 8, 28]} />
               <meshBasicMaterial color="#f97316" transparent opacity={(1 - t) * 0.85} depthWrite={false} />
             </mesh>}
-            <ImpactDust x={0} y={0} z={0} progress={Math.min(1, fx.age / .95)} radius={fx.radius} seed={fx.id} heated />
           </group>
         )
       })}

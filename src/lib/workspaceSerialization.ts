@@ -21,15 +21,15 @@ export const createWorkspaceSerializer = (
       cachedPlanJson = stringify(plan)
     }
     const promptJson = stringify(prompt)
-    const worldJson = stringify(world)
     const prefix = `{"schemaVersion":2,"savedAt":${savedAt},"prompt":${promptJson},"plan":`
     const middle = ',"world":'
-    const totalLength = prefix.length + cachedPlanJson.length + middle.length + worldJson.length + 1
     const value: WorkspaceStorageValue = { schemaVersion: 2, savedAt, prompt, plan, world }
+    const available = inlineLimit - prefix.length - cachedPlanJson.length - middle.length - 1
+    if (available < 2) return { value, serialized: undefined }
+    const worldJson = stringify(world)
     return {
       value,
-      totalLength,
-      serialized: totalLength <= inlineLimit
+      serialized: worldJson.length <= available
         ? `${prefix}${cachedPlanJson}${middle}${worldJson}}`
         : undefined,
     }

@@ -1,10 +1,23 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Box3, Mesh, MeshStandardMaterial, Vector3 } from 'three'
-import { createWorldEntityVisual, loadMinifigureMoulds } from './worldEntityVisual'
+import { Box3, Group, Matrix4, Mesh, MeshStandardMaterial, Vector3 } from 'three'
+import { createWorldEntityVisual, getDistantWorldEntityVisual, loadMinifigureMoulds } from './worldEntityVisual'
+import { registerWorldEntityRig, updateWorldEntityRigJoints, updateWorldEntityRigRoot, type WorldEntityModelRegistry } from './worldEntityRig'
 
 beforeAll(async () => { await loadMinifigureMoulds() })
 
 describe('native minifigure actors', () => {
+  it.each(['knight', 'archer', 'mage', 'priest', 'catapult'])('shares a lightweight, grounded %s silhouette', role => {
+    const distant = getDistantWorldEntityVisual(role, 'blue')
+    const detailed = createWorldEntityVisual(role, 'blue')
+    let detailedVertices = 0
+    detailed.traverse(part => {
+      if (part instanceof Mesh && part.visible) detailedVertices += part.geometry.index?.count ?? part.geometry.getAttribute('position').count
+    })
+    expect(distant.geometry.getAttribute('position').count).toBeLessThan(detailedVertices / 8)
+    expect(new Box3().setFromObject(distant).min.y).toBeCloseTo(0)
+    expect(getDistantWorldEntityVisual(role, 'blue')).toBe(distant)
+    expect(getDistantWorldEntityVisual(role, 'red')).not.toBe(distant)
+  })
   it.each(['knight', 'archer', 'priest'])('assembles grounded %s figures at the existing actor scale', id => {
     const model = createWorldEntityVisual(id)
     const bounds = new Box3().setFromObject(model)
@@ -21,6 +34,49 @@ describe('native minifigure actors', () => {
     const meshes: Mesh[] = []
     first.traverse(object => { if (object instanceof Mesh) meshes.push(object) })
     expect(meshes.some(mesh => mesh.geometry.getAttribute('position').count > 1000)).toBe(true)
+  })
+
+  it.each(['knight', 'catapult'])('matches hierarchical poses when batching the %s model', role => {
+    const model = createWorldEntityVisual(role)
+    const scene = new Group()
+    const root = new Group()
+    const pivot = new Group()
+    const anchor = new Group()
+    const batch = new Group()
+    scene.rotation.y = .55
+    scene.position.set(4, 2, 7)
+    root.position.set(3, 7.2, -4)
+    root.rotation.y = -.4
+    pivot.position.y = 2.2
+    anchor.position.y = -2.2
+    scene.add(root, batch)
+    root.add(pivot)
+    pivot.add(anchor)
+    const animatedParts = role === 'catapult'
+      ? [model.getObjectByName('throwing-arm')!, ...['front-axle', 'rear-axle'].flatMap(name => model.getObjectByName(name)!.children)]
+      : ['left-leg', 'right-leg', 'left-arm', 'right-arm'].map(name => model.getObjectByName(name)!)
+    const registry: WorldEntityModelRegistry = new Map()
+    const unregister = registerWorldEntityRig(registry, role, model, anchor, animatedParts, undefined, { root, pivot })
+    const rig = registry.get(model)!
+    expect(rig.pose).toBeDefined()
+    anchor.add(model)
+    for (const angle of [-.8, .37]) {
+      animatedParts.forEach((object, index) => { object.rotation.x = angle + index * .13 })
+      root.position.z += .6
+      pivot.rotation.set(.3, angle, .18)
+      if (angle > 0) batch.position.set(-2, 0, 2)
+      scene.updateMatrixWorld(true)
+      const inverse = batch.matrixWorld.clone().invert()
+      updateWorldEntityRigRoot(rig, inverse, batch)
+      updateWorldEntityRigJoints(rig)
+      for (const { mesh, parent, local } of Object.values(rig.parts).flat()) {
+        const actual = local ? parent.clone().multiply(local) : parent
+        const expected = new Matrix4().multiplyMatrices(inverse, mesh.matrixWorld)
+        expect(actual.elements.every((value, index) => Math.abs(value - expected.elements[index]) < 1e-9)).toBe(true)
+      }
+    }
+    unregister()
+    expect(registry.size).toBe(0)
   })
   it('builds a grounded mage with its hat and a staff in place of a shield', () => {
     const model = createWorldEntityVisual('mage')

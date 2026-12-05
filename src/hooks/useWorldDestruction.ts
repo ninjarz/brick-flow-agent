@@ -8,6 +8,7 @@ import type { WorldProjectileKind, WorldState } from '../types/world'
 type UseWorldDestructionParams = {
   planRef: MutableRefObject<BuildPlan>
   setPlan: Dispatch<SetStateAction<BuildPlan>>
+  applyBattleDamage: (update: (current: BuildPlan) => BuildPlan) => void
   world: WorldState
   gravityCollapseEnabled: boolean
   isPlacing: boolean
@@ -16,6 +17,7 @@ type UseWorldDestructionParams = {
 export const useWorldDestruction = ({
   planRef,
   setPlan,
+  applyBattleDamage,
   world,
   gravityCollapseEnabled,
   isPlacing,
@@ -24,25 +26,34 @@ export const useWorldDestruction = ({
   const processedDestructionEventIdsRef = useRef(new Set<string>())
   const weakDamageRef = useRef(new WeakMap<PlacedBrick, number>())
 
-  const destroyBricks = useCallback((destroyedIds: Set<string>) => {
+  const destroyBricks = useCallback((destroyedIds: Set<string>, automated = false) => {
     if (destroyedIds.size === 0) return
     const removed = planRef.current.bricks.filter((brick) => destroyedIds.has(brick.id))
     if (removed.length > 0) {
       destroyedBricksHistoryRef.current = [...destroyedBricksHistoryRef.current.slice(-11), removed]
     }
-    setPlan((current) => {
+    const update = automated ? applyBattleDamage : setPlan
+    update((current) => {
       const remaining = current.bricks.filter((brick) => !destroyedIds.has(brick.id))
       if (remaining.length === current.bricks.length) return current
       const remainingIds = new Set(remaining.map((brick) => brick.id))
+      const steps: BuildPlan['steps'] = []
+      for (const step of current.steps) {
+        if (step.brickIds.length === 0) continue
+        if (step.brickIds.every(id => remainingIds.has(id))) {
+          steps.push(step)
+          continue
+        }
+        const brickIds = step.brickIds.filter(id => remainingIds.has(id))
+        if (brickIds.length) steps.push({ ...step, brickIds })
+      }
       return pruneBrickStructures({
         ...current,
         bricks: remaining,
-        steps: current.steps
-          .map((step) => ({ ...step, brickIds: step.brickIds.filter((id) => remainingIds.has(id)) }))
-          .filter((step) => step.brickIds.length > 0),
+        steps,
       })
     })
-  }, [planRef, setPlan])
+  }, [applyBattleDamage, planRef, setPlan])
 
   const repairLastDestroyedBatch = useCallback(() => {
     const lastBatch = destroyedBricksHistoryRef.current.pop()
@@ -93,7 +104,7 @@ export const useWorldDestruction = ({
     }
     if (destroyedIds.size === 0) return
     for (const burst of bursts) firstPersonHudStore.emitDebrisBurst(burst)
-    destroyBricks(destroyedIds)
+    destroyBricks(destroyedIds, true)
   }, [destroyBricks, planRef, world.elapsedSeconds, world.events, world.paused])
 
   // Single-source-of-truth gravity collapse: directly consumes BrickScene's computed red-wireframe unsupported bricks
@@ -111,7 +122,7 @@ export const useWorldDestruction = ({
       maxDebris: 24,
       collapse: true,
     })
-    destroyBricks(idSet)
+    destroyBricks(idSet, true)
   }, [destroyBricks, gravityCollapseEnabled, isPlacing, planRef, world.entities.length, world.paused])
 
   return {

@@ -36,7 +36,14 @@ test('transactions reject stale saves, deletion resurrection and quota failures'
     const { projectStore } = await import(/* @vite-ignore */ modulePath)
     const source = await projectStore.read((await projectStore.list())[0].id)
     const project = await projectStore.create(source.snapshot, 'Transaction fixture')
-    await projectStore.save(project.id, project.revision, project.snapshot)
+    let fullContentReads = 0
+    const get = IDBObjectStore.prototype.get
+    IDBObjectStore.prototype.get = function (...args) {
+      if (this.name === 'project-content') fullContentReads++
+      return get.apply(this, args)
+    }
+    try { await projectStore.save(project.id, project.revision, project.snapshot) }
+    finally { IDBObjectStore.prototype.get = get }
     let conflict = false
     try { await projectStore.save(project.id, project.revision, project.snapshot) } catch { conflict = true }
     const saved = await projectStore.read(project.id)
@@ -49,9 +56,9 @@ test('transactions reject stale saves, deletion resurrection and quota failures'
     const replacement = await projectStore.removeAndActivate(saved.id, saved.revision, source.id)
     let deleted = false
     try { await projectStore.save(saved.id, saved.revision, saved.snapshot) } catch { deleted = true }
-    return { conflict, quota, intact, deleted, missing: !await projectStore.read(saved.id), active: (await projectStore.initialize(source.snapshot)).id === replacement.id }
+    return { fullContentReads, conflict, quota, intact, deleted, missing: !await projectStore.read(saved.id), active: (await projectStore.initialize(source.snapshot)).id === replacement.id }
   })
-  expect(result).toEqual({ conflict: true, quota: true, intact: true, deleted: true, missing: true, active: true })
+  expect(result).toEqual({ fullContentReads: 0, conflict: true, quota: true, intact: true, deleted: true, missing: true, active: true })
 })
 test('50 project index listing does not read project contents', async ({ page }) => {
   const reads = await page.evaluate(async () => {

@@ -311,7 +311,9 @@ function App() {
   const [isTavernOpen, setIsTavernOpen] = useState(false)
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => worldSettings.autoOpenStoryDock)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
-  const [battleFocus, setBattleFocus] = useState<{ planId: string; point: BattleFocusPoint }>()
+  const [battleFocus, setBattleFocus] = useState<{ planId: string; point: BattleFocusPoint; movedAt: number }>()
+  const [hasBattleFocus, setHasBattleFocus] = useState(false)
+  const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
   const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
   const [isTavernDirectorThinking, setIsTavernDirectorThinking] = useState(false)
@@ -423,6 +425,7 @@ function App() {
   } = useWorldDestruction({
     planRef,
     setPlan,
+    applyBattleDamage: workspaceSession.applyBattleDamage,
     world,
     gravityCollapseEnabled,
     isPlacing: Boolean(placementSession),
@@ -695,12 +698,47 @@ function App() {
       : world.entities.filter((entity) => !worldHiddenTargets.hiddenEntityIds.has(entity.id)),
     [showHiddenScenarioObjects, world.entities, worldHiddenTargets],
   )
-  const currentBattleFocus = useMemo(() => {
-    if (!viewerFullscreen || activeControlledWorldEntityId || world.events.length === 0) return undefined
+  const canFollowBattle = viewerFullscreen && !activeControlledWorldEntityId && !placementSession
+  const followingBattle = canFollowBattle && battleFocus?.planId === plan.id
+  const readBattleFocus = useCallback((previous?: BattleFocusPoint) => {
+    const snapshot = workspaceSession.getSnapshot()
+    if (snapshot.plan.id !== plan.id) return
+    const { world } = snapshot
     const hidden = new Set([...worldHiddenTargets.hiddenEntityIds, ...worldHiddenTargets.hiddenBrickIds,
       ...worldHiddenTargets.hiddenStructureIds])
-    return findWorldBattleFocus(world.events, visibleWorldEntities, world.elapsedSeconds, hidden)
-  }, [activeControlledWorldEntityId, viewerFullscreen, visibleWorldEntities, world.elapsedSeconds, world.events, worldHiddenTargets])
+    const point = findWorldBattleFocus(world.events, world.entities, world.elapsedSeconds, hidden, previous)
+    return { point, elapsed: world.elapsedSeconds, paused: world.paused }
+  }, [plan.id, workspaceSession, worldHiddenTargets])
+  useEffect(() => {
+    if (!canFollowBattle) {
+      setHasBattleFocus(false)
+      stopBattleFocus()
+      return
+    }
+    let candidate: BattleFocusPoint | undefined
+    const sample = () => {
+      const view = readBattleFocus(followingBattle ? battleFocus?.point : undefined)
+      if (!view) return
+      const { point, elapsed, paused } = view
+      if (!followingBattle || !battleFocus) {
+        setHasBattleFocus(Boolean(point))
+        return
+      }
+      if (paused || elapsed - battleFocus.movedAt < 3.8) return
+      if (!point || Math.hypot(point.x - battleFocus.point.x, point.y - battleFocus.point.y, point.z - battleFocus.point.z) < 8) {
+        candidate = undefined
+        return
+      }
+      if (!candidate || Math.hypot(point.x - candidate.x, point.y - candidate.y, point.z - candidate.z) >= 8) {
+        candidate = point
+        return
+      }
+      setBattleFocus({ planId: plan.id, point, movedAt: elapsed })
+    }
+    sample()
+    const interval = window.setInterval(sample, 500)
+    return () => window.clearInterval(interval)
+  }, [battleFocus, canFollowBattle, followingBattle, plan.id, readBattleFocus, stopBattleFocus])
   const worldCommandTargets = useMemo<WorldCommandTargetOption[]>(() => [
     ...visibleWorldEntities.map((entity) => ({
       kind: 'entity' as const,
@@ -3608,11 +3646,18 @@ function App() {
                   </button>
                 )}
                 {viewerFullscreen && !activeControlledWorldEntityId && !placementSession && world.entities.length > 0 && (
-                  <button type="button" title={t(currentBattleFocus ? 'worldEntity.battleFocusHint' : 'worldEntity.noBattleFocus')}
-                    disabled={!currentBattleFocus}
-                    onClick={() => currentBattleFocus && setBattleFocus({ planId: plan.id, point: { ...currentBattleFocus } })}>
+                  <button type="button" aria-label={t('worldEntity.battleFocus')} aria-pressed={followingBattle}
+                    title={t(followingBattle ? 'worldEntity.stopBattleFocus' : hasBattleFocus ? 'worldEntity.battleFocusHint' : 'worldEntity.noBattleFocus')}
+                    disabled={!followingBattle && !hasBattleFocus}
+                    onClick={() => {
+                      if (followingBattle) stopBattleFocus()
+                      else {
+                        const view = readBattleFocus()
+                        if (view?.point) setBattleFocus({ planId: plan.id, point: view.point, movedAt: view.elapsed })
+                      }
+                    }}>
                     <Crosshair size={14} />
-                    {t('worldEntity.battleFocus')}
+                    {t(followingBattle ? 'worldEntity.followingBattle' : 'worldEntity.battleFocus')}
                   </button>
                 )}
                 {world.entities.length > 0 && document.fullscreenEnabled && (
@@ -3750,7 +3795,8 @@ function App() {
               buildingLabel={isLoadingDefaultHogwarts || isLoadingAsset ? t('asset.loadingModel') : isGenerating ? generationLabel : isExportingPlan ? (locale === 'zh-CN' ? '正在导出' : 'Exporting') : (locale === 'zh-CN' ? '正在准备手册' : 'Preparing manual')}
               framingBricks={generationPreview?.frameBricks}
               selectedId={generationPreview ? undefined : selectedId}
-              battleFocus={viewerFullscreen && battleFocus?.planId === plan.id ? battleFocus.point : undefined}
+              battleFocus={followingBattle ? battleFocus.point : undefined}
+              onBattleFocusInterrupt={stopBattleFocus}
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}

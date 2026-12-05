@@ -162,5 +162,7 @@ export const reconcileWorldEntityGoals = (
     )!
   })
   const narrativeGoals = remainingGoals.filter((goal) => !goal.commandType)
-  return updateWorldEntityGoals(entity, [...commandGoals, ...narrativeGoals])
+  const goals = [...commandGoals, ...narrativeGoals]
+  if (goals.length === entity.mind.goals.length && goals.every((goal, index) => goal === entity.mind.goals[index])) return entity
+  return updateWorldEntityGoals(entity, goals)
 }

@@ -48,15 +48,18 @@ const readProject = async (tx: IDBTransaction, id: string): Promise<Project | un
   const project = await readProjectRecord(tx, id)
   return project ? { ...project, snapshot: normalizeProjectSnapshot(project.snapshot) } : undefined
 }
-const putProject = async (tx: IDBTransaction, project: Project) => {
+const putProject = async (tx: IDBTransaction, project: Project, verifyContent = true) => {
   const { snapshot, ...index } = project
-  await request(tx.objectStore('project-content').put(snapshot, project.id))
-  const copy = await request(tx.objectStore('project-content').get(project.id)) as WorkspaceSnapshot
-  if (!copy?.plan || copy.plan.id !== snapshot.plan.id || copy.prompt !== snapshot.prompt) throw new Error('PROJECT_VERIFY_FAILED')
+  const content = tx.objectStore('project-content')
+  await request(content.put(snapshot, project.id))
+  if (verifyContent) {
+    const copy = await request(content.get(project.id)) as WorkspaceSnapshot
+    if (!copy?.plan || copy.plan.id !== snapshot.plan.id || copy.prompt !== snapshot.prompt) throw new Error('PROJECT_VERIFY_FAILED')
+  }
   await request(tx.objectStore('projects').put(index, project.id))
 }
 const makeProject = (snapshot: WorkspaceSnapshot, name: string): Project => ({ id: crypto.randomUUID(), name: name.trim().slice(0, 120) || 'Untitled', revision: 1, schemaVersion: 1, savedAt: Date.now(), snapshot })
-const assertRevision = (project: Project | undefined, revision: number): Project => {
+const assertRevision = <T extends ProjectIndex>(project: T | undefined, revision: number): T => {
   if (!project || project.revision !== revision) throw new ProjectConflict()
   return project
 }
@@ -100,9 +103,14 @@ export const projectStore = {
     return project
   }),
   save: (id: string, revision: number, snapshot: WorkspaceSnapshot, name?: string) => transact(true, async tx => {
-    const old = assertRevision(await readProjectRecord(tx, id), revision)
+    const old = assertRevision(await request(tx.objectStore('projects').get(id)) as ProjectIndex | undefined, revision)
+    if (old.schemaVersion !== 1 || await request(tx.objectStore('project-content').getKey(id)) === undefined) {
+      throw new Error('PROJECT_CONTENT_INVALID')
+    }
     const next = { ...old, snapshot, name: name?.trim().slice(0, 120) || old.name, revision: revision + 1, savedAt: Date.now() }
-    await putProject(tx, next)
+    // Index and content commit atomically. Avoid cloning the full snapshot
+    // back into the main thread during routine saves.
+    await putProject(tx, next, false)
     return next
   }),
   checkpoint: (id: string, revision: number, snapshot: WorkspaceSnapshot, name: string) => transact(true, async tx => {

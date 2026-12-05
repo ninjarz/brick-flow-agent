@@ -20,6 +20,10 @@ test('shows common roster stats and restores the entire scenario for a replay', 
       { id: 'spectator-revive', timeSeconds: 97.8, type: 'revive', actorId: world.entities[1].id, targetId: world.entities[3].id,
         impactPoint: { x: -23, y: 4, z: 14 } },
     )
+    world.events.push(...Array.from({ length: 8 }, (_, i) => ({
+      id: `spectator-second-front-${i}`, timeSeconds: 100.6, type: 'structure-hit' as const,
+      actorId: world.entities[1].id, projectileKind: 'stone' as const, impactPoint: { x: 30, y: 4, z: 14 },
+    })))
     world.entities[0].health = 0
     world.entities[0].combat.totals = { damage: 99, healing: 0, defeats: 1 }
     world.entities[1].combat.totals = { damage: 42, healing: 20, defeats: 0 }
@@ -44,8 +48,8 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   const rows = list.getByRole('listitem')
   const faction = roster.getByRole('combobox', { name: '阵营', exact: true })
   const sort = roster.getByRole('combobox', { name: '排序指标', exact: true })
-  await expect(roster.getByText('存活 117 / 118', { exact: true })).toBeVisible()
-  await expect(rows).toHaveCount(118)
+  await expect(roster.getByText('存活 199 / 200', { exact: true })).toBeVisible()
+  await expect(rows).toHaveCount(200)
   await expect(rows.first().locator('.world-roster-score')).toHaveText('99')
   await expect(rows.first().locator('.world-roster-unit-info')).toContainText('生命 0/')
   await expect(rows.first().locator('.world-roster-score-fill')).toHaveCSS('width', await rows.first().getByRole('button').evaluate(button => `${button.clientWidth}px`))
@@ -94,23 +98,34 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     const { _roots } = await import(entry.name)
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
     const scene = _roots.get(canvas)?.store.getState().scene
-    return ['world-heal-light', 'world-revive-light'].every(name => Boolean(scene?.getObjectByName(name)))
-  })).toBe(true)
+    const sparks = scene?.getObjectByName('combat-spark-instances')
+    return {
+      supportEffects: ['world-heal-light', 'world-revive-light'].every(name => Boolean(scene?.getObjectByName(name))),
+      sparkInstances: sparks?.isInstancedMesh ? sparks.count : 0,
+    }
+  })).toEqual({ supportEffects: true, sparkInstances: 12 })
   const battleFocus = page.getByRole('button', { name: '交战焦点', exact: true })
   await expect(battleFocus).toBeEnabled()
   await battleFocus.click()
-  await expect.poll(() => page.evaluate(async () => {
+  await expect(battleFocus).toHaveAttribute('aria-pressed', 'true')
+  const orbitTarget = () => page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
     const { _roots } = await import(entry.name)
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')!
     return _roots.get(canvas)?.store.getState().controls.target.toArray().map((value: number) => Math.round(value * 10) / 10)
-  })).toEqual([-25, 5.5, 14])
+  })
+  await expect.poll(orbitTarget).toEqual([-25, 5.5, 14])
+  await page.getByRole('button', { name: '继续世界', exact: true }).click()
+  await expect.poll(async () => (await orbitTarget())[0], { timeout: 12_000 }).toBeGreaterThan(25)
+  await page.locator('.viewer canvas').hover({ position: { x: 200, y: 250 } })
+  await page.mouse.wheel(0, 120)
+  await expect(battleFocus).toHaveAttribute('aria-pressed', 'false')
   await page.getByRole('button', { name: '退出全屏', exact: true }).click()
   await page.getByRole('button', { name: '重置世界与建筑', exact: true }).click()
-  await expect(page.getByText('118 个活动单位', { exact: true })).toBeVisible()
+  await expect(page.getByText('200 个活动单位', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '暂停世界', exact: true }).click()
   await page.getByRole('button', { name: '单位名册', exact: true }).click()
-  await expect(roster.getByText('存活 118 / 118', { exact: true })).toBeVisible()
+  await expect(roster.getByText('存活 200 / 200', { exact: true })).toBeVisible()
   await expect(rows.first().locator('.world-roster-score')).toHaveText('0')
   await roster.getByRole('button', { name: '关闭', exact: true }).click()
   await page.getByRole('button', { name: '全屏观战', exact: true }).click()
@@ -126,7 +141,7 @@ test('shows common roster stats and restores the entire scenario for a replay', 
       for (const id of object.userData.entityIds ?? []) ids.add(id)
     })
     return ids.size
-  })).toBe(118)
+  })).toBe(200)
   const target = await page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
     const { _roots } = await import(entry.name)

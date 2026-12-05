@@ -7,6 +7,7 @@ import { synchronizePlanVoxelBlockStates } from './voxelBlockState'
 export type WorkspaceSnapshot = { plan: BuildPlan; world: WorldState; prompt: string }
 type HistoryEntry = { snapshot: WorkspaceSnapshot; scope: 'plan' | 'workspace' }
 export type WorkspaceHistory = { past: HistoryEntry[]; future: HistoryEntry[] }
+type PlanUpdate = BuildPlan | ((current: BuildPlan) => BuildPlan)
 
 /** All user transactions, hydration and disposable playtests share this boundary.
  * Simulation updates intentionally do not create undo entries.
@@ -54,6 +55,13 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
     invalidate()
     commit(entry.scope === 'workspace' ? entry.snapshot : { ...snapshot, plan: entry.snapshot.plan })
   }
+  const setPlan = (value: PlanUpdate, editing: boolean) => {
+    const plan = synchronizePlanVoxelBlockStates(typeof value === 'function' ? value(snapshot.plan) : value)
+    if (plan === snapshot.plan) return
+    if (plan.id !== snapshot.plan.id) { replace({ plan, world: createEmptyWorldState(plan.id), prompt: plan.prompt }); return }
+    remember('plan')
+    commit({ ...snapshot, plan }, editing)
+  }
   return {
     getSnapshot: () => snapshot,
     getHistory: () => history,
@@ -73,13 +81,8 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
       commit(next)
     },
     getPersistentHistory: () => checkpoint?.history ?? history,
-    setPlan: (value: BuildPlan | ((current: BuildPlan) => BuildPlan)) => {
-      const plan = synchronizePlanVoxelBlockStates(typeof value === 'function' ? value(snapshot.plan) : value)
-      if (plan === snapshot.plan) return
-      if (plan.id !== snapshot.plan.id) { replace({ plan, world: createEmptyWorldState(plan.id), prompt: plan.prompt }); return }
-      remember('plan')
-      commit({ ...snapshot, plan })
-    },
+    setPlan: (value: PlanUpdate) => setPlan(value, true),
+    applyBattleDamage: (update: (current: BuildPlan) => BuildPlan) => setPlan(update, false),
     setWorld: (value: WorldState | ((current: WorldState) => WorldState)) => {
       const world = typeof value === 'function' ? value(snapshot.world) : value
       if (world !== snapshot.world) commit({ ...snapshot, world }, false)

@@ -25,10 +25,17 @@ describe('workspace serialization', () => {
   })
 
   it('avoids constructing an inline payload beyond the storage limit', () => {
-    const result = createWorkspaceSerializer()(plan, 'test', createEmptyWorldState(plan.id), 10)
+    const world = createEmptyWorldState(plan.id)
+    let worldSerializations = 0
+    const serializer = createWorkspaceSerializer(value => {
+      if (value === world) worldSerializations += 1
+      return JSON.stringify(value)
+    })
+    const result = serializer(plan, 'test', world, 10)
     expect(result.serialized).toBeUndefined()
-    expect(result.totalLength).toBeGreaterThan(10)
+    expect(worldSerializations).toBe(0)
     expect(result.value.plan).toBe(plan)
+    expect(result.value.world).toBe(world)
   })
 
   it('invalidates the plan cache when immutable plan identity changes', () => {

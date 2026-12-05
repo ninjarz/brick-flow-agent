@@ -14,8 +14,9 @@ export const findWorldBattleFocus = (
   entities: readonly WorldEntity[],
   elapsed: number,
   hidden: ReadonlySet<string>,
+  previous?: BattleFocusPoint,
 ): BattleFocusPoint | undefined => {
-  const positions = new Map(entities.map(entity => [entity.id, entity.transform]))
+  let positions: Map<string, BattleFocusPoint> | undefined
   const candidates: Array<{ point: BattleFocusPoint; weight: number }> = []
   for (let index = events.length - 1; index >= 0 && candidates.length < 48; index -= 1) {
     const event = events[index]
@@ -23,7 +24,11 @@ export const findWorldBattleFocus = (
     if (age > 6) break
     const weight = combatWeights[event.type]
     if (!weight || age < 0 || hidden.has(event.actorId) || (event.targetId && hidden.has(event.targetId))) continue
-    const point = event.impactPoint ?? (event.targetId ? positions.get(event.targetId) : undefined)
+    let point = event.impactPoint
+    if (!point && event.targetId) {
+      positions ??= new Map(entities.map(entity => [entity.id, entity.transform]))
+      point = positions.get(event.targetId)
+    }
     if (!point) continue
     candidates.push({ point, weight: (weight + (event.projectileKind === 'stone' ? 1 : 0)) * (1 - age / 8) })
   }
@@ -41,9 +46,12 @@ export const findWorldBattleFocus = (
       y += candidate.point.y * weight
       z += candidate.point.z * weight
     }
-    if (weightSum <= bestScore) continue
-    bestScore = weightSum
-    best = { x: x / weightSum, y: y / weightSum + 1.5, z: z / weightSum }
+    const center = { x: x / weightSum, y: y / weightSum + 1.5, z: z / weightSum }
+    const stayingOnFront = previous && Math.hypot(center.x - previous.x, center.y - previous.y, center.z - previous.z) < 12
+    const score = weightSum * (stayingOnFront ? 1.25 : 1)
+    if (score <= bestScore) continue
+    bestScore = score
+    best = center
   }
   return best
 }

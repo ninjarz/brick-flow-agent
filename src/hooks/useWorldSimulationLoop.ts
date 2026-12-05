@@ -6,6 +6,7 @@ import { worldSimulationStepSeconds } from '../lib/worldSimulation'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import {
   appendWorldSimulationBacklog,
+  applyWorldSimulationWorldPatch,
   createWorldSimulationPlanDelta,
   isExpectedWorldSimulationWorkerResponse,
   isWorldSimulationSnapshotCurrent,
@@ -55,6 +56,7 @@ export const useWorldSimulationLoop = ({
     let inFlightStepCount = 0
     let nextRequestId = 1
     let sentWorld: WorldState | undefined
+    let workerWorld: { requestId: number; world: WorldState } | undefined
     let sentSnapshot: Parameters<typeof isWorldSimulationSnapshotCurrent>[0] | undefined
     let workerPlan: Pick<BuildPlan, 'bricks' | 'structures'> | undefined
     let planRevision = 0
@@ -104,6 +106,13 @@ export const useWorldSimulationLoop = ({
           nextRequestId += 1
           inFlightStepCount = stepCount
           sentWorld = source.readWorld()
+          // The local first-person controller updates its actor between simulation ticks.
+          const workerHasInput = workerWorld?.world === sentWorld
+            && !sentWorld.entities.some(entity => entity.controller === 'player')
+          const worldInput = workerHasInput
+            ? { previousRequestId: workerWorld!.requestId }
+            : { snapshot: sentWorld }
+          workerWorld = undefined
           const plan = source.readPlan()
           const planChanged = workerPlan?.bricks !== plan.bricks || workerPlan?.structures !== plan.structures
           const planDelta = planChanged && workerPlan ? createWorldSimulationPlanDelta(workerPlan, plan) : undefined
@@ -113,7 +122,7 @@ export const useWorldSimulationLoop = ({
             worker.postMessage({
               protocolVersion: worldSimulationWorkerProtocolVersion,
               requestId: inFlightRequestId,
-              world: sentWorld,
+              world: worldInput,
               planRevision,
               ...(planDelta ? { planDelta } : planChanged ? { plan } : {}),
               stepCount,
@@ -145,12 +154,13 @@ export const useWorldSimulationLoop = ({
           return
         }
         inFlight = false
-        const nextWorld = event.data.world
+        const nextWorld = applyWorldSimulationWorldPatch(sentWorld, event.data.worldPatch)
         const snapshot = sentSnapshot
         const completedSteps = inFlightStepCount
         setWorld((current) => {
           const source = sourcesRef.current
           if (isWorldSimulationSnapshotCurrent(snapshot, { world: current, plan: source.readPlan(), options: readOptions() })) {
+            workerWorld = { requestId: event.data.requestId, world: nextWorld }
             return nextWorld
           }
           pendingStepCount = appendWorldSimulationBacklog(pendingStepCount, completedSteps)

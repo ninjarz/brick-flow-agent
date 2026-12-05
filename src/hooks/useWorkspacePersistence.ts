@@ -21,6 +21,7 @@ export const useWorkspacePersistence = (
   const active = useRef<Project>()
   const blocked = useRef(false)
   const lastSaved = useRef<WorkspaceSnapshot>()
+  const lastBackedUp = useRef<WorkspaceSnapshot>()
   const lastNotifiedEdit = useRef(0)
   const histories = useRef(new Map<string, WorkspaceHistory>())
   const resolveDefaultRef = useRef(resolveDefaultSnapshot)
@@ -30,6 +31,12 @@ export const useWorkspacePersistence = (
     const next = queue.current.then(operation)
     queue.current = next.catch(() => undefined)
     return next
+  }, [])
+  const backupDraft = useCallback(async (snapshot: WorkspaceSnapshot) => {
+    if (lastBackedUp.current === snapshot) return
+    if (await saveWorkspaceDraft(snapshot.plan, snapshot.prompt, snapshot.world)) {
+      lastBackedUp.current = snapshot
+    }
   }, [])
   const refresh = useCallback(async () => {
     setProjects(await projectStore.list())
@@ -95,21 +102,26 @@ export const useWorkspacePersistence = (
         histories.current.set(project.id, session.getPersistentHistory())
       }
       install(project)
-      const backup = session.getPersistentSnapshot()
-      await saveWorkspaceDraft(backup.plan, backup.prompt, backup.world)
+      await backupDraft(session.getPersistentSnapshot())
       if (canceled) return
       setHydrated(true)
       await refresh()
     }).catch(() => { if (!canceled) { setStatus('unavailable'); setHydrated(true) } })
     return () => { canceled = true }
-  }, [session, enqueue, install, refresh, createCurrentProject])
+  }, [session, enqueue, install, refresh, createCurrentProject, backupDraft])
 
-  const saveCurrent = useCallback(async () => {
+  const saveCurrent = useCallback(async (includeBackup = true) => {
     if (getWorkspaceRecovery() && !active.current) { setStatus('recovery'); return false }
     if (blocked.current) return false
     const editing = session.getEditRevision()
     const snapshot = session.getPersistentSnapshot()
-    if (snapshot === lastSaved.current && active.current) return true
+    // Live simulation snapshots still go to the authoritative project at the
+    // normal cadence. Catch up the older draft format at a stable save boundary.
+    const shouldBackUp = includeBackup || snapshot.world.paused || lastNotifiedEdit.current !== editing
+    if (snapshot === lastSaved.current && active.current) {
+      if (shouldBackUp) await backupDraft(snapshot)
+      return true
+    }
     setStatus('saving')
     try {
       if (!active.current) active.current = await projectStore.initialize(snapshot)
@@ -119,7 +131,7 @@ export const useWorkspacePersistence = (
       setCurrent(saved)
       setStatus('saved')
       // Compatibility backup for older releases; project content is authoritative.
-      await saveWorkspaceDraft(snapshot.plan, snapshot.prompt, snapshot.world)
+      if (shouldBackUp) await backupDraft(snapshot)
       if (session.getEditRevision() !== editing) {
         // Newer edits arrived while writing. Storage is healthy; the session
         // subscription has already scheduled the follow-up save.
@@ -136,7 +148,7 @@ export const useWorkspacePersistence = (
       setStatus(blocked.current ? 'conflict' : 'unavailable')
       return false
     }
-  }, [session])
+  }, [backupDraft, session])
   const saveUntilStable = useCallback(async () => {
     while (true) {
       const revision = session.getRevision()
@@ -169,10 +181,16 @@ export const useWorkspacePersistence = (
     if (!hydrated) return
     let timeoutId = 0
     let previous = session.getPersistentSnapshot()
+    let previousEdit = session.getEditRevision()
     const unsubscribe = session.subscribe(() => {
       const next = session.getPersistentSnapshot()
       if (next === previous) return
+      const editing = session.getEditRevision()
+      const liveTick = !next.world.paused && editing === previousEdit
+        && (next.world.elapsedSeconds > previous.world.elapsedSeconds || next.plan.bricks.length < previous.plan.bricks.length)
       previous = next
+      previousEdit = editing
+      if (liveTick) return
       window.clearTimeout(timeoutId)
       timeoutId = window.setTimeout(() => void save(), 120)
     })
@@ -184,11 +202,11 @@ export const useWorkspacePersistence = (
       })
     })
     void save()
-    const intervalId = window.setInterval(() => void save(), 2_000)
+    const intervalId = window.setInterval(() => void enqueue(() => saveCurrent(false)), 2_000)
     const onHidden = () => { if (document.hidden) void save() }
     document.addEventListener('visibilitychange', onHidden)
     return () => { unsubscribe(); unreplace(); window.clearTimeout(timeoutId); window.clearInterval(intervalId); document.removeEventListener('visibilitychange', onHidden) }
-  }, [hydrated, save, session, enqueue, refresh])
+  }, [hydrated, save, saveCurrent, session, enqueue, refresh])
   const action = useCallback((operation: () => Promise<void>) => {
     setBusy(true)
     return enqueue(operation).catch(error => {
