@@ -1,3 +1,4 @@
+import type { MutableRefObject } from 'react'
 import { ImpactDustBatch } from './ImpactDust'
 import { DoubleSide } from 'three'
 import type { ActiveBoulder, CatapultVec3, DebrisFragment } from '../../lib/catapultBallistics'
@@ -25,17 +26,23 @@ export const ThirdPersonSkillVfx = ({
   projectiles,
   effects,
   debris,
+  projectilesRef,
+  effectsRef,
+  debrisRef,
 }: {
   projectiles: ActiveBoulder[]
   effects: SkillVfxEvent[]
   debris: DebrisFragment[]
+  projectilesRef?: MutableRefObject<ActiveBoulder[]>
+  effectsRef?: MutableRefObject<SkillVfxEvent[]>
+  debrisRef?: MutableRefObject<DebrisFragment[]>
 }) => {
   return (
     <group>
-      <LightningBatch effects={effects} />
-      <ProjectileBatch projectiles={projectiles} />
-      <CombatSparkBatch effects={effects} />
-      <ImpactDustBatch effects={effects} />
+      <LightningBatch effects={effects} effectsRef={effectsRef} />
+      <ProjectileBatch projectiles={projectiles} projectilesRef={projectilesRef} />
+      <CombatSparkBatch effects={effects} effectsRef={effectsRef} />
+      <ImpactDustBatch effects={effects} effectsRef={effectsRef} />
 
       {/* Multi-layered class skill impact effects */}
       {effects.map((fx) => {
@@ -170,7 +177,7 @@ export const ThirdPersonSkillVfx = ({
       })}
 
       {/* Tumbling colored LEGO brick debris with grainy mist sublimation */}
-      <DebrisBatch fragments={debris} />
+      <DebrisBatch fragments={debris} fragmentsRef={debrisRef} />
     </group>
   )
 }

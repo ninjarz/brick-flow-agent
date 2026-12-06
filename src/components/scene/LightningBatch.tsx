@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
-import { useThree } from '@react-three/fiber'
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import { Color, CylinderGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Object3D, OctahedronGeometry, PerspectiveCamera, ShaderMaterial, Vector3, type Group } from 'three'
 import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
@@ -46,9 +46,15 @@ const createLightningResources = () => {
   }
 }
 
-export const LightningBatch = ({ effects }: { effects: SkillVfxEvent[] }) => {
+const emptyEffects: SkillVfxEvent[] = []
+
+export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
+  effects?: SkillVfxEvent[]
+  effectsRef?: MutableRefObject<SkillVfxEvent[]>
+}) => {
   const root = useRef<Group>(null)
   const resources = useRef<ReturnType<typeof createLightningResources>>()
+  const wasEmptyRef = useRef(true)
   const camera = useThree(state => state.camera)
   const viewportHeight = useThree(state => state.size.height)
 
@@ -67,11 +73,13 @@ export const LightningBatch = ({ effects }: { effects: SkillVfxEvent[] }) => {
     }
   }, [])
 
-  useLayoutEffect(() => {
+  const sync = useCallback((list: SkillVfxEvent[]) => {
     if (!root.current || !resources.current) return
+    if (list.length === 0 && wasEmptyRef.current) return
+    wasEmptyRef.current = list.length === 0
     const group = root.current
     const cache = resources.current
-    const active = effects.flatMap(fx => {
+    const active = list.flatMap(fx => {
       if (fx.kind !== 'lightning' || !fx.end || fx.age < 0 || fx.age >= worldLightningEffectSeconds) return []
       const length = Math.hypot(fx.end.x - fx.x, fx.end.y - fx.y, fx.end.z - fx.z)
       return length < 0.001 ? [] : [{ fx, end: fx.end, length, count: segmentCount(length) }]
@@ -159,7 +167,15 @@ export const LightningBatch = ({ effects }: { effects: SkillVfxEvent[] }) => {
       mesh.instanceMatrix.needsUpdate = true
       mesh.instanceColor!.needsUpdate = true
     }
-  }, [camera, effects, viewportHeight])
+  }, [camera, viewportHeight])
+
+  useLayoutEffect(() => {
+    if (!effectsRef) sync(effects)
+  }, [effects, effectsRef, sync])
+
+  useFrame(() => {
+    if (effectsRef) sync(effectsRef.current)
+  })
 
   return <group ref={root} name="lightning-batch" userData={{ ignoreFirstPersonRaycast: true }} />
 }

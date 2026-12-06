@@ -5,7 +5,11 @@ import { LineMaterial, LineSegments2, LineSegmentsGeometry } from 'three-stdlib'
 import { createLDrawBatchMesh, type LDrawMeshBatch, type LDrawLineBatch } from '../../lib/ldrawSceneBatches'
 import { createLDrawPrintBatchMesh, type LDrawPrintBatch } from '../../lib/ldrawPrintBatches'
 import { attachCameraPeekToLineMaterial } from '../../lib/cameraPeekShader'
+import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { useBrickInteractionHandlers } from './useBrickInteractionHandlers'
+
+const SCORCH_COLOR = new Color('#26211d')
+const tempWearColor = new Color()
 
 type BrickInteractionCallbacks = Parameters<typeof useBrickInteractionHandlers>[0]
 
@@ -21,6 +25,52 @@ export const LDrawBatch = ({ batch, mesh, selectedId, highlightedIdSet, placemen
   onConfirmPlacement?: () => void
   onCancelPlacement?: () => void
 }) => {
+  const invalidate = useThree(state => state.invalidate)
+  useLayoutEffect(() => {
+    if (batch.print || batch.instances.length === 0) return
+    const indexByBrickId = new Map<string, number>()
+    for (let i = 0; i < batch.instances.length; i += 1) {
+      indexByBrickId.set(batch.instances[i].brick.id, i)
+    }
+    const applyWear = (changedIds: Set<string> | null) => {
+      let dirty = false
+      if (changedIds === null) {
+        for (let i = 0; i < batch.instances.length; i += 1) {
+          const instance = batch.instances[i]
+          const wear = firstPersonHudStore.getBrickWear(instance.brick.id)
+          tempWearColor.set(instance.color)
+          if (wear > 0.01) tempWearColor.lerp(SCORCH_COLOR, wear * 0.56)
+          mesh.setColorAt(i, tempWearColor)
+          dirty = true
+        }
+      } else {
+        for (const id of changedIds) {
+          const idx = indexByBrickId.get(id)
+          if (idx === undefined) continue
+          const instance = batch.instances[idx]
+          const wear = firstPersonHudStore.getBrickWear(id)
+          tempWearColor.set(instance.color)
+          if (wear > 0.01) tempWearColor.lerp(SCORCH_COLOR, wear * 0.56)
+          mesh.setColorAt(idx, tempWearColor)
+          dirty = true
+        }
+      }
+      if (dirty && mesh.instanceColor) {
+        mesh.instanceColor.needsUpdate = true
+        invalidate()
+      }
+    }
+    // Apply any existing wear when a rebuilt batch mounts
+    let hasInitialWear = false
+    for (let i = 0; i < batch.instances.length; i += 1) {
+      if (firstPersonHudStore.getBrickWear(batch.instances[i].brick.id) > 0.01) {
+        hasInitialWear = true
+        break
+      }
+    }
+    if (hasInitialWear) applyWear(null)
+    return firstPersonHudStore.subscribeBrickWear(applyWear)
+  }, [batch, invalidate, mesh])
   const handlers = useBrickInteractionHandlers({
     resolveBrickId: event => batch.instances[event.instanceId ?? -1]?.brick.id,
     canBeginDrag: id => id === selectedId || highlightedIdSet.has(id),

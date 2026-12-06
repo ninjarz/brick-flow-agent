@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
-import { useThree } from '@react-three/fiber'
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, PlaneGeometry, ShaderMaterial, type Group } from 'three'
 import { worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
@@ -93,10 +93,16 @@ const createDustLayers = () => Object.entries(dustLayers).map(([kind, profile]) 
   }),
 }))
 
-export function ImpactDustBatch({ effects }: { effects: readonly SkillVfxEvent[] }) {
+const emptyDustEffects: readonly SkillVfxEvent[] = []
+
+export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
+  effects?: readonly SkillVfxEvent[]
+  effectsRef?: MutableRefObject<SkillVfxEvent[]>
+}) {
   const root = useRef<Group>(null)
   const camera = useThree(state => state.camera)
   const resources = useRef<ReturnType<typeof createDustLayers>>()
+  const wasEmptyRef = useRef(true)
 
   useLayoutEffect(() => {
     const layers = createDustLayers()
@@ -112,10 +118,12 @@ export function ImpactDustBatch({ effects }: { effects: readonly SkillVfxEvent[]
     }
   }, [])
 
-  useLayoutEffect(() => {
+  const sync = useCallback((list: readonly SkillVfxEvent[]) => {
     if (!root.current || !resources.current) return
+    if (list.length === 0 && wasEmptyRef.current) return
+    wasEmptyRef.current = list.length === 0
     const clouds: Record<DustKind, SkillVfxEvent[]> = { blast: [], 'masonry-dust': [], 'collapse-dust': [] }
-    for (const fx of effects) {
+    for (const fx of list) {
       if (isDustKind(fx.kind) && fx.age >= 0 && fx.age < dustLayers[fx.kind].duration) clouds[fx.kind].push(fx)
     }
     const view = camera.matrixWorldInverse.elements
@@ -172,7 +180,15 @@ export function ImpactDustBatch({ effects }: { effects: readonly SkillVfxEvent[]
       animation.needsUpdate = true
       profile.needsUpdate = true
     }
-  }, [camera, effects])
+  }, [camera])
+
+  useLayoutEffect(() => {
+    if (!effectsRef) sync(effects)
+  }, [effects, effectsRef, sync])
+
+  useFrame(() => {
+    if (effectsRef) sync(effectsRef.current)
+  })
 
   return <group ref={root} userData={{ ignoreFirstPersonRaycast: true }} />
 }

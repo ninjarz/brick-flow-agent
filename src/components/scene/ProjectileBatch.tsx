@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
+import { useFrame } from '@react-three/fiber'
 import { ConeGeometry, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3, type Group } from 'three'
 import type { ActiveBoulder } from '../../lib/catapultBallistics'
 
@@ -28,9 +29,15 @@ const createProjectileResources = () => {
   }
 }
 
-export const ProjectileBatch = ({ projectiles }: { projectiles: ActiveBoulder[] }) => {
+const emptyProjectiles: ActiveBoulder[] = []
+
+export const ProjectileBatch = ({ projectiles = emptyProjectiles, projectilesRef }: {
+  projectiles?: ActiveBoulder[]
+  projectilesRef?: MutableRefObject<ActiveBoulder[]>
+}) => {
   const root = useRef<Group>(null)
   const resources = useRef<ReturnType<typeof createProjectileResources>>()
+  const wasEmptyRef = useRef(true)
 
   useLayoutEffect(() => {
     const cache = createProjectileResources()
@@ -46,13 +53,15 @@ export const ProjectileBatch = ({ projectiles }: { projectiles: ActiveBoulder[] 
     }
   }, [])
 
-  useLayoutEffect(() => {
+  const sync = useCallback((list: ActiveBoulder[]) => {
     const group = root.current
     const cache = resources.current
     if (!group || !cache) return
+    if (list.length === 0 && wasEmptyRef.current) return
+    wasEmptyRef.current = list.length === 0
 
     for (const kind of ['arrow', 'stone'] as const) {
-      const items = projectiles.filter(projectile => projectile.kind === kind)
+      const items = list.filter(projectile => projectile.kind === kind)
       const layers = cache[kind]
       const solidLayers = kind === 'arrow' ? 3 : 1
       for (const [index, layer] of layers.entries()) {
@@ -98,7 +107,15 @@ export const ProjectileBatch = ({ projectiles }: { projectiles: ActiveBoulder[] 
       }
       for (const layer of layers) layer.mesh!.instanceMatrix.needsUpdate = true
     }
-  }, [projectiles])
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!projectilesRef) sync(projectiles)
+  }, [projectiles, projectilesRef, sync])
+
+  useFrame(() => {
+    if (projectilesRef) sync(projectilesRef.current)
+  })
 
   return <group ref={root} name="combat-projectile-batch" userData={{ ignoreFirstPersonRaycast: true }} />
 }

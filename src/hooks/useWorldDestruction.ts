@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { pruneBrickStructures } from '../lib/brickStructures'
-import { applyWeakStructuralDamage, resolveStructuralHitDestruction } from '../lib/worldDestruction'
+import { applyWeakStructuralDamage, resolveStructuralHitDestruction, WEAK_BRICK_BREAK_DAMAGE } from '../lib/worldDestruction'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BuildPlan, PlacedBrick } from '../types/bricks'
 import type { WorldProjectileKind, WorldState } from '../types/world'
@@ -74,11 +74,19 @@ export const useWorldDestruction = ({
     destroyedBricksHistoryRef.current = []
     processedDestructionEventIdsRef.current.clear()
     weakDamageRef.current = new WeakMap()
+    firstPersonHudStore.clearBrickWear()
   }, [])
 
   const hitWeakBrick = useCallback((brickId: string, impact: { x: number; y: number; z: number }, amount: number, projectile?: WorldProjectileKind) => {
     const brick = planRef.current.bricks.find(item => item.id === brickId)
-    if (!brick || !applyWeakStructuralDamage(weakDamageRef.current, brick, amount, projectile)) return
+    if (!brick) return
+    if (!applyWeakStructuralDamage(weakDamageRef.current, brick, amount, projectile)) {
+      const currentDamage = weakDamageRef.current.get(brick) ?? 0
+      if (currentDamage > 0) {
+        firstPersonHudStore.setBrickWearBatch([{ id: brickId, wear: Math.min(0.95, currentDamage / WEAK_BRICK_BREAK_DAMAGE) }])
+      }
+      return
+    }
     const destroyedIds = new Set([brickId])
     firstPersonHudStore.emitDebrisBurst({ bricks: [brick], destroyedIds, impact, maxDebris: 6 })
     destroyBricks(destroyedIds)
@@ -88,7 +96,7 @@ export const useWorldDestruction = ({
   // Authoritative structural destruction from simulation events (decoupled from 3D VFX rendering)
   useEffect(() => {
     if (world.paused || world.events.length === 0) return
-    const { destroyedIds, bursts } = resolveStructuralHitDestruction(
+    const { destroyedIds, bursts, damagedWear } = resolveStructuralHitDestruction(
       planRef.current.bricks,
       planRef.current.structures ?? [],
       world.events,
@@ -101,6 +109,9 @@ export const useWorldDestruction = ({
       for (const id of processedDestructionEventIdsRef.current) {
         if (!recentEventIds.has(id)) processedDestructionEventIdsRef.current.delete(id)
       }
+    }
+    if (damagedWear.length > 0) {
+      firstPersonHudStore.setBrickWearBatch(damagedWear)
     }
     if (destroyedIds.size === 0) return
     for (const burst of bursts) firstPersonHudStore.emitDebrisBurst(burst)

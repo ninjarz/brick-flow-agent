@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
+import { useFrame } from '@react-three/fiber'
 import {
   Color, DynamicDrawUsage, Euler, InstancedBufferAttribute, InstancedMesh,
   Object3D, OctahedronGeometry, ShaderMaterial, Vector3, type Group,
@@ -48,9 +49,15 @@ const resourcesForSparks = () => ({
   rotation: new Euler(0, 0, 0, 'YXZ'),
 })
 
-export const CombatSparkBatch = ({ effects }: { effects: readonly SkillVfxEvent[] }) => {
+const emptyEffects: readonly SkillVfxEvent[] = []
+
+export const CombatSparkBatch = ({ effects = emptyEffects, effectsRef }: {
+  effects?: readonly SkillVfxEvent[]
+  effectsRef?: MutableRefObject<SkillVfxEvent[]>
+}) => {
   const root = useRef<Group>(null)
   const resources = useRef<ReturnType<typeof resourcesForSparks>>()
+  const wasEmptyRef = useRef(true)
 
   useLayoutEffect(() => {
     const cache = resourcesForSparks()
@@ -64,10 +71,12 @@ export const CombatSparkBatch = ({ effects }: { effects: readonly SkillVfxEvent[
     }
   }, [])
 
-  useLayoutEffect(() => {
+  const sync = useCallback((list: readonly SkillVfxEvent[]) => {
     const cache = resources.current
     if (!cache || !root.current) return
-    const count = effects.reduce((total, effect) => {
+    if (list.length === 0 && wasEmptyRef.current) return
+    wasEmptyRef.current = list.length === 0
+    const count = list.reduce((total, effect) => {
       const profile = sparkProfile(effect.kind)
       return profile && effect.age >= 0 && effect.age < profile.duration ? total + profile.count : total
     }, 0)
@@ -94,7 +103,7 @@ export const CombatSparkBatch = ({ effects }: { effects: readonly SkillVfxEvent[
 
     const opacity = cache.geometry.getAttribute('instanceOpacity')
     let index = 0
-    for (const fx of effects) {
+    for (const fx of list) {
       const profile = sparkProfile(fx.kind)
       if (!profile || fx.age < 0 || fx.age >= profile.duration) continue
       const t = fx.age / profile.duration
@@ -141,7 +150,15 @@ export const CombatSparkBatch = ({ effects }: { effects: readonly SkillVfxEvent[
     mesh.instanceMatrix.needsUpdate = true
     mesh.instanceColor!.needsUpdate = true
     opacity.needsUpdate = true
-  }, [effects])
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!effectsRef) sync(effects)
+  }, [effects, effectsRef, sync])
+
+  useFrame(() => {
+    if (effectsRef) sync(effectsRef.current)
+  })
 
   return <group ref={root} userData={{ ignoreFirstPersonRaycast: true }} />
 }

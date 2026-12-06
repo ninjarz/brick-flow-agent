@@ -11,9 +11,12 @@ export type StructuralDestructionBurst = {
   masonry?: boolean
 }
 
+export const WEAK_BRICK_BREAK_DAMAGE = 36
+
 export type StructuralDestructionResult = {
   destroyedIds: Set<string>
   bursts: StructuralDestructionBurst[]
+  damagedWear: Array<{ id: string; wear: number }>
 }
 
 /** Resolves blast damage and tracks wear from repeated hits on individual bricks. */
@@ -27,7 +30,8 @@ export const resolveStructuralHitDestruction = (
 ): StructuralDestructionResult => {
   const destroyedIds = new Set<string>()
   const bursts: StructuralDestructionBurst[] = []
-  if (bricks.length === 0 || events.length === 0) return { destroyedIds, bursts }
+  const damagedWear: Array<{ id: string; wear: number }> = []
+  if (bricks.length === 0 || events.length === 0) return { destroyedIds, bursts, damagedWear }
 
   const structureById = new Map(structures.map((structure) => [structure.id, structure]))
   let brickById: Map<string, PlacedBrick> | undefined
@@ -48,7 +52,11 @@ export const resolveStructuralHitDestruction = (
       })
       const brick = findNearestWorldImpactBrick(targets, ev.impactPoint, 2.2)
       if (!brick) continue
-      if (!applyWeakStructuralDamage(weakDamage, brick, ev.amount ?? 0, ev.projectileKind)) continue
+      if (!applyWeakStructuralDamage(weakDamage, brick, ev.amount ?? 0, ev.projectileKind)) {
+        const currentDamage = weakDamage.get(brick) ?? 0
+        if (currentDamage > 0) damagedWear.push({ id: brick.id, wear: Math.min(0.95, currentDamage / WEAK_BRICK_BREAK_DAMAGE) })
+        continue
+      }
       destroyedIds.add(brick.id)
       bursts.push({ bricks: [brick], destroyedIds: new Set([brick.id]), impact: ev.impactPoint, maxDebris: 6 })
       continue
@@ -57,6 +65,12 @@ export const resolveStructuralHitDestruction = (
     const hitIds = getBrickIdsInBlastRadius(candidateBricks, ev.impactPoint, CATAPULT_BLAST_RADIUS)
     if (ev.type === 'brick-hit' && candidateBricks.some(brick => brick.id === ev.targetId)) hitIds.add(ev.targetId)
     if (hitIds.size === 0) continue
+
+    // Scorch surviving rim bricks just outside the blast crater so breaches look visibly battered
+    const scorchIds = getBrickIdsInBlastRadius(candidateBricks, ev.impactPoint, CATAPULT_BLAST_RADIUS + 2.0)
+    for (const scorchId of scorchIds) {
+      if (!hitIds.has(scorchId)) damagedWear.push({ id: scorchId, wear: 0.55 })
+    }
 
     const damagedMasonry = candidateBricks.filter(brick => hitIds.has(brick.id))
     for (const brick of damagedMasonry) {
@@ -72,7 +86,7 @@ export const resolveStructuralHitDestruction = (
     })
   }
 
-  return { destroyedIds, bursts }
+  return { destroyedIds, bursts, damagedWear }
 }
 
 export const worldMasonryDustSeconds = 1.4

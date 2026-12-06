@@ -52,6 +52,12 @@ type ScheduledWorldSkillFx = {
   playLightningCast?: boolean
 }
 
+const emptyProjectiles: ActiveBoulder[] = []
+const emptyDebris: DebrisFragment[] = []
+const isBatchedOnlyEffect = (kind: SkillVfxEvent['kind']) => (
+  kind === 'lightning' || kind === 'collapse-dust' || kind === 'masonry-dust'
+)
+
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.38
   if (kind === 'arrow-hit') return 0.34
@@ -228,14 +234,15 @@ export const WorldCombatSkillVfx = ({
   const lastPausedFrame = useRef<{ events: WorldEvent[]; debrisVersion: number; elapsedSeconds: number }>()
 
   const battleAudioRef = useRef<ReturnType<typeof createBattleAudioMixer>>()
+  const projectilesRef = useRef<ActiveBoulder[]>([])
+  const effectsRef = useRef<SkillVfxEvent[]>([])
   const debrisRef = useRef<DebrisFragment[]>([])
   const debrisDust = useRef<ScheduledWorldSkillFx[]>([])
   const debrisVersion = useRef(0)
   const nextDebrisIdRef = useRef(50000)
 
-  const [renderProjectiles, setRenderProjectiles] = useState<ActiveBoulder[]>([])
-  const [activeEffects, setActiveEffects] = useState<SkillVfxEvent[]>([])
-  const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
+  const [overlayEffects, setOverlayEffects] = useState<SkillVfxEvent[]>([])
+  const hasOverlayEffectsRef = useRef(false)
 
   useEffect(() => firstPersonHudStore.subscribeDebrisBurst((cue) => {
     if (cue.bricks.length === 0 || cue.destroyedIds.size === 0) return
@@ -355,20 +362,29 @@ export const WorldCombatSkillVfx = ({
       debrisRef.current = stepDebrisFragments(debrisRef.current, dt)
     }
 
-    if (nextProjectiles.length > 0 || renderProjectiles.length > 0) {
-      setRenderProjectiles(nextProjectiles)
-    }
-    if (nextEffects.length > 0 || activeEffects.length > 0) {
-      setActiveEffects(nextEffects)
-    }
-    if (debrisRef.current.length > 0 || renderDebris.length > 0) {
-      setRenderDebris([...debrisRef.current])
+    // Feed all 5 InstancedMesh batches directly via refs (zero 60Hz React re-renders).
+    projectilesRef.current = nextProjectiles
+    effectsRef.current = nextEffects
+
+    // Only update React state for the small subset of non-batched JSX overlay rings.
+    const nextOverlayEffects = nextEffects.filter((fx) => !isBatchedOnlyEffect(fx.kind))
+    if (nextOverlayEffects.length > 0 || hasOverlayEffectsRef.current) {
+      hasOverlayEffectsRef.current = nextOverlayEffects.length > 0
+      setOverlayEffects(nextOverlayEffects)
     }
     if (!paused && (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0)) {
       invalidate()
     }
-  })
+  }, -0.5)
 
-  if (renderProjectiles.length === 0 && activeEffects.length === 0 && renderDebris.length === 0) return null
-  return <ThirdPersonSkillVfx projectiles={renderProjectiles} effects={activeEffects} debris={renderDebris} />
+  return (
+    <ThirdPersonSkillVfx
+      projectiles={emptyProjectiles}
+      effects={overlayEffects}
+      debris={emptyDebris}
+      projectilesRef={projectilesRef}
+      effectsRef={effectsRef}
+      debrisRef={debrisRef}
+    />
+  )
 }

@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
-import { useThree } from '@react-three/fiber'
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
+import { useFrame, useThree } from '@react-three/fiber'
 import {
   BoxGeometry, Color, DoubleSide, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh,
   MeshStandardMaterial, Object3D, OctahedronGeometry, ShaderMaterial, type BufferGeometry, type Material,
@@ -130,9 +130,15 @@ function markBatch(batch: MotionBatch, count: number) {
   if (batch.attribute) batch.attribute.needsUpdate = true
 }
 
-export function DebrisBatch({ fragments }: { fragments: readonly DebrisFragment[] }) {
+const emptyFragments: readonly DebrisFragment[] = []
+
+export function DebrisBatch({ fragments = emptyFragments, fragmentsRef }: {
+  fragments?: readonly DebrisFragment[]
+  fragmentsRef?: MutableRefObject<DebrisFragment[]>
+}) {
   const root = useRef<Group>(null)
   const invalidate = useThree(state => state.invalidate)
+  const wasEmptyRef = useRef(true)
   const resources = useRef<{
     box: BoxGeometry
     moteShape: OctahedronGeometry
@@ -165,14 +171,16 @@ export function DebrisBatch({ fragments }: { fragments: readonly DebrisFragment[
     }
   }, [])
 
-  useLayoutEffect(() => {
+  const sync = useCallback((list: readonly DebrisFragment[]) => {
     const group = root.current
     const cache = resources.current
     if (!group || !cache) return
+    if (list.length === 0 && wasEmptyRef.current) return
+    wasEmptyRef.current = list.length === 0
     const solid = new Map<BufferGeometry, DebrisFragment[]>()
     const dissolving = new Map<BufferGeometry, DebrisFragment[]>()
     const mist: DebrisFragment[] = []
-    for (const fragment of fragments) {
+    for (const fragment of list) {
       const definition = fragment.brickId ? brickById.get(fragment.brickId) : undefined
       const geometry = definition?.pack === 'lego'
         ? createLoadedLDrawBodyGeometry(definition.partNumber, definition.footprint) ?? cache.box
@@ -254,8 +262,16 @@ export function DebrisBatch({ fragments }: { fragments: readonly DebrisFragment[
       }
       markBatch(cache.motes, moteCount)
     }
-    invalidate()
-  }, [fragments, invalidate])
+    if (!fragmentsRef) invalidate()
+  }, [fragmentsRef, invalidate])
+
+  useLayoutEffect(() => {
+    if (!fragmentsRef) sync(fragments)
+  }, [fragments, fragmentsRef, sync])
+
+  useFrame(() => {
+    if (fragmentsRef) sync(fragmentsRef.current)
+  })
 
   return <group ref={root} name="combat-debris-batches" userData={{ ignoreFirstPersonRaycast: true }} />
 }

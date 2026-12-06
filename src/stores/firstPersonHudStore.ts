@@ -33,6 +33,8 @@ const initialState: FirstPersonHudState = {
 let state: FirstPersonHudState = initialState
 const listeners = new Set<() => void>()
 const debrisListeners = new Set<(cue: DebrisBurstCue) => void>()
+const brickWearById = new Map<string, number>()
+const brickWearListeners = new Set<(changedIds: Set<string> | null) => void>()
 
 let hitmarkerTimer: number | undefined
 let toastTimer: number | undefined
@@ -101,6 +103,32 @@ export const firstPersonHudStore = {
   subscribeDebrisBurst: (listener: (cue: DebrisBurstCue) => void) => {
     debrisListeners.add(listener)
     return () => { debrisListeners.delete(listener) }
+  },
+  getBrickWear: (brickId: string) => brickWearById.get(brickId) ?? 0,
+  setBrickWearBatch: (updates: Iterable<{ id: string; wear: number }>) => {
+    const changed = new Set<string>()
+    for (const { id, wear } of updates) {
+      const clamped = Math.min(1, Math.max(0, wear))
+      const prev = brickWearById.get(id) ?? 0
+      if (clamped <= 0.01) {
+        if (brickWearById.delete(id)) changed.add(id)
+      } else if (clamped > prev + 0.01) {
+        brickWearById.set(id, clamped)
+        changed.add(id)
+      }
+    }
+    if (changed.size > 0) {
+      for (const listener of brickWearListeners) listener(changed)
+    }
+  },
+  clearBrickWear: () => {
+    if (brickWearById.size === 0) return
+    brickWearById.clear()
+    for (const listener of brickWearListeners) listener(null)
+  },
+  subscribeBrickWear: (listener: (changedIds: Set<string> | null) => void) => {
+    brickWearListeners.add(listener)
+    return () => { brickWearListeners.delete(listener) }
   },
 }
 
