@@ -1,0 +1,275 @@
+import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
+import { useFrame } from '@react-three/fiber'
+import {
+  Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Euler, IcosahedronGeometry,
+  InstancedBufferAttribute, InstancedMesh, Object3D, RingGeometry, ShaderMaterial, type BufferGeometry, type Group,
+} from 'three'
+import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
+
+const VERTEX_SHADER = /* glsl */ `
+  attribute float instanceOpacity;
+  varying vec4 vTint;
+  void main() {
+    vTint = vec4(instanceColor, instanceOpacity);
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+  }
+`
+
+const FRAGMENT_SHADER = /* glsl */ `
+  varying vec4 vTint;
+  void main() {
+    gl_FragColor = vTint;
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`
+
+type RingLayer = {
+  geometry: BufferGeometry
+  material: ShaderMaterial
+  mesh?: InstancedMesh
+}
+
+const makeLayer = (geometry: BufferGeometry): RingLayer => ({
+  geometry,
+  material: new ShaderMaterial({
+    vertexShader: VERTEX_SHADER,
+    fragmentShader: FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+  }),
+})
+
+const ensureCapacity = (root: Group, layer: RingLayer, count: number, name: string) => {
+  if (count > 0 && (!layer.mesh || layer.mesh.instanceMatrix.count < count)) {
+    layer.mesh?.removeFromParent()
+    layer.mesh?.dispose()
+    const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, count)))
+    const geometry = layer.geometry.clone()
+    geometry.setAttribute('instanceOpacity', new InstancedBufferAttribute(new Float32Array(capacity), 1).setUsage(DynamicDrawUsage))
+    const mesh = new InstancedMesh(geometry, layer.material, capacity)
+    mesh.name = name
+    mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+    mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(DynamicDrawUsage)
+    mesh.frustumCulled = false
+    mesh.raycast = () => {}
+    root.add(mesh)
+    layer.mesh = mesh
+  }
+  if (!layer.mesh) return undefined
+  layer.mesh.count = count
+  layer.mesh.visible = count > 0
+  return layer.mesh
+}
+
+const commitLayer = (mesh: InstancedMesh | undefined, count: number) => {
+  if (!mesh || count === 0) return
+  mesh.instanceMatrix.needsUpdate = true
+  mesh.instanceColor!.needsUpdate = true
+  mesh.geometry.getAttribute('instanceOpacity').needsUpdate = true
+}
+
+const COLORS = {
+  cleaveOuter: new Color('#38bdf8'),
+  cleaveInner: new Color('#f0f9ff'),
+  heal: new Color('#34d399'),
+  revive: new Color('#facc15'),
+  reviveBeam: new Color('#fde047'),
+  shieldBlock: new Color('#fef08a'),
+  arrowHit: new Color('#94a3b8'),
+  blastRing: new Color('#f97316'),
+  blastFlash: new Color('#fef08a'),
+}
+
+const createResources = () => ({
+  // Full flat ring (shared by heal, revive, shield-block, arrow-hit, blast shockwave)
+  ring: makeLayer(new RingGeometry(0.72, 1.0, 24)),
+  // Crescent arc (shared by knight cleave outer & inner arcs)
+  crescent: makeLayer(new RingGeometry(0.55, 1.0, 20, 1, -Math.PI * 0.42, Math.PI * 0.84)),
+  // Vertical cylinder beam (revive light pillar)
+  beam: makeLayer(new CylinderGeometry(1.05, 1.45, 5.8, 16, 1, true)),
+  // Blast flash core
+  flash: makeLayer(new IcosahedronGeometry(0.7, 1)),
+  transform: new Object3D(),
+  euler: new Euler(0, 0, 0, 'YXZ'),
+})
+
+const emptyEffects: readonly SkillVfxEvent[] = []
+
+/**
+ * Batches all combat rings, cleave arcs, revive beams, and blast flashes into
+ * 4 InstancedMesh layers driven via ref in useFrame (0 React re-renders per frame).
+ */
+export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
+  effects?: readonly SkillVfxEvent[]
+  effectsRef?: MutableRefObject<SkillVfxEvent[]>
+}) => {
+  const root = useRef<Group>(null)
+  const resources = useRef<ReturnType<typeof createResources>>()
+  const wasEmptyRef = useRef(true)
+
+  useLayoutEffect(() => {
+    const cache = createResources()
+    resources.current = cache
+    return () => {
+      for (const layer of [cache.ring, cache.crescent, cache.beam, cache.flash]) {
+        if (layer.mesh) {
+          layer.mesh.removeFromParent()
+          layer.mesh.geometry.dispose()
+          layer.mesh.dispose()
+        }
+        layer.geometry.dispose()
+        layer.material.dispose()
+      }
+      resources.current = undefined
+    }
+  }, [])
+
+  const sync = useCallback((list: readonly SkillVfxEvent[]) => {
+    const group = root.current
+    const cache = resources.current
+    if (!group || !cache) return
+    if (list.length === 0 && wasEmptyRef.current) return
+    wasEmptyRef.current = list.length === 0
+
+    let ringCount = 0
+    let crescentCount = 0
+    let beamCount = 0
+    let flashCount = 0
+
+    for (const fx of list) {
+      if (fx.age < 0) continue
+      if (fx.kind === 'cleave' && fx.age < 0.34) crescentCount += 2
+      else if (fx.kind === 'heal' && fx.age < 0.85) ringCount += 1
+      else if (fx.kind === 'revive' && fx.age < 1.2) { ringCount += 1; beamCount += 1 }
+      else if (fx.kind === 'shield-block' && fx.age < 0.2) ringCount += 1
+      else if (fx.kind === 'arrow-hit' && fx.age < 0.36) ringCount += 1
+      else if (fx.kind === 'blast' && fx.age < 0.68) {
+        ringCount += 1
+        if (fx.age < 0.68 * 0.25) flashCount += 1
+      }
+    }
+
+    const ringMesh = ensureCapacity(group, cache.ring, ringCount, 'combat-ring-instances')
+    const crescentMesh = ensureCapacity(group, cache.crescent, crescentCount, 'combat-cleave-instances')
+    const beamMesh = ensureCapacity(group, cache.beam, beamCount, 'combat-beam-instances')
+    const flashMesh = ensureCapacity(group, cache.flash, flashCount, 'combat-flash-instances')
+
+    const ringOp = ringMesh?.geometry.getAttribute('instanceOpacity')
+    const crescentOp = crescentMesh?.geometry.getAttribute('instanceOpacity')
+    const beamOp = beamMesh?.geometry.getAttribute('instanceOpacity')
+    const flashOp = flashMesh?.geometry.getAttribute('instanceOpacity')
+
+    let ri = 0; let ci = 0; let bi = 0; let fi = 0
+    const { transform, euler } = cache
+
+    for (const fx of list) {
+      if (fx.age < 0) continue
+
+      if (fx.kind === 'cleave' && fx.age < 0.34 && crescentMesh && crescentOp) {
+        const t = fx.age / 0.34
+        const sweepOffset = -0.95 + t * 1.9
+        const alpha = Math.pow(1 - t, 1.3)
+        euler.set(-(fx.pitch ?? 0), fx.yaw + sweepOffset, 0)
+        // Outer blue arc
+        transform.position.set(fx.x, fx.y, fx.z)
+        transform.quaternion.setFromEuler(euler)
+        transform.rotateX(-Math.PI / 2)
+        transform.scale.set(2.35, 2.35, 1)
+        transform.updateMatrix()
+        crescentMesh.setMatrixAt(ci, transform.matrix)
+        crescentMesh.setColorAt(ci, COLORS.cleaveOuter)
+        crescentOp.setX(ci++, alpha * 0.82)
+        // Inner bright white arc
+        transform.position.set(fx.x, fx.y + 0.04, fx.z)
+        transform.scale.set(2.1, 2.1, 1)
+        transform.updateMatrix()
+        crescentMesh.setMatrixAt(ci, transform.matrix)
+        crescentMesh.setColorAt(ci, COLORS.cleaveInner)
+        crescentOp.setX(ci++, alpha * 0.95)
+      } else if ((fx.kind === 'heal' || fx.kind === 'revive') && ringMesh && ringOp) {
+        const revive = fx.kind === 'revive'
+        const dur = revive ? 1.2 : 0.85
+        if (fx.age >= dur) continue
+        const t = fx.age / dur
+        const ringScale = 0.5 + t * fx.radius
+        transform.position.set(fx.x, fx.y + 0.12, fx.z)
+        transform.rotation.set(-Math.PI / 2, 0, t * 2)
+        transform.scale.set(ringScale, ringScale, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, revive ? COLORS.revive : COLORS.heal)
+        ringOp.setX(ri++, (1 - t) * 0.88)
+        if (revive && beamMesh && beamOp) {
+          const fade = Math.sin(t * Math.PI)
+          const bScale = 1.15 - t * 0.35
+          transform.position.set(fx.x, fx.y + 2.9, fx.z)
+          transform.rotation.set(0, 0, 0)
+          transform.scale.set(bScale, 1, bScale)
+          transform.updateMatrix()
+          beamMesh.setMatrixAt(bi, transform.matrix)
+          beamMesh.setColorAt(bi, COLORS.reviveBeam)
+          beamOp.setX(bi++, fade * 0.42)
+        }
+      } else if (fx.kind === 'shield-block' && fx.age < 0.2 && ringMesh && ringOp) {
+        const t = fx.age / 0.2
+        const alpha = (1 - t) * (1 - t)
+        const s = 0.18 + t * 0.46
+        transform.position.set(fx.x, fx.y, fx.z)
+        transform.rotation.set(0, fx.yaw, 0)
+        transform.scale.set(s, s, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, COLORS.shieldBlock)
+        ringOp.setX(ri++, alpha * 0.65)
+      } else if (fx.kind === 'arrow-hit' && fx.age < 0.36 && ringMesh && ringOp) {
+        const t = fx.age / 0.36
+        const s = 0.35 + t * 1.4
+        transform.position.set(fx.x, fx.y, fx.z)
+        transform.rotation.set(-Math.PI / 2, 0, 0)
+        transform.scale.set(s, s, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, COLORS.arrowHit)
+        ringOp.setX(ri++, (1 - t) * 0.6)
+      } else if (fx.kind === 'blast' && fx.age < 0.68 && ringMesh && ringOp) {
+        const t = fx.age / 0.68
+        const s = 0.6 + t * (fx.radius * 1.35)
+        transform.position.set(fx.x, fx.y + 0.08, fx.z)
+        transform.rotation.set(-Math.PI / 2, 0, 0)
+        transform.scale.set(s, s, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, COLORS.blastRing)
+        ringOp.setX(ri++, (1 - t) * 0.85)
+        if (t < 0.25 && flashMesh && flashOp) {
+          const flashAlpha = 1 - t / 0.25
+          const fs = 0.9 + t * 4.5
+          transform.position.set(fx.x, fx.y, fx.z)
+          transform.rotation.set(0, 0, 0)
+          transform.scale.set(fs, fs, fs)
+          transform.updateMatrix()
+          flashMesh.setMatrixAt(fi, transform.matrix)
+          flashMesh.setColorAt(fi, COLORS.blastFlash)
+          flashOp.setX(fi++, flashAlpha * 0.9)
+        }
+      }
+    }
+
+    commitLayer(ringMesh, ri)
+    commitLayer(crescentMesh, ci)
+    commitLayer(beamMesh, bi)
+    commitLayer(flashMesh, fi)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (!effectsRef) sync(effects)
+  }, [effects, effectsRef, sync])
+
+  useFrame(() => {
+    if (effectsRef) sync(effectsRef.current)
+  })
+
+  return <group ref={root} name="combat-ring-batch" userData={{ ignoreFirstPersonRaycast: true }} />
+}

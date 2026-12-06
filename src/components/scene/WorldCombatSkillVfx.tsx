@@ -1,5 +1,5 @@
 import { getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import {
@@ -53,10 +53,8 @@ type ScheduledWorldSkillFx = {
 }
 
 const emptyProjectiles: ActiveBoulder[] = []
+const emptyEffects: SkillVfxEvent[] = []
 const emptyDebris: DebrisFragment[] = []
-const isBatchedOnlyEffect = (kind: SkillVfxEvent['kind']) => (
-  kind === 'lightning' || kind === 'collapse-dust' || kind === 'masonry-dust'
-)
 
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.38
@@ -241,9 +239,6 @@ export const WorldCombatSkillVfx = ({
   const debrisVersion = useRef(0)
   const nextDebrisIdRef = useRef(50000)
 
-  const [overlayEffects, setOverlayEffects] = useState<SkillVfxEvent[]>([])
-  const hasOverlayEffectsRef = useRef(false)
-
   useEffect(() => firstPersonHudStore.subscribeDebrisBurst((cue) => {
     if (cue.bricks.length === 0 || cue.destroyedIds.size === 0) return
     const spawned = spawnDebrisFromBricks(
@@ -362,16 +357,10 @@ export const WorldCombatSkillVfx = ({
       debrisRef.current = stepDebrisFragments(debrisRef.current, dt)
     }
 
-    // Feed all 5 InstancedMesh batches directly via refs (zero 60Hz React re-renders).
+    // Feed all 6 InstancedMesh batches directly via refs (0 React re-renders per frame!).
     projectilesRef.current = nextProjectiles
     effectsRef.current = nextEffects
 
-    // Only update React state for the small subset of non-batched JSX overlay rings.
-    const nextOverlayEffects = nextEffects.filter((fx) => !isBatchedOnlyEffect(fx.kind))
-    if (nextOverlayEffects.length > 0 || hasOverlayEffectsRef.current) {
-      hasOverlayEffectsRef.current = nextOverlayEffects.length > 0
-      setOverlayEffects(nextOverlayEffects)
-    }
     if (!paused && (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0)) {
       invalidate()
     }
@@ -380,7 +369,7 @@ export const WorldCombatSkillVfx = ({
   return (
     <ThirdPersonSkillVfx
       projectiles={emptyProjectiles}
-      effects={overlayEffects}
+      effects={emptyEffects}
       debris={emptyDebris}
       projectilesRef={projectilesRef}
       effectsRef={effectsRef}

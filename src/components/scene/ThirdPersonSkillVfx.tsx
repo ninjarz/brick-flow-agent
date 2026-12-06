@@ -5,6 +5,7 @@ import type { ActiveBoulder, CatapultVec3, DebrisFragment } from '../../lib/cata
 import { LightningBatch } from './LightningBatch'
 import { ProjectileBatch } from './ProjectileBatch'
 import { CombatSparkBatch } from './CombatSparkBatch'
+import { CombatRingBatch } from './CombatRingBatch'
 import { DebrisBatch } from './DebrisBatch'
 import type { WorldMasonryDustShape } from '../../lib/worldDestruction'
 
@@ -42,136 +43,32 @@ export const ThirdPersonSkillVfx = ({
       <LightningBatch effects={effects} effectsRef={effectsRef} />
       <ProjectileBatch projectiles={projectiles} projectilesRef={projectilesRef} />
       <CombatSparkBatch effects={effects} effectsRef={effectsRef} />
+      <CombatRingBatch effects={effects} effectsRef={effectsRef} />
       <ImpactDustBatch effects={effects} effectsRef={effectsRef} />
 
-      {/* Multi-layered class skill impact effects */}
+      {/* Tactical command pings (player-placed only) */}
       {effects.map((fx) => {
-        if (fx.kind === 'cleave') {
-          // Knight sweeping crescent sword slash arc tilted along 3D look pitch + flying cyan sparks
-          const duration = 0.34
-          const t = Math.min(1, fx.age / duration)
-          const sweepOffset = -0.95 + t * 1.9
-          const alpha = Math.pow(1 - t, 1.3)
-          return (
-            <group key={fx.id} position={[fx.x, fx.y, fx.z]} rotation={[0, fx.yaw, 0]}>
-              <group rotation={[-(fx.pitch ?? 0), 0, 0]}>
-                <group rotation={[0, sweepOffset, 0]}>
-                  <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
-                    <ringGeometry args={[1.05, 2.35, 24, 1, -Math.PI * 0.44, Math.PI * 0.88]} />
-                    <meshBasicMaterial color="#38bdf8" transparent opacity={alpha * 0.82} side={DoubleSide} depthWrite={false} />
-                  </mesh>
-                  <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]} raycast={() => null}>
-                    <ringGeometry args={[1.55, 2.15, 24, 1, -Math.PI * 0.36, Math.PI * 0.72]} />
-                    <meshBasicMaterial color="#f0f9ff" transparent opacity={alpha * 0.95} side={DoubleSide} depthWrite={false} />
-                  </mesh>
-                </group>
-              </group>
-            </group>
-          )
-        }
-
-        if (fx.kind === 'heal' || fx.kind === 'revive') {
-          const revive = fx.kind === 'revive'
-          const t = Math.min(1, fx.age / (revive ? 1.2 : .85))
-          const fade = Math.sin(t * Math.PI)
-          const ringScale = 0.5 + t * fx.radius
-          return (
-            <group key={fx.id} name={revive ? 'world-revive-light' : 'world-heal-light'} position={[fx.x, fx.y, fx.z]}>
-              {revive && (
-                <mesh position={[0, 2.9, 0]} scale={[1.15 - t * .35, 1, 1.15 - t * .35]} raycast={() => null}>
-                  <cylinderGeometry args={[1.05, 1.45, 5.8, 16, 1, true]} />
-                  <meshBasicMaterial color="#fde047" transparent opacity={fade * .42}
-                    side={DoubleSide} depthWrite={false} />
-                </mesh>
-              )}
-              <mesh rotation={[-Math.PI / 2, 0, t * 2]} position={[0, .12, 0]} scale={[ringScale, ringScale, 1]} raycast={() => null}>
-                <ringGeometry args={[.78, 1, 32]} />
-                <meshBasicMaterial color={revive ? '#facc15' : '#34d399'} transparent opacity={(1 - t) * .88}
-                  side={DoubleSide} depthWrite={false} />
-              </mesh>
-            </group>
-          )
-        }
-
-        if (fx.kind === 'lightning') return null
-
-        if (fx.kind === 'shield-block') {
-          if (fx.age < 0 || fx.age >= 0.2) return null
-          const t = fx.age / 0.2
-          const alpha = (1 - t) * (1 - t)
-          const ringScale = 0.18 + t * 0.46
-          return (
-            <group key={fx.id} position={[fx.x, fx.y, fx.z]} rotation={[0, fx.yaw, 0]}>
-              <mesh scale={[ringScale, ringScale, 1]} raycast={() => null}>
-                <ringGeometry args={[0.62, 0.86, 18]} />
-                <meshBasicMaterial color="#fef08a" transparent opacity={alpha * 0.65} side={DoubleSide} depthWrite={false} />
-              </mesh>
-            </group>
-          )
-        }
-
-        if (fx.kind === 'arrow-hit') {
-          const t = Math.min(1, fx.age / 0.36)
-          const alpha = 1 - t
-          const scale = 0.35 + t * 1.4
-          return (
-            <group key={fx.id} position={[fx.x, fx.y, fx.z]}>
-              <mesh rotation={[-Math.PI / 2, 0, 0]} scale={[scale, scale, 1]} raycast={() => null}>
-                <ringGeometry args={[.6, .95, 20]} />
-                <meshBasicMaterial color="#94a3b8" transparent opacity={alpha * 0.6} side={DoubleSide} depthWrite={false} />
-              </mesh>
-            </group>
-          )
-        }
-
-        if (fx.kind === 'ping-move' || fx.kind === 'ping-attack') {
-          const duration = 3.2
-          const t = Math.min(1, fx.age / duration)
-          const alpha = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.12) / 0.88)
-          const pulse = 1 + Math.sin(fx.age * 7) * 0.12
-          const color = fx.kind === 'ping-attack' ? '#ef4444' : '#38bdf8'
-          const accent = fx.kind === 'ping-attack' ? '#fecaca' : '#bae6fd'
-          return (
-            <group key={fx.id} position={[fx.x, fx.y, fx.z]}>
-              {/* Vertical tactical light beam */}
-              <mesh position={[0, 4.5, 0]} raycast={() => null}>
-                <cylinderGeometry args={[0.14, 0.28, 9, 12, 1, true]} />
-                <meshBasicMaterial color={color} transparent opacity={alpha * 0.42} side={DoubleSide} depthWrite={false} />
-              </mesh>
-              {/* Pulsing ground ring */}
-              <mesh position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[pulse, pulse, 1]} raycast={() => null}>
-                <ringGeometry args={[0.9, 1.32, 28]} />
-                <meshBasicMaterial color={color} transparent opacity={alpha * 0.9} side={DoubleSide} depthWrite={false} />
-              </mesh>
-              {/* Floating diamond beacon */}
-              <mesh position={[0, 3.2 + Math.sin(fx.age * 5) * 0.35, 0]} rotation={[0, fx.age * 2.4, 0]} raycast={() => null}>
-                <octahedronGeometry args={[0.45, 0]} />
-                <meshBasicMaterial color={accent} transparent opacity={alpha * 0.95} depthWrite={false} />
-              </mesh>
-            </group>
-          )
-        }
-
-        if (fx.kind === 'collapse-dust' || fx.kind === 'masonry-dust') return null
-
-        // A fast flash and ring lead into the longer-lived dust plume.
-        const duration = 0.68
+        if (fx.kind !== 'ping-move' && fx.kind !== 'ping-attack') return null
+        const duration = 3.2
         const t = Math.min(1, fx.age / duration)
-        const flashAlpha = t < 0.25 ? 1 - t / 0.25 : 0
-        const ringScale = 0.6 + t * (fx.radius * 1.35)
+        const alpha = t < 0.12 ? t / 0.12 : Math.max(0, 1 - (t - 0.12) / 0.88)
+        const pulse = 1 + Math.sin(fx.age * 7) * 0.12
+        const color = fx.kind === 'ping-attack' ? '#ef4444' : '#38bdf8'
+        const accent = fx.kind === 'ping-attack' ? '#fecaca' : '#bae6fd'
         return (
           <group key={fx.id} position={[fx.x, fx.y, fx.z]}>
-            {flashAlpha > 0.01 && (
-              <mesh scale={[0.9 + t * 4.5, 0.9 + t * 4.5, 0.9 + t * 4.5]} raycast={() => null}>
-                <icosahedronGeometry args={[0.7, 1]} />
-                <meshBasicMaterial color="#fef08a" transparent opacity={flashAlpha * 0.9} depthWrite={false} />
-              </mesh>
-            )}
-            {/* Shockwave torus ring */}
-            {t < 1 && <mesh rotation={[Math.PI / 2, 0, 0]} scale={[ringScale, ringScale, Math.max(0.2, 1 - t)]} raycast={() => null}>
-              <torusGeometry args={[1, 0.11, 8, 28]} />
-              <meshBasicMaterial color="#f97316" transparent opacity={(1 - t) * 0.85} depthWrite={false} />
-            </mesh>}
+            <mesh position={[0, 4.5, 0]} raycast={() => null}>
+              <cylinderGeometry args={[0.14, 0.28, 9, 12, 1, true]} />
+              <meshBasicMaterial color={color} transparent opacity={alpha * 0.42} side={DoubleSide} depthWrite={false} />
+            </mesh>
+            <mesh position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[pulse, pulse, 1]} raycast={() => null}>
+              <ringGeometry args={[0.9, 1.32, 28]} />
+              <meshBasicMaterial color={color} transparent opacity={alpha * 0.9} side={DoubleSide} depthWrite={false} />
+            </mesh>
+            <mesh position={[0, 3.2 + Math.sin(fx.age * 5) * 0.35, 0]} rotation={[0, fx.age * 2.4, 0]} raycast={() => null}>
+              <octahedronGeometry args={[0.45, 0]} />
+              <meshBasicMaterial color={accent} transparent opacity={alpha * 0.95} depthWrite={false} />
+            </mesh>
           </group>
         )
       })}

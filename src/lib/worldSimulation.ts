@@ -2858,7 +2858,7 @@ export const stepWorldSimulation = (
     let nearbyEnemy = immediateEnemy ?? (engagementPoint
       ? findNearestGuardEnemy(entity, nearbyEntities(engagementPoint, engagementRadius), engagementPoint, hasLineOfSight, engagementRadius)
       : undefined)
-    // Generic reserve reinforcement: if a guarding melee unit's faction is actively taking hits nearby (<= 28 studs),
+    // Generic reserve reinforcement: if a guarding melee unit's faction is actively fighting nearby (<= 42 studs),
     // sally out to reinforce the contested frontline instead of standing idle in the rear.
     if (
       !nearbyEnemy
@@ -2868,15 +2868,18 @@ export const stepWorldSimulation = (
       && !unitDefinition?.combat.projectileKind
       && activeCombatFactions.has(entity.factionId)
     ) {
-      const reinforceRadius = 28
+      const reinforceRadius = 34
       const nearby = nearbyEntities(entity.transform, reinforceRadius)
-      const injuredAllyNearby = nearby.some((ally) => (
+      const allyFightingNearby = nearby.some((ally) => (
         ally.id !== entity.id
         && ally.health > 0
         && ally.factionId === entity.factionId
-        && (ally.combat.lastDamagedAtSeconds ?? -Infinity) + 4 >= timeSeconds
+        && (
+          (ally.combat.lastDamagedAtSeconds ?? -Infinity) + 5 >= timeSeconds
+          || ally.behaviorState === 'attacking'
+        )
       ))
-      if (injuredAllyNearby) {
+      if (allyFightingNearby) {
         const canReinforceAgainst = (candidate: WorldEntity) => (
           candidate.id !== entity.id
           && candidate.health > 0
@@ -3235,10 +3238,12 @@ export const stepWorldSimulation = (
         }, reinforcementTarget),
       } : undefined
     if ((firingRange || contactRange) && entity.navigation.status === 'blocked'
-      && entity.navigation.target?.kind === target.kind && entity.navigation.target.id === target.id
-      && Math.floor(timeSeconds * 2) === Math.floor((timeSeconds - deltaSeconds) * 2)) {
-      entities[index] = entity
-      continue
+      && entity.navigation.target?.kind === target.kind && entity.navigation.target.id === target.id) {
+      const retryRate = contactRange ? 1 : 2
+      if (Math.floor(timeSeconds * retryRate) === Math.floor((timeSeconds - deltaSeconds) * retryRate)) {
+        entities[index] = entity
+        continue
+      }
     }
     const supportRange = supportFollowRange === undefined ? undefined : { min: 0, max: supportFollowRange - 0.25 }
     if (activeCommand.type === 'move' && !activeCommand.engage && target.kind === 'waypoint'

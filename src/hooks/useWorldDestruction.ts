@@ -84,6 +84,7 @@ export const useWorldDestruction = ({
       const currentDamage = weakDamageRef.current.get(brick) ?? 0
       if (currentDamage > 0) {
         firstPersonHudStore.setBrickWearBatch([{ id: brickId, wear: Math.min(0.95, currentDamage / WEAK_BRICK_BREAK_DAMAGE) }])
+        firstPersonHudStore.emitDebrisBurst({ bricks: [brick], destroyedIds: new Set([brickId]), impact, maxDebris: 2 })
       }
       return
     }
@@ -96,7 +97,7 @@ export const useWorldDestruction = ({
   // Authoritative structural destruction from simulation events (decoupled from 3D VFX rendering)
   useEffect(() => {
     if (world.paused || world.events.length === 0) return
-    const { destroyedIds, bursts, damagedWear } = resolveStructuralHitDestruction(
+    const { destroyedIds, bursts, damagedWear, chipBursts } = resolveStructuralHitDestruction(
       planRef.current.bricks,
       planRef.current.structures ?? [],
       world.events,
@@ -112,6 +113,9 @@ export const useWorldDestruction = ({
     }
     if (damagedWear.length > 0) {
       firstPersonHudStore.setBrickWearBatch(damagedWear)
+    }
+    for (let i = 0; i < Math.min(3, chipBursts.length); i += 1) {
+      firstPersonHudStore.emitDebrisBurst(chipBursts[i])
     }
     if (destroyedIds.size === 0) return
     for (const burst of bursts) firstPersonHudStore.emitDebrisBurst(burst)
