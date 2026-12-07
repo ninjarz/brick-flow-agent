@@ -97,7 +97,7 @@ export const useWorldDestruction = ({
   // Authoritative structural destruction from simulation events (decoupled from 3D VFX rendering)
   useEffect(() => {
     if (world.paused || world.events.length === 0) return
-    const { destroyedIds, bursts, damagedWear, chipBursts } = resolveStructuralHitDestruction(
+    const { destroyedIds, bursts, damagedWear } = resolveStructuralHitDestruction(
       planRef.current.bricks,
       planRef.current.structures ?? [],
       world.events,
@@ -113,9 +113,6 @@ export const useWorldDestruction = ({
     }
     if (damagedWear.length > 0) {
       firstPersonHudStore.setBrickWearBatch(damagedWear)
-    }
-    if (chipBursts.length > 0 && destroyedIds.size === 0) {
-      firstPersonHudStore.emitDebrisBurst(chipBursts[0])
     }
     if (destroyedIds.size === 0) return
     for (const burst of bursts) firstPersonHudStore.emitDebrisBurst(burst)

@@ -17,7 +17,6 @@ export type StructuralDestructionResult = {
   destroyedIds: Set<string>
   bursts: StructuralDestructionBurst[]
   damagedWear: Array<{ id: string; wear: number }>
-  chipBursts: StructuralDestructionBurst[]
 }
 
 /** Resolves blast damage and tracks wear from repeated hits on individual bricks. */
@@ -32,8 +31,7 @@ export const resolveStructuralHitDestruction = (
   const destroyedIds = new Set<string>()
   const bursts: StructuralDestructionBurst[] = []
   const damagedWear: Array<{ id: string; wear: number }> = []
-  const chipBursts: StructuralDestructionBurst[] = []
-  if (bricks.length === 0 || events.length === 0) return { destroyedIds, bursts, damagedWear, chipBursts }
+  if (bricks.length === 0 || events.length === 0) return { destroyedIds, bursts, damagedWear }
 
   const structureById = new Map(structures.map((structure) => [structure.id, structure]))
   let brickById: Map<string, PlacedBrick> | undefined
@@ -58,7 +56,6 @@ export const resolveStructuralHitDestruction = (
         const currentDamage = weakDamage.get(brick) ?? 0
         if (currentDamage > 0) {
           damagedWear.push({ id: brick.id, wear: Math.min(0.95, currentDamage / WEAK_BRICK_BREAK_DAMAGE) })
-          chipBursts.push({ bricks: [brick], destroyedIds: new Set([brick.id]), impact: ev.impactPoint, maxDebris: 2 })
         }
         continue
       }
@@ -91,7 +88,7 @@ export const resolveStructuralHitDestruction = (
     })
   }
 
-  return { destroyedIds, bursts, damagedWear, chipBursts }
+  return { destroyedIds, bursts, damagedWear }
 }
 
 export const worldMasonryDustSeconds = 1.4
