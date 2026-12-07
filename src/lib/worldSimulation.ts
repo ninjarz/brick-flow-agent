@@ -11,7 +11,7 @@ import { propagateWorldClueFromDialogue } from './worldClues'
 import { reconcileWorldEntityGoals } from './worldCharacter'
 import { ingestWorldEvents } from './worldNarrative'
 import { getWorldProjectileArcHeight, getWorldProjectileFlightSeconds, sampleWorldProjectileArc, worldLightningDamageFactors, worldLightningJumpRangeStuds } from './worldProjectiles'
-import { createWorldObstacleIndex, getWorldBrickBodyBounds, queryWorldObstacleBounds, someWorldObstacleBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
+import { createWorldObstacleIndex, forEachWorldObstacleBounds, getWorldBrickBodyBounds, queryWorldObstacleBounds, someWorldObstacleBounds, someWorldObstacleBoundsAlongSegment, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
 import { createWorldVisibilityIndex } from './worldVisibility'
 import {
   createWorldEntityOccupancyIndex,
@@ -158,48 +158,149 @@ export const isWorldEntityGroundPointBlockedByBricks = (
   ))
 }
 
+const brickBlockedGridCache = new WeakMap<PlacedBrick[], Map<string, Map<number, boolean>>>()
+
+const getCachedBrickBlockedGrid = (bricks: PlacedBrick[], baseY: number, radius: number, bodyHeight: number) => {
+  let byProfile = brickBlockedGridCache.get(bricks)
+  if (!byProfile) {
+    byProfile = new Map()
+    brickBlockedGridCache.set(bricks, byProfile)
+  }
+  const profileKey = `${baseY}:${radius}:${bodyHeight}`
+  let grid = byProfile.get(profileKey)
+  if (!grid) {
+    grid = new Map()
+    byProfile.set(profileKey, grid)
+  }
+  return grid
+}
+
 const createObstacleTest = (
   bricks: PlacedBrick[],
   entity: WorldEntity,
   entityOccupancy: WorldEntityOccupancyIndex | undefined,
   groundBounds: WorldGroundBounds,
 ) => {
-  const resultCache = new Map<string, boolean>()
+  const definition = worldEntityDefinitionById.get(entity.definitionId)
+  const bodyHeight = definition?.body.heightStuds ?? 5
+  const baseY = entity.transform.y
+  const body = definition?.body
+  const radius = body?.shape === 'capsule'
+    ? body.radiusStuds
+    : body ? Math.hypot(body.widthStuds, body.depthStuds) / 2 : 0.7
+  const minGroundX = groundBounds.minX + radius - 1e-6
+  const maxGroundX = groundBounds.maxX - radius + 1e-6
+  const minGroundZ = groundBounds.minZ + radius - 1e-6
+  const maxGroundZ = groundBounds.maxZ - radius + 1e-6
+  const obstacleIndex = getCachedObstacleIndex(bricks)
+  const brickGrid = getCachedBrickBlockedGrid(bricks, baseY, radius, bodyHeight)
+  const resultCache = new Map<number, boolean>()
+  const testPoint = { x: 0, z: 0 }
+  const maxBrickY = baseY + bodyHeight - 0.01
+  const minBrickY = baseY + 0.05
+
   return (x: number, z: number) => {
-    const key = `${x}:${z}`
-    const cached = resultCache.get(key)
-    if (cached !== undefined) return cached
-    const blockedByBrick = !isEntityPointInsideGround(entity, { x, z }, groundBounds)
-      || isWorldEntityGroundPointBlockedByBricks(entity, { x, z }, bricks)
-    const blocked = blockedByBrick || (entityOccupancy !== undefined && isWorldEntityPositionOccupied(
-      entityOccupancy,
-      entity,
-      { x, z },
-      { allowSeparatingFromCurrent: true },
-    ))
-    resultCache.set(key, blocked)
+    const gx2 = x * 2
+    const gz2 = z * 2
+    const gx = Math.round(gx2)
+    const gz = Math.round(gz2)
+    const onHalfGrid = Math.abs(gx2 - gx) < 1e-6 && Math.abs(gz2 - gz) < 1e-6
+    const key = onHalfGrid ? (((gx + 32768) << 16) | ((gz + 32768) & 0xffff)) : -1
+    if (onHalfGrid) {
+      const cached = resultCache.get(key)
+      if (cached !== undefined) return cached
+    }
+    let blockedByBrick = x < minGroundX || x > maxGroundX || z < minGroundZ || z > maxGroundZ
+    if (!blockedByBrick) {
+      const brickCached = onHalfGrid ? brickGrid.get(key) : undefined
+      if (brickCached !== undefined) {
+        blockedByBrick = brickCached
+      } else {
+        blockedByBrick = someWorldObstacleBounds(obstacleIndex, {
+          minX: x - radius,
+          maxX: x + radius,
+          minZ: z - radius,
+          maxZ: z + radius,
+        }, (item) => (
+          item.minY < maxBrickY
+          && item.maxY > minBrickY
+          && x > item.minX - radius
+          && x < item.maxX + radius
+          && z > item.minZ - radius
+          && z < item.maxZ + radius
+        ))
+        if (onHalfGrid) brickGrid.set(key, blockedByBrick)
+      }
+    }
+    let blocked = blockedByBrick
+    if (!blocked && entityOccupancy !== undefined) {
+      testPoint.x = x
+      testPoint.z = z
+      blocked = isWorldEntityPositionOccupied(
+        entityOccupancy,
+        entity,
+        testPoint,
+        { allowSeparatingFromCurrent: true },
+      )
+    }
+    if (onHalfGrid) resultCache.set(key, blocked)
     return blocked
   }
 }
 
 const segmentHitFraction = (start: Point, end: Point, bounds: BrickBounds, margin = 0) => {
-  const direction = { x: end.x - start.x, y: end.y - start.y, z: end.z - start.z }
   let near = 0
   let far = 1
-  for (const axis of ['x', 'y', 'z'] as const) {
-    const min = bounds[`min${axis.toUpperCase()}` as 'minX' | 'minY' | 'minZ'] - margin
-    const max = bounds[`max${axis.toUpperCase()}` as 'maxX' | 'maxY' | 'maxZ'] + margin
-    if (Math.abs(direction[axis]) < 1e-8) {
-      if (start[axis] < min || start[axis] > max) return undefined
-      continue
-    }
-    const first = (min - start[axis]) / direction[axis]
-    const second = (max - start[axis]) / direction[axis]
-    near = Math.max(near, Math.min(first, second))
-    far = Math.min(far, Math.max(first, second))
+
+  const dx = end.x - start.x
+  const minX = bounds.minX - margin
+  const maxX = bounds.maxX + margin
+  if (Math.abs(dx) < 1e-8) {
+    if (start.x < minX || start.x > maxX) return undefined
+  } else {
+    const invX = 1 / dx
+    const t1 = (minX - start.x) * invX
+    const t2 = (maxX - start.x) * invX
+    const lo = t1 < t2 ? t1 : t2
+    const hi = t1 < t2 ? t2 : t1
+    if (lo > near) near = lo
+    if (hi < far) far = hi
     if (near > far) return undefined
   }
-  return far > 0.015 && near < 0.985 ? Math.max(0, near) : undefined
+
+  const dy = end.y - start.y
+  const minY = bounds.minY - margin
+  const maxY = bounds.maxY + margin
+  if (Math.abs(dy) < 1e-8) {
+    if (start.y < minY || start.y > maxY) return undefined
+  } else {
+    const invY = 1 / dy
+    const t1 = (minY - start.y) * invY
+    const t2 = (maxY - start.y) * invY
+    const lo = t1 < t2 ? t1 : t2
+    const hi = t1 < t2 ? t2 : t1
+    if (lo > near) near = lo
+    if (hi < far) far = hi
+    if (near > far) return undefined
+  }
+
+  const dz = end.z - start.z
+  const minZ = bounds.minZ - margin
+  const maxZ = bounds.maxZ + margin
+  if (Math.abs(dz) < 1e-8) {
+    if (start.z < minZ || start.z > maxZ) return undefined
+  } else {
+    const invZ = 1 / dz
+    const t1 = (minZ - start.z) * invZ
+    const t2 = (maxZ - start.z) * invZ
+    const lo = t1 < t2 ? t1 : t2
+    const hi = t1 < t2 ? t2 : t1
+    if (lo > near) near = lo
+    if (hi < far) far = hi
+    if (near > far) return undefined
+  }
+
+  return far > 0.015 && near < 0.985 ? (near > 0 ? near : 0) : undefined
 }
 
 const findProjectileArcBrickImpact = (
@@ -252,12 +353,15 @@ const findProjectileArcBrickImpact = (
 
 export const createWorldClearSegmentTest = (bricks: PlacedBrick[], margin = 0) => {
   const obstacleIndex = getCachedObstacleIndex(bricks)
-  return (start: Point, end: Point) => !someWorldObstacleBounds(obstacleIndex, {
-    minX: Math.min(start.x, end.x) - margin,
-    maxX: Math.max(start.x, end.x) + margin,
-    minZ: Math.min(start.z, end.z) - margin,
-    maxZ: Math.max(start.z, end.z) + margin,
-  }, (item) => segmentHitFraction(start, end, item, margin) !== undefined)
+  return (start: Point, end: Point) => !someWorldObstacleBoundsAlongSegment(
+    obstacleIndex,
+    start.x,
+    start.z,
+    end.x,
+    end.z,
+    margin,
+    (item) => segmentHitFraction(start, end, item, margin) !== undefined,
+  )
 }
 
 export const getWorldLightningPoint = (entity: WorldEntity): Point => {
@@ -373,6 +477,78 @@ const findNearestOpenGoalNode = (
 
 type NavigationRange = { min: number; max: number; accepts?: (x: number, z: number) => boolean; searchNodes?: number }
 
+type DenseAStarScratch = {
+  capacity: number
+  stamp: Uint32Array
+  blockedStamp: Uint32Array
+  blockedVal: Int8Array
+  cost: Float64Array
+  cameFrom: Int32Array
+  openOrder: Int32Array
+  openVersion: Int32Array
+  closed: Uint8Array
+  heapCapacity: number
+  heapIdx: Int32Array
+  heapX: Int32Array
+  heapZ: Int32Array
+  heapScore: Float64Array
+  heapOrder: Int32Array
+  heapVersion: Int32Array
+  generation: number
+}
+
+const denseDirX = [1, -1, 0, 0, 1, 1, -1, -1]
+const denseDirZ = [0, 0, 1, -1, 1, -1, 1, -1]
+
+let denseAStarScratch: DenseAStarScratch | undefined
+
+const acquireDenseAStarScratch = (totalCells: number): DenseAStarScratch => {
+  if (!denseAStarScratch || denseAStarScratch.capacity < totalCells) {
+    const capacity = Math.max(4096, 1 << Math.ceil(Math.log2(totalCells)))
+    const heapCapacity = denseAStarScratch?.heapCapacity ?? 8192
+    denseAStarScratch = {
+      capacity,
+      stamp: new Uint32Array(capacity),
+      blockedStamp: new Uint32Array(capacity),
+      blockedVal: new Int8Array(capacity),
+      cost: new Float64Array(capacity),
+      cameFrom: new Int32Array(capacity),
+      openOrder: new Int32Array(capacity),
+      openVersion: new Int32Array(capacity),
+      closed: new Uint8Array(capacity),
+      heapCapacity,
+      heapIdx: denseAStarScratch?.heapIdx ?? new Int32Array(heapCapacity),
+      heapX: denseAStarScratch?.heapX ?? new Int32Array(heapCapacity),
+      heapZ: denseAStarScratch?.heapZ ?? new Int32Array(heapCapacity),
+      heapScore: denseAStarScratch?.heapScore ?? new Float64Array(heapCapacity),
+      heapOrder: denseAStarScratch?.heapOrder ?? new Int32Array(heapCapacity),
+      heapVersion: denseAStarScratch?.heapVersion ?? new Int32Array(heapCapacity),
+      generation: 1,
+    }
+    return denseAStarScratch
+  }
+  denseAStarScratch.generation += 1
+  if (denseAStarScratch.generation >= 0xffff_fffe) {
+    denseAStarScratch.stamp.fill(0)
+    denseAStarScratch.blockedStamp.fill(0)
+    denseAStarScratch.generation = 1
+  }
+  return denseAStarScratch
+}
+
+const growDenseAStarHeap = (scratch: DenseAStarScratch) => {
+  const nextCap = scratch.heapCapacity * 2
+  const copyI32 = (src: Int32Array) => { const dst = new Int32Array(nextCap); dst.set(src); return dst }
+  const copyF64 = (src: Float64Array) => { const dst = new Float64Array(nextCap); dst.set(src); return dst }
+  scratch.heapCapacity = nextCap
+  scratch.heapIdx = copyI32(scratch.heapIdx)
+  scratch.heapX = copyI32(scratch.heapX)
+  scratch.heapZ = copyI32(scratch.heapZ)
+  scratch.heapScore = copyF64(scratch.heapScore)
+  scratch.heapOrder = copyI32(scratch.heapOrder)
+  scratch.heapVersion = copyI32(scratch.heapVersion)
+}
+
 export const findWorldPath = (
   start: Point,
   goal: Point,
@@ -394,8 +570,14 @@ export const findWorldPath = (
   const minZ = Math.min(startNode.z, goalNode.z) - margin
   const maxZ = Math.max(startNode.z, goalNode.z) + margin
   const remainingDistance = (x: number, z: number) => {
-    if (!goalRange) return Math.hypot(goalNode.x - x, goalNode.z - z)
-    const range = Math.hypot(goal.x - fromGrid(x), goal.z - fromGrid(z))
+    if (!goalRange) {
+      const dx = goalNode.x - x
+      const dz = goalNode.z - z
+      return Math.sqrt(dx * dx + dz * dz)
+    }
+    const dx = goal.x - fromGrid(x)
+    const dz = goal.z - fromGrid(z)
+    const range = Math.sqrt(dx * dx + dz * dz)
     return Math.max(0, range - goalRange.max, goalRange.min - range) / navigationGridStuds
   }
   const isRangeGoal = (x: number, z: number) => remainingDistance(x, z) === 0
@@ -411,74 +593,125 @@ export const findWorldPath = (
   const goalIdx = cellIndex(goalNode.x, goalNode.z)
 
   if (totalCells <= 262_144) {
-    const blockedCache = new Int8Array(totalCells)
+    const scratch = acquireDenseAStarScratch(totalCells)
+    const gen = scratch.generation
+    const { stamp, blockedStamp, blockedVal, cost, cameFrom, openOrder, openVersion, closed } = scratch
     const isCellBlocked = (x: number, z: number, idx: number) => {
-      const cached = blockedCache[idx]
-      if (cached !== 0) return cached === 1
+      if (blockedStamp[idx] === gen) return blockedVal[idx] === 1
       const blocked = isBlocked(fromGrid(x), fromGrid(z))
-      blockedCache[idx] = blocked ? 1 : -1
+      blockedStamp[idx] = gen
+      blockedVal[idx] = blocked ? 1 : -1
       return blocked
     }
-    const cost = new Float64Array(totalCells)
-    cost.fill(Infinity)
-    const cameFrom = new Int32Array(totalCells)
-    cameFrom.fill(-1)
-    const openOrder = new Int32Array(totalCells)
-    openOrder.fill(-1)
-    const openVersion = new Int32Array(totalCells)
-    const closed = new Uint8Array(totalCells)
-    type DenseOpenNode = { idx: number; x: number; z: number; score: number; order: number; version: number }
-    const heap: DenseOpenNode[] = []
+    const touchCell = (idx: number) => {
+      if (stamp[idx] === gen) return
+      stamp[idx] = gen
+      cost[idx] = Infinity
+      cameFrom[idx] = -1
+      openOrder[idx] = -1
+      openVersion[idx] = 0
+      closed[idx] = 0
+    }
+    let heapSize = 0
     let nextOrder = 0
     let versionCounter = 0
-    const precedes = (left: DenseOpenNode, right: DenseOpenNode) =>
-      left.score < right.score || (left.score === right.score && left.order < right.order)
     const offer = (idx: number, x: number, z: number, score: number) => {
+      touchCell(idx)
       const order = openOrder[idx] >= 0 ? openOrder[idx] : (openOrder[idx] = nextOrder++)
       const version = ++versionCounter
       openVersion[idx] = version
-      const entry: DenseOpenNode = { idx, x, z, score, order, version }
-      let index = heap.length
-      heap.push(entry)
+      if (heapSize >= scratch.heapCapacity) growDenseAStarHeap(scratch)
+      const hIdx = scratch.heapIdx
+      const hX = scratch.heapX
+      const hZ = scratch.heapZ
+      const hScore = scratch.heapScore
+      const hOrder = scratch.heapOrder
+      const hVer = scratch.heapVersion
+      let index = heapSize++
       while (index > 0) {
         const parent = (index - 1) >>> 1
-        if (!precedes(entry, heap[parent])) break
-        heap[index] = heap[parent]
+        const pScore = hScore[parent]
+        if (score > pScore || (score === pScore && order >= hOrder[parent])) break
+        hIdx[index] = hIdx[parent]
+        hX[index] = hX[parent]
+        hZ[index] = hZ[parent]
+        hScore[index] = pScore
+        hOrder[index] = hOrder[parent]
+        hVer[index] = hVer[parent]
         index = parent
       }
-      heap[index] = entry
-    }
-    const takeNext = () => {
-      while (heap.length > 0) {
-        const entry = heap[0]
-        const tail = heap.pop()!
-        if (heap.length > 0) {
-          let index = 0
-          while (index * 2 + 1 < heap.length) {
-            let child = index * 2 + 1
-            if (child + 1 < heap.length && precedes(heap[child + 1], heap[child])) child += 1
-            if (!precedes(heap[child], tail)) break
-            heap[index] = heap[child]
-            index = child
-          }
-          heap[index] = tail
-        }
-        if (!closed[entry.idx] && openVersion[entry.idx] === entry.version) return entry
-      }
-      return undefined
+      hIdx[index] = idx
+      hX[index] = x
+      hZ[index] = z
+      hScore[index] = score
+      hOrder[index] = order
+      hVer[index] = version
     }
 
+    touchCell(startIdx)
     cost[startIdx] = 0
     offer(startIdx, startNode.x, startNode.z, 0)
-    const dirX = [1, -1, 0, 0, 1, 1, -1, -1]
-    const dirZ = [0, 0, 1, -1, 1, -1, 1, -1]
 
     for (let visited = 0; visited < maxNodes; visited += 1) {
-      const entry = takeNext()
-      if (!entry) break
-      const currentIdx = entry.idx
+      let currentIdx = -1
+      let cx = 0
+      let cz = 0
+      while (heapSize > 0) {
+        const hIdx = scratch.heapIdx
+        const hX = scratch.heapX
+        const hZ = scratch.heapZ
+        const hScore = scratch.heapScore
+        const hOrder = scratch.heapOrder
+        const hVer = scratch.heapVersion
+        const topIdx = hIdx[0]
+        const topX = hX[0]
+        const topZ = hZ[0]
+        const topVer = hVer[0]
+        heapSize -= 1
+        if (heapSize > 0) {
+          const tailIdx = hIdx[heapSize]
+          const tailX = hX[heapSize]
+          const tailZ = hZ[heapSize]
+          const tailScore = hScore[heapSize]
+          const tailOrder = hOrder[heapSize]
+          const tailVer = hVer[heapSize]
+          let index = 0
+          while (index * 2 + 1 < heapSize) {
+            let child = index * 2 + 1
+            if (child + 1 < heapSize) {
+              const rScore = hScore[child + 1]
+              const lScore = hScore[child]
+              if (rScore < lScore || (rScore === lScore && hOrder[child + 1] < hOrder[child])) {
+                child += 1
+              }
+            }
+            const cScore = hScore[child]
+            if (tailScore < cScore || (tailScore === cScore && tailOrder <= hOrder[child])) break
+            hIdx[index] = hIdx[child]
+            hX[index] = hX[child]
+            hZ[index] = hZ[child]
+            hScore[index] = cScore
+            hOrder[index] = hOrder[child]
+            hVer[index] = hVer[child]
+            index = child
+          }
+          hIdx[index] = tailIdx
+          hX[index] = tailX
+          hZ[index] = tailZ
+          hScore[index] = tailScore
+          hOrder[index] = tailOrder
+          hVer[index] = tailVer
+        }
+        if (stamp[topIdx] === gen && !closed[topIdx] && openVersion[topIdx] === topVer) {
+          currentIdx = topIdx
+          cx = topX
+          cz = topZ
+          break
+        }
+      }
+      if (currentIdx < 0) break
       closed[currentIdx] = 1
-      if (goalRange ? currentIdx !== startIdx && isRangeGoal(entry.x, entry.z) : currentIdx === goalIdx) {
+      if (goalRange ? currentIdx !== startIdx && isRangeGoal(cx, cz) : currentIdx === goalIdx) {
         const path: Array<{ x: number; y: number; z: number }> = []
         let cursor = currentIdx
         while (cursor >= 0 && cursor !== startIdx) {
@@ -490,16 +723,15 @@ export const findWorldPath = (
         return path.reverse()
       }
 
-      const cx = entry.x
-      const cz = entry.z
       const baseCost = cost[currentIdx]
       for (let d = 0; d < 8; d += 1) {
-        const dx = dirX[d]
-        const dz = dirZ[d]
+        const dx = denseDirX[d]
+        const dz = denseDirZ[d]
         const nx = cx + dx
         const nz = cz + dz
         if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue
         const nextIdx = currentIdx + dx + dz * width
+        if (stamp[nextIdx] === gen && closed[nextIdx] === 1) continue
         if (isCellBlocked(nx, nz, nextIdx)) continue
         if (dx !== 0 && dz !== 0 && (
           isCellBlocked(cx + dx, cz, currentIdx + dx)
@@ -507,7 +739,9 @@ export const findWorldPath = (
         )) continue
 
         const nextCost = baseCost + (dx !== 0 && dz !== 0 ? Math.SQRT2 : 1)
-        if (nextCost >= cost[nextIdx]) continue
+        const existingCost = stamp[nextIdx] === gen ? cost[nextIdx] : Infinity
+        if (nextCost >= existingCost) continue
+        touchCell(nextIdx)
         cost[nextIdx] = nextCost
         cameFrom[nextIdx] = currentIdx
         const heuristic = remainingDistance(nx, nz)
@@ -677,14 +911,21 @@ const getEntitySupportSurfaceY = (
   tolerance = 0.55,
 ) => {
   let highest = 0
-  for (const b of queryWorldObstacleBounds(getCachedObstacleIndex(bricks), {
-    minX: x - tolerance, maxX: x + tolerance, minZ: z - tolerance, maxZ: z + tolerance,
-  })) {
-    if (b.maxY > currentY + 0.45) continue
-    if (x >= b.minX - tolerance && x <= b.maxX + tolerance && z >= b.minZ - tolerance && z <= b.maxZ + tolerance) {
-      if (b.maxY > highest) highest = b.maxY
-    }
-  }
+  const maxAllowedY = currentY + 0.45
+  forEachWorldObstacleBounds(
+    getCachedObstacleIndex(bricks),
+    x - tolerance,
+    x + tolerance,
+    z - tolerance,
+    z + tolerance,
+    (b) => {
+      if (b.maxY <= maxAllowedY && b.maxY > highest
+        && x >= b.minX - tolerance && x <= b.maxX + tolerance
+        && z >= b.minZ - tolerance && z <= b.maxZ + tolerance) {
+        highest = b.maxY
+      }
+    },
+  )
   return highest
 }
 
@@ -704,31 +945,91 @@ const hasLevelFooting = (entity: WorldEntity, point: { x: number; z: number }, b
     && supported(-diagonal, diagonal) && supported(-diagonal, -diagonal)
 }
 
-const getWalkingStep = (entity: WorldEntity, from: Point, point: GridNode, bricks: PlacedBrick[]) => {
-  const radius = getWorldEntityCollisionRadius(entity)
-  const nearby = queryWorldObstacleBounds(getCachedObstacleIndex(bricks), {
-    minX: point.x - radius, maxX: point.x + radius, minZ: point.z - radius, maxZ: point.z + radius,
-  })
-  const floorAt = (dx: number, dz: number) => {
-    let top = 0
-    const x = point.x + dx
-    const z = point.z + dz
-    for (const brick of nearby) {
-      if (brick.maxY <= from.y + maxWalkingStepStuds && brick.maxY > top
-        && x >= brick.minX - 0.001 && x <= brick.maxX + 0.001
-        && z >= brick.minZ - 0.001 && z <= brick.maxZ + 0.001) top = brick.maxY
-    }
-    return top
+const walkingStepCache = new WeakMap<PlacedBrick[], Map<string, Map<number, number>>>()
+
+const getCachedWalkingStepMap = (bricks: PlacedBrick[], fromYKey: number, radius: number, bodyHeight: number) => {
+  let byProfile = walkingStepCache.get(bricks)
+  if (!byProfile) {
+    byProfile = new Map()
+    walkingStepCache.set(bricks, byProfile)
   }
-  const y = floorAt(0, 0)
-  if (Math.abs(y - from.y) > maxWalkingStepStuds) return undefined
+  const profileKey = `${fromYKey}:${radius}:${bodyHeight}`
+  let grid = byProfile.get(profileKey)
+  if (!grid) {
+    grid = new Map()
+    byProfile.set(profileKey, grid)
+  }
+  return grid
+}
+
+const getWalkingStep = (entity: WorldEntity, from: Point, point: GridNode, bricks: PlacedBrick[]) => {
+  const definition = worldEntityDefinitionById.get(entity.definitionId)
+  const bodyHeight = definition?.body.heightStuds ?? 5
+  const radius = getWorldEntityCollisionRadius(entity)
+  const px = point.x
+  const pz = point.z
+  const gx2 = px * 2
+  const gz2 = pz * 2
+  const gx = Math.round(gx2)
+  const gz = Math.round(gz2)
+  const onHalfGrid = Math.abs(gx2 - gx) < 1e-6 && Math.abs(gz2 - gz) < 1e-6
+  const fromYKey = Math.round(from.y * 1000)
+  const useCache = onHalfGrid && Math.abs(from.y * 1000 - fromYKey) < 1e-4
+  let stepMap: Map<number, number> | undefined
+  let cellId = 0
+  if (useCache) {
+    stepMap = getCachedWalkingStepMap(bricks, fromYKey, radius, bodyHeight)
+    cellId = ((gx + 32768) << 16) | ((gz + 32768) & 0xffff)
+    const cachedY = stepMap.get(cellId)
+    if (cachedY !== undefined) {
+      return cachedY < -0.5 ? undefined : { x: px, z: pz, y: cachedY }
+    }
+  }
+  const maxStepY = from.y + maxWalkingStepStuds
+  const obstacleIndex = getCachedObstacleIndex(bricks)
   const diagonal = radius * Math.SQRT1_2
-  const footprint = [floorAt(radius, 0), floorAt(-radius, 0), floorAt(0, radius), floorAt(0, -radius),
-    floorAt(diagonal, diagonal), floorAt(diagonal, -diagonal), floorAt(-diagonal, diagonal), floorAt(-diagonal, -diagonal)]
-  if (Math.min(...footprint) < Math.max(y, ...footprint) - maxWalkingStepStuds) return undefined
-  const clearance = { ...entity, transform: { ...entity.transform, y: Math.max(y, ...footprint) } }
-  if (isWorldEntityGroundPointBlockedByBricks(clearance, point, bricks)) return undefined
-  return { ...point, y }
+  let y0 = 0
+  let y1 = 0
+  let y2 = 0
+  let y3 = 0
+  let y4 = 0
+  let y5 = 0
+  let y6 = 0
+  let y7 = 0
+  let y8 = 0
+  forEachWorldObstacleBounds(obstacleIndex, px - radius, px + radius, pz - radius, pz + radius, (brick) => {
+    const top = brick.maxY
+    if (top > maxStepY) return
+    const minX = brick.minX - 0.001
+    const maxX = brick.maxX + 0.001
+    const minZ = brick.minZ - 0.001
+    const maxZ = brick.maxZ + 0.001
+    if (top > y0 && px >= minX && px <= maxX && pz >= minZ && pz <= maxZ) y0 = top
+    if (top > y1 && px + radius >= minX && px + radius <= maxX && pz >= minZ && pz <= maxZ) y1 = top
+    if (top > y2 && px - radius >= minX && px - radius <= maxX && pz >= minZ && pz <= maxZ) y2 = top
+    if (top > y3 && px >= minX && px <= maxX && pz + radius >= minZ && pz + radius <= maxZ) y3 = top
+    if (top > y4 && px >= minX && px <= maxX && pz - radius >= minZ && pz - radius <= maxZ) y4 = top
+    if (top > y5 && px + diagonal >= minX && px + diagonal <= maxX && pz + diagonal >= minZ && pz + diagonal <= maxZ) y5 = top
+    if (top > y6 && px + diagonal >= minX && px + diagonal <= maxX && pz - diagonal >= minZ && pz - diagonal <= maxZ) y6 = top
+    if (top > y7 && px - diagonal >= minX && px - diagonal <= maxX && pz + diagonal >= minZ && pz + diagonal <= maxZ) y7 = top
+    if (top > y8 && px - diagonal >= minX && px - diagonal <= maxX && pz - diagonal >= minZ && pz - diagonal <= maxZ) y8 = top
+  })
+  if (Math.abs(y0 - from.y) > maxWalkingStepStuds) {
+    stepMap?.set(cellId, -1)
+    return undefined
+  }
+  const minFoot = Math.min(y1, y2, y3, y4, y5, y6, y7, y8)
+  const maxFoot = Math.max(y0, y1, y2, y3, y4, y5, y6, y7, y8)
+  if (minFoot < maxFoot - maxWalkingStepStuds) {
+    stepMap?.set(cellId, -1)
+    return undefined
+  }
+  if (isWorldEntityGroundPointBlockedByBricks({ definitionId: entity.definitionId, transform: { y: maxFoot } }, point, bricks)) {
+    stepMap?.set(cellId, -1)
+    return undefined
+  }
+  stepMap?.set(cellId, y0)
+  return { x: px, z: pz, y: y0 }
 }
 
 const findWalkingStepPath = (
@@ -1864,11 +2165,25 @@ export const stepWorldSimulation = (
   const hasLineOfSight = createWorldLineOfSightTest(bricks)
   const hasClearSpellPath = createWorldLineOfSightTest(bricks, 0.18)
   const entityOccupancy = createWorldEntityOccupancyIndex(entities)
-  const nearbyEntities = (point: Point, radius: number) => queryWorldEntityOccupantIds(entityOccupancy, point, radius)
-    .map(id => targetLookup.entityIndexById.get(id)!)
-    .sort((left, right) => left - right)
+  const nearbyEntities = (point: Point, radius: number) => {
+    const ids = queryWorldEntityOccupantIds(entityOccupancy, point, radius)
+    const count = ids.length
+    if (count === 0) return []
+    const indices: number[] = new Array(count)
+    let sorted = true
+    let prev = -1
+    for (let i = 0; i < count; i += 1) {
+      const idx = targetLookup.entityIndexById.get(ids[i])!
+      indices[i] = idx
+      if (idx < prev) sorted = false
+      prev = idx
+    }
+    if (!sorted) indices.sort((left, right) => left - right)
     // Read live state: earlier actors may have moved, attacked or revived others.
-    .map(index => entities[index])
+    const result: WorldEntity[] = new Array(count)
+    for (let i = 0; i < count; i += 1) result[i] = entities[indices[i]]
+    return result
+  }
 
   const events: WorldEvent[] = []
   const combatTotals = new Map<string, WorldCombatTotals>()

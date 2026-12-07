@@ -1,13 +1,28 @@
-import { gridCellIndices } from './worldCoordinates'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity } from '../types/world'
 
 export type WorldEntityGroundPoint = { x: number; z: number }
 
+export type WorldEntityOccupancyEntry = {
+  id: string
+  entityIndex: number
+  x: number
+  y: number
+  z: number
+  head: number
+  radius: number
+  alive: boolean
+  minCellX: number
+  maxCellX: number
+  minCellZ: number
+  maxCellZ: number
+}
+
 export type WorldEntityOccupancyIndex = {
   entitiesById: Map<string, WorldEntity>
-  entityIdsByCell: Map<string, Set<string>>
-  cellKeysByEntityId: Map<string, string[]>
+  entriesById: Map<string, WorldEntityOccupancyEntry>
+  entriesByCell: Map<number, WorldEntityOccupancyEntry[]>
+  allEntries: WorldEntityOccupancyEntry[]
 }
 
 const occupancyCellSizeStuds = 4
@@ -15,53 +30,125 @@ const placementGridStuds = 0.5
 const placementSearchRadiusStuds = 20
 const overlapToleranceStuds = 0.02
 const separatingToleranceStuds = 0.0001
-const cellKey = (x: number, z: number) => `${x}:${z}`
+const cellKey = (x: number, z: number) => ((x + 32768) << 16) | ((z + 32768) & 0xffff)
 
-export const getWorldEntityCollisionRadius = (entity: WorldEntity) => {
-  const body = worldEntityDefinitionById.get(entity.definitionId)?.body
-  if (!body) return 0.7
-  return body.shape === 'capsule'
-    ? body.radiusStuds
-    : Math.hypot(body.widthStuds, body.depthStuds) / 2
+const bodyMetricsCache = new Map<string, { radius: number; height: number }>()
+const getBodyMetrics = (definitionId: string) => {
+  let metrics = bodyMetricsCache.get(definitionId)
+  if (metrics) return metrics
+  const body = worldEntityDefinitionById.get(definitionId)?.body
+  const radius = !body
+    ? 0.7
+    : body.shape === 'capsule'
+      ? body.radiusStuds
+      : Math.hypot(body.widthStuds, body.depthStuds) / 2
+  const height = body?.heightStuds ?? 4.8
+  metrics = { radius, height }
+  bodyMetricsCache.set(definitionId, metrics)
+  return metrics
 }
 
-const getOccupiedCellKeys = (entity: WorldEntity) => {
-  const radius = getWorldEntityCollisionRadius(entity)
-  const keys: string[] = []
-  for (const x of gridCellIndices(entity.transform.x - radius, entity.transform.x + radius, occupancyCellSizeStuds)) {
-    for (const z of gridCellIndices(entity.transform.z - radius, entity.transform.z + radius, occupancyCellSizeStuds)) {
-      keys.push(cellKey(x, z))
-    }
-  }
-  return keys
-}
+export const getWorldEntityCollisionRadius = (entity: WorldEntity) => (
+  getBodyMetrics(entity.definitionId).radius
+)
 
 export const createWorldEntityOccupancyIndex = (entities: WorldEntity[]): WorldEntityOccupancyIndex => {
   const index: WorldEntityOccupancyIndex = {
     entitiesById: new Map(),
-    entityIdsByCell: new Map(),
-    cellKeysByEntityId: new Map(),
+    entriesById: new Map(),
+    entriesByCell: new Map(),
+    allEntries: [],
   }
-  for (const entity of entities) updateWorldEntityOccupancy(index, entity)
+  for (let i = 0; i < entities.length; i += 1) updateWorldEntityOccupancy(index, entities[i])
   return index
 }
 
 export const updateWorldEntityOccupancy = (index: WorldEntityOccupancyIndex, entity: WorldEntity) => {
-  for (const key of index.cellKeysByEntityId.get(entity.id) ?? []) {
-    const entityIds = index.entityIdsByCell.get(key)
-    entityIds?.delete(entity.id)
-    if (entityIds?.size === 0) index.entityIdsByCell.delete(key)
+  const metrics = getBodyMetrics(entity.definitionId)
+  const radius = metrics.radius
+  const x = entity.transform.x
+  const y = entity.transform.y
+  const z = entity.transform.z
+  const head = y + metrics.height
+  const alive = entity.health > 0
+  const minCellX = Math.floor((x - radius) / occupancyCellSizeStuds)
+  const maxCellX = Math.floor((x + radius) / occupancyCellSizeStuds)
+  const minCellZ = Math.floor((z - radius) / occupancyCellSizeStuds)
+  const maxCellZ = Math.floor((z + radius) / occupancyCellSizeStuds)
+
+  index.entitiesById.set(entity.id, entity)
+  const existing = index.entriesById.get(entity.id)
+  if (existing) {
+    existing.x = x
+    existing.y = y
+    existing.z = z
+    existing.head = head
+    existing.radius = radius
+    existing.alive = alive
+    if (
+      existing.minCellX === minCellX
+      && existing.maxCellX === maxCellX
+      && existing.minCellZ === minCellZ
+      && existing.maxCellZ === maxCellZ
+    ) {
+      return
+    }
+    for (let cx = existing.minCellX; cx <= existing.maxCellX; cx += 1) {
+      for (let cz = existing.minCellZ; cz <= existing.maxCellZ; cz += 1) {
+        const key = cellKey(cx, cz)
+        const bucket = index.entriesByCell.get(key)
+        if (!bucket) continue
+        const pos = bucket.indexOf(existing)
+        if (pos >= 0) {
+          bucket[pos] = bucket[bucket.length - 1]
+          bucket.pop()
+          if (bucket.length === 0) index.entriesByCell.delete(key)
+        }
+      }
+    }
+    existing.minCellX = minCellX
+    existing.maxCellX = maxCellX
+    existing.minCellZ = minCellZ
+    existing.maxCellZ = maxCellZ
+    for (let cx = minCellX; cx <= maxCellX; cx += 1) {
+      for (let cz = minCellZ; cz <= maxCellZ; cz += 1) {
+        const key = cellKey(cx, cz)
+        const bucket = index.entriesByCell.get(key)
+        if (bucket) bucket.push(existing)
+        else index.entriesByCell.set(key, [existing])
+      }
+    }
+    return
   }
 
-  const keys = getOccupiedCellKeys(entity)
-  index.entitiesById.set(entity.id, entity)
-  index.cellKeysByEntityId.set(entity.id, keys)
-  for (const key of keys) {
-    const entityIds = index.entityIdsByCell.get(key)
-    if (entityIds) entityIds.add(entity.id)
-    else index.entityIdsByCell.set(key, new Set([entity.id]))
+  const entry: WorldEntityOccupancyEntry = {
+    id: entity.id,
+    entityIndex: index.allEntries.length,
+    x,
+    y,
+    z,
+    head,
+    radius,
+    alive,
+    minCellX,
+    maxCellX,
+    minCellZ,
+    maxCellZ,
+  }
+  index.entriesById.set(entity.id, entry)
+  index.allEntries.push(entry)
+  for (let cx = minCellX; cx <= maxCellX; cx += 1) {
+    for (let cz = minCellZ; cz <= maxCellZ; cz += 1) {
+      const key = cellKey(cx, cz)
+      const bucket = index.entriesByCell.get(key)
+      if (bucket) bucket.push(entry)
+      else index.entriesByCell.set(key, [entry])
+    }
   }
 }
+
+let querySeenStamp = new Uint32Array(256)
+let querySeenGen = 1
 
 /** Broad-phase candidates; callers apply their exact distance and health rules. */
 export const queryWorldEntityOccupantIds = (
@@ -69,13 +156,56 @@ export const queryWorldEntityOccupantIds = (
   point: WorldEntityGroundPoint,
   radius: number,
 ) => {
-  const ids = new Set<string>()
-  for (const x of gridCellIndices(point.x - radius, point.x + radius, occupancyCellSizeStuds)) {
-    for (const z of gridCellIndices(point.z - radius, point.z + radius, occupancyCellSizeStuds)) {
-      for (const id of index.entityIdsByCell.get(cellKey(x, z)) ?? []) ids.add(id)
+  const minX = Math.floor((point.x - radius) / occupancyCellSizeStuds)
+  const maxX = Math.floor((point.x + radius) / occupancyCellSizeStuds)
+  const minZ = Math.floor((point.z - radius) / occupancyCellSizeStuds)
+  const maxZ = Math.floor((point.z + radius) / occupancyCellSizeStuds)
+  if (minX === maxX && minZ === maxZ) {
+    const bucket = index.entriesByCell.get(cellKey(minX, minZ))
+    if (!bucket) return []
+    const out: string[] = new Array(bucket.length)
+    for (let i = 0; i < bucket.length; i += 1) out[i] = bucket[i].id
+    return out
+  }
+  const allEntries = index.allEntries
+  const entryCount = allEntries.length
+  const cellCount = (maxX - minX + 1) * (maxZ - minZ + 1)
+  if (cellCount * 2 >= entryCount) {
+    const out: string[] = []
+    for (let i = 0; i < entryCount; i += 1) {
+      const entry = allEntries[i]
+      if (entry.maxCellX >= minX && entry.minCellX <= maxX && entry.maxCellZ >= minZ && entry.minCellZ <= maxZ) {
+        out.push(entry.id)
+      }
+    }
+    return out
+  }
+  if (querySeenStamp.length < entryCount) {
+    querySeenStamp = new Uint32Array(1 << Math.ceil(Math.log2(entryCount)))
+    querySeenGen = 1
+  } else {
+    querySeenGen += 1
+    if (querySeenGen >= 0xffff_fffe) {
+      querySeenStamp.fill(0)
+      querySeenGen = 1
     }
   }
-  return [...ids]
+  const gen = querySeenGen
+  const out: string[] = []
+  for (let x = minX; x <= maxX; x += 1) {
+    for (let z = minZ; z <= maxZ; z += 1) {
+      const bucket = index.entriesByCell.get(cellKey(x, z))
+      if (!bucket) continue
+      for (let i = 0; i < bucket.length; i += 1) {
+        const entry = bucket[i]
+        if (querySeenStamp[entry.entityIndex] !== gen) {
+          querySeenStamp[entry.entityIndex] = gen
+          out.push(entry.id)
+        }
+      }
+    }
+  }
+  return out
 }
 
 export const isWorldEntityPositionOccupied = (
@@ -85,28 +215,37 @@ export const isWorldEntityPositionOccupied = (
   options: { allowSeparatingFromCurrent?: boolean } = {},
 ) => {
   if (entity.health <= 0) return false
-  const radius = getWorldEntityCollisionRadius(entity)
+  const metrics = getBodyMetrics(entity.definitionId)
+  const radius = metrics.radius
   const feet = entity.transform.y
-  const head = feet + (worldEntityDefinitionById.get(entity.definitionId)?.body.heightStuds ?? 4.8)
-  for (const x of gridCellIndices(point.x - radius, point.x + radius, occupancyCellSizeStuds)) {
-    for (const z of gridCellIndices(point.z - radius, point.z + radius, occupancyCellSizeStuds)) {
-      const candidates = index.entityIdsByCell.get(cellKey(x, z))
+  const head = feet + metrics.height
+  const px = point.x
+  const pz = point.z
+  const ex = entity.transform.x
+  const ez = entity.transform.z
+  const entityId = entity.id
+  const allowSeparating = Boolean(options.allowSeparatingFromCurrent)
+  const minX = Math.floor((px - radius) / occupancyCellSizeStuds)
+  const maxX = Math.floor((px + radius) / occupancyCellSizeStuds)
+  const minZ = Math.floor((pz - radius) / occupancyCellSizeStuds)
+  const maxZ = Math.floor((pz + radius) / occupancyCellSizeStuds)
+  for (let x = minX; x <= maxX; x += 1) {
+    for (let z = minZ; z <= maxZ; z += 1) {
+      const candidates = index.entriesByCell.get(cellKey(x, z))
       if (!candidates) continue
-      for (const candidateId of candidates) {
-        if (candidateId === entity.id) continue
-        const candidate = index.entitiesById.get(candidateId)
-        if (!candidate || candidate.health <= 0 || candidate.transform.y >= head) continue
-        const candidateHead = candidate.transform.y
-          + (worldEntityDefinitionById.get(candidate.definitionId)?.body.heightStuds ?? 4.8)
-        if (candidateHead <= feet) continue
-        const minimumDistance = radius + getWorldEntityCollisionRadius(candidate) - overlapToleranceStuds
-        const nextDistance = Math.hypot(point.x - candidate.transform.x, point.z - candidate.transform.z)
-        if (nextDistance >= minimumDistance) continue
-        if (!options.allowSeparatingFromCurrent) return true
-        const currentDistance = Math.hypot(
-          entity.transform.x - candidate.transform.x,
-          entity.transform.z - candidate.transform.z,
-        )
+      for (let i = 0; i < candidates.length; i += 1) {
+        const candidate = candidates[i]
+        if (!candidate.alive || candidate.id === entityId || candidate.y >= head || candidate.head <= feet) continue
+        const minimumDistance = radius + candidate.radius - overlapToleranceStuds
+        const dx = px - candidate.x
+        const dz = pz - candidate.z
+        const distSq = dx * dx + dz * dz
+        if (distSq >= minimumDistance * minimumDistance) continue
+        if (!allowSeparating) return true
+        const cdx = ex - candidate.x
+        const cdz = ez - candidate.z
+        const nextDistance = Math.sqrt(distSq)
+        const currentDistance = Math.sqrt(cdx * cdx + cdz * cdz)
         if (nextDistance <= currentDistance + separatingToleranceStuds) return true
       }
     }

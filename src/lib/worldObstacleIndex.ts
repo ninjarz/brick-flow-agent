@@ -1,4 +1,3 @@
-import { gridCellIndices } from './worldCoordinates'
 import type { PlacedBrick } from '../types/bricks'
 import { getBrickBounds } from './planUtils'
 import { brickById } from '../data/basicBricks'
@@ -8,11 +7,11 @@ export type WorldObstacleBounds = NonNullable<ReturnType<typeof getBrickBounds>>
 
 export type WorldObstacleIndex = {
   bounds: WorldObstacleBounds[]
-  cells: Map<string, number[]>
+  cells: Map<number, number[]>
 }
 
 const cellSizeStuds = 2
-const cellKey = (x: number, z: number) => `${x}:${z}`
+const cellKey = (x: number, z: number) => ((x + 32768) << 16) | ((z + 32768) & 0xffff)
 
 export const getWorldBrickBodyBounds = (brick: PlacedBrick) => {
   const definition = brickById.get(brick.brickId)
@@ -34,10 +33,14 @@ export const createWorldObstacleIndex = (bricks: PlacedBrick[]): WorldObstacleIn
       return item ? { ...item, brickId: brick.id } : undefined
     })
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
-  const cells = new Map<string, number[]>()
+  const cells = new Map<number, number[]>()
   bounds.forEach((item, index) => {
-    for (const x of gridCellIndices(item.minX, item.maxX, cellSizeStuds)) {
-      for (const z of gridCellIndices(item.minZ, item.maxZ, cellSizeStuds)) {
+    const minX = Math.floor(item.minX / cellSizeStuds)
+    const maxX = Math.floor(item.maxX / cellSizeStuds)
+    const minZ = Math.floor(item.minZ / cellSizeStuds)
+    const maxZ = Math.floor(item.maxZ / cellSizeStuds)
+    for (let x = minX; x <= maxX; x += 1) {
+      for (let z = minZ; z <= maxZ; z += 1) {
         const key = cellKey(x, z)
         const bucket = cells.get(key)
         if (bucket) bucket.push(index)
@@ -55,12 +58,20 @@ export const queryWorldObstacleBounds = (
   area: WorldObstacleArea,
 ) => {
   const candidateIndices = new Set<number>()
-  for (const x of gridCellIndices(area.minX, area.maxX, cellSizeStuds)) {
-    for (const z of gridCellIndices(area.minZ, area.maxZ, cellSizeStuds)) {
-      for (const candidate of index.cells.get(cellKey(x, z)) ?? []) candidateIndices.add(candidate)
+  const minX = Math.floor(area.minX / cellSizeStuds)
+  const maxX = Math.floor(area.maxX / cellSizeStuds)
+  const minZ = Math.floor(area.minZ / cellSizeStuds)
+  const maxZ = Math.floor(area.maxZ / cellSizeStuds)
+  for (let x = minX; x <= maxX; x += 1) {
+    for (let z = minZ; z <= maxZ; z += 1) {
+      const bucket = index.cells.get(cellKey(x, z))
+      if (!bucket) continue
+      for (let i = 0; i < bucket.length; i += 1) candidateIndices.add(bucket[i])
     }
   }
-  return [...candidateIndices].map((candidate) => index.bounds[candidate])
+  const result: WorldObstacleBounds[] = []
+  for (const candidate of candidateIndices) result.push(index.bounds[candidate])
+  return result
 }
 
 /** Test occupancy without collecting or deduplicating every overlapping cell. */
@@ -69,14 +80,115 @@ export const someWorldObstacleBounds = (
   area: WorldObstacleArea,
   matches: (bounds: WorldObstacleBounds) => boolean,
 ) => {
-  for (const x of gridCellIndices(area.minX, area.maxX, cellSizeStuds)) {
-    for (const z of gridCellIndices(area.minZ, area.maxZ, cellSizeStuds)) {
+  const minX = Math.floor(area.minX / cellSizeStuds)
+  const maxX = Math.floor(area.maxX / cellSizeStuds)
+  const minZ = Math.floor(area.minZ / cellSizeStuds)
+  const maxZ = Math.floor(area.maxZ / cellSizeStuds)
+  for (let x = minX; x <= maxX; x += 1) {
+    for (let z = minZ; z <= maxZ; z += 1) {
       const candidates = index.cells.get(cellKey(x, z))
       if (!candidates) continue
-      for (const candidate of candidates) {
-        if (matches(index.bounds[candidate])) return true
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (matches(index.bounds[candidates[i]])) return true
       }
     }
   }
+  return false
+}
+
+/** Visit overlapping obstacle bounds without Set/array allocations (may visit multi-cell bricks more than once). */
+export const forEachWorldObstacleBounds = (
+  index: WorldObstacleIndex,
+  minXStuds: number,
+  maxXStuds: number,
+  minZStuds: number,
+  maxZStuds: number,
+  visit: (bounds: WorldObstacleBounds) => void,
+) => {
+  const minX = Math.floor(minXStuds / cellSizeStuds)
+  const maxX = Math.floor(maxXStuds / cellSizeStuds)
+  const minZ = Math.floor(minZStuds / cellSizeStuds)
+  const maxZ = Math.floor(maxZStuds / cellSizeStuds)
+  for (let x = minX; x <= maxX; x += 1) {
+    for (let z = minZ; z <= maxZ; z += 1) {
+      const candidates = index.cells.get(cellKey(x, z))
+      if (!candidates) continue
+      for (let i = 0; i < candidates.length; i += 1) {
+        visit(index.bounds[candidates[i]])
+      }
+    }
+  }
+}
+
+/** Test occupancy along a 2D line segment using grid DDA traversal instead of scanning the full AABB. */
+export const someWorldObstacleBoundsAlongSegment = (
+  index: WorldObstacleIndex,
+  startX: number,
+  startZ: number,
+  endX: number,
+  endZ: number,
+  margin: number,
+  matches: (bounds: WorldObstacleBounds) => boolean,
+) => {
+  const pad = margin > 0 ? Math.ceil(margin / cellSizeStuds) : 0
+  let cx = Math.floor(startX / cellSizeStuds)
+  let cz = Math.floor(startZ / cellSizeStuds)
+  const endCx = Math.floor(endX / cellSizeStuds)
+  const endCz = Math.floor(endZ / cellSizeStuds)
+
+  const checkCell = (x: number, z: number) => {
+    if (pad === 0) {
+      const candidates = index.cells.get(cellKey(x, z))
+      if (!candidates) return false
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (matches(index.bounds[candidates[i]])) return true
+      }
+      return false
+    }
+    for (let ox = x - pad; ox <= x + pad; ox += 1) {
+      for (let oz = z - pad; oz <= z + pad; oz += 1) {
+        const candidates = index.cells.get(cellKey(ox, oz))
+        if (!candidates) continue
+        for (let i = 0; i < candidates.length; i += 1) {
+          if (matches(index.bounds[candidates[i]])) return true
+        }
+      }
+    }
+    return false
+  }
+
+  if (checkCell(cx, cz)) return true
+  if (cx === endCx && cz === endCz) return false
+
+  const dx = endX - startX
+  const dz = endZ - startZ
+  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0
+  const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0
+  const tDeltaX = stepX !== 0 ? Math.abs(cellSizeStuds / dx) : Infinity
+  const tDeltaZ = stepZ !== 0 ? Math.abs(cellSizeStuds / dz) : Infinity
+  const nextBoundaryX = stepX > 0 ? (cx + 1) * cellSizeStuds : cx * cellSizeStuds
+  const nextBoundaryZ = stepZ > 0 ? (cz + 1) * cellSizeStuds : cz * cellSizeStuds
+  let tMaxX = stepX !== 0 ? (nextBoundaryX - startX) / dx : Infinity
+  let tMaxZ = stepZ !== 0 ? (nextBoundaryZ - startZ) / dz : Infinity
+  const maxSteps = Math.abs(endCx - cx) + Math.abs(endCz - cz) + 2
+
+  for (let step = 0; step < maxSteps && (cx !== endCx || cz !== endCz); step += 1) {
+    if (Math.abs(tMaxX - tMaxZ) < 1e-9) {
+      if (stepX !== 0 && checkCell(cx + stepX, cz)) return true
+      if (stepZ !== 0 && checkCell(cx, cz + stepZ)) return true
+      cx += stepX
+      cz += stepZ
+      tMaxX += tDeltaX
+      tMaxZ += tDeltaZ
+    } else if (tMaxX < tMaxZ) {
+      cx += stepX
+      tMaxX += tDeltaX
+    } else {
+      cz += stepZ
+      tMaxZ += tDeltaZ
+    }
+    if (checkCell(cx, cz)) return true
+  }
+
   return false
 }

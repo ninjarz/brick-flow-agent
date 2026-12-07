@@ -3,13 +3,13 @@ import type { WorldEntity } from '../types/world'
 export type WorldEntityProximityIndex = {
   cellSizeStuds: number
   entitiesById: Map<string, WorldEntity>
-  entityIdsByCell: Map<string, string[]>
+  entityIdsByCell: Map<number, string[]>
   sourceOrderById: Map<string, number>
 }
 
 const defaultCellSizeStuds = 8
 const toCell = (value: number, cellSizeStuds: number) => Math.floor(value / cellSizeStuds)
-const cellKey = (x: number, z: number) => `${x}:${z}`
+const cellKey = (x: number, z: number) => ((x + 32768) << 16) | ((z + 32768) & 0xffff)
 
 export const createWorldEntityProximityIndex = (
   entities: WorldEntity[],
