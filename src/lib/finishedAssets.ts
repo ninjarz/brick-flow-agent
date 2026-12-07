@@ -82,12 +82,12 @@ export const resolveFinishedAssetPlan = async (asset: FinishedAsset): Promise<Fi
   if (!loader) throw new Error(`Missing plan loader for ${asset.id}`)
   let pending = deferredPlanPromises.get(asset.id)
   if (!pending) {
-    pending = loader()
+    pending = loader().then(normalizePlanPrecision)
     deferredPlanPromises.set(asset.id, pending)
     // A failed chunk request (offline, redeploy) may be retried later.
     pending.catch(() => deferredPlanPromises.delete(asset.id))
   }
-  const resolved: FinishedAsset = { ...asset, plan: normalizePlanPrecision(await pending) }
+  const resolved: FinishedAsset = { ...asset, plan: await pending }
   delete resolved.deferredPlan
   return resolved
 }
