@@ -40,6 +40,42 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
     },
   },
   {
+    id: 'pikeman',
+    displayName: '长枪兵',
+    description: '头戴钢盔、手持长戟的阵线步兵，近战射程更远，擅长从前排后方刺击压制冲锋敌人。',
+    kind: 'actor',
+    role: 'melee',
+    nameCandidates: ['巴林', '托尔', '凯尔', '哈罗德', '斯文', '马库斯'],
+    visual: {
+      kind: 'brick-assembly',
+      heightStuds: standardMinifigureHeightStuds,
+      widthStuds: 2,
+      depthStuds: 1.5,
+    },
+    body: {
+      shape: 'capsule',
+      radiusStuds: 0.7,
+      heightStuds: 4.8,
+      eyeHeightStuds: 4.2,
+      attackOriginHeightStuds: 3.1,
+    },
+    movement: {
+      speedStudsPerSecond: 2.65,
+      turningRadiansPerSecond: Math.PI * 1.8,
+      turningRadiusStuds: 0.45,
+    },
+    perception: {
+      detectionRangeStuds: 13,
+    },
+    combat: {
+      maxHealth: 145,
+      attackRangeStuds: 3.4,
+      damage: 16,
+      windupSeconds: 0.45,
+      cooldownSeconds: 1.45,
+    },
+  },
+  {
     id: 'archer',
     displayName: '弓箭手',
     description: '擅长从远处持续射击，射程比魔法师更远。箭矢受视线遮挡。',
@@ -182,6 +218,11 @@ const englishDefinitions: Record<string, Pick<WorldEntityDefinition, 'displayNam
     displayName: 'Knight',
     description: 'Closes with nearby enemies and fights with a sword and shield.',
     nameCandidates: ['Arthur', 'Roland', 'Leon', 'Gavin', 'Ewan', 'Bram'],
+  },
+  pikeman: {
+    displayName: 'Pikeman',
+    description: 'Armored polearm infantry with extended melee reach to hold lines and punish charges.',
+    nameCandidates: ['Balin', 'Tor', 'Kael', 'Harold', 'Sven', 'Marcus'],
   },
   archer: {
     displayName: 'Archer',

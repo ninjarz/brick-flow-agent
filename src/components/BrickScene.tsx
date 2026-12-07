@@ -1,5 +1,6 @@
 import { useBattleRenderScale } from '../hooks/useBattleRenderScale'
 import { BattleFocusCamera } from './scene/BattleFocusCamera'
+import { GroundScorchBatch } from './scene/GroundScorchBatch'
 import type { BattleFocusShot } from '../lib/worldBattleFocus'
 import { BoundsOutline } from './scene/BoundsOutline'
 import { worldNavigationPaddingStuds } from '../lib/worldCoordinates'
@@ -3032,6 +3033,7 @@ export const BrickScene = ({
       />
       <BattleFocusCamera key={cameraFrameRequestKey} focus={placementActive || controlledWorldEntityId ? undefined : battleFocus}
         onInterrupt={onBattleFocusInterrupt} />
+      <GroundScorchBatch />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds} />

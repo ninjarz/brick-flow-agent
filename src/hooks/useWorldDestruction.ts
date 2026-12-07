@@ -114,8 +114,8 @@ export const useWorldDestruction = ({
     if (damagedWear.length > 0) {
       firstPersonHudStore.setBrickWearBatch(damagedWear)
     }
-    for (let i = 0; i < Math.min(3, chipBursts.length); i += 1) {
-      firstPersonHudStore.emitDebrisBurst(chipBursts[i])
+    if (chipBursts.length > 0 && destroyedIds.size === 0) {
+      firstPersonHudStore.emitDebrisBurst(chipBursts[0])
     }
     if (destroyedIds.size === 0) return
     for (const burst of bursts) firstPersonHudStore.emitDebrisBurst(burst)

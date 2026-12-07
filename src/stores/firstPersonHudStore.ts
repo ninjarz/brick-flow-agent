@@ -35,6 +35,7 @@ const listeners = new Set<() => void>()
 const debrisListeners = new Set<(cue: DebrisBurstCue) => void>()
 const brickWearById = new Map<string, number>()
 const brickWearListeners = new Set<(changedIds: Set<string> | null) => void>()
+const scorchResetListeners = new Set<() => void>()
 
 let hitmarkerTimer: number | undefined
 let toastTimer: number | undefined
@@ -122,6 +123,7 @@ export const firstPersonHudStore = {
     }
   },
   clearBrickWear: () => {
+    for (const listener of scorchResetListeners) listener()
     if (brickWearById.size === 0) return
     brickWearById.clear()
     for (const listener of brickWearListeners) listener(null)
@@ -129,6 +131,10 @@ export const firstPersonHudStore = {
   subscribeBrickWear: (listener: (changedIds: Set<string> | null) => void) => {
     brickWearListeners.add(listener)
     return () => { brickWearListeners.delete(listener) }
+  },
+  subscribeScorchReset: (listener: () => void) => {
+    scorchResetListeners.add(listener)
+    return () => { scorchResetListeners.delete(listener) }
   },
 }
 

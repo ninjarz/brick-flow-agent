@@ -279,7 +279,7 @@ export const getMinifigurePrint = (
       ctx.stroke()
     }
   } else {
-    ctx.fillStyle = role === 'mage' ? '#413361' : role === 'knight' ? '#6b2330' : role === 'archer' ? '#345745' : '#e7ddc1'
+    ctx.fillStyle = role === 'mage' ? '#413361' : role === 'knight' ? '#6b2330' : role === 'pikeman' ? '#3b4856' : role === 'archer' ? '#345745' : '#e7ddc1'
     ctx.fillRect(0, 0, 512, 512)
     // Collar follows the mould's sloping shoulders.
     line([[148, 0], [256, 94], [364, 0]], '#282c30', 30)
@@ -298,6 +298,20 @@ export const getMinifigurePrint = (
       }
       ctx.fillStyle = gold
       ctx.beginPath(); ctx.moveTo(256, 158); ctx.lineTo(280, 213); ctx.lineTo(256, 260); ctx.lineTo(232, 213); ctx.closePath(); ctx.fill()
+    } else if (role === 'pikeman') {
+      // Riveted steel brigandine chestplate & faction shoulder straps
+      line([[84, 24], [108, 430]], '#64748b', 22)
+      line([[428, 24], [404, 430]], '#64748b', 22)
+      for (let row = 0; row < 5; row++) {
+        const y = 148 + row * 54
+        line([[112, y], [400, y]], '#28323e', 10)
+        for (let col = 0; col < 5; col++) {
+          dot(148 + col * 54, y - 16, 7, '#cbd5e1')
+        }
+      }
+      ctx.fillStyle = accent
+      ctx.beginPath(); ctx.moveTo(256, 130); ctx.lineTo(298, 206); ctx.lineTo(256, 282); ctx.lineTo(214, 206); ctx.closePath(); ctx.fill()
+      line([[256, 130], [298, 206], [256, 282], [214, 206], [256, 130]], gold, 8)
     } else if (role === 'mage') {
       line([[159, 512], [187, 157], [256, 94], [325, 157], [353, 512]], '#a580bd', 17)
       line([[256, 161], [294, 226], [256, 284], [218, 226], [256, 161]], gold, 10)

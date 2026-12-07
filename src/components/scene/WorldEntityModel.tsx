@@ -11,6 +11,7 @@ import { BoundsOutline } from './BoundsOutline'
 const catapultCooldownSeconds = worldEntityDefinitionById.get('catapult')!.combat.cooldownSeconds
 const mageCombat = worldEntityDefinitionById.get('mage')!.combat
 const knightCombat = worldEntityDefinitionById.get('knight')!.combat
+const pikemanCombat = worldEntityDefinitionById.get('pikeman')!.combat
 const archerCombat = worldEntityDefinitionById.get('archer')!.combat
 const priestDefinition = worldEntityDefinitionById.get('priest')!
 const priestCombat = priestDefinition.combat
@@ -293,6 +294,28 @@ export const WorldEntityModel = memo(function WorldEntityModel({
           const t = 1 - Math.max(0, cooldown) / windup
           targetRight = -0.58 - t * 0.54 // raise staff smoothly to -1.12 during windup/channel
           targetLeft = -0.25 - t * 0.48
+        }
+        rightArmAngle.current += (targetRight - rightArmAngle.current) * smooth
+        leftArmAngle.current += (targetLeft - leftArmAngle.current) * smooth
+        joints[3].rotation.x = rightArmAngle.current
+        joints[2].rotation.x = leftArmAngle.current
+      } else if (definitionId === 'pikeman') {
+        // Pikeman: pull halberd back on windup -> crisp forward thrust on hit -> guard ready
+        const sinceThrust = pikemanCombat.cooldownSeconds - cooldown
+        let targetRight = -0.58 + Math.sin(time.current * 3.8) * 0.04
+        let targetLeft = -0.35
+        if (sinceThrust >= 0 && sinceThrust < 0.18) {
+          const t = sinceThrust / 0.18
+          targetRight = -0.15 - t * 1.15 // crisp forward pike thrust to -1.30
+          targetLeft = -0.25 - t * 0.65
+        } else if (sinceThrust >= 0.18 && sinceThrust < 0.48) {
+          const t = (sinceThrust - 0.18) / 0.3
+          targetRight = -1.3 + t * 0.72 // recover smoothly to -0.58
+          targetLeft = -0.9 + t * 0.55
+        } else if (cooldown <= pikemanCombat.windupSeconds) {
+          const t = 1 - Math.max(0, cooldown) / pikemanCombat.windupSeconds
+          targetRight = -0.58 + t * 0.43 // draw back to -0.15 before thrust
+          targetLeft = -0.35 + t * 0.1
         }
         rightArmAngle.current += (targetRight - rightArmAngle.current) * smooth
         leftArmAngle.current += (targetLeft - leftArmAngle.current) * smooth

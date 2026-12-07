@@ -132,7 +132,8 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     const archer = role === 'archer'
     const mage = role === 'mage'
     const priest = role === 'priest'
-    const shirt = mage ? '#413361' : priest ? '#e7ddc1' : archer ? palette.archerTunic : palette.knightTunic
+    const pikeman = role === 'pikeman'
+    const shirt = mage ? '#413361' : priest ? '#e7ddc1' : pikeman ? '#3b4856' : archer ? palette.archerTunic : palette.knightTunic
     const trousers = archer ? '#55402d' : '#293443'
     for (const x of [-.43, .43]) box(.76, 1.94, .85, trousers, x, .97, 0)
     box(1.67, 1.65, .97, shirt, 0, 2.7, 0)
@@ -140,7 +141,7 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     box(archer ? 1.81 : 2.13, archer ? 1.72 : 2.45, .16, palette.cape, 0, archer ? 2.42 : 2.05, -.55)
     piece(new CylinderGeometry(.66, .66, .98, 8), '#efc59c', 0, 4.1, 0)
     piece(new CylinderGeometry(.67, .76, .37, 8), archer ? '#456445'
-      : mage ? '#423361' : priest ? '#d1ccc0' : '#47332b', 0, 4.8, -.06)
+      : mage ? '#423361' : priest ? '#d1ccc0' : pikeman ? '#64748b' : '#47332b', 0, 4.8, -.06)
     if (archer) {
       piece(new TorusGeometry(.68, .085, 4, 8, Math.PI), '#73492b', -1.03, 2.65, .34).rotation.z = -Math.PI / 2
       box(.29, 1.67, .41, '#73492b', .7, 3.1, -.72).rotation.z = -.23
@@ -148,6 +149,10 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
       box(.15, 2.5, .15, '#73492b', -.98, 2.52, .45)
       piece(new OctahedronGeometry(.23), mage ? '#a674ed' : '#70c7cf', -.98, 3.86, .45)
       if (mage) piece(new CylinderGeometry(.08, .76, .78, 8), '#423361', 0, 5.06, -.06)
+    } else if (pikeman) {
+      piece(new CylinderGeometry(.96, 1.04, .12, 10), '#475569', 0, 4.66, 0)
+      box(.13, 3.6, .13, '#6c4025', -1.04, 3.25, .48)
+      box(.22, .62, .12, '#cbd5e1', -1.04, 5.2, .48)
     } else {
       box(.17, 1.4, .1, '#c9d1d6', -1.08, 3.1, .48).rotation.z = .24
       piece(new CylinderGeometry(.66, .66, .13, 8), '#b49657', .97, 2.47, .43).rotation.x = Math.PI / 2
@@ -358,9 +363,10 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const archer = definitionId === 'archer'
   const priest = definitionId === 'priest'
   const mage = definitionId === 'mage'
+  const pikeman = definitionId === 'pikeman'
   const palette = getWorldFactionPalette(factionId)
   const faction = palette.printAccent
-  const shirt = mage ? '#413361' : priest ? '#e7ddc1' : archer ? palette.archerTunic : palette.knightTunic
+  const shirt = mage ? '#413361' : priest ? '#e7ddc1' : pikeman ? '#3b4856' : archer ? palette.archerTunic : palette.knightTunic
   const capeColor = factionId === 'red' || factionId === 'blue'
     ? palette.cape
     : (priest ? '#243952' : archer ? '#344f42' : palette.cape)
@@ -427,6 +433,13 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     const clasp = add(root, new OctahedronGeometry(.16), '#c7a5f6', 0, 4.93, .68)
     clasp.scale.set(.75, 1, .35)
     staticBodyMeshes.push(clasp)
+  } else if (pikeman) {
+    // Steel kettle helmet with golden rim band
+    staticBodyMeshes.push(
+      add(root, new CylinderGeometry(.94, 1.05, .11, 20), '#475569', 0, 4.65, 0),
+      add(root, new CylinderGeometry(.66, .75, .36, 20), '#64748b', 0, 4.86, 0),
+      add(root, new CylinderGeometry(.74, .76, .08, 20), '#d6ae66', 0, 4.73, 0),
+    )
   }
   const capeGeometry = moulds.get('50231c01')!
   capeGeometry.computeBoundingBox()
@@ -492,6 +505,16 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
           add(weapon, new SphereGeometry(.24, 10, 8), '#70c7cf', 0, 1.85, 0),
           add(weapon, new CylinderGeometry(.17, .17, .1, 10), '#d3ad54', 0, 1.65, 0),
         )
+      } else if (pikeman) {
+        // Long steel-tipped halberd/pike (wooden shaft, gold collar, spear point + side axe blade)
+        const spearTip = add(weapon, new OctahedronGeometry(.2), '#dbe2e8', 0, 2.38, 0)
+        spearTip.scale.set(.62, 2.1, .36)
+        weaponParts.push(
+          add(weapon, new CylinderGeometry(.068, .074, 3.85, 8), '#6c4025', 0, .42, 0),
+          add(weapon, new CylinderGeometry(.14, .12, .18, 10), '#d6ae66', 0, 1.98, 0),
+          spearTip,
+          add(weapon, new RoundedBoxGeometry(.44, .48, .08, 1, .02), '#cbd5e1', .22, 1.78, 0),
+        )
       } else {
         weaponParts.push(
           add(weapon, new BoxGeometry(.16, 1.35, .1), '#c9d1d6', 0, 1.02, 0),
@@ -502,7 +525,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
       for (const wp of weaponParts) wp.removeFromParent()
       weapon.add(mergeColoredMeshes(weaponParts, ghost))
       grip.add(weapon)
-    } else if (!archer && !priest && !mage) {
+    } else if (!archer && !priest && !mage && !pikeman) {
       const shieldGroup = new Group()
       shieldGroup.name = 'shield'
       // A rear handle runs through the claw; two mounts attach it to the shield.

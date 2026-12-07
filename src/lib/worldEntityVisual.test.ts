@@ -6,7 +6,7 @@ import { registerWorldEntityRig, updateWorldEntityRigJoints, updateWorldEntityRi
 beforeAll(async () => { await loadMinifigureMoulds() })
 
 describe('native minifigure actors', () => {
-  it.each(['knight', 'archer', 'mage', 'priest', 'catapult'])('shares a lightweight, grounded %s silhouette', role => {
+  it.each(['knight', 'pikeman', 'archer', 'mage', 'priest', 'catapult'])('shares a lightweight, grounded %s silhouette', role => {
     const distant = getDistantWorldEntityVisual(role, 'blue')
     const detailed = createWorldEntityVisual(role, 'blue')
     let detailedVertices = 0
@@ -86,7 +86,7 @@ describe('native minifigure actors', () => {
     expect(model.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
     expect(model.getObjectByName('shield')).toBeUndefined()
   })
-  it.each(['knight', 'archer', 'priest', 'mage'])('anchors the %s hand and equipment to an articulated grip', id => {
+  it.each(['knight', 'pikeman', 'archer', 'priest', 'mage'])('anchors the %s hand and equipment to an articulated grip', id => {
     const model = createWorldEntityVisual(id)
     const grip = model.getObjectByName('right-grip')!
     const weapon = model.getObjectByName('weapon')!
