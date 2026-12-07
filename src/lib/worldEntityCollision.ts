@@ -1,5 +1,6 @@
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity } from '../types/world'
+import { assertWorldCellRange } from './worldCoordinates'
 
 export type WorldEntityGroundPoint = { x: number; z: number }
 
@@ -30,7 +31,7 @@ const placementGridStuds = 0.5
 const placementSearchRadiusStuds = 20
 const overlapToleranceStuds = 0.02
 const separatingToleranceStuds = 0.0001
-const cellKey = (x: number, z: number) => ((x + 32768) << 16) | ((z + 32768) & 0xffff)
+const cellKey = (x: number, z: number) => (x + 131072) * 262144 + (z + 131072)
 
 const bodyMetricsCache = new Map<string, { radius: number; height: number }>()
 const getBodyMetrics = (definitionId: string) => {
@@ -71,6 +72,8 @@ export const updateWorldEntityOccupancy = (index: WorldEntityOccupancyIndex, ent
   const z = entity.transform.z
   const head = y + metrics.height
   const alive = entity.health > 0
+  assertWorldCellRange(x - radius, x + radius, occupancyCellSizeStuds)
+  assertWorldCellRange(z - radius, z + radius, occupancyCellSizeStuds)
   const minCellX = Math.floor((x - radius) / occupancyCellSizeStuds)
   const maxCellX = Math.floor((x + radius) / occupancyCellSizeStuds)
   const minCellZ = Math.floor((z - radius) / occupancyCellSizeStuds)

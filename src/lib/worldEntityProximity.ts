@@ -9,7 +9,7 @@ export type WorldEntityProximityIndex = {
 
 const defaultCellSizeStuds = 8
 const toCell = (value: number, cellSizeStuds: number) => Math.floor(value / cellSizeStuds)
-const cellKey = (x: number, z: number) => ((x + 32768) << 16) | ((z + 32768) & 0xffff)
+const cellKey = (x: number, z: number) => (x + 131072) * 262144 + (z + 131072)
 
 export const createWorldEntityProximityIndex = (
   entities: WorldEntity[],

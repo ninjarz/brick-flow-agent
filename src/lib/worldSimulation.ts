@@ -205,7 +205,7 @@ const createObstacleTest = (
     const gx = Math.round(gx2)
     const gz = Math.round(gz2)
     const onHalfGrid = Math.abs(gx2 - gx) < 1e-6 && Math.abs(gz2 - gz) < 1e-6
-    const key = onHalfGrid ? (((gx + 32768) << 16) | ((gz + 32768) & 0xffff)) : -1
+    const key = onHalfGrid ? (gx + 262144) * 524288 + (gz + 262144) : -1
     if (onHalfGrid) {
       const cached = resultCache.get(key)
       if (cached !== undefined) return cached
@@ -979,7 +979,7 @@ const getWalkingStep = (entity: WorldEntity, from: Point, point: GridNode, brick
   let cellId = 0
   if (useCache) {
     stepMap = getCachedWalkingStepMap(bricks, fromYKey, radius, bodyHeight)
-    cellId = ((gx + 32768) << 16) | ((gz + 32768) & 0xffff)
+    cellId = (gx + 262144) * 524288 + (gz + 262144)
     const cachedY = stepMap.get(cellId)
     if (cachedY !== undefined) {
       return cachedY < -0.5 ? undefined : { x: px, z: pz, y: cachedY }
@@ -2794,7 +2794,7 @@ export const stepWorldSimulation = (
           if (ally.health <= 0 || ally.factionId !== entity.factionId || hiddenEntityIds.has(ally.id)) continue
           if (!sharesAutonomousStoryline(entity, ally)) continue
           const d = distance2d(entity.transform, ally.transform)
-          if (ally.definitionId === 'knight' && ally.transform.y < 1.5 && d <= 28) {
+          if ((ally.definitionId === 'knight' || ally.definitionId === 'pikeman') && ally.transform.y < 1.5 && d <= 28) {
             knightSumX += ally.transform.x
             knightSumZ += ally.transform.z
             knightCount += 1

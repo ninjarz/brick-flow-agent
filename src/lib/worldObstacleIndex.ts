@@ -2,6 +2,7 @@ import type { PlacedBrick } from '../types/bricks'
 import { getBrickBounds } from './planUtils'
 import { brickById } from '../data/basicBricks'
 import { getBrickFootprintWorldBounds } from './ldrawBounds'
+import { assertWorldCellRange } from './worldCoordinates'
 
 export type WorldObstacleBounds = NonNullable<ReturnType<typeof getBrickBounds>> & { brickId?: string }
 
@@ -11,7 +12,7 @@ export type WorldObstacleIndex = {
 }
 
 const cellSizeStuds = 2
-const cellKey = (x: number, z: number) => ((x + 32768) << 16) | ((z + 32768) & 0xffff)
+const cellKey = (x: number, z: number) => (x + 131072) * 262144 + (z + 131072)
 
 export const getWorldBrickBodyBounds = (brick: PlacedBrick) => {
   const definition = brickById.get(brick.brickId)
@@ -35,6 +36,8 @@ export const createWorldObstacleIndex = (bricks: PlacedBrick[]): WorldObstacleIn
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
   const cells = new Map<number, number[]>()
   bounds.forEach((item, index) => {
+    assertWorldCellRange(item.minX, item.maxX, cellSizeStuds)
+    assertWorldCellRange(item.minZ, item.maxZ, cellSizeStuds)
     const minX = Math.floor(item.minX / cellSizeStuds)
     const maxX = Math.floor(item.maxX / cellSizeStuds)
     const minZ = Math.floor(item.minZ / cellSizeStuds)
@@ -168,24 +171,28 @@ export const someWorldObstacleBoundsAlongSegment = (
   const tDeltaZ = stepZ !== 0 ? Math.abs(cellSizeStuds / dz) : Infinity
   const nextBoundaryX = stepX > 0 ? (cx + 1) * cellSizeStuds : cx * cellSizeStuds
   const nextBoundaryZ = stepZ > 0 ? (cz + 1) * cellSizeStuds : cz * cellSizeStuds
-  let tMaxX = stepX !== 0 ? (nextBoundaryX - startX) / dx : Infinity
-  let tMaxZ = stepZ !== 0 ? (nextBoundaryZ - startZ) / dz : Infinity
+  let tMaxX = stepX !== 0 && cx !== endCx ? (nextBoundaryX - startX) / dx : Infinity
+  let tMaxZ = stepZ !== 0 && cz !== endCz ? (nextBoundaryZ - startZ) / dz : Infinity
   const maxSteps = Math.abs(endCx - cx) + Math.abs(endCz - cz) + 2
 
   for (let step = 0; step < maxSteps && (cx !== endCx || cz !== endCz); step += 1) {
     if (Math.abs(tMaxX - tMaxZ) < 1e-9) {
-      if (stepX !== 0 && checkCell(cx + stepX, cz)) return true
-      if (stepZ !== 0 && checkCell(cx, cz + stepZ)) return true
-      cx += stepX
-      cz += stepZ
-      tMaxX += tDeltaX
-      tMaxZ += tDeltaZ
+      if (stepX !== 0 && cx !== endCx && checkCell(cx + stepX, cz)) return true
+      if (stepZ !== 0 && cz !== endCz && checkCell(cx, cz + stepZ)) return true
+      if (cx !== endCx) {
+        cx += stepX
+        tMaxX = cx === endCx ? Infinity : tMaxX + tDeltaX
+      }
+      if (cz !== endCz) {
+        cz += stepZ
+        tMaxZ = cz === endCz ? Infinity : tMaxZ + tDeltaZ
+      }
     } else if (tMaxX < tMaxZ) {
       cx += stepX
-      tMaxX += tDeltaX
+      tMaxX = cx === endCx ? Infinity : tMaxX + tDeltaX
     } else {
       cz += stepZ
-      tMaxZ += tDeltaZ
+      tMaxZ = cz === endCz ? Infinity : tMaxZ + tDeltaZ
     }
     if (checkCell(cx, cz)) return true
   }

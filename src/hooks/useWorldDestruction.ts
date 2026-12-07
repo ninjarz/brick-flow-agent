@@ -84,7 +84,6 @@ export const useWorldDestruction = ({
       const currentDamage = weakDamageRef.current.get(brick) ?? 0
       if (currentDamage > 0) {
         firstPersonHudStore.setBrickWearBatch([{ id: brickId, wear: Math.min(0.95, currentDamage / WEAK_BRICK_BREAK_DAMAGE) }])
-        firstPersonHudStore.emitDebrisBurst({ bricks: [brick], destroyedIds: new Set([brickId]), impact, maxDebris: 2 })
       }
       return
     }
