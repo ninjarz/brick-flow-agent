@@ -291,7 +291,7 @@
 }
 
 .asset-modal {
-  width: min(760px, 100%);
+  width: min(840px, 100%);
   max-height: min(760px, calc(100svh - 36px));
   overflow-x: hidden;
   overflow-y: auto;
@@ -824,9 +824,15 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
+  padding: 0 10px;
   border-color: transparent;
   background: transparent;
   color: #64748b;
+  white-space: nowrap;
+}
+
+.asset-kind-tabs button svg {
+  flex-shrink: 0;
 }
 
 .asset-kind-tabs button.active {
@@ -886,8 +892,8 @@
 .asset-list {
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 12px;
 }
 
 .asset-card {
@@ -896,7 +902,7 @@
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 12px;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #fff;
@@ -964,24 +970,39 @@
   width: 100%;
   min-width: 0;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
 .asset-actions button:not(.icon-button),
 .asset-link-button {
-  flex: 1 1 0;
-  min-width: 0;
+  flex: 1 0 auto;
+  min-width: max-content;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.asset-actions button svg,
+.asset-link-button svg {
+  flex-shrink: 0;
+}
+
+.asset-actions .icon-button {
+  flex: 0 0 auto;
 }
 
 .scenario-list {
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
 }
 
 .scenario-actions button {
+  min-height: 38px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
+  font-size: 13px;
 }
 
 .asset-link-button {
@@ -989,7 +1010,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -998,6 +1019,7 @@
   font-size: 13px;
   font-weight: 800;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 .manual-inventory {
@@ -3151,7 +3173,24 @@ button:disabled {
 
 @media (max-width: 680px) {
   .guide-tips-grid,
-  .guide-shortcuts-grid {
-    grid-template-columns: 1fr;
+  .guide-shortcuts-grid,
+  .asset-list,
+  .scenario-list,
+  .asset-create-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .asset-modal {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .asset-kind-tabs {
+    gap: 4px;
+  }
+
+  .asset-kind-tabs button {
+    padding: 0 6px;
+    font-size: 12px;
   }
 }
