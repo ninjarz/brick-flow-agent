@@ -23,6 +23,15 @@ const createProjectileResources = () => {
       { geometry: new DodecahedronGeometry(0.62, 1), material: new MeshStandardMaterial({ color: '#57534e', roughness: 0.9, metalness: 0.05 }) },
       ...trailSteps.map((_, index) => makeTrail(0.42 - index * 0.07, index === 0 ? '#fb923c' : '#94a3b8', 0.42 - index * 0.09)),
     ].map(layer => ({ ...layer, mesh: undefined as InstancedMesh | undefined })),
+    fireball: [
+      { geometry: new SphereGeometry(0.36, 10, 8), material: new MeshBasicMaterial({ color: '#fef08a' }) },
+      { geometry: new DodecahedronGeometry(0.58, 0), material: new MeshBasicMaterial({ color: '#f97316', transparent: true, opacity: 0.78, depthWrite: false }) },
+      ...trailSteps.map((_, index) => makeTrail(
+        0.44 - index * 0.075,
+        index === 0 ? '#fde047' : index === 1 ? '#fb923c' : index === 2 ? '#ef4444' : '#78350f',
+        0.72 - index * 0.14,
+      )),
+    ].map(layer => ({ ...layer, mesh: undefined as InstancedMesh | undefined })),
     transform: new Object3D(),
     direction: new Vector3(),
     arrowRotation: new Quaternion(),
@@ -43,7 +52,7 @@ export const ProjectileBatch = ({ projectiles = emptyProjectiles, projectilesRef
     const cache = createProjectileResources()
     resources.current = cache
     return () => {
-      for (const layer of [...cache.arrow, ...cache.stone]) {
+      for (const layer of [...cache.arrow, ...cache.stone, ...cache.fireball]) {
         layer.mesh?.removeFromParent()
         layer.mesh?.dispose()
         layer.geometry.dispose()
@@ -60,10 +69,10 @@ export const ProjectileBatch = ({ projectiles = emptyProjectiles, projectilesRef
     if (list.length === 0 && wasEmptyRef.current) return
     wasEmptyRef.current = list.length === 0
 
-    for (const kind of ['arrow', 'stone'] as const) {
+    for (const kind of ['arrow', 'stone', 'fireball'] as const) {
       const items = list.filter(projectile => projectile.kind === kind)
       const layers = cache[kind]
-      const solidLayers = kind === 'arrow' ? 3 : 1
+      const solidLayers = kind === 'arrow' ? 3 : kind === 'fireball' ? 2 : 1
       for (const [index, layer] of layers.entries()) {
         if (items.length && (!layer.mesh || layer.mesh.instanceMatrix.count < items.length)) {
           layer.mesh?.removeFromParent()

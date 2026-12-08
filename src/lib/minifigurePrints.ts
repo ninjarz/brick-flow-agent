@@ -96,9 +96,48 @@ export const getMinifigurePrint = (
       for (let x = 185; x <= 330; x += 22) line([[x, 378 + Math.abs(x - 256) * -.12], [x + 3, 386 + Math.abs(x - 256) * -.12]], '#9e7354', 3)
     } else if (role === 'priest') {
       line([[203, 368], [256, 396], [309, 368]], '#e8ddc5', 20)
+    } else if (role === 'engineer') {
+      // Workshop soot smudge on cheek & short engineer mustache
+      ctx.fillStyle = 'rgba(56, 46, 38, 0.28)'
+      ctx.beginPath()
+      ctx.ellipse(362, 276, 30, 14, -0.25, 0, Math.PI * 2)
+      ctx.fill()
+      line([[212, 294], [256, 286], [300, 294]], '#6b4226', 11)
     }
 
-    if (expression === 'dead') {
+    if (role === 'skeleton') {
+      // Classic LEGO skull face with hollow sockets, triangular nose cavity, and grinning teeth
+      ctx.fillStyle = '#e8e4d8'
+      ctx.fillRect(0, 0, 512, 512)
+      const skullInk = '#1a1d24'
+      if (expression === 'dead') {
+        for (const cx of [174, 338]) {
+          line([[cx - 28, 202], [cx + 28, 258]], skullInk, 14)
+          line([[cx + 28, 202], [cx - 28, 258]], skullInk, 14)
+        }
+      } else {
+        dot(174, 230, 38, skullInk)
+        dot(338, 230, 38, skullInk)
+        if (expression === 'attack' || expression === 'hurt') {
+          dot(174, 230, 11, accent)
+          dot(338, 230, 11, accent)
+          line([[130, 174], [214, 198]], skullInk, 16)
+          line([[382, 174], [298, 198]], skullInk, 16)
+        }
+      }
+      ctx.fillStyle = skullInk
+      ctx.beginPath()
+      ctx.moveTo(256, 266)
+      ctx.lineTo(234, 304)
+      ctx.lineTo(278, 304)
+      ctx.closePath()
+      ctx.fill()
+      line([[168, 344], [344, 344]], skullInk, 14)
+      line([[176, 376], [336, 376]], skullInk, 10)
+      for (const tx of [192, 224, 256, 288, 320]) {
+        line([[tx, 336], [tx, 382]], skullInk, 10)
+      }
+    } else if (expression === 'dead') {
       // Cute KO face: bold "x x" eyes + 90-deg rotated "p" tongue-out mouth + dizzy blush
       blush(0.42, 36, 20)
       for (const cx of [173, 339]) {
@@ -279,8 +318,25 @@ export const getMinifigurePrint = (
       ctx.stroke()
     }
   } else {
-    ctx.fillStyle = role === 'mage' ? '#413361' : role === 'knight' ? '#6b2330' : role === 'pikeman' ? '#3b4856' : role === 'archer' ? '#345745' : '#e7ddc1'
+    ctx.fillStyle = role === 'skeleton' ? '#e8e4d8' : role === 'engineer' ? '#b89566' : role === 'mage' ? '#413361' : role === 'knight' ? '#6b2330' : role === 'pikeman' ? '#3b4856' : role === 'archer' ? '#345745' : '#e7ddc1'
     ctx.fillRect(0, 0, 512, 512)
+    if (role === 'skeleton') {
+      // Classic LEGO skeleton ribcage & spine print with faction sash
+      const boneDark = '#232730'
+      ctx.fillStyle = boneDark
+      ctx.fillRect(88, 92, 336, 320)
+      // Spine column
+      ctx.fillStyle = '#e8e4d8'
+      ctx.fillRect(236, 62, 40, 384)
+      // Curved ribs
+      for (const ry of [128, 194, 260, 326]) {
+        line([[110, ry], [234, ry + 12]], '#e8e4d8', 28)
+        line([[402, ry], [278, ry + 12]], '#e8e4d8', 28)
+      }
+      // Subtle faction shoulder baldric
+      line([[96, 18], [416, 444]], accent, 24)
+      line([[96, 18], [416, 444]], gold, 5)
+    } else {
     // Collar follows the mould's sloping shoulders.
     line([[148, 0], [256, 94], [364, 0]], '#282c30', 30)
     line([[148, 0], [256, 81], [364, 0]], gold, 8)
@@ -319,6 +375,39 @@ export const getMinifigurePrint = (
       line([[57, 378], [454, 378]], '#252034', 38)
       ctx.strokeStyle = gold; ctx.lineWidth = 9
       ctx.strokeRect(232, 355, 48, 46)
+    } else if (role === 'engineer') {
+      // Heavy leather workshop apron, faction neckerchief, cross-strap & brass gear badge
+      ctx.fillStyle = accent
+      ctx.beginPath()
+      ctx.moveTo(156, 0); ctx.lineTo(256, 118); ctx.lineTo(356, 0); ctx.closePath()
+      ctx.fill()
+      line([[156, 0], [256, 118], [356, 0]], '#3b2416', 10)
+      // Leather apron bib & lower body
+      ctx.fillStyle = '#5c3a23'
+      ctx.fillRect(114, 152, 284, 300)
+      ctx.strokeStyle = '#9e754a'
+      ctx.lineWidth = 6
+      ctx.strokeRect(126, 164, 260, 276)
+      // Leather suspender straps
+      line([[148, 8], [148, 164]], '#472c1a', 26)
+      line([[364, 8], [364, 164]], '#472c1a', 26)
+      dot(148, 164, 11, gold)
+      dot(364, 164, 11, gold)
+      // Brass gear emblem on chest
+      dot(256, 256, 42, gold)
+      for (let tooth = 0; tooth < 8; tooth += 1) {
+        const a = tooth * Math.PI / 4
+        line([[256 + Math.cos(a) * 34, 256 + Math.sin(a) * 34], [256 + Math.cos(a) * 52, 256 + Math.sin(a) * 52]], gold, 14)
+      }
+      dot(256, 256, 18, '#5c3a23')
+      // Front tool pocket with wrench handle peeking out
+      ctx.fillStyle = '#472c1a'
+      ctx.fillRect(162, 336, 188, 92)
+      ctx.strokeStyle = '#9e754a'
+      ctx.lineWidth = 5
+      ctx.strokeRect(162, 336, 188, 92)
+      line([[308, 304], [326, 356]], '#cbd5e1', 14)
+      dot(304, 298, 12, '#cbd5e1')
     } else if (role === 'archer') {
       line([[78, 0], [413, 460]], '#1f302a', 59)
       line([[78, 0], [413, 460]], '#815a39', 42)
@@ -353,6 +442,7 @@ export const getMinifigurePrint = (
     ctx.fillStyle = '#392e26'; ctx.fillRect(237, 459, 38, 25)
     dot(398, 86, 21, accent)
     dot(398, 86, 8, gold)
+    }
   }
   const texture = new CanvasTexture(canvas)
   texture.colorSpace = SRGBColorSpace

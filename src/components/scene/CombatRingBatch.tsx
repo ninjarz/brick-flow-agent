@@ -73,6 +73,15 @@ const commitLayer = (mesh: InstancedMesh | undefined, count: number) => {
 const COLORS = {
   cleaveOuter: new Color('#38bdf8'),
   cleaveInner: new Color('#f0f9ff'),
+  necroOuter: new Color('#10b981'),
+  necroInner: new Color('#a7f3d0'),
+  pikeBeam: new Color('#e2e8f0'),
+  pikeTip: new Color('#fde047'),
+  quakeOuter: new Color('#f59e0b'),
+  quakeInner: new Color('#fef08a'),
+  fireOuter: new Color('#ef4444'),
+  fireInner: new Color('#fde047'),
+  fireFlash: new Color('#fb923c'),
   heal: new Color('#34d399'),
   revive: new Color('#facc15'),
   reviveBeam: new Color('#fde047'),
@@ -141,6 +150,16 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
     for (const fx of list) {
       if (fx.age < 0) continue
       if (fx.kind === 'cleave' && fx.age < 0.34) crescentCount += 2
+      else if (fx.kind === 'necro-slash' && fx.age < 0.38) { crescentCount += 2; ringCount += 1 }
+      else if (fx.kind === 'pike-thrust' && fx.age < 0.3) { beamCount += 1; ringCount += 1 }
+      else if (fx.kind === 'quake-slam' && fx.age < 0.62) {
+        ringCount += 2
+        if (fx.age < 0.24) flashCount += 1
+      }
+      else if (fx.kind === 'fire-blast' && fx.age < 0.72) {
+        ringCount += 2
+        if (fx.age < 0.26) flashCount += 1
+      }
       else if (fx.kind === 'heal' && fx.age < 0.85) ringCount += 1
       else if (fx.kind === 'revive' && fx.age < 1.2) { ringCount += 1; beamCount += 1 }
       else if (fx.kind === 'shield-block' && fx.age < 0.2) ringCount += 1
@@ -188,6 +207,126 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         crescentMesh.setMatrixAt(ci, transform.matrix)
         crescentMesh.setColorAt(ci, COLORS.cleaveInner)
         crescentOp.setX(ci++, alpha * 0.95)
+      } else if (fx.kind === 'necro-slash' && fx.age < 0.38 && crescentMesh && crescentOp) {
+        const t = fx.age / 0.38
+        const sweepOffset = -1.05 + t * 2.1
+        const alpha = Math.pow(1 - t, 1.25)
+        euler.set(-(fx.pitch ?? 0), fx.yaw + sweepOffset, 0)
+        // Outer eerie emerald arc
+        transform.position.set(fx.x, fx.y, fx.z)
+        transform.quaternion.setFromEuler(euler)
+        transform.rotateX(-Math.PI / 2)
+        transform.scale.set(2.4, 2.4, 1)
+        transform.updateMatrix()
+        crescentMesh.setMatrixAt(ci, transform.matrix)
+        crescentMesh.setColorAt(ci, COLORS.necroOuter)
+        crescentOp.setX(ci++, alpha * 0.86)
+        // Inner ghostly mint arc
+        transform.position.set(fx.x, fx.y + 0.05, fx.z)
+        transform.scale.set(2.05, 2.05, 1)
+        transform.updateMatrix()
+        crescentMesh.setMatrixAt(ci, transform.matrix)
+        crescentMesh.setColorAt(ci, COLORS.necroInner)
+        crescentOp.setX(ci++, alpha * 0.96)
+        // Soul drain pulse ring around the strike
+        if (ringMesh && ringOp) {
+          const rs = 0.55 + t * 1.45
+          transform.position.set(fx.x, fx.y - 0.3, fx.z)
+          transform.rotation.set(-Math.PI / 2, 0, t * 3)
+          transform.scale.set(rs, rs, 1)
+          transform.updateMatrix()
+          ringMesh.setMatrixAt(ri, transform.matrix)
+          ringMesh.setColorAt(ri, COLORS.necroOuter)
+          ringOp.setX(ri++, (1 - t) * 0.72)
+        }
+      } else if (fx.kind === 'pike-thrust' && fx.age < 0.3 && beamMesh && beamOp) {
+        const t = fx.age / 0.3
+        const alpha = Math.pow(1 - t, 1.2)
+        const thrustForward = 0.8 + t * 1.75
+        const sinY = Math.sin(fx.yaw)
+        const cosY = Math.cos(fx.yaw)
+        // Razor-sharp horizontal silver-gold lance streak shooting forward along yaw
+        transform.position.set(fx.x + sinY * thrustForward, fx.y, fx.z + cosY * thrustForward)
+        euler.set(Math.PI / 2, fx.yaw, 0)
+        transform.quaternion.setFromEuler(euler)
+        transform.scale.set(0.16 * (1.2 - t * 0.6), 0.52 + t * 0.25, 0.16 * (1.2 - t * 0.6))
+        transform.updateMatrix()
+        beamMesh.setMatrixAt(bi, transform.matrix)
+        beamMesh.setColorAt(bi, COLORS.pikeBeam)
+        beamOp.setX(bi++, alpha * 0.92)
+        if (ringMesh && ringOp) {
+          const tipDist = 1.9 + t * 1.4
+          const rs = 0.24 + t * 0.85
+          transform.position.set(fx.x + sinY * tipDist, fx.y, fx.z + cosY * tipDist)
+          transform.rotation.set(0, fx.yaw, 0)
+          transform.scale.set(rs, rs, 1)
+          transform.updateMatrix()
+          ringMesh.setMatrixAt(ri, transform.matrix)
+          ringMesh.setColorAt(ri, COLORS.pikeTip)
+          ringOp.setX(ri++, alpha * 0.85)
+        }
+      } else if (fx.kind === 'quake-slam' && fx.age < 0.62 && ringMesh && ringOp) {
+        const t = fx.age / 0.62
+        const ease = 1 - (1 - t) * (1 - t)
+        // Outer amber seismic shockwave
+        const outerS = 0.65 + ease * (fx.radius * 1.28)
+        transform.position.set(fx.x, fx.y + 0.08, fx.z)
+        transform.rotation.set(-Math.PI / 2, 0, 0)
+        transform.scale.set(outerS, outerS, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, COLORS.quakeOuter)
+        ringOp.setX(ri++, (1 - t) * 0.92)
+        // Inner golden-white secondary shockwave
+        const innerS = 0.35 + ease * (fx.radius * 0.82)
+        transform.position.set(fx.x, fx.y + 0.14, fx.z)
+        transform.scale.set(innerS, innerS, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, COLORS.quakeInner)
+        ringOp.setX(ri++, (1 - t) * 0.82)
+        if (fx.age < 0.24 && flashMesh && flashOp) {
+          const ft = fx.age / 0.24
+          const fs = 0.85 + ft * 2.8
+          transform.position.set(fx.x, fx.y + 0.2, fx.z)
+          transform.rotation.set(0, ft * 2, 0)
+          transform.scale.set(fs, fs * 0.55, fs)
+          transform.updateMatrix()
+          flashMesh.setMatrixAt(fi, transform.matrix)
+          flashMesh.setColorAt(fi, COLORS.quakeInner)
+          flashOp.setX(fi++, (1 - ft) * 0.88)
+        }
+      } else if (fx.kind === 'fire-blast' && fx.age < 0.72 && ringMesh && ringOp) {
+        const t = fx.age / 0.72
+        const ease = 1 - (1 - t) * (1 - t)
+        // Outer fiery crimson shockwave
+        const outerS = 0.6 + ease * (fx.radius * 1.38)
+        transform.position.set(fx.x, fx.y + 0.1, fx.z)
+        transform.rotation.set(-Math.PI / 2, 0, t * 1.5)
+        transform.scale.set(outerS, outerS, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, COLORS.fireOuter)
+        ringOp.setX(ri++, (1 - t) * 0.9)
+        // Inner blazing yellow ring
+        const innerS = 0.4 + ease * (fx.radius * 0.9)
+        transform.position.set(fx.x, fx.y + 0.16, fx.z)
+        transform.scale.set(innerS, innerS, 1)
+        transform.updateMatrix()
+        ringMesh.setMatrixAt(ri, transform.matrix)
+        ringMesh.setColorAt(ri, COLORS.fireInner)
+        ringOp.setX(ri++, (1 - t) * 0.92)
+        if (fx.age < 0.26 && flashMesh && flashOp) {
+          const ft = fx.age / 0.26
+          const fs = 1.0 + ft * 3.8
+          transform.position.set(fx.x, fx.y + 0.35, fx.z)
+          transform.rotation.set(ft * 3, ft * 4, 0)
+          transform.scale.set(fs, fs, fs)
+          transform.updateMatrix()
+          flashMesh.setMatrixAt(fi, transform.matrix)
+          flashMesh.setColorAt(fi, COLORS.fireFlash)
+          flashOp.setX(fi++, (1 - ft) * 0.95)
+        }
       } else if ((fx.kind === 'heal' || fx.kind === 'revive') && ringMesh && ringOp) {
         const revive = fx.kind === 'revive'
         const dur = revive ? 1.2 : 0.85

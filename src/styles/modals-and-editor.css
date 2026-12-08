@@ -979,8 +979,29 @@
 .asset-link-button {
   flex: 1 0 auto;
   min-width: max-content;
-  padding: 0 10px;
+  height: 36px;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1;
+  text-decoration: none;
   white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.asset-actions button:not(.icon-button):hover:not(:disabled),
+.asset-link-button:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
 }
 
 .asset-actions button svg,
@@ -990,6 +1011,10 @@
 
 .asset-actions .icon-button {
   flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 8px;
 }
 
 .scenario-list {
@@ -997,29 +1022,7 @@
 }
 
 .scenario-actions button {
-  min-height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 5px;
-  font-size: 13px;
-}
-
-.asset-link-button {
-  min-height: 38px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 800;
-  text-decoration: none;
-  white-space: nowrap;
 }
 
 .manual-inventory {
@@ -3193,4 +3196,81 @@ button:disabled {
     padding: 0 6px;
     font-size: 12px;
   }
+}
+
+.npc-placement-tools {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.npc-placement-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.npc-placement-label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.npc-placement-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.npc-placement-pills button {
+  min-height: 26px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  background: #fff;
+  color: #475569;
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.npc-placement-pills button.active {
+  border-color: #172033;
+  background: #172033;
+  color: #fff;
+}
+
+.npc-faction-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.npc-faction-pill.blue i { background: #2563eb; }
+.npc-faction-pill.red i { background: #dc2626; }
+.npc-faction-pill.neutral i { background: #94a3b8; }
+
+.npc-faction-pill.blue.active {
+  border-color: #1d4ed8;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.npc-faction-pill.red.active {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #b91c1c;
 }

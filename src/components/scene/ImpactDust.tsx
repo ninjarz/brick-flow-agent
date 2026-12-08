@@ -6,6 +6,8 @@ import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 
 const dustLayers = {
   blast: { name: 'siege-impact-dust', duration: .95, heat: 1, masonry: 0 },
+  'fire-blast': { name: 'dragon-fire-dust', duration: .9, heat: 1, masonry: 0 },
+  'quake-slam': { name: 'golem-quake-dust', duration: .85, heat: .35, masonry: 0 },
   'masonry-dust': { name: 'siege-masonry-dust', duration: worldMasonryDustSeconds, heat: 0, masonry: 1 },
   'collapse-dust': { name: 'siege-collapse-dust', duration: 1.45, heat: 0, masonry: 0 },
 }
@@ -122,7 +124,9 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
     if (!root.current || !resources.current) return
     if (list.length === 0 && wasEmptyRef.current) return
     wasEmptyRef.current = list.length === 0
-    const clouds: Record<DustKind, SkillVfxEvent[]> = { blast: [], 'masonry-dust': [], 'collapse-dust': [] }
+    const clouds: Record<DustKind, SkillVfxEvent[]> = {
+      blast: [], 'fire-blast': [], 'quake-slam': [], 'masonry-dust': [], 'collapse-dust': [],
+    }
     for (const fx of list) {
       if (isDustKind(fx.kind) && fx.age >= 0 && fx.age < dustLayers[fx.kind].duration) clouds[fx.kind].push(fx)
     }

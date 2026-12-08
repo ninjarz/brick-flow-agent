@@ -9,6 +9,7 @@ import { loadMinifigureMoulds } from '../lib/worldEntityVisual'
 import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
+import { AdaptiveCameraControls } from './scene/AdaptiveCameraControls'
 import { ThirdPersonCharacterController, type FirstPersonCombatHit } from './scene/ThirdPersonCharacterController'
 import { FirstPersonWeaponViewmodel } from './scene/FirstPersonWeaponViewmodel'
 import { applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey, createCameraPeekStandardCompile } from '../lib/cameraPeekShader'
@@ -107,7 +108,7 @@ export type BrickSceneProps = {
   showHiddenObjects?: boolean
   showWorldSpeechBubbles?: boolean
   showWorldNameplates?: boolean
-  worldEntityPlacementPreview?: WorldEntity
+  worldEntityPlacementPreview?: WorldEntity | WorldEntity[]
   selectedWorldEntityId?: string
   controlledWorldEntityId?: string
   firstPersonHeldBrick?: PlacedBrick
@@ -3036,6 +3037,7 @@ export const BrickScene = ({
       <GroundScorchBatch />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
+      <AdaptiveCameraControls bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds} />
       <CameraAzimuthObserver onChange={sceneCallbacks.onCameraAzimuthChange} />
       <SceneAnimationDriver

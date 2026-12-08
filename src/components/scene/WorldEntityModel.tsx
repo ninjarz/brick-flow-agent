@@ -12,6 +12,9 @@ const catapultCooldownSeconds = worldEntityDefinitionById.get('catapult')!.comba
 const mageCombat = worldEntityDefinitionById.get('mage')!.combat
 const knightCombat = worldEntityDefinitionById.get('knight')!.combat
 const pikemanCombat = worldEntityDefinitionById.get('pikeman')!.combat
+const skeletonCombat = worldEntityDefinitionById.get('skeleton')!.combat
+const golemCombat = worldEntityDefinitionById.get('golem')!.combat
+const dragonCombat = worldEntityDefinitionById.get('dragon')!.combat
 const archerCombat = worldEntityDefinitionById.get('archer')!.combat
 const priestDefinition = worldEntityDefinitionById.get('priest')!
 const priestCombat = priestDefinition.combat
@@ -246,6 +249,23 @@ export const WorldEntityModel = memo(function WorldEntityModel({
       ? -.85 + Math.sin(time.current * 6) * .05
       : -swing * .65
     joints[3].rotation.x = swing * .65
+    if (definitionId === 'dragon' && alive) {
+      // Dragon: left-arm (joints[2]) and right-arm (joints[3]) are articulated wings!
+      const isCasting = behaviorState === 'attacking'
+      const charge = isCasting && cooldown <= dragonCombat.windupSeconds ? 1 - Math.max(0, cooldown) / dragonCombat.windupSeconds : 0
+      const sinceBreath = isCasting ? dragonCombat.cooldownSeconds - cooldown : -1
+      const flapSpeed = isCasting ? 10 : walking ? 8.5 : 3.2
+      const flapAmp = isCasting ? 0.36 : walking ? 0.44 : 0.14
+      const baseSpread = isCasting
+        ? (sinceBreath >= 0 && sinceBreath < 0.25 ? 0.42 : 0.22 + charge * 0.34)
+        : (walking ? 0.18 : 0.1)
+      const wingAngle = baseSpread + Math.sin(time.current * flapSpeed) * flapAmp
+      joints[2].rotation.x = 0
+      joints[3].rotation.x = 0
+      joints[2].rotation.z = wingAngle
+      joints[3].rotation.z = -wingAngle
+      return
+    }
     if (definitionId === 'mage' && alive) {
       const charge = cooldown <= mageCombat.windupSeconds ? 1 - cooldown / mageCombat.windupSeconds : 0
       const release = Math.max(0, 1 - (mageCombat.cooldownSeconds - cooldown) / .36)
@@ -321,6 +341,43 @@ export const WorldEntityModel = memo(function WorldEntityModel({
         leftArmAngle.current += (targetLeft - leftArmAngle.current) * smooth
         joints[3].rotation.x = rightArmAngle.current
         joints[2].rotation.x = leftArmAngle.current
+      } else if (definitionId === 'golem') {
+        // Stone Golem: heavy two-handed overhead raise on windup -> thunderous ground slam on hit
+        const sinceSlam = golemCombat.cooldownSeconds - cooldown
+        let targetArm = -0.25 + Math.sin(time.current * 2.6) * 0.05
+        if (sinceSlam >= 0 && sinceSlam < 0.22) {
+          const t = sinceSlam / 0.22
+          targetArm = -2.1 + t * 2.55
+        } else if (sinceSlam >= 0.22 && sinceSlam < 0.65) {
+          const t = (sinceSlam - 0.22) / 0.43
+          targetArm = 0.45 - t * 0.7
+        } else if (cooldown <= golemCombat.windupSeconds) {
+          const t = 1 - Math.max(0, cooldown) / golemCombat.windupSeconds
+          targetArm = -0.25 - t * 1.85
+        }
+        rightArmAngle.current += (targetArm - rightArmAngle.current) * smooth
+        leftArmAngle.current += (targetArm - leftArmAngle.current) * smooth
+        joints[3].rotation.x = rightArmAngle.current
+        joints[2].rotation.x = leftArmAngle.current
+      } else if (definitionId === 'skeleton') {
+        // Skeleton: brisk rapid scimitar slashes synced to fast skeletonCombat cooldown
+        const sinceStrike = skeletonCombat.cooldownSeconds - cooldown
+        let targetSlashAngle: number
+        if (sinceStrike >= 0 && sinceStrike < 0.14) {
+          const t = sinceStrike / 0.14
+          targetSlashAngle = -1.15 + t * 1.62
+        } else if (sinceStrike >= 0.14 && sinceStrike < 0.36) {
+          const t = (sinceStrike - 0.14) / 0.22
+          targetSlashAngle = 0.47 - t * 0.85
+        } else if (cooldown <= skeletonCombat.windupSeconds) {
+          const t = 1 - Math.max(0, cooldown) / skeletonCombat.windupSeconds
+          targetSlashAngle = -0.38 - t * 0.77
+        } else {
+          targetSlashAngle = -0.38 + Math.sin(time.current * 5.2) * 0.05
+        }
+        rightArmAngle.current += (targetSlashAngle - rightArmAngle.current) * smooth
+        joints[3].rotation.x = rightArmAngle.current
+        joints[2].rotation.x = -0.38 + Math.sin(time.current * 4.5) * 0.08
       } else {
         // Knight: synchronize slash 1:1 with combat cooldown & windup
         // (windup -> fast forward chop right when hit lands -> recovery -> ready stance)

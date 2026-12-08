@@ -2356,7 +2356,8 @@ export const stepWorldSimulation = (
       const targetIndex = targetLookup.entityIndexById.get(impact.target.id)
       if (targetIndex === undefined || entities[targetIndex].health <= 0) continue
       const victim = entities[targetIndex]
-      const hitRadius = getWorldEntityCollisionRadius(victim) + (impact.projectileKind === 'stone' ? 1.35 : 0.45)
+      const hitRadius = getWorldEntityCollisionRadius(victim)
+        + (impact.projectileKind === 'stone' ? 1.35 : impact.projectileKind === 'fireball' ? 1.15 : 0.45)
       const missed = distance2d(victim.transform, impact.impactPoint) > hitRadius
       if (missed) {
         events.push(makeEvent(timeSeconds, 'miss', impact.actorId, victim.id))
@@ -2367,6 +2368,26 @@ export const stepWorldSimulation = (
       }
       if (impact.projectileKind === 'stone') {
         applyStoneShockwave(actorIndex, impact.impactPoint, impact.damage, targetIndex)
+      } else if (impact.projectileKind === 'fireball') {
+        // Dragon Fireball AOE blast splashes 65% damage and knocks nearby enemies back
+        const splashDamage = Math.round(impact.damage * 0.65)
+        const shooter = entities[actorIndex]
+        for (let otherIndex = 0; otherIndex < entities.length; otherIndex += 1) {
+          if (otherIndex === actorIndex || otherIndex === targetIndex) continue
+          const other = entities[otherIndex]
+          if (other.health <= 0 || hiddenEntityIds.has(other.id)) continue
+          if (shooter && shooter.factionId !== 'neutral' && other.factionId === shooter.factionId) continue
+          const dx = other.transform.x - impact.impactPoint.x
+          const dz = other.transform.z - impact.impactPoint.z
+          const dist = Math.hypot(dx, other.transform.y - impact.impactPoint.y, dz)
+          if (dist > 3.4) continue
+          applyEntityDamage(actorIndex, otherIndex, splashDamage, { projectileKind: 'fireball' })
+          const struck = entities[otherIndex]
+          if (struck && struck.health > 0 && struck.definitionId !== 'catapult' && struck.definitionId !== 'golem' && struck.controller !== 'player') {
+            const horiz = Math.max(0.1, Math.hypot(dx, dz))
+            entities[otherIndex] = applyKnockbackImpulse(struck, (dx / horiz) * 4.5, 2.2, (dz / horiz) * 4.5)
+          }
+        }
       }
     } else if (impact.target.kind === 'brick') {
       if (targetLookup.brickById.has(impact.target.id)) {
@@ -2794,7 +2815,7 @@ export const stepWorldSimulation = (
           if (ally.health <= 0 || ally.factionId !== entity.factionId || hiddenEntityIds.has(ally.id)) continue
           if (!sharesAutonomousStoryline(entity, ally)) continue
           const d = distance2d(entity.transform, ally.transform)
-          if ((ally.definitionId === 'knight' || ally.definitionId === 'pikeman') && ally.transform.y < 1.5 && d <= 28) {
+          if ((ally.definitionId === 'knight' || ally.definitionId === 'pikeman' || ally.definitionId === 'skeleton' || ally.definitionId === 'golem') && ally.transform.y < 1.5 && d <= 28) {
             knightSumX += ally.transform.x
             knightSumZ += ally.transform.z
             knightCount += 1
@@ -3459,6 +3480,68 @@ export const stepWorldSimulation = (
                 if (Math.hypot(other.transform.x - targetPoint.x, other.transform.y - targetPoint.y,
                   other.transform.z - targetPoint.z) <= 2.4) {
                   applyEntityDamage(index, otherIndex, cleaveSplash)
+                }
+              }
+            }
+            // Stone Golem seismic slam: 3.5-stud AOE shockwave + launches & knocks down smaller foes
+            if (entity.definitionId === 'golem') {
+              const slamSplash = Math.round(definition.combat.damage * 0.65)
+              for (let otherIndex = 0; otherIndex < entities.length; otherIndex += 1) {
+                if (otherIndex === index) continue
+                const other = entities[otherIndex]
+                if (other.health <= 0 || hiddenEntityIds.has(other.id)) continue
+                if (entity.factionId !== 'neutral' && other.factionId === entity.factionId) continue
+                const dx = other.transform.x - targetPoint.x
+                const dz = other.transform.z - targetPoint.z
+                const dist = Math.hypot(dx, other.transform.y - targetPoint.y, dz)
+                if (dist > 3.5) continue
+                if (otherIndex !== targetIndex) applyEntityDamage(index, otherIndex, slamSplash)
+                const struckUnit = entities[otherIndex]
+                if (struckUnit && struckUnit.health > 0 && struckUnit.definitionId !== 'catapult' && struckUnit.definitionId !== 'golem' && struckUnit.controller !== 'player') {
+                  const horiz = Math.max(0.1, Math.hypot(dx, dz))
+                  entities[otherIndex] = {
+                    ...applyKnockbackImpulse(struckUnit, (dx / horiz) * 5.6, 2.8, (dz / horiz) * 5.6),
+                    combat: {
+                      ...struckUnit.combat,
+                      knockdown: { startedAtSeconds: timeSeconds, directionX: dx / horiz, directionZ: dz / horiz },
+                    },
+                  }
+                }
+              }
+            }
+            // Skeleton soul drain: necrotic slash restores +4 HP per strike
+            if (entity.definitionId === 'skeleton' && entities[index].health > 0 && entities[index].health < entities[index].maxHealth) {
+              const healed = Math.min(entities[index].maxHealth, entities[index].health + 4)
+              entities[index] = { ...entities[index], health: healed }
+              entity = entities[index]
+            }
+            // Pikeman piercing thrust: skewers one additional hostile behind the primary target
+            if (entity.definitionId === 'pikeman') {
+              const fdx = targetPoint.x - entity.transform.x
+              const fdz = targetPoint.z - entity.transform.z
+              const flen = Math.hypot(fdx, fdz)
+              if (flen > 0.01) {
+                const dirX = fdx / flen
+                const dirZ = fdz / flen
+                let pierceIdx = -1
+                let bestAlong = 2.4
+                for (let otherIndex = 0; otherIndex < entities.length; otherIndex += 1) {
+                  if (otherIndex === index || otherIndex === targetIndex) continue
+                  const other = entities[otherIndex]
+                  if (other.health <= 0 || hiddenEntityIds.has(other.id)) continue
+                  if (entity.factionId !== 'neutral' && other.factionId === entity.factionId) continue
+                  if (Math.abs(other.transform.y - targetPoint.y) > 2.2) continue
+                  const relX = other.transform.x - targetPoint.x
+                  const relZ = other.transform.z - targetPoint.z
+                  const along = relX * dirX + relZ * dirZ
+                  const perp = Math.abs(relX * (-dirZ) + relZ * dirX)
+                  if (along > 0.1 && along < bestAlong && perp < 1.15) {
+                    bestAlong = along
+                    pierceIdx = otherIndex
+                  }
+                }
+                if (pierceIdx >= 0) {
+                  applyEntityDamage(index, pierceIdx, Math.round(definition.combat.damage * 0.7))
                 }
               }
             }

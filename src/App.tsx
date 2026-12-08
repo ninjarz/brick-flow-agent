@@ -34,6 +34,15 @@ import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './data/worldScenarios'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
+import { copyBrickGroupToClipboard, findClipboardInventoryViolation, instantiateBrickClipboard, type BrickClipboardPayload } from './lib/brickClipboard'
+import {
+  buildWorldEntityBatchPreview,
+  copyWorldEntityToClipboard,
+  cycleWorldEntityFaction,
+  WORLD_ENTITY_BATCH_COUNTS,
+  type WorldEntityBatchCount,
+  type WorldEntityFactionOption,
+} from './lib/worldEntityClipboard'
 import { createEmptyBuildPlan, generateBuildPlan, robotTemplateTitle } from './lib/localGenerator'
 import { buildLlmUserPrompt, generateLlmBuildPlan, llmSystemPrompt, requestLlmJsonContent, requestLlmTextStream, testLlmConnection } from './lib/llmGenerator'
 import { clearLlmConnection, normalizeMaxRepairAttempts, saveLlmConnection } from './lib/llmConfig'
@@ -52,8 +61,7 @@ import { toggleBrickSelection } from './lib/brickSelection'
 import { playBrickPlaceSound, setSoundMuted } from './lib/soundEffects'
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
-import { isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
-import { findNearestAvailableWorldEntityPoint } from './lib/worldEntityCollision'
+import { getWorldGroundBounds, isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
 import { beginWorldDirectorPlayback, finishWorldDirectorPlayback, isWorldDirectorDialogueVisible, isWorldDirectorPlaybackSettledIgnoringSpeech, prepareWorldForDirectorPlayback, type WorldDirectorPlaybackSession } from './lib/worldDirectorPlayback'
 import { createWorldDirectorSequenceRunner } from './lib/worldDirectorSequence'
 import { getWorldDirectorReplayEntries, replaceWorldDirectorTurnEntry, restoreWorldDirectorCheckpoint } from './lib/worldDirectorReplay'
@@ -115,12 +123,20 @@ type PlacementSession = {
   anchorBrickId: string
   sourceBricks: PlacedBrick[]
   previewBricks: PlacedBrick[]
+  isPaste?: boolean
   dragPointerOffset?: HorizontalDropPoint
   backgroundDropPoint?: HorizontalDropPoint
 }
 type WorldEntityPlacementSession = {
-  entity: WorldEntity
+  template: WorldEntity
+  entities: WorldEntity[]
+  center: { x: number; z: number }
+  count: WorldEntityBatchCount
+  continuous: boolean
 }
+type ClipboardNotice =
+  | { kind: 'bricks'; count: number }
+  | { kind: 'entity'; factionId: string; name: string }
 type ScenarioPlaytestSession = { world: WorldState; plan: BuildPlan; scenarioTitle: string; stageTitle: string }
 const tavernDirectorPlaybackTimeoutMs = 15_000
 const tavernScenarioDialogueTimeoutMs = 60_000
@@ -232,6 +248,8 @@ function App() {
     linkedScenario ? 'launching' : 'idle',
   )
   const isPreparingSharedScenario = sharedScenarioStatus === 'preparing'
+  const isLaunchingSharedScenario = sharedScenarioStatus === 'launching'
+  const isSharedScenarioPreview = sharedScenarioStatus !== 'idle'
   const sharedScenarioPlaying = isPreparingSharedScenario || sharedScenarioStatus === 'playing'
   const markSharedScenarioReady = useCallback(() => {
     setSharedScenarioStatus(current => current === 'preparing' ? 'playing' : current)
@@ -275,6 +293,13 @@ function App() {
   const [selectedWorldEntityId, setSelectedWorldEntityId] = useState('')
   const [placementSession, setPlacementSession, placementSessionRef] = useIntentState<PlacementSession | undefined>(undefined)
   const [worldEntityPlacement, setWorldEntityPlacement] = useState<WorldEntityPlacementSession>()
+  const [npcPlacementFaction, setNpcPlacementFaction] = useState<WorldEntityFactionOption>('blue')
+  const [npcPlacementBatchCount, setNpcPlacementBatchCount] = useState<WorldEntityBatchCount>(1)
+  const brickClipboardRef = useRef<BrickClipboardPayload | undefined>(undefined)
+  const worldEntityClipboardRef = useRef<WorldEntity | undefined>(undefined)
+  const lastClipboardKindRef = useRef<'bricks' | 'entity' | undefined>(undefined)
+  const [clipboardNotice, setClipboardNotice] = useState<ClipboardNotice>()
+  const clipboardNoticeTimerRef = useRef<number | undefined>(undefined)
   const { llmConfig, llmConfigComplete, isLlmConnectionVerified, setIsLlmConnectionVerified,
     isTestingLlmConfig, setIsTestingLlmConfig, llmConfigFeedback, setLlmConfigFeedback,
     updateLlmConfig, handleTestLlmConfig, cancelConfigTest } = useLlmConnection(workspaceSession)
@@ -380,11 +405,11 @@ function App() {
     const onChange = () => {
       const fullscreen = document.fullscreenElement === viewerRef.current
       setViewerFullscreen(fullscreen)
-      if (!fullscreen) setBattleFocus(undefined)
+      if (!fullscreen && !isSharedScenarioPreview) setBattleFocus(undefined)
     }
     document.addEventListener('fullscreenchange', onChange)
     return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [])
+  }, [isSharedScenarioPreview])
   const toggleViewerFullscreen = () => {
     const viewer = viewerRef.current
     if (!viewer) return
@@ -725,7 +750,7 @@ function App() {
     && findResettableScenario(locale, plan.id, plan.title, resetScenarioAssetId)),
   [battleResult, locale, plan.id, plan.title, resetScenarioAssetId])
   const canReplayBattle = Boolean(battleResult && (canReplayBuiltInBattle || (replayCounts?.blue.alive && replayCounts.red.alive)))
-  const canFollowBattle = viewerFullscreen && !activeControlledWorldEntityId && !placementSession
+  const canFollowBattle = (viewerFullscreen || sharedScenarioPlaying) && !activeControlledWorldEntityId && !placementSession
   const followingBattle = canFollowBattle && battleFocus?.planId === plan.id
   const readBattleFocus = useCallback((previous?: BattleFocusPoint) => {
     const snapshot = workspaceSession.getSnapshot()
@@ -949,6 +974,8 @@ function App() {
     setControlledWorldEntityId('')
     setPlacementSession(undefined)
     setWorldEntityPlacement(undefined)
+    setIsWorldRosterOpen(false)
+    setIsWorldStoryDockOpen(false)
     setSharedScenarioStatus('idle')
     const url = new URL(window.location.href)
     url.searchParams.delete('scenario')
@@ -1078,7 +1105,7 @@ function App() {
   }, [isContinuousAiDirectorEnabled, setWorld, worldRef, workspaceStorage.hydrated])
 
   useWorldSimulationLoop({
-    active: workspaceStorage.hydrated && !workspaceStorage.busy && sharedScenarioStatus !== 'launching' && !isPreparingSharedScenario
+    active: workspaceStorage.hydrated && !workspaceStorage.busy && !isLaunchingSharedScenario && !isPreparingSharedScenario
       && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement,
     enableAi: llmConfigComplete,
     readPlan: () => planRef.current,
@@ -1180,6 +1207,7 @@ function App() {
   }, [closeManual, isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImportDiagnosticsOpen, isManualOpen, isManualPreparing, isObjImportOpen, isPromptPreviewOpen, isStabilityLabOpen, isTavernOpen])
 
   useEffect(() => {
+    if (isSharedScenarioPreview) return
     const handleHistoryKeyDown = (event: KeyboardEvent) => {
       if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isStabilityLabOpen || isTavernOpen) return
       if (isTypingElement(event.target)) return
@@ -1200,7 +1228,7 @@ function App() {
 
     window.addEventListener('keydown', handleHistoryKeyDown)
     return () => window.removeEventListener('keydown', handleHistoryKeyDown)
-  }, [isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImportDiagnosticsOpen, isManualOpen, isManualPreparing, isObjImportOpen, isPromptPreviewOpen, isStabilityLabOpen, isTavernOpen, redoPlan, undoPlan])
+  }, [isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImportDiagnosticsOpen, isManualOpen, isManualPreparing, isObjImportOpen, isPromptPreviewOpen, isSharedScenarioPreview, isStabilityLabOpen, isTavernOpen, redoPlan, undoPlan])
 
 
   const handleImage = async (file?: File) => {
@@ -1354,13 +1382,14 @@ function App() {
     const handleDragEnter = (event: DragEvent) => {
       if (!hasFiles(event)) return
       event.preventDefault()
+      if (isSharedScenarioPreview) return
       fileDragDepthRef.current += 1
       setIsFileDragActive(true)
     }
     const handleDragOver = (event: DragEvent) => {
       if (!hasFiles(event)) return
       event.preventDefault()
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+      if (event.dataTransfer) event.dataTransfer.dropEffect = isSharedScenarioPreview ? 'none' : 'copy'
     }
     const handleDragLeave = (event: DragEvent) => {
       if (!hasFiles(event)) return
@@ -1372,6 +1401,7 @@ function App() {
       event.preventDefault()
       fileDragDepthRef.current = 0
       setIsFileDragActive(false)
+      if (isSharedScenarioPreview) return
       const file = event.dataTransfer?.files[0]
       if (!file) return
       if (/\.obj$/i.test(file.name)) {
@@ -1395,7 +1425,7 @@ function App() {
       window.removeEventListener('dragleave', handleDragLeave)
       window.removeEventListener('drop', handleDrop)
     }
-  }, [handleImportPlan, setGenerationFailure, t])
+  }, [handleImportPlan, isSharedScenarioPreview, setGenerationFailure, t])
 
   const resetWorkspace = () => {
     if (!window.confirm(t('error.resetConfirm'))) return
@@ -1908,23 +1938,60 @@ function App() {
     })
   }
 
-  const beginWorldEntityPlacement = (definitionId: string) => {
+  const buildNpcPlacementBatch = useCallback((
+    template: WorldEntity,
+    center: { x: number; z: number },
+    count: WorldEntityBatchCount,
+    existingEntities: readonly WorldEntity[],
+  ) => buildWorldEntityBatchPreview(
+    template,
+    center,
+    count,
+    existingEntities,
+    (candidate, point) => isWorldEntityGroundPointBlockedByBricks(candidate, point, planRef.current.bricks),
+    getWorldGroundBounds(planRef.current.bricks),
+  ), [planRef])
+
+  const beginWorldEntityPlacement = useCallback((definitionId: string, options?: { continuous?: boolean }) => {
     const definition = worldEntityDefinitionById.get(definitionId)
     if (!definition) return
-    const entity = createWorldEntity(localizeWorldEntityDefinition(definition, locale), {
-      existingNames: world.entities.map((candidate) => candidate.name),
-    })
-    const initialPoint = findNearestAvailableWorldEntityPoint(entity, entity.transform, world.entities, {
-      isBlocked: (point) => isWorldEntityGroundPointBlockedByBricks(entity, point, planRef.current.bricks),
-    })
-    if (initialPoint) {
-      entity.transform.x = initialPoint.x
-      entity.transform.z = initialPoint.z
-    }
+    const template = copyWorldEntityToClipboard(createWorldEntity(localizeWorldEntityDefinition(definition, locale), {
+      factionId: npcPlacementFaction,
+      existingNames: worldRef.current.entities.map((candidate) => candidate.name),
+    }))
+    const center = { x: template.transform.x, z: template.transform.z }
+    const entities = buildNpcPlacementBatch(template, center, npcPlacementBatchCount, worldRef.current.entities)
+    if (entities.length === 0) return
     placementPointerKeyRef.current = ''
+    setClipboardNotice(undefined)
     setPlacementSession(undefined)
-    setWorldEntityPlacement({ entity })
-  }
+    setWorldEntityPlacement({
+      template,
+      entities,
+      center,
+      count: npcPlacementBatchCount,
+      continuous: options?.continuous ?? true,
+    })
+  }, [buildNpcPlacementBatch, locale, npcPlacementBatchCount, npcPlacementFaction, setPlacementSession, worldRef])
+
+  const handleNpcPlacementFactionChange = useCallback((faction: WorldEntityFactionOption) => {
+    setNpcPlacementFaction(faction)
+    setWorldEntityPlacement((current) => {
+      if (!current) return current
+      const nextTemplate: WorldEntity = { ...current.template, factionId: faction }
+      const entities = buildNpcPlacementBatch(nextTemplate, current.center, current.count, worldRef.current.entities)
+      return entities.length > 0 ? { ...current, template: nextTemplate, entities } : current
+    })
+  }, [buildNpcPlacementBatch, worldRef])
+
+  const handleNpcPlacementBatchCountChange = useCallback((count: WorldEntityBatchCount) => {
+    setNpcPlacementBatchCount(count)
+    setWorldEntityPlacement((current) => {
+      if (!current) return current
+      const entities = buildNpcPlacementBatch(current.template, current.center, count, worldRef.current.entities)
+      return entities.length > 0 ? { ...current, count, entities } : current
+    })
+  }, [buildNpcPlacementBatch, worldRef])
 
   const beginSelectedPlacement = useCallback((brickId: string, point: { x: number; z: number }) => {
     if (placementSession || worldEntityPlacement || !activeSelectedIds.includes(brickId)) return
@@ -1984,7 +2051,7 @@ function App() {
         stationaryData,
       )
       if (!droppedBricks) return current
-      const surfaceAdjustedBricks = current.kind === 'new'
+      const surfaceAdjustedBricks = current.kind === 'new' && current.sourceBricks.length === 1 && !current.isPaste
         ? applyVoxelPlacementSurface(droppedBricks, point)
         : droppedBricks
       const previewIdSet = new Set(surfaceAdjustedBricks.map((brick) => brick.id))
@@ -2004,22 +2071,17 @@ function App() {
       ) ? contextualBricks : droppedBricks
       return { ...current, previewBricks }
     })
-    setWorldEntityPlacement((current) => current ? {
-      entity: {
-        ...current.entity,
-        transform: {
-          ...current.entity.transform,
-          ...findNearestAvailableWorldEntityPoint(current.entity, {
-            x: normalizeHorizontalStud(point.x),
-            z: normalizeHorizontalStud(point.z),
-          }, worldRef.current.entities, {
-            isBlocked: (candidate) => isWorldEntityGroundPointBlockedByBricks(current.entity, candidate, planRef.current.bricks),
-          }),
-          y: 0,
-        },
-      },
-    } : current)
-  }, [canAcceptBrickGroupPose, getStationarySpatialState, planRef, setPlacementSession, worldRef])
+    setWorldEntityPlacement((current) => {
+      if (!current) return current
+      const center = {
+        x: normalizeHorizontalStud(point.x),
+        z: normalizeHorizontalStud(point.z),
+      }
+      const entities = buildNpcPlacementBatch(current.template, center, current.count, worldRef.current.entities)
+      if (entities.length === 0) return current
+      return { ...current, center, entities }
+    })
+  }, [buildNpcPlacementBatch, canAcceptBrickGroupPose, getStationarySpatialState, planRef, setPlacementSession, worldRef])
 
   const backgroundDropSource = placementSession?.sourceBricks
   const backgroundDropAnchor = placementSession?.anchorBrickId
@@ -2230,40 +2292,39 @@ function App() {
 
   const confirmActivePlacement = useCallback(() => {
     if (worldEntityPlacement) {
-      const availablePoint = findNearestAvailableWorldEntityPoint(
-        worldEntityPlacement.entity,
-        worldEntityPlacement.entity.transform,
+      const placedEntities = buildNpcPlacementBatch(
+        worldEntityPlacement.template,
+        worldEntityPlacement.center,
+        worldEntityPlacement.count,
         worldRef.current.entities,
-        {
-          isBlocked: (point) => isWorldEntityGroundPointBlockedByBricks(
-            worldEntityPlacement.entity,
-            point,
-            planRef.current.bricks,
-          ),
-        },
       )
-      if (!availablePoint) return
-      const placedEntity = {
-        ...worldEntityPlacement.entity,
-        transform: {
-          ...worldEntityPlacement.entity.transform,
-          x: availablePoint.x,
-          z: availablePoint.z,
-        },
-      }
+      if (placedEntities.length === 0) return
+      const nextWorldEntities = [...worldRef.current.entities, ...placedEntities]
       editWorld((current) => ({
         ...current,
-        entities: [...current.entities, placedEntity],
+        entities: [...current.entities, ...placedEntities],
       }))
       placementPointerKeyRef.current = ''
       setSelectedId('')
       setSelectedGroupIds([])
-      setSelectedWorldEntityId(placedEntity.id)
-      setWorldEntityPlacement(undefined)
+      setSelectedWorldEntityId(placedEntities[placedEntities.length - 1].id)
+      if (worldEntityPlacement.continuous) {
+        const nextPreview = buildNpcPlacementBatch(
+          worldEntityPlacement.template,
+          worldEntityPlacement.center,
+          worldEntityPlacement.count,
+          nextWorldEntities,
+        )
+        setWorldEntityPlacement(nextPreview.length > 0
+          ? { ...worldEntityPlacement, entities: nextPreview }
+          : undefined)
+      } else {
+        setWorldEntityPlacement(undefined)
+      }
       return
     }
     confirmPlacement()
-  }, [confirmPlacement, planRef, editWorld, worldEntityPlacement, worldRef])
+  }, [buildNpcPlacementBatch, confirmPlacement, editWorld, worldEntityPlacement, worldRef])
 
   const confirmActivePlacementRef = useRef(confirmActivePlacement)
   confirmActivePlacementRef.current = confirmActivePlacement
@@ -2847,16 +2908,213 @@ function App() {
     })
   }, [setWorld])
 
+  const showClipboardNotice = useCallback((notice: ClipboardNotice) => {
+    setClipboardNotice(notice)
+    window.clearTimeout(clipboardNoticeTimerRef.current)
+    clipboardNoticeTimerRef.current = window.setTimeout(() => setClipboardNotice(undefined), 1800)
+  }, [])
+
+  const copySelectedWorldEntity = useCallback(() => {
+    if (!selectedWorldEntityId) return false
+    const entity = worldRef.current.entities.find((item) => item.id === selectedWorldEntityId)
+    if (!entity) return false
+    const copied = copyWorldEntityToClipboard(entity)
+    worldEntityClipboardRef.current = copied
+    lastClipboardKindRef.current = 'entity'
+    showClipboardNotice({ kind: 'entity', factionId: copied.factionId, name: copied.name })
+    return true
+  }, [selectedWorldEntityId, showClipboardNotice, worldRef])
+
+  const copySelectedBricks = useCallback(() => {
+    const payload = copyBrickGroupToClipboard(planRef.current.bricks, activeSelectedIds, selectedId)
+    if (!payload) return false
+    brickClipboardRef.current = payload
+    lastClipboardKindRef.current = 'bricks'
+    showClipboardNotice({ kind: 'bricks', count: payload.bricks.length })
+    return true
+  }, [activeSelectedIds, planRef, selectedId, showClipboardNotice])
+
+  const beginWorldEntityPastePlacement = useCallback(() => {
+    const copied = worldEntityClipboardRef.current
+    if (!copied) return false
+    const center = { x: copied.transform.x + 2, z: copied.transform.z }
+    const entities = buildNpcPlacementBatch(copied, center, npcPlacementBatchCount, worldRef.current.entities)
+    if (entities.length === 0) return false
+    placementPointerKeyRef.current = ''
+    setClipboardNotice(undefined)
+    setPlacementSession(undefined)
+    if (copied.factionId === 'blue' || copied.factionId === 'red' || copied.factionId === 'neutral') {
+      setNpcPlacementFaction(copied.factionId)
+    }
+    setWorldEntityPlacement({
+      template: copied,
+      entities,
+      center,
+      count: npcPlacementBatchCount,
+      continuous: true,
+    })
+    return true
+  }, [buildNpcPlacementBatch, npcPlacementBatchCount, setPlacementSession, worldRef])
+
+  const beginClipboardPastePlacement = useCallback(() => {
+    const clipboard = brickClipboardRef.current
+    if (!clipboard || clipboard.bricks.length === 0) return false
+    const violation = findClipboardInventoryViolation(clipboard, brickCounts, (brickId) => {
+      const definition = brickById.get(brickId)
+      return definition
+        ? getEffectiveInventory(brickId, definition.inventory, inventoryOverrides)
+        : Number.POSITIVE_INFINITY
+    })
+    if (violation) {
+      setGenerationFailure(t('error.inventoryLimit', { name: violation.name, inventory: violation.inventory }))
+      return false
+    }
+    const { anchorBrickId, bricks: rawBricks } = instantiateBrickClipboard(clipboard)
+    const sourceBricks = synchronizeVoxelBlockStates(rawBricks)
+    const anchor = sourceBricks.find((brick) => brick.id === anchorBrickId) ?? sourceBricks[0]
+    const anchorDef = anchor ? brickById.get(anchor.brickId) : undefined
+    const anchorFrame = anchor && anchorDef ? getBrickWorldFrame(anchorDef, anchor.pose) : { x: 0, z: 0 }
+    const initialDropPoint: HorizontalDropPoint = { x: anchorFrame.x + 2, z: anchorFrame.z }
+    const background = canBackgroundDrop(sourceBricks)
+    const stationaryData = getStationarySpatialState(planRef.current.bricks, new Set())
+    const previewBricks = background
+      ? sourceBricks
+      : dropBrickGroupAtPoint(sourceBricks, anchorBrickId, initialDropPoint, stationaryData) ?? sourceBricks
+    placementPointerKeyRef.current = ''
+    setClipboardNotice(undefined)
+    setWorldEntityPlacement(undefined)
+    setPlacementSession({
+      kind: 'new',
+      isPaste: true,
+      anchorBrickId,
+      sourceBricks,
+      previewBricks,
+      backgroundDropPoint: background ? initialDropPoint : undefined,
+    })
+    return true
+  }, [brickCounts, getStationarySpatialState, inventoryOverrides, planRef, setGenerationFailure, setPlacementSession, t])
+
+  const rotateWorldEntityPlacement = useCallback((deltaQuarterTurns: number) => {
+    setWorldEntityPlacement((current) => {
+      if (!current) return current
+      const nextTemplate: WorldEntity = {
+        ...current.template,
+        transform: {
+          ...current.template.transform,
+          rotationRadians: current.template.transform.rotationRadians + deltaQuarterTurns * (Math.PI / 2),
+        },
+      }
+      const entities = buildNpcPlacementBatch(nextTemplate, current.center, current.count, worldRef.current.entities)
+      return entities.length > 0 ? { ...current, template: nextTemplate, entities } : current
+    })
+  }, [buildNpcPlacementBatch, worldRef])
+
+  const rotateActivePlacement = useCallback((deltaQuarterTurns: number) => {
+    setPlacementSession((current) => {
+      if (!current || current.kind !== 'new') return current
+      const anchor = current.previewBricks.find((brick) => brick.id === current.anchorBrickId) ?? current.previewBricks[0]
+      if (!anchor) return current
+      const anchorDef = brickById.get(anchor.brickId)
+      if (!anchorDef) return current
+      const rotatedSource = rotateRigidBrickGroup(current.previewBricks, anchor, 'horizontal', deltaQuarterTurns)
+      const rotatedAnchor = rotatedSource.find((brick) => brick.id === current.anchorBrickId) ?? rotatedSource[0]
+      const anchorFrame = getBrickWorldFrame(anchorDef, rotatedAnchor.pose)
+      if (current.backgroundDropPoint) {
+        return {
+          ...current,
+          sourceBricks: rotatedSource,
+          previewBricks: rotatedSource,
+          backgroundDropPoint: { ...current.backgroundDropPoint, x: anchorFrame.x, z: anchorFrame.z },
+        }
+      }
+      const stationaryData = getStationarySpatialState(planRef.current.bricks, new Set())
+      const dropped = dropBrickGroupAtPoint(
+        rotatedSource,
+        current.anchorBrickId,
+        { x: anchorFrame.x, z: anchorFrame.z },
+        stationaryData,
+      ) ?? rotatedSource
+      return {
+        ...current,
+        sourceBricks: rotatedSource,
+        previewBricks: dropped,
+      }
+    })
+  }, [getStationarySpatialState, planRef, setPlacementSession])
+
+  useEffect(() => () => window.clearTimeout(clipboardNoticeTimerRef.current), [])
+
+  useEffect(() => {
+    if (isSharedScenarioPreview) return
+    const handleClipboardKeyDown = (event: KeyboardEvent) => {
+      if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isStabilityLabOpen || isTavernOpen) return
+      if (activeControlledWorldEntityId) return
+      if (isTypingElement(event.target)) return
+      if ((!event.metaKey && !event.ctrlKey) || event.altKey || event.shiftKey) return
+
+      const key = event.key.toLowerCase()
+      if (key === 'c') {
+        if (window.getSelection()?.toString()) return
+        if (copySelectedWorldEntity() || copySelectedBricks()) event.preventDefault()
+      } else if (key === 'v') {
+        const pasted = lastClipboardKindRef.current === 'entity'
+          ? (beginWorldEntityPastePlacement() || beginClipboardPastePlacement())
+          : (beginClipboardPastePlacement() || beginWorldEntityPastePlacement())
+        if (pasted) event.preventDefault()
+      }
+    }
+
+    window.addEventListener('keydown', handleClipboardKeyDown)
+    return () => window.removeEventListener('keydown', handleClipboardKeyDown)
+  }, [activeControlledWorldEntityId, beginClipboardPastePlacement, beginWorldEntityPastePlacement, copySelectedBricks, copySelectedWorldEntity, isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImportDiagnosticsOpen, isManualOpen, isObjImportOpen, isPromptPreviewOpen, isSharedScenarioPreview, isStabilityLabOpen, isTavernOpen])
+
   useEffect(() => {
     if (!placementSession && !worldEntityPlacement) return
     const handlePlacementKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
-      event.preventDefault()
-      cancelPlacement()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        cancelPlacement()
+        return
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey || isTypingElement(event.target)) return
+      const lowerKey = event.key.toLowerCase()
+      if (worldEntityPlacement) {
+        if (lowerKey === 'r') {
+          event.preventDefault()
+          rotateWorldEntityPlacement(event.shiftKey ? -1 : 1)
+        } else if (lowerKey === 'f') {
+          event.preventDefault()
+          handleNpcPlacementFactionChange(cycleWorldEntityFaction(worldEntityPlacement.template.factionId))
+        } else if (event.key === '1') {
+          event.preventDefault()
+          handleNpcPlacementBatchCountChange(1)
+        } else if (event.key === '3') {
+          event.preventDefault()
+          handleNpcPlacementBatchCountChange(3)
+        } else if (event.key === '5') {
+          event.preventDefault()
+          handleNpcPlacementBatchCountChange(5)
+        } else if (event.key === '0') {
+          event.preventDefault()
+          handleNpcPlacementBatchCountChange(10)
+        } else if (event.key === '[' || event.key === ']') {
+          event.preventDefault()
+          const idx = WORLD_ENTITY_BATCH_COUNTS.indexOf(worldEntityPlacement.count)
+          const nextIdx = event.key === ']'
+            ? Math.min(WORLD_ENTITY_BATCH_COUNTS.length - 1, idx + 1)
+            : Math.max(0, idx - 1)
+          handleNpcPlacementBatchCountChange(WORLD_ENTITY_BATCH_COUNTS[nextIdx])
+        }
+        return
+      }
+      if (placementSession?.kind === 'new' && lowerKey === 'r') {
+        event.preventDefault()
+        rotateActivePlacement(event.shiftKey ? -1 : 1)
+      }
     }
     window.addEventListener('keydown', handlePlacementKeyDown)
     return () => window.removeEventListener('keydown', handlePlacementKeyDown)
-  }, [cancelPlacement, placementSession, worldEntityPlacement])
+  }, [cancelPlacement, handleNpcPlacementBatchCountChange, handleNpcPlacementFactionChange, placementSession, rotateActivePlacement, rotateWorldEntityPlacement, worldEntityPlacement])
 
   const duplicateSelected = () => {
     if (!selectedBrick) return
@@ -3421,9 +3679,9 @@ function App() {
   }
 
   return (
-    <main className="app-shell" data-workspace-storage={workspaceStorage.status}>
-      <WorkspaceStorageStatus {...workspaceStorage} />
-      {isFileDragActive && (
+    <main className={`app-shell${isSharedScenarioPreview ? ' app-shell--scenario-preview' : ''}`} data-workspace-storage={workspaceStorage.status}>
+      {!isSharedScenarioPreview && <WorkspaceStorageStatus {...workspaceStorage} />}
+      {!isSharedScenarioPreview && isFileDragActive && (
         <div className="workspace-file-drop-overlay" role="status">
           <FileUp size={38} />
           <strong>{locale === 'zh-CN' ? '松开以导入项目或模型' : 'Drop to import a project or model'}</strong>
@@ -3431,7 +3689,7 @@ function App() {
         </div>
       )}
       <section className="workspace">
-        <header className="topbar">
+        {!isSharedScenarioPreview && <header className="topbar">
           <div>
             <p className="eyebrow">brick-flow-agent</p>
             <h1>{t('app.title')}</h1>
@@ -3585,22 +3843,24 @@ function App() {
               </div>
             </section>
           </nav>
-        </header>
+        </header>}
 
         <div
-          className={`viewer${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
+          className={`viewer${isSharedScenarioPreview ? ' viewer--scenario-preview' : ''}${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
           ref={viewerRef}
         >
-          {(world.entities.length > 0 || world.hiddenTargets.length > 0 || sharedScenarioPlaying) && (
+          {(isSharedScenarioPreview || world.entities.length > 0 || world.hiddenTargets.length > 0) && (
             <>
-              <div className="world-simulation-toolbar" role="status">
+              <div className="world-simulation-controls">
+              {isSharedScenarioPreview && <h1 className="scenario-preview-title">{linkedScenario?.title}</h1>}
+              {!isLaunchingSharedScenario && <div className="world-simulation-toolbar" role="status">
                 {sharedScenarioPlaying && <button type="button" onClick={exitSharedScenario}>
                   <X size={14} />{t('asset.exitScenarioPreview')}
                 </button>}
                 <span>{t('worldEntity.worldCount', { count: visibleWorldEntities.length })}</span>
                 {world.entities.length > 0 && (
                   <>
-                    {visibleWorldEntities.length > 0 && !viewerFullscreen && (
+                    {visibleWorldEntities.length > 0 && !viewerFullscreen && (!sharedScenarioPlaying || activeWorldScenarios.length > 0) && (
                       <>
                         <button
                           type="button"
@@ -3640,7 +3900,7 @@ function App() {
                       {battleResultLabel ? <Trophy size={14} /> : <Globe2 size={14} />}
                       {battleResultLabel ?? t('worldEntity.roster')}
                     </button>
-                    <button
+                    {!sharedScenarioPlaying && <button
                       type="button"
                       className={gravityCollapseEnabled ? 'world-authoring-reveal active' : undefined}
                       aria-pressed={gravityCollapseEnabled}
@@ -3650,15 +3910,16 @@ function App() {
                     >
                       <Boxes size={14} />
                       {locale === 'zh-CN' ? '重力坍塌' : 'Gravity'}
-                    </button>
+                    </button>}
                     <button
                       type="button"
                       disabled={isPreparingSharedScenario}
+                      aria-label={isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
                       title={isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
                       onClick={() => setWorld((current) => ({ ...current, paused: !current.paused }))}
                     >
                       {world.paused ? <Play size={14} /> : <Pause size={14} />}
-                      {isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
+                      <span className="scenario-preview-compact-label">{isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}</span>
                     </button>
                     <button
                       type="button"
@@ -3667,11 +3928,11 @@ function App() {
                       onClick={resetWorldScene}
                     >
                       <RotateCcw size={14} />
-                      {locale === 'zh-CN' ? '重置' : 'Reset'}
+                      <span className="scenario-preview-compact-label">{locale === 'zh-CN' ? '重置' : 'Reset'}</span>
                     </button>
                   </>
                 )}
-                {world.hiddenTargets.length > 0 && (
+                {!sharedScenarioPlaying && world.hiddenTargets.length > 0 && (
                   <button
                     className={`world-authoring-reveal${showHiddenScenarioObjects ? ' active' : ''}`}
                     type="button"
@@ -3697,7 +3958,7 @@ function App() {
                       : (locale === 'zh-CN' ? `${activeWorldScenarios.length} 条剧情可探索` : `${activeWorldScenarios.length} story flows`)}</span>
                   </button>
                 )}
-                {viewerFullscreen && !activeControlledWorldEntityId && !placementSession && world.entities.length > 0 && (
+                {canFollowBattle && world.entities.length > 0 && (
                   <button type="button" aria-label={t('worldEntity.battleFocus')} aria-pressed={followingBattle}
                     title={t(followingBattle ? 'worldEntity.stopBattleFocus' : hasBattleFocus ? 'worldEntity.battleFocusHint' : 'worldEntity.noBattleFocus')}
                     disabled={!followingBattle && !hasBattleFocus}
@@ -3709,7 +3970,7 @@ function App() {
                       }
                     }}>
                     <Crosshair size={14} />
-                    {t(followingBattle ? 'worldEntity.followingBattle' : 'worldEntity.battleFocus')}
+                    <span className="scenario-preview-compact-label">{t(followingBattle ? 'worldEntity.followingBattle' : 'worldEntity.battleFocus')}</span>
                   </button>
                 )}
                 {world.entities.length > 0 && document.fullscreenEnabled && (
@@ -3722,6 +3983,7 @@ function App() {
                     {viewerFullscreen ? <Minimize size={14} /> : <Maximize size={14} />}
                   </button>
                 )}
+              </div>}
               </div>
               {isWorldRosterOpen && (
                 <section id="world-entity-roster" className="world-entity-roster"
@@ -3740,7 +4002,7 @@ function App() {
                     selectedId={selectedWorldEntityId}
                     onSelect={selectWorldEntity}
                   >
-                    <div className="world-entity-roster-controls">
+                    {!sharedScenarioPlaying && <div className="world-entity-roster-controls">
                       <span>
                         <strong>{t('worldEntity.globalController')}</strong>
                         <small>{t(`worldEntity.controller.${globalWorldController}`)}</small>
@@ -3759,7 +4021,7 @@ function App() {
                           </button>
                         ))}
                       </div>
-                    </div>
+                    </div>}
                     {world.parties.length > 0 && (
                       <div className="world-party-list">
                         {world.parties.map((party) => (
@@ -3832,14 +4094,39 @@ function App() {
               <span className="xray-com"><i />{t('xray.centerOfMass')}</span>
             </div>
           )}
-          {(placementSession || worldEntityPlacement) && (
+          {(placementSession || worldEntityPlacement || clipboardNotice !== undefined) && (
             <div className="placement-hint" role="status">
               <strong>{worldEntityPlacement
-                ? t('placement.addingNpc', { name: worldEntityPlacement.entity.name })
-                : placementSession?.kind === 'new' ? t('placement.adding') : t('placement.moving')}</strong>
-              <span>{t('placement.instructions')}</span>
+                ? (worldEntityPlacement.count > 1
+                  ? t('placement.addingNpcBatch', {
+                      faction: t(`worldEntity.faction.${worldEntityPlacement.template.factionId === 'blue' || worldEntityPlacement.template.factionId === 'red' ? worldEntityPlacement.template.factionId : 'neutral'}`),
+                      name: worldEntityPlacement.template.name,
+                      count: worldEntityPlacement.count,
+                    })
+                  : t('placement.addingNpc', {
+                      faction: t(`worldEntity.faction.${worldEntityPlacement.template.factionId === 'blue' || worldEntityPlacement.template.factionId === 'red' ? worldEntityPlacement.template.factionId : 'neutral'}`),
+                      name: worldEntityPlacement.template.name,
+                    }))
+                : placementSession?.isPaste
+                  ? t('placement.pasting', { count: placementSession.sourceBricks.length })
+                  : placementSession?.kind === 'new'
+                    ? t('placement.adding')
+                    : placementSession
+                      ? t('placement.moving')
+                      : clipboardNotice?.kind === 'entity'
+                        ? t('placement.copiedEntity', {
+                            faction: t(`worldEntity.faction.${clipboardNotice.factionId === 'blue' || clipboardNotice.factionId === 'red' ? clipboardNotice.factionId : 'neutral'}`),
+                            name: clipboardNotice.name,
+                          })
+                        : t('placement.copied', { count: clipboardNotice?.count ?? 0 })}</strong>
+              <span>{worldEntityPlacement
+                ? t('placement.npcInstructions')
+                : placementSession
+                  ? t('placement.instructions')
+                  : t('placement.copiedHint')}</span>
             </div>
           )}
+          {isLaunchingSharedScenario ? <div className="scene-loading" role="status">{t('asset.preparingScenarioPreview')}</div> : (
           <SceneErrorBoundary locale={locale} resetKey={`${generationPreview?.id ?? plan.id}:${sceneViewMode}`}>
             <Suspense fallback={<div className="scene-loading">{t('scene.loading')}</div>}>
               <BrickScene
@@ -3869,7 +4156,7 @@ function App() {
               showWorldSpeechBubbles={worldSettings.showSpeechBubbles}
               showWorldNameplates={worldSettings.showNameplates}
               onUnsupportedBricksChange={gravityCollapseEnabled && !world.paused && !isPreparingSharedScenario && !placementSession && world.entities.length > 0 ? handleUnsupportedBricksDetected : undefined}
-              worldEntityPlacementPreview={worldEntityPlacement?.entity}
+              worldEntityPlacementPreview={worldEntityPlacement?.entities}
               selectedWorldEntityId={selectedWorldEntityId}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
               firstPersonHeldBrick={firstPersonHeldBrick}
@@ -3895,13 +4182,13 @@ function App() {
               placementGhostOffset={placementGhostOffset}
               placementSourceBrickIds={placementSourceBrickIds}
               placementActive={Boolean(placementSession || worldEntityPlacement)}
-              onSelect={generationPreview || activeControlledWorldEntityId ? () => undefined : selectBrick}
-              onSelectConnected={generationPreview || activeControlledWorldEntityId ? undefined : selectConnectedGroup}
+              onSelect={sharedScenarioPlaying || generationPreview || activeControlledWorldEntityId ? () => undefined : selectBrick}
+              onSelectConnected={sharedScenarioPlaying || generationPreview || activeControlledWorldEntityId ? undefined : selectConnectedGroup}
               onSelectWorldEntity={activeControlledWorldEntityId ? undefined : selectWorldEntity}
               onPlacementPointChange={updatePlacementPoint}
               onConfirmPlacement={confirmActivePlacement}
               onCancelPlacement={cancelPlacement}
-              onBeginDragSelected={activeControlledWorldEntityId ? undefined : beginSelectedPlacement}
+              onBeginDragSelected={sharedScenarioPlaying || activeControlledWorldEntityId ? undefined : beginSelectedPlacement}
               analysisPaused={isGenerating || Boolean(keyboardTransforms) || Boolean(activeControlledWorldEntityId)}
               transformsByBrickId={keyboardTransforms}
               onEndNudge={endKeyboardMove}
@@ -3911,8 +4198,8 @@ function App() {
               onDeleteSelected={deleteSelected}
             />
           </Suspense>
-          </SceneErrorBoundary>
-          {isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement && (
+          </SceneErrorBoundary>)}
+          {!isLaunchingSharedScenario && isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement && (
             <Suspense fallback={null}>
               <WorldStoryDock
                 openRequest={storyDockOpenRequest}
@@ -3954,7 +4241,7 @@ function App() {
               />
             </Suspense>
           )}
-          <BrickEditorPanel
+          {!isSharedScenarioPreview && <BrickEditorPanel
             plan={plan}
             selectedBrick={selectedBrick}
             selectedCount={selectedBatchCount}
@@ -3967,7 +4254,7 @@ function App() {
             onUpdateStructure={updateSelectedStructure}
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
-          />
+          />}
           {controlledWorldEntity && (
             <FirstPersonHudOverlay
               controlledEntity={controlledWorldEntity}
@@ -4002,7 +4289,7 @@ function App() {
           )}
         </div>
 
-        <BrickCountsPanel
+        {!isSharedScenarioPreview && <BrickCountsPanel
           plan={plan}
           brickCounts={brickCounts}
           onAddBrick={beginNewBrickPlacement}
@@ -4010,10 +4297,10 @@ function App() {
           onCancelPlacement={cancelPlacement}
           hotbarAssignMode={Boolean(activeControlledWorldEntityId && !isThirdPersonPointerLocked)}
           onAssignHotbarSlot={handleAssignHotbarSlot}
-        />
+        />}
       </section>
 
-      <ControlPanel
+      {!isSharedScenarioPreview && <ControlPanel
         debugMode={debugMode}
         engineStatusLabel={t('control.engineStatus', { status: llmEngineStatusLabel })}
         engineStatusTone={llmEngineStatusTone}
@@ -4030,6 +4317,10 @@ function App() {
         brickCounts={brickCounts}
         onAddBrick={beginNewBrickPlacement}
         onAddWorldEntity={beginWorldEntityPlacement}
+        npcPlacementFaction={npcPlacementFaction}
+        onNpcPlacementFactionChange={handleNpcPlacementFactionChange}
+        npcPlacementBatchCount={npcPlacementBatchCount}
+        onNpcPlacementBatchCountChange={handleNpcPlacementBatchCountChange}
         onConfirmPlacement={confirmDraggedPlacement}
         onCancelPlacement={cancelPlacement}
         hotbarAssignMode={Boolean(activeControlledWorldEntityId && !isThirdPersonPointerLocked)}
@@ -4047,7 +4338,7 @@ function App() {
         onResetInventory={() => setInventoryOverrides({})}
         catalogPack={catalogPack}
         onCatalogPackChange={setCatalogPack}
-      />
+      />}
 
       {generationError && (
         <div className="toast-region" aria-live={generationFeedbackTone === 'error' ? 'assertive' : 'polite'}>

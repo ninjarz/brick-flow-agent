@@ -135,17 +135,17 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
     nameCandidates: ['雷鸣号', '碎城者', '灰岩号', '远山号', '铁臂号', '风暴号'],
     visual: {
       kind: 'brick-assembly',
-      heightStuds: 4,
+      heightStuds: 4.75,
       widthStuds: 3.25,
       depthStuds: 4.75,
     },
     body: {
       shape: 'box',
       widthStuds: 3.6,
-      heightStuds: 3.8,
+      heightStuds: 4.8,
       depthStuds: 5.6,
-      eyeHeightStuds: 3,
-      attackOriginHeightStuds: 3.5,
+      eyeHeightStuds: 3.5,
+      attackOriginHeightStuds: 4.65,
     },
     movement: {
       speedStudsPerSecond: 1.15,
@@ -207,6 +207,115 @@ export const worldEntityDefinitions: WorldEntityDefinition[] = [
       reviveCooldownSeconds: 12,
     },
   },
+  {
+    id: 'skeleton',
+    displayName: '骷髅兵',
+    description: '行动迅捷的亡灵乐高骷髅，施展「幽冥骨斩」命中时吸取灵魂回复生命，适合成群冲锋。',
+    kind: 'actor',
+    role: 'melee',
+    nameCandidates: ['白骨', '幽爪', '卡洛', '枯骨', '暮刃', '骨卫'],
+    visual: {
+      kind: 'brick-assembly',
+      heightStuds: standardMinifigureHeightStuds,
+      widthStuds: 2,
+      depthStuds: 1.5,
+    },
+    body: {
+      shape: 'capsule',
+      radiusStuds: 0.66,
+      heightStuds: 4.8,
+      eyeHeightStuds: 4.2,
+      attackOriginHeightStuds: 3.1,
+    },
+    movement: {
+      speedStudsPerSecond: 3.45,
+      turningRadiansPerSecond: Math.PI * 2.2,
+      turningRadiusStuds: 0.38,
+    },
+    perception: {
+      detectionRangeStuds: 14,
+    },
+    combat: {
+      maxHealth: 75,
+      attackRangeStuds: 2.1,
+      damage: 11,
+      windupSeconds: 0.35,
+      cooldownSeconds: 0.95,
+    },
+  },
+  {
+    id: 'golem',
+    displayName: '岩石傀儡',
+    description: '高血量重型石像巨兽，挥舞双拳发动「大地裂震」范围重击并震飞击倒周围敌人。',
+    kind: 'actor',
+    role: 'melee',
+    nameCandidates: ['泰坦', '巨岩', '玄石', '磐盾', '裂地', '古像'],
+    visual: {
+      kind: 'brick-assembly',
+      heightStuds: 6.4,
+      widthStuds: 3.8,
+      depthStuds: 2.2,
+    },
+    body: {
+      shape: 'capsule',
+      radiusStuds: 1.12,
+      heightStuds: 6.2,
+      eyeHeightStuds: 5.5,
+      attackOriginHeightStuds: 3.8,
+    },
+    movement: {
+      speedStudsPerSecond: 2.0,
+      turningRadiansPerSecond: Math.PI * 1.2,
+      turningRadiusStuds: 0.75,
+    },
+    perception: {
+      detectionRangeStuds: 14,
+    },
+    combat: {
+      maxHealth: 260,
+      attackRangeStuds: 2.75,
+      damage: 26,
+      windupSeconds: 0.72,
+      cooldownSeconds: 1.9,
+    },
+  },
+  {
+    id: 'dragon',
+    displayName: '奇幻幼龙',
+    description: '展翼振翅的积木飞龙，喷吐「烈焰龙息」火球，命中后引发大范围烈焰爆裂溅射。',
+    kind: 'actor',
+    role: 'ranged',
+    nameCandidates: ['赤焰', '苍翼', '星鳞', '烬羽', '岚龙', '霜牙'],
+    visual: {
+      kind: 'brick-assembly',
+      heightStuds: 5.8,
+      widthStuds: 4.8,
+      depthStuds: 5.2,
+    },
+    body: {
+      shape: 'capsule',
+      radiusStuds: 1.15,
+      heightStuds: 5.4,
+      eyeHeightStuds: 4.5,
+      attackOriginHeightStuds: 4.2,
+    },
+    movement: {
+      speedStudsPerSecond: 3.25,
+      turningRadiansPerSecond: Math.PI * 1.6,
+      turningRadiusStuds: 0.7,
+    },
+    perception: {
+      detectionRangeStuds: 20,
+    },
+    combat: {
+      maxHealth: 210,
+      attackRangeStuds: 13.5,
+      damage: 22,
+      windupSeconds: 0.85,
+      cooldownSeconds: 2.1,
+      projectileKind: 'fireball',
+    },
+  },
 ]
 
 export const worldEntityDefinitionById = new Map(
@@ -243,6 +352,21 @@ const englishDefinitions: Record<string, Pick<WorldEntityDefinition, 'displayNam
     displayName: 'Priest',
     description: 'Heals wounded allies and revives fallen ones with a holy staff.',
     nameCandidates: ['Aiden', 'Serah', 'Michael', 'Eli', 'Lucia', 'Noah'],
+  },
+  skeleton: {
+    displayName: 'Skeleton',
+    description: 'Fast, lightweight undead warrior armed with a scimitar and buckler—ideal for swarming in packs.',
+    nameCandidates: ['Bones', 'Rattle', 'Marrow', 'Dusk', 'Grin', 'Clatter'],
+  },
+  golem: {
+    displayName: 'Stone Golem',
+    description: 'Towering brick-built colossus with a glowing rune core and devastating two-handed slams.',
+    nameCandidates: ['Titan', 'Granite', 'Basalt', 'Crag', 'Monolith', 'Boulder'],
+  },
+  dragon: {
+    displayName: 'Fantasy Dragon',
+    description: 'Winged brick drake that unleashes high-damage arcane breath from mid-to-long range.',
+    nameCandidates: ['Ember', 'Zephyr', 'Cinder', 'Azure', 'Draco', 'Pyre'],
   },
 }
 

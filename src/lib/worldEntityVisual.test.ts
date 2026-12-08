@@ -6,7 +6,7 @@ import { registerWorldEntityRig, updateWorldEntityRigJoints, updateWorldEntityRi
 beforeAll(async () => { await loadMinifigureMoulds() })
 
 describe('native minifigure actors', () => {
-  it.each(['knight', 'pikeman', 'archer', 'mage', 'priest', 'catapult'])('shares a lightweight, grounded %s silhouette', role => {
+  it.each(['knight', 'pikeman', 'archer', 'mage', 'priest', 'catapult', 'skeleton', 'golem', 'dragon'])('shares a lightweight, grounded %s silhouette', role => {
     const distant = getDistantWorldEntityVisual(role, 'blue')
     const detailed = createWorldEntityVisual(role, 'blue')
     let detailedVertices = 0
@@ -86,7 +86,7 @@ describe('native minifigure actors', () => {
     expect(model.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
     expect(model.getObjectByName('shield')).toBeUndefined()
   })
-  it.each(['knight', 'pikeman', 'archer', 'priest', 'mage'])('anchors the %s hand and equipment to an articulated grip', id => {
+  it.each(['knight', 'pikeman', 'archer', 'priest', 'mage', 'skeleton'])('anchors the %s hand and equipment to an articulated grip', id => {
     const model = createWorldEntityVisual(id)
     const grip = model.getObjectByName('right-grip')!
     const weapon = model.getObjectByName('weapon')!
@@ -141,7 +141,9 @@ describe('native minifigure actors', () => {
     expect(stone.getWorldPosition(new Vector3()).z).toBeLessThan(arm.position.z)
     arm.rotation.x = 1.52
     const release = stone.getWorldPosition(new Vector3())
-    expect(release.y).toBeCloseTo(3.5, 1)
+    const crewBounds = new Box3().setFromObject(crew, true)
+    expect(release.y).toBeCloseTo(4.6, 1)
+    expect(release.y).toBeGreaterThan(crewBounds.max.y)
     expect(Math.abs(release.z)).toBeLessThan(.1)
     for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
       model.rotation.y = yaw

@@ -11,12 +11,13 @@ type Batch = { mesh: InstancedMesh; capacity: number; ids: string[] }
 // Keep an extra margin for camera smoothing and figures near the edges.
 const paddedProjection = new Matrix4().makeScale(.92, .92, 1)
 
-export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, selectedId, onSelect }: {
+export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, selectedId, onSelect, onHover }: {
   registry: WorldEntityModelRegistry
   renderScale: number
   cullOffscreen: boolean
   selectedId?: string
   onSelect?: (id: string) => void
+  onHover?: (id: string | undefined, leavingId?: string) => void
 }) {
   const adaptiveDetail = renderScale < 1
   const groupRef = useRef<Group>(null)
@@ -156,11 +157,30 @@ export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, se
     }
   }, -1)
 
-  return <group ref={groupRef} name="world-unit-model-batch" onClick={onSelect ? event => {
-    if (event.instanceId === undefined) return
-    const id = (event.object.userData.entityIds as string[] | undefined)?.[event.instanceId]
-    if (!id) return
-    event.stopPropagation()
-    onSelect(id)
-  } : undefined} />
+  return (
+    <group
+      ref={groupRef}
+      name="world-unit-model-batch"
+      onClick={onSelect ? event => {
+        if (event.instanceId === undefined) return
+        const id = (event.object.userData.entityIds as string[] | undefined)?.[event.instanceId]
+        if (!id) return
+        event.stopPropagation()
+        onSelect(id)
+      } : undefined}
+      onPointerMove={onHover ? event => {
+        if (event.instanceId === undefined) return
+        const id = (event.object.userData.entityIds as string[] | undefined)?.[event.instanceId]
+        if (!id) return
+        event.stopPropagation()
+        onHover(id)
+      } : undefined}
+      onPointerOut={onHover ? event => {
+        const leavingId = event.instanceId !== undefined
+          ? (event.object.userData.entityIds as string[] | undefined)?.[event.instanceId]
+          : undefined
+        onHover(undefined, leavingId)
+      } : undefined}
+    />
+  )
 }

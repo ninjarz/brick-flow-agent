@@ -18,12 +18,14 @@ export type WorldProjectileVisual = {
 
 export const getWorldProjectileFlightSeconds = (kind: WorldProjectileKind, distanceStuds: number) => {
   if (kind === 'spell') return Math.max(0.16, distanceStuds / worldSpellSpeedStudsPerSecond)
+  if (kind === 'fireball') return Math.max(0.24, Math.min(0.9, distanceStuds / 16))
   if (kind === 'arrow') return Math.max(0.22, Math.min(0.75, distanceStuds / 18))
   return Math.max(0.55, Math.min(1.45, distanceStuds / 10))
 }
 
 export const getWorldProjectileArcHeight = (kind: WorldProjectileKind, distanceStuds: number) => {
   if (kind === 'spell') return 0
+  if (kind === 'fireball') return Math.min(1.6, 0.55 + distanceStuds * 0.055)
   return kind === 'stone' ? Math.max(4.8, distanceStuds * 0.36) : Math.min(0.45, distanceStuds * 0.03)
 }
 

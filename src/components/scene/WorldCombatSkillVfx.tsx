@@ -58,6 +58,10 @@ const emptyDebris: DebrisFragment[] = []
 
 const getSkillDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.38
+  if (kind === 'necro-slash') return 0.38
+  if (kind === 'pike-thrust') return 0.3
+  if (kind === 'quake-slam') return 0.85
+  if (kind === 'fire-blast') return 0.9
   if (kind === 'arrow-hit') return 0.34
   if (kind === 'shield-block') return 0.2
   if (kind === 'heal') return 0.85
@@ -178,6 +182,23 @@ export const WorldCombatSkillVfx = ({
           yaw,
           radius: CATAPULT_BLAST_RADIUS + 0.6,
         })
+      } else if (ev.projectileKind === 'fireball' || roleId === 'dragon') {
+        const flight = getWorldProjectileFlightSeconds('fireball', dist)
+        const startAt = ev.timeSeconds + flight
+        const duration = getSkillDuration('fire-blast')
+        if (elapsedSeconds - startAt > duration + 0.2) continue
+        items.push({
+          eventId: ev.id,
+          id: numericId,
+          kind: 'fire-blast',
+          startTimeSeconds: startAt,
+          durationSeconds: duration,
+          x: impact.x,
+          y: Math.max(0.2, impact.y - 0.6),
+          z: impact.z,
+          yaw,
+          radius: 3.4,
+        })
       } else if (ev.projectileKind === 'spell' || roleId === 'mage') {
         const cast = `${ev.actorId}:${ev.timeSeconds}`
         const hop = lightningDamage ? (lightningHops.get(cast) ?? 0) + 1 : 0
@@ -204,6 +225,52 @@ export const WorldCombatSkillVfx = ({
           z: impact.z,
           yaw,
           radius: 1.4,
+        })
+      } else if (roleId === 'golem') {
+        const duration = getSkillDuration('quake-slam')
+        if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
+        items.push({
+          eventId: ev.id,
+          id: numericId,
+          kind: 'quake-slam',
+          startTimeSeconds: ev.timeSeconds,
+          durationSeconds: duration,
+          x: impact.x,
+          y: Math.max(0.08, (target?.transform.y ?? impact.y - 1.5)),
+          z: impact.z,
+          yaw,
+          radius: 3.5,
+        })
+      } else if (roleId === 'skeleton') {
+        const duration = getSkillDuration('necro-slash')
+        if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
+        const isStructuralStrike = Boolean(ev.targetId && !target)
+        items.push({
+          eventId: ev.id,
+          id: numericId,
+          kind: 'necro-slash',
+          startTimeSeconds: ev.timeSeconds,
+          durationSeconds: duration,
+          x: isStructuralStrike ? impact.x : origin.x,
+          y: isStructuralStrike ? Math.max(0.6, impact.y) : Math.max(0.8, origin.y - 0.5),
+          z: isStructuralStrike ? impact.z : origin.z,
+          yaw,
+          radius: 2.3,
+        })
+      } else if (roleId === 'pikeman') {
+        const duration = getSkillDuration('pike-thrust')
+        if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
+        items.push({
+          eventId: ev.id,
+          id: numericId,
+          kind: 'pike-thrust',
+          startTimeSeconds: ev.timeSeconds,
+          durationSeconds: duration,
+          x: origin.x,
+          y: Math.max(0.9, origin.y - 0.3),
+          z: origin.z,
+          yaw,
+          radius: 3.2,
         })
       } else if (roleId !== 'priest') {
         const duration = getSkillDuration('cleave')
@@ -297,7 +364,7 @@ export const WorldCombatSkillVfx = ({
       const age = tNow - p.createdAtSeconds
       if (age < 0 || age >= p.lifetimeSeconds) continue
       const pos = sampleWorldProjectilePosition(p, tNow)
-      if (!paused && age < .25) queueAudio(`launch:${p.id}`, p.kind === 'stone' ? 'catapult' : 'arrow', p.start)
+      if (!paused && age < .25) queueAudio(`launch:${p.id}`, p.kind === 'stone' ? 'catapult' : p.kind === 'fireball' ? 'spell' : 'arrow', p.start)
       const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, tNow + 0.02))
       const invStep = 1 / 0.02
       let numericId = 0
@@ -321,8 +388,8 @@ export const WorldCombatSkillVfx = ({
       const age = tNow - fx.startTimeSeconds
       if (age >= 0 && age < fx.durationSeconds) {
         if (!paused && age < .25) {
-          const kind: BattleSound | undefined = fx.kind === 'blast' ? 'explosion'
-            : fx.kind === 'cleave' ? 'sword'
+          const kind: BattleSound | undefined = (fx.kind === 'blast' || fx.kind === 'fire-blast' || fx.kind === 'quake-slam') ? 'explosion'
+            : (fx.kind === 'cleave' || fx.kind === 'necro-slash' || fx.kind === 'pike-thrust') ? 'sword'
               : fx.kind === 'shield-block' ? 'shield'
                 : fx.kind === 'heal' || fx.kind === 'revive' ? 'heal'
                   : fx.playLightningCast ? 'spell' : undefined

@@ -13,6 +13,10 @@ const sparkOffsets = [
 
 const profiles = {
   cleave: { count: 6, duration: .34, color: new Color('#bae6fd') },
+  'necro-slash': { count: 7, duration: .38, color: new Color('#34d399') },
+  'pike-thrust': { count: 6, duration: .3, color: new Color('#e2e8f0') },
+  'quake-slam': { count: 8, duration: .58, color: new Color('#f59e0b') },
+  'fire-blast': { count: 8, duration: .62, color: new Color('#fb923c') },
   heal: { count: 4, duration: .85, color: new Color('#a7f3d0') },
   revive: { count: 8, duration: 1.2, color: new Color('#fef08a') },
   'shield-block': { count: 4, duration: .2, color: new Color('#fef08a') },

@@ -1,7 +1,7 @@
 export type WorldEntityKind = 'actor' | 'vehicle' | 'projectile' | 'interactive' | 'effect'
 
 export type WorldEntityControllerKind = 'rule' | 'player' | 'ai'
-export type WorldProjectileKind = 'arrow' | 'stone' | 'spell'
+export type WorldProjectileKind = 'arrow' | 'stone' | 'spell' | 'fireball'
 
 export type WorldTargetKind = 'entity' | 'brick' | 'structure' | 'waypoint'
 

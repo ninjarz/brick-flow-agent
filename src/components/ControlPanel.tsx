@@ -8,6 +8,12 @@ import { getBrickCatalogName, getBrickCatalogSearchTerms } from '../lib/brickCat
 import { loadCatalogPreferences, saveCatalogPreferences, type CatalogPackPreference } from '../lib/catalogPreferences'
 import { beginCatalogCardPointerDrag } from '../lib/catalogDragPlacement'
 import { useI18n } from '../lib/i18n'
+import {
+  WORLD_ENTITY_BATCH_COUNTS,
+  WORLD_ENTITY_FACTION_ORDER,
+  type WorldEntityBatchCount,
+  type WorldEntityFactionOption,
+} from '../lib/worldEntityClipboard'
 import { LazyBrickGlyph } from './LazyBrickGlyph'
 
 type ControlPanelProps = {
@@ -26,7 +32,11 @@ type ControlPanelProps = {
   onOpenPromptPreview: () => void
   brickCounts: Record<string, number>
   onAddBrick: (brickId: string) => void
-  onAddWorldEntity: (definitionId: string) => void
+  onAddWorldEntity: (definitionId: string, options?: { continuous?: boolean }) => void
+  npcPlacementFaction?: WorldEntityFactionOption
+  onNpcPlacementFactionChange?: (faction: WorldEntityFactionOption) => void
+  npcPlacementBatchCount?: WorldEntityBatchCount
+  onNpcPlacementBatchCountChange?: (count: WorldEntityBatchCount) => void
   onConfirmPlacement?: () => void
   onCancelPlacement?: () => void
   hotbarAssignMode?: boolean
@@ -68,6 +78,10 @@ export const ControlPanel = ({
   brickCounts,
   onAddBrick,
   onAddWorldEntity,
+  npcPlacementFaction = 'blue',
+  onNpcPlacementFactionChange,
+  npcPlacementBatchCount = 1,
+  onNpcPlacementBatchCountChange,
   onConfirmPlacement,
   onCancelPlacement,
   hotbarAssignMode = false,
@@ -304,6 +318,41 @@ export const ControlPanel = ({
               </button>
             ))}
           </div>
+          {partPackFilter === 'npc' && (
+            <div className="npc-placement-tools">
+              <div className="npc-placement-row">
+                <span className="npc-placement-label">{t('control.npcFactionLabel')}</span>
+                <div className="npc-placement-pills" role="group" aria-label={t('control.npcFactionLabel')}>
+                  {WORLD_ENTITY_FACTION_ORDER.map((faction) => (
+                    <button
+                      key={faction}
+                      type="button"
+                      className={`npc-faction-pill ${faction}${npcPlacementFaction === faction ? ' active' : ''}`}
+                      onClick={() => onNpcPlacementFactionChange?.(faction)}
+                    >
+                      <i aria-hidden="true" />
+                      {t(`worldEntity.faction.${faction}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="npc-placement-row">
+                <span className="npc-placement-label">{t('control.npcBatchLabel')}</span>
+                <div className="npc-placement-pills" role="group" aria-label={t('control.npcBatchLabel')}>
+                  {WORLD_ENTITY_BATCH_COUNTS.map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      className={npcPlacementBatchCount === count ? 'active' : ''}
+                      onClick={() => onNpcPlacementBatchCountChange?.(count)}
+                    >
+                      ×{count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           {partPackFilter !== 'npc' && <div className="inventory-tools">
             <span>{t('control.inventoryHint')}</span>
             {Object.keys(inventoryOverrides).length > 0 && (
@@ -355,14 +404,14 @@ export const ControlPanel = ({
                 onDragStart={(event) => event.preventDefault()}
                 onPointerDown={onConfirmPlacement && onCancelPlacement ? (event) => {
                   beginCatalogCardPointerDrag(event, {
-                    onBegin: () => onAddWorldEntity(definition.id),
+                    onBegin: () => onAddWorldEntity(definition.id, { continuous: false }),
                     onDropOnCanvas: onConfirmPlacement,
                     onCancel: onCancelPlacement,
                   }, suppressNextClickRef)
                 } : undefined}
                 onClick={() => {
                   if (suppressNextClickRef.current) return
-                  onAddWorldEntity(definition.id)
+                  onAddWorldEntity(definition.id, { continuous: true })
                 }}
               >
                 <WorldEntityGlyph definitionId={definition.id} />

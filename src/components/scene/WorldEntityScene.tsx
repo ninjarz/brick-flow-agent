@@ -27,15 +27,17 @@ const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; col
   </mesh>
 )
 
-const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, ghost = false, selected = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, registry, readFrame }: {
+const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, ghost = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame }: {
   entity: WorldEntity
   ghost?: boolean
   selected?: boolean
+  hovered?: boolean
   showNameplate?: boolean
   placementActive?: boolean
   paused?: boolean
   elapsedSeconds?: number
   onSelect?: (id: string) => void
+  onHover?: (id: string | undefined, leavingId?: string) => void
   registry?: WorldEntityModelRegistry
   readFrame?: WorldEntityFrameReader
 }) {
@@ -142,6 +144,14 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
         event.stopPropagation()
         onSelect(entity.id)
       }}
+      onPointerOver={ghost || registry || !onHover ? undefined : (event) => {
+        if (placementActive) return
+        event.stopPropagation()
+        onHover(entity.id)
+      }}
+      onPointerOut={ghost || registry || !onHover ? undefined : () => {
+        onHover(undefined, entity.id)
+      }}
     >
       {selected && !ghost && entity.health > 0 && attackRangeStuds > 0 && (
         <>
@@ -167,7 +177,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
           />
         </group>
       </group>
-      {!ghost && showNameplate && (entity.health > 0 || selected) && (
+      {!ghost && showNameplate && (entity.health > 0 || selected || hovered) && (
         <Billboard position={[0, definition.visual.heightStuds + 0.9, 0]} follow>
           <Suspense fallback={null}>
             <Text position={[0, 0, 0]} fontSize={0.3} color={faction.nameplate} anchorY="bottom">
@@ -180,9 +190,9 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
   )
 }, (before, after) => {
   if (before.readFrame !== after.readFrame || before.registry !== after.registry
-    || before.ghost !== after.ghost || before.selected !== after.selected
+    || before.ghost !== after.ghost || before.selected !== after.selected || before.hovered !== after.hovered
     || before.showNameplate !== after.showNameplate || before.placementActive !== after.placementActive
-    || before.onSelect !== after.onSelect) return false
+    || before.onSelect !== after.onSelect || before.onHover !== after.onHover) return false
   if (!after.readFrame) return before.entity === after.entity
     && before.elapsedSeconds === after.elapsedSeconds && before.paused === after.paused
   // Batched actors receive the live simulation state in their frame callbacks.
@@ -190,7 +200,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
   const next = after.entity
   return previous.id === next.id && previous.definitionId === next.definitionId
     && previous.factionId === next.factionId && previous.name === next.name
-    && (!(after.selected || after.showNameplate) || (previous.health > 0) === (next.health > 0))
+    && (!(after.selected || after.hovered || after.showNameplate) || (previous.health > 0) === (next.health > 0))
 })
 
 const MAX_BATCHED_ENTITY_INDICATORS = 256
@@ -548,7 +558,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   events: WorldEvent[]
   elapsedSeconds: number
   paused: boolean
-  preview?: WorldEntity
+  preview?: WorldEntity | WorldEntity[]
   selectedId?: string
   controlledEntityId?: string
   placementActive: boolean
@@ -568,7 +578,17 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
     () => renderedEntities.filter((entity) => !hiddenEntityIdSet.has(entity.id)),
     [hiddenEntityIdSet, renderedEntities],
   )
+  const [hoveredEntityId, setHoveredEntityId] = useState<string | undefined>(undefined)
   const showAllNameplates = showNameplates && solidRenderedEntities.length <= 24
+  const hoverNameplateEnabled = showNameplates && !showAllNameplates && !placementActive
+  const activeHoveredEntityId = hoverNameplateEnabled ? hoveredEntityId : undefined
+  const handleEntityHover = useCallback((id: string | undefined, leavingId?: string) => {
+    setHoveredEntityId((previous) => {
+      if (id !== undefined) return id
+      if (!leavingId || previous === leavingId) return undefined
+      return previous
+    })
+  }, [])
   const registry = useRef<WorldEntityModelRegistry>(new Map())
   const batchModels = entities.length >= 32
   const frameData = useRef(new Map<string, WorldEntityFrame>())
@@ -587,20 +607,25 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
           paused={paused}
           elapsedSeconds={elapsedSeconds}
           selected={entity.id === selectedId}
-          showNameplate={showAllNameplates || (showNameplates && entity.id === selectedId)}
+          hovered={entity.id === activeHoveredEntityId}
+          showNameplate={showAllNameplates || (showNameplates && (entity.id === selectedId || entity.id === activeHoveredEntityId))}
           placementActive={placementActive}
           ghost={hiddenEntityIdSet.has(entity.id)}
           onSelect={onSelect}
+          onHover={hoverNameplateEnabled ? handleEntityHover : undefined}
           registry={batchModels && !hiddenEntityIdSet.has(entity.id) ? registry.current : undefined}
           readFrame={batchModels && !hiddenEntityIdSet.has(entity.id) ? readFrame : undefined}
         />
       ))}
       {batchModels && <WorldEntityModelBatch registry={registry.current} renderScale={renderScale} cullOffscreen={cullOffscreenModels} selectedId={selectedId}
-        onSelect={placementActive ? undefined : onSelect} />}
+        onSelect={placementActive ? undefined : onSelect}
+        onHover={hoverNameplateEnabled ? handleEntityHover : undefined} />}
       <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
       <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
       {showSpeechBubbles && <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} paused={paused} />}
-      {preview && <WorldEntityMesh entity={preview} ghost />}
+      {preview && (Array.isArray(preview)
+        ? preview.map((item) => <WorldEntityMesh key={item.id} entity={item} ghost />)
+        : <WorldEntityMesh entity={preview} ghost />)}
       <WorldCombatSkillVfx
         events={events}
         entities={renderedEntities}

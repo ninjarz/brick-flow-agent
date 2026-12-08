@@ -11,7 +11,7 @@ import type { WorldMasonryDustShape } from '../../lib/worldDestruction'
 
 export type SkillVfxEvent = {
   id: number
-  kind: 'blast' | 'collapse-dust' | 'masonry-dust' | 'cleave' | 'arrow-hit' | 'shield-block' | 'lightning' | 'heal' | 'revive' | 'ping-move' | 'ping-attack'
+  kind: 'blast' | 'fire-blast' | 'quake-slam' | 'necro-slash' | 'pike-thrust' | 'collapse-dust' | 'masonry-dust' | 'cleave' | 'arrow-hit' | 'shield-block' | 'lightning' | 'heal' | 'revive' | 'ping-move' | 'ping-attack'
   x: number
   y: number
   z: number
