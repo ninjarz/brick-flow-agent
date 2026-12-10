@@ -12,6 +12,7 @@ export type WorldCommandTargetOption = WorldTargetRef & { label: string; health?
 type WorldEntityEditorPanelProps = {
   entity?: WorldEntity
   commandTargets: WorldCommandTargetOption[]
+  mode?: 'edit' | 'play'
   onUpdate: (entity: WorldEntity) => void
   onIssueCommand: (entityId: string, command: WorldEntityCommand) => boolean
   onEnterThirdPerson?: (entityId: string) => void
@@ -19,7 +20,7 @@ type WorldEntityEditorPanelProps = {
   onClose: () => void
 }
 
-export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIssueCommand, onEnterThirdPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
+export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', onUpdate, onIssueCommand, onEnterThirdPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
   const { t, locale } = useI18n()
   const [draftName, setDraftName] = useState(entity?.name ?? '')
   const [commandType, setCommandType] = useState<'wander' | 'move' | 'advance' | 'attack' | 'revive' | 'guard' | 'follow' | 'interact'>('move')
@@ -85,12 +86,14 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
   }
   const issueStopCommand = () => setCommandFeedback(onIssueCommand(entity.id, { type: 'stop' }) ? 'sent' : 'failed')
 
+  const isPlay = mode === 'play'
+
   return (
-    <section className="brick-editor-window world-entity-editor" aria-label={t('worldEntity.editor')}>
+    <section className={`brick-editor-window world-entity-editor${isPlay ? ' is-play-mode' : ''}`} aria-label={isPlay ? (locale === 'zh-CN' ? '角色互动' : 'Character') : t('worldEntity.editor')}>
       <div className="floating-window-title">
         <div className="section-title">
           <Bot size={18} />
-          <h2>{t('worldEntity.editor')}</h2>
+          <h2>{isPlay ? (locale === 'zh-CN' ? '角色' : 'Character') : t('worldEntity.editor')}</h2>
         </div>
         <button className="icon-button" type="button" aria-label={t('common.close')} title={t('common.close')} onClick={onClose}>
           <X size={17} />
@@ -102,9 +105,9 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
           <strong>{entity.name}</strong>
         </div>
         <p>{entity.description}</p>
-        <small>{t('worldEntity.id', { id: entity.id })}</small>
+        {!isPlay && <small>{t('worldEntity.id', { id: entity.id })}</small>}
       </div>
-      {onEnterThirdPerson && entity.health > 0 && (
+      {isPlay && onEnterThirdPerson && entity.health > 0 && (
         <button
           type="button"
           className="third-person-launch-button"
@@ -114,37 +117,39 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
           <span>{t('worldEntity.enterThirdPerson')}</span>
         </button>
       )}
-      <div className="field-grid">
-        <label>
-          {t('worldEntity.name')}
-          <input
-            value={draftName}
-            onChange={(event) => setDraftName(event.target.value)}
-            onBlur={commitName}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') event.currentTarget.blur()
-            }}
-          />
-        </label>
-        <label>
-          {t('worldEntity.faction')}
-          <select value={entity.factionId} onChange={(event) => onUpdate({ ...entity, factionId: event.target.value })}>
-            <option value="neutral">{t('worldEntity.faction.neutral')}</option>
-            <option value="blue">{t('worldEntity.faction.blue')}</option>
-            <option value="red">{t('worldEntity.faction.red')}</option>
-          </select>
-        </label>
-        <label>
-          {t('worldEntity.controller')}
-          <select
-            value={entity.controller}
-            onChange={(event) => onUpdate(changeWorldEntityController(entity, event.target.value as WorldEntity['controller']))}
-          >
-            <option value="rule">{t('worldEntity.controller.rule')}</option>
-            <option value="player">{t('worldEntity.controller.player')}</option>
-          </select>
-        </label>
-      </div>
+      {!isPlay && (
+        <div className="field-grid">
+          <label>
+            {t('worldEntity.name')}
+            <input
+              value={draftName}
+              onChange={(event) => setDraftName(event.target.value)}
+              onBlur={commitName}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur()
+              }}
+            />
+          </label>
+          <label>
+            {t('worldEntity.faction')}
+            <select value={entity.factionId} onChange={(event) => onUpdate({ ...entity, factionId: event.target.value })}>
+              <option value="neutral">{t('worldEntity.faction.neutral')}</option>
+              <option value="blue">{t('worldEntity.faction.blue')}</option>
+              <option value="red">{t('worldEntity.faction.red')}</option>
+            </select>
+          </label>
+          <label>
+            {t('worldEntity.controller')}
+            <select
+              value={entity.controller}
+              onChange={(event) => onUpdate(changeWorldEntityController(entity, event.target.value as WorldEntity['controller']))}
+            >
+              <option value="rule">{t('worldEntity.controller.rule')}</option>
+              <option value="player">{t('worldEntity.controller.player')}</option>
+            </select>
+          </label>
+        </div>
+      )}
       <div className="world-entity-stats">
         <span>{t('worldEntity.health', { current: entity.health, max: entity.maxHealth })}</span>
         {definition && (
@@ -160,164 +165,170 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, onUpdate, onIss
         <span>{t(`worldEntity.behavior.${entity.behaviorState}`)}</span>
         {visibleOrder && <span>{t('worldEntity.currentOrder', { order: t(`worldEntity.order.${visibleOrder}`) })}</span>}
       </div>
-      <section className="world-character-spark" aria-label={t('worldEntity.spark')}>
-        <div className="section-title">
-          <Sparkles size={15} />
-          <h3>{t('worldEntity.spark')}</h3>
-        </div>
-        <small>{t('worldEntity.sparkHint')}</small>
-        <label>
-          {t('worldEntity.sparkPreset')}
-          <select
-            value=""
-            onChange={(event) => {
-              const preset = worldCharacterSparkPresets.find((candidate) => candidate.id === event.target.value)
-              if (!preset) return
-              onUpdate({ ...entity, mind: { ...entity.mind, spark: { ...preset.spark[locale] } } })
-            }}
-          >
-            <option value="">{t('worldEntity.sparkPresetPlaceholder')}</option>
-            {worldCharacterSparkPresets.map((preset) => (
-              <option key={preset.id} value={preset.id}>{preset.label[locale]}</option>
-            ))}
-          </select>
-        </label>
-        <div className="world-spark-io">
-          <button type="button" onClick={exportSpark}>{t('worldEntity.sparkExport')}</button>
-          <details>
-            <summary>{t('worldEntity.sparkImport')}</summary>
-            <textarea
-              rows={3}
-              value={sparkImportText}
-              placeholder={t('worldEntity.sparkImportPlaceholder')}
+      {!isPlay && (
+        <details className="world-character-spark" aria-label={t('worldEntity.spark')}>
+          <summary className="section-title">
+            <Sparkles size={15} />
+            <h3>{t('worldEntity.spark')}</h3>
+          </summary>
+          <small>{t('worldEntity.sparkHint')}</small>
+          <label>
+            {t('worldEntity.sparkPreset')}
+            <select
+              value=""
               onChange={(event) => {
-                setSparkImportText(event.target.value)
-                setSparkIoStatus(undefined)
+                const preset = worldCharacterSparkPresets.find((candidate) => candidate.id === event.target.value)
+                if (!preset) return
+                onUpdate({ ...entity, mind: { ...entity.mind, spark: { ...preset.spark[locale] } } })
               }}
-            />
-            <button type="button" onClick={applySparkImport} disabled={!sparkImportText.trim()}>
-              {t('worldEntity.sparkApply')}
-            </button>
-          </details>
-          {sparkIoStatus && <small role="status">{t(`worldEntity.sparkIo.${sparkIoStatus}`)}</small>}
-        </div>
-        <label>
-          {t('worldEntity.motive')}
-          <input
-            value={entity.mind.spark.motive}
-            maxLength={180}
-            onChange={(event) => onUpdate({
-              ...entity,
-              mind: { ...entity.mind, spark: { ...entity.mind.spark, motive: event.target.value } },
-            })}
-          />
-        </label>
-        <div className="world-character-spark-grid">
-          <label>
-            {t('worldEntity.temperament')}
-            <textarea
-              rows={2}
-              value={entity.mind.spark.temperament}
-              maxLength={180}
-              onChange={(event) => onUpdate({
-                ...entity,
-                mind: { ...entity.mind, spark: { ...entity.mind.spark, temperament: event.target.value } },
-              })}
-            />
-          </label>
-          <label>
-            {t('worldEntity.voice')}
-            <textarea
-              rows={2}
-              value={entity.mind.spark.voice}
-              maxLength={180}
-              onChange={(event) => onUpdate({
-                ...entity,
-                mind: { ...entity.mind, spark: { ...entity.mind.spark, voice: event.target.value } },
-              })}
-            />
-          </label>
-        </div>
-        <label className="world-character-initiative">
-          <span>{t('worldEntity.initiative')} <strong>{Math.round(entity.mind.spark.initiative * 100)}%</strong></span>
-          <input
-            type="range"
-            min="0"
-            max="1"
-            step="0.05"
-            value={entity.mind.spark.initiative}
-            onChange={(event) => onUpdate({
-              ...entity,
-              mind: { ...entity.mind, spark: { ...entity.mind.spark, initiative: Number(event.target.value) } },
-            })}
-          />
-        </label>
-        {entity.mind.goals.length > 0 && (
-          <div className="world-character-focus">
-            <strong>{t('worldEntity.goals')}</strong>
-            <ol>
-              {entity.mind.goals.map((goal, index) => (
-                <li key={`${goal.commandType ?? goal.source}-${goal.target?.id ?? goal.summary}-${index}`}>
-                  <span>{goal.summary}</span>
-                  <small>{index === 0 ? t('worldEntity.goal.active') : t('worldEntity.goal.queued')}</small>
-                </li>
+            >
+              <option value="">{t('worldEntity.sparkPresetPlaceholder')}</option>
+              {worldCharacterSparkPresets.map((preset) => (
+                <option key={preset.id} value={preset.id}>{preset.label[locale]}</option>
               ))}
-            </ol>
-          </div>
-        )}
-      </section>
-      <section className="world-command-panel" aria-label={t('worldEntity.orders')}>
-        <div className="section-title">
-          <Send size={15} />
-          <h3>{t('worldEntity.orders')}</h3>
-        </div>
-        {entity.controller === 'player' ? (
-          <>
-            <div className="world-command-fields">
-              <select
-                aria-label={t('worldEntity.orderType')}
-                value={commandType}
+            </select>
+          </label>
+          <div className="world-spark-io">
+            <button type="button" onClick={exportSpark}>{t('worldEntity.sparkExport')}</button>
+            <details>
+              <summary>{t('worldEntity.sparkImport')}</summary>
+              <textarea
+                rows={3}
+                value={sparkImportText}
+                placeholder={t('worldEntity.sparkImportPlaceholder')}
                 onChange={(event) => {
-                  setCommandType(event.target.value as typeof commandType)
-                  setTargetKey('')
-                  setCommandFeedback(undefined)
+                  setSparkImportText(event.target.value)
+                  setSparkIoStatus(undefined)
                 }}
-              >
-                {([
-                  'wander', 'move', 'advance', 'attack',
-                  ...(definition?.support ? ['revive' as const] : []),
-                  'guard', 'follow', 'interact',
-                ] as const).map((type) => (
-                  <option key={type} value={type}>{t(`worldEntity.order.${type}`)}</option>
-                ))}
-              </select>
-              <select aria-label={t('worldEntity.orderTarget')} value={targetKey} onChange={(event) => setTargetKey(event.target.value)} disabled={commandType === 'wander'}>
-                <option value="">{t('worldEntity.selectTarget')}</option>
-                {availableTargets.map((target) => (
-                  <option key={`${target.kind}:${target.id}`} value={`${target.kind}:${target.id}`}>{target.label}</option>
-                ))}
-              </select>
-            </div>
-            <div className="world-command-actions">
-              <button type="button" onClick={issueTargetCommand} disabled={commandType !== 'wander' && !selectedTarget}>
-                <Send size={14} />{t('worldEntity.issueOrder')}
+              />
+              <button type="button" onClick={applySparkImport} disabled={!sparkImportText.trim()}>
+                {t('worldEntity.sparkApply')}
               </button>
-              <button type="button" onClick={issueStopCommand}>
-                <CircleStop size={14} />{t('worldEntity.order.stop')}
-              </button>
+            </details>
+            {sparkIoStatus && <small role="status">{t(`worldEntity.sparkIo.${sparkIoStatus}`)}</small>}
+          </div>
+          <label>
+            {t('worldEntity.motive')}
+            <input
+              value={entity.mind.spark.motive}
+              maxLength={180}
+              onChange={(event) => onUpdate({
+                ...entity,
+                mind: { ...entity.mind, spark: { ...entity.mind.spark, motive: event.target.value } },
+              })}
+            />
+          </label>
+          <div className="world-character-spark-grid">
+            <label>
+              {t('worldEntity.temperament')}
+              <textarea
+                rows={2}
+                value={entity.mind.spark.temperament}
+                maxLength={180}
+                onChange={(event) => onUpdate({
+                  ...entity,
+                  mind: { ...entity.mind, spark: { ...entity.mind.spark, temperament: event.target.value } },
+                })}
+              />
+            </label>
+            <label>
+              {t('worldEntity.voice')}
+              <textarea
+                rows={2}
+                value={entity.mind.spark.voice}
+                maxLength={180}
+                onChange={(event) => onUpdate({
+                  ...entity,
+                  mind: { ...entity.mind, spark: { ...entity.mind.spark, voice: event.target.value } },
+                })}
+              />
+            </label>
+          </div>
+          <label className="world-character-initiative">
+            <span>{t('worldEntity.initiative')} <strong>{Math.round(entity.mind.spark.initiative * 100)}%</strong></span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={entity.mind.spark.initiative}
+              onChange={(event) => onUpdate({
+                ...entity,
+                mind: { ...entity.mind, spark: { ...entity.mind.spark, initiative: Number(event.target.value) } },
+              })}
+            />
+          </label>
+          {entity.mind.goals.length > 0 && (
+            <div className="world-character-focus">
+              <strong>{t('worldEntity.goals')}</strong>
+              <ol>
+                {entity.mind.goals.map((goal, index) => (
+                  <li key={`${goal.commandType ?? goal.source}-${goal.target?.id ?? goal.summary}-${index}`}>
+                    <span>{goal.summary}</span>
+                    <small>{index === 0 ? t('worldEntity.goal.active') : t('worldEntity.goal.queued')}</small>
+                  </li>
+                ))}
+              </ol>
             </div>
-            {commandFeedback && (
-              <p className={commandFeedback === 'sent' ? 'success' : 'error'}>
-                {t(commandFeedback === 'sent' ? 'worldEntity.orderSent' : 'worldEntity.orderFailed')}
-              </p>
-            )}
-          </>
-        ) : <p className="muted">{t('worldEntity.playerControlHint')}</p>}
-      </section>
-      <button className="danger" type="button" onClick={() => onDelete(entity.id)}>
-        <Trash2 size={16} />
-        {t('worldEntity.delete')}
-      </button>
+          )}
+        </details>
+      )}
+      {isPlay && (
+        <section className="world-command-panel" aria-label={t('worldEntity.orders')}>
+          <div className="section-title">
+            <Send size={15} />
+            <h3>{t('worldEntity.orders')}</h3>
+          </div>
+          {entity.controller === 'player' ? (
+            <>
+              <div className="world-command-fields">
+                <select
+                  aria-label={t('worldEntity.orderType')}
+                  value={commandType}
+                  onChange={(event) => {
+                    setCommandType(event.target.value as typeof commandType)
+                    setTargetKey('')
+                    setCommandFeedback(undefined)
+                  }}
+                >
+                  {([
+                    'wander', 'move', 'advance', 'attack',
+                    ...(definition?.support ? ['revive' as const] : []),
+                    'guard', 'follow', 'interact',
+                  ] as const).map((type) => (
+                    <option key={type} value={type}>{t(`worldEntity.order.${type}`)}</option>
+                  ))}
+                </select>
+                <select aria-label={t('worldEntity.orderTarget')} value={targetKey} onChange={(event) => setTargetKey(event.target.value)} disabled={commandType === 'wander'}>
+                  <option value="">{t('worldEntity.selectTarget')}</option>
+                  {availableTargets.map((target) => (
+                    <option key={`${target.kind}:${target.id}`} value={`${target.kind}:${target.id}`}>{target.label}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="world-command-actions">
+                <button type="button" onClick={issueTargetCommand} disabled={commandType !== 'wander' && !selectedTarget}>
+                  <Send size={14} />{t('worldEntity.issueOrder')}
+                </button>
+                <button type="button" onClick={issueStopCommand}>
+                  <CircleStop size={14} />{t('worldEntity.order.stop')}
+                </button>
+              </div>
+              {commandFeedback && (
+                <p className={commandFeedback === 'sent' ? 'success' : 'error'}>
+                  {t(commandFeedback === 'sent' ? 'worldEntity.orderSent' : 'worldEntity.orderFailed')}
+                </p>
+              )}
+            </>
+          ) : <p className="muted">{t('worldEntity.playerControlHint')}</p>}
+        </section>
+      )}
+      {!isPlay && (
+        <button className="danger" type="button" onClick={() => onDelete(entity.id)}>
+          <Trash2 size={16} />
+          {t('worldEntity.delete')}
+        </button>
+      )}
     </section>
   )
 }

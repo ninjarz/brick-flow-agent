@@ -1,10 +1,8 @@
-import { Activity, Beer, BookOpen, CheckCircle2, Circle, Copy, LockKeyhole, Pause, Pencil, Play, Plus, RotateCcw, Save, Settings, Trash2, Users, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Activity, Beer, BookOpen, RotateCcw, Settings, Trash2, Users, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useI18n } from '../lib/i18n'
 import { formatWorldEvent } from '../lib/worldNarrative'
 import { createWorldScenarioFlow, duplicateWorldScenarioFlow, resetWorldScenarioFlow } from '../lib/worldScenarioAuthoring'
-import { getWorldScenarioRuntimeStatus } from '../lib/worldScenarioScheduler'
-import { validateWorldScenario } from '../lib/worldScenarioValidation'
 import { defaultWorldSettings, type WorldScenarioRuntime, type WorldSettings, type WorldState } from '../types/world'
 import { WorldScenarioEditor } from './WorldScenarioEditor'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
@@ -26,16 +24,62 @@ type WorldTavernProps = {
   onClose: () => void
 }
 
-type ScenarioEditSession = {
-  baseline: WorldScenarioRuntime
-  draft: WorldScenarioRuntime
-  resumeAfterEditing: boolean
-  past: WorldScenarioRuntime[]
-  future: WorldScenarioRuntime[]
-}
-
 type TavernTab = 'story' | 'character' | 'settings'
 type FactionFilter = 'all' | 'blue' | 'red' | 'neutral'
+type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
+type WindowRect = { x: number; y: number; width: number; height: number }
+
+const TAVERN_WINDOW_STORAGE_KEY = 'brick-flow-tavern-window-rect'
+const MIN_TAVERN_WIDTH = 440
+const MIN_TAVERN_HEIGHT = 320
+const WINDOW_MARGIN = 8
+
+const clampWindowRect = (rect: WindowRect): WindowRect => {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+  const maxWidth = Math.max(MIN_TAVERN_WIDTH, vw - WINDOW_MARGIN * 2)
+  const maxHeight = Math.max(MIN_TAVERN_HEIGHT, vh - WINDOW_MARGIN * 2)
+  const width = Math.min(maxWidth, Math.max(Math.min(MIN_TAVERN_WIDTH, maxWidth), rect.width))
+  const height = Math.min(maxHeight, Math.max(Math.min(MIN_TAVERN_HEIGHT, maxHeight), rect.height))
+  const minX = Math.min(WINDOW_MARGIN, vw - 140)
+  const maxX = Math.max(WINDOW_MARGIN, vw - Math.min(width, 140))
+  const x = Math.min(maxX, Math.max(minX - width + Math.min(width, 140), rect.x))
+  const y = Math.min(Math.max(WINDOW_MARGIN, vh - 56), Math.max(WINDOW_MARGIN, rect.y))
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+}
+
+const getInitialWindowRect = (): WindowRect => {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem(TAVERN_WINDOW_STORAGE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<WindowRect>
+        if (
+          typeof parsed.x === 'number' && Number.isFinite(parsed.x) &&
+          typeof parsed.y === 'number' && Number.isFinite(parsed.y) &&
+          typeof parsed.width === 'number' && Number.isFinite(parsed.width) &&
+          typeof parsed.height === 'number' && Number.isFinite(parsed.height)
+        ) {
+          return clampWindowRect({ x: parsed.x, y: parsed.y, width: parsed.width, height: parsed.height })
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  const width = Math.min(1040, Math.max(MIN_TAVERN_WIDTH, vw - 48))
+  const height = Math.min(720, Math.max(MIN_TAVERN_HEIGHT, vh - 80))
+  return clampWindowRect({
+    x: Math.round((vw - width) / 2),
+    y: Math.round((vh - height) / 2),
+    width,
+    height,
+  })
+}
+
+const RESIZE_HANDLES: readonly ResizeDirection[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 export const WorldTavern = ({
   world,
@@ -56,71 +100,115 @@ export const WorldTavern = ({
   const { locale, t } = useI18n()
   const zh = locale === 'zh-CN'
   const [tab, setTab] = useState<TavernTab>('story')
-  const [manageStories, setManageStories] = useState(false)
   const [selectedEntityId, setSelectedEntityId] = useState(world.entities[0]?.id ?? '')
   const [characterQuery, setCharacterQuery] = useState('')
   const [factionFilter, setFactionFilter] = useState<FactionFilter>('all')
   const [characterPane, setCharacterPane] = useState<'profile' | 'events'>('profile')
   const [chronicleScope, setChronicleScope] = useState<'world' | 'character'>('world')
   const [confirmClear, setConfirmClear] = useState(false)
-  const [scenarioEditSession, setScenarioEditSession] = useState<ScenarioEditSession | null>(null)
-  const [confirmDeleteScenarioId, setConfirmDeleteScenarioId] = useState('')
-  const [confirmCloseEditor, setConfirmCloseEditor] = useState(false)
+  const [windowRect, setWindowRect] = useState<WindowRect>(getInitialWindowRect)
+  const [windowInteraction, setWindowInteraction] = useState<'drag' | ResizeDirection | null>(null)
+  const interactionRef = useRef<{
+    kind: 'drag' | ResizeDirection
+    startClientX: number
+    startClientY: number
+    startRect: WindowRect
+  } | null>(null)
 
-  const editingScenarioId = scenarioEditSession?.draft.id ?? ''
-  const scenarioDraftChanged = Boolean(scenarioEditSession)
-    && JSON.stringify(scenarioEditSession?.draft) !== JSON.stringify(scenarioEditSession?.baseline)
-  const scenarioDraftIssues = useMemo(() => scenarioEditSession
-    ? validateWorldScenario(scenarioEditSession.draft, {
-        entityIds: world.entities.map((entity) => entity.id),
-        structureIds: structures.map((structure) => structure.id),
-        brickIds: bricks.map((brick) => brick.id),
-      })
-    : [], [bricks, scenarioEditSession, structures, world.entities])
-  const scenarioDraftErrorCount = scenarioDraftIssues.filter((issue) => issue.severity === 'error').length
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(TAVERN_WINDOW_STORAGE_KEY, JSON.stringify(windowRect))
+    } catch {
+      // ignore storage errors
+    }
+  }, [windowRect])
+
+  useEffect(() => {
+    const handleViewportResize = () => setWindowRect((current) => clampWindowRect(current))
+    window.addEventListener('resize', handleViewportResize)
+    return () => window.removeEventListener('resize', handleViewportResize)
+  }, [])
+
+  useEffect(() => {
+    if (!windowInteraction) return
+    const handlePointerMove = (event: PointerEvent) => {
+      const active = interactionRef.current
+      if (!active) return
+      const dx = event.clientX - active.startClientX
+      const dy = event.clientY - active.startClientY
+      const { startRect, kind } = active
+      if (kind === 'drag') {
+        setWindowRect(clampWindowRect({
+          ...startRect,
+          x: startRect.x + dx,
+          y: startRect.y + dy,
+        }))
+        return
+      }
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      let { x, y, width, height } = startRect
+      if (kind.includes('e')) {
+        width = Math.min(vw - x - WINDOW_MARGIN, Math.max(MIN_TAVERN_WIDTH, startRect.width + dx))
+      }
+      if (kind.includes('s')) {
+        height = Math.min(vh - y - WINDOW_MARGIN, Math.max(MIN_TAVERN_HEIGHT, startRect.height + dy))
+      }
+      if (kind.includes('w')) {
+        const right = startRect.x + startRect.width
+        const nextX = Math.max(WINDOW_MARGIN, Math.min(right - MIN_TAVERN_WIDTH, startRect.x + dx))
+        x = nextX
+        width = right - nextX
+      }
+      if (kind.includes('n')) {
+        const bottom = startRect.y + startRect.height
+        const nextY = Math.max(WINDOW_MARGIN, Math.min(bottom - MIN_TAVERN_HEIGHT, startRect.y + dy))
+        y = nextY
+        height = bottom - nextY
+      }
+      setWindowRect({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) })
+    }
+    const handlePointerUp = () => {
+      interactionRef.current = null
+      setWindowInteraction(null)
+    }
+    window.addEventListener('pointermove', handlePointerMove)
+    window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointercancel', handlePointerUp)
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove)
+      window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerUp)
+    }
+  }, [windowInteraction])
+
+  const startWindowDrag = useCallback((event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return
+    if ((event.target as HTMLElement).closest('button, input, select, textarea, a, nav')) return
+    event.preventDefault()
+    interactionRef.current = {
+      kind: 'drag',
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startRect: windowRect,
+    }
+    setWindowInteraction('drag')
+  }, [windowRect])
+
+  const startWindowResize = useCallback((direction: ResizeDirection) => (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    interactionRef.current = {
+      kind: direction,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      startRect: windowRect,
+    }
+    setWindowInteraction(direction)
+  }, [windowRect])
+
   const processedEventIds = () => world.events.map((event) => event.id).slice(-500)
-
-  const beginScenarioEditing = (scenario: WorldScenarioRuntime) => {
-    const resumeAfterEditing = scenario.enabled !== false
-    const draft = resumeAfterEditing ? { ...scenario, enabled: false } : scenario
-    if (resumeAfterEditing) onUpdateScenario(draft)
-    setScenarioEditSession({ baseline: draft, draft, resumeAfterEditing, past: [], future: [] })
-    setConfirmDeleteScenarioId('')
-    setConfirmCloseEditor(false)
-  }
-
-  const closeScenarioEditing = (save: boolean) => {
-    if (!scenarioEditSession) return
-    const currentScenario = world.scenarios.find((scenario) => scenario.id === scenarioEditSession.draft.id)
-    if (save) {
-      onUpdateScenario({
-        ...scenarioEditSession.draft,
-        enabled: scenarioEditSession.resumeAfterEditing || scenarioEditSession.draft.enabled,
-        ...(scenarioEditSession.resumeAfterEditing ? { processedEventIds: processedEventIds() } : {}),
-      })
-    } else if (scenarioEditSession.resumeAfterEditing && currentScenario) {
-      onUpdateScenario({
-        ...currentScenario,
-        enabled: true,
-        processedEventIds: processedEventIds(),
-      })
-    }
-    setScenarioEditSession(null)
-    setConfirmCloseEditor(false)
-  }
-
-  const requestCloseTavern = () => {
-    if (!scenarioEditSession) {
-      onClose()
-      return
-    }
-    if (scenarioDraftChanged && !confirmCloseEditor) {
-      setConfirmCloseEditor(true)
-      return
-    }
-    closeScenarioEditing(false)
-    onClose()
-  }
 
   useEffect(() => {
     if (world.entities.some((entity) => entity.id === selectedEntityId)) return
@@ -162,15 +250,31 @@ export const WorldTavern = ({
   }
 
   return (
-    <div className="modal-backdrop" role="presentation" onMouseDown={requestCloseTavern}>
+    <div className="tavern-window-layer" role="presentation">
       <section
-        className={`tavern-modal${editingScenarioId ? ' is-authoring' : ''}`}
+        className={`tavern-modal tavern-floating-window${tab === 'story' ? ' is-authoring' : ''}${windowInteraction ? ' is-interacting' : ''}`}
         role="dialog"
-        aria-modal="true"
+        aria-modal="false"
         aria-labelledby="tavern-title"
-        onMouseDown={(event) => event.stopPropagation()}
+        style={{
+          left: `${windowRect.x}px`,
+          top: `${windowRect.y}px`,
+          width: `${windowRect.width}px`,
+          height: `${windowRect.height}px`,
+        }}
       >
-        <header>
+        {RESIZE_HANDLES.map((direction) => (
+          <div
+            key={direction}
+            className={`tavern-resize-handle tavern-resize-${direction}`}
+            aria-hidden="true"
+            onPointerDown={startWindowResize(direction)}
+          />
+        ))}
+        <header
+          className={`tavern-window-header${windowInteraction === 'drag' ? ' is-dragging' : ''}`}
+          onPointerDown={startWindowDrag}
+        >
           <div>
             <h2 id="tavern-title"><Beer size={20} />{t('tavern.title')}</h2>
             <p>
@@ -200,18 +304,13 @@ export const WorldTavern = ({
               ))}
             </nav>
             <button
-              className={`icon-button tavern-close-button${confirmCloseEditor ? ' confirm' : ''}`}
+              className="icon-button tavern-close-button"
               type="button"
-              aria-label={confirmCloseEditor
-                ? (zh ? '再次点击放弃修改并关闭' : 'Click again to discard and close')
-                : t('common.close')}
-              title={confirmCloseEditor
-                ? (zh ? '再次点击放弃修改并关闭' : 'Click again to discard and close')
-                : t('common.close')}
-              onClick={requestCloseTavern}
+              aria-label={t('common.close')}
+              title={t('common.close')}
+              onClick={onClose}
             >
               <X size={18} />
-              {confirmCloseEditor && <span>{zh ? '放弃并关闭' : 'Discard & close'}</span>}
             </button>
           </div>
         </header>
@@ -270,264 +369,60 @@ export const WorldTavern = ({
             </aside>
           )}
 
-          <div className={`tavern-content tavern-view-${tab}${editingScenarioId ? ' is-authoring' : ''}`}>
+          <div className={`tavern-content tavern-view-${tab}${tab === 'story' ? ' is-authoring' : ''}`}>
             {tab === 'story' && (
-              <>
-                <section className="tavern-story-intro">
-                  <div>
-                    <h3>{zh ? '当前剧情' : 'Current Story'}</h3>
-                    <p>{zh ? '直接进入对话与角色互动，或在右侧管理自定义剧本。' : 'Jump into dialogue with characters, or manage custom story flows.'}</p>
-                  </div>
-                  <div className="tavern-story-actions">
-                    <button
-                      type="button"
-                      className={`tavern-manage-toggle${manageStories ? ' active' : ''}`}
-                      onClick={() => {
-                        if (manageStories && scenarioEditSession) {
-                          closeScenarioEditing(false)
-                        }
-                        setManageStories((current) => !current)
-                      }}
-                    >
-                      <Pencil size={14} />
-                      {manageStories ? (zh ? '完成管理' : 'Done') : (zh ? '管理剧情' : 'Manage')}
-                    </button>
-                    <button type="button" className="primary" disabled={livingCount === 0} onClick={onContinueStory}>
-                      <Play size={14} />{zh ? '进入剧情对话' : 'Open Dialogue'}
-                    </button>
-                  </div>
-                </section>
-
-                {manageStories && (
-                  <div className="tavern-manage-bar">
-                    <span>{zh ? `共 ${world.scenarios.length} 条剧情` : `${world.scenarios.length} stories`}</span>
-                    <button
-                      type="button"
-                      disabled={Boolean(scenarioEditSession)}
-                      onClick={() => {
-                        const scenario = createWorldScenarioFlow(
-                          world.scenarios,
-                          world.entities.map((entity) => entity.id),
-                          world.events.map((event) => event.id),
-                          locale,
-                        )
-                        onAddScenario(scenario)
-                        setScenarioEditSession({
-                          baseline: scenario,
-                          draft: scenario,
-                          resumeAfterEditing: false,
-                          past: [],
-                          future: [],
-                        })
-                        setConfirmCloseEditor(false)
-                      }}
-                    >
-                      <Plus size={14} />{zh ? '新建剧情' : 'New Story'}
-                    </button>
-                  </div>
-                )}
-
-                {world.scenarios.map((scenario) => {
-                  const completedCount = scenario.stages.filter((stage) => stage.status === 'completed').length
-                  const hasActiveNode = scenario.stages.some((stage) => stage.status === 'active')
-                  const runtimeStatus = getWorldScenarioRuntimeStatus(scenario, editingScenarioId === scenario.id)
-                  const performanceActive = Boolean(scenario.activeDialogue || scenario.activeTimeline || scenario.pendingAi)
-                  const statusLabel = runtimeStatus === 'authoring'
-                    ? (zh ? '编辑中' : 'Editing')
-                    : runtimeStatus === 'paused'
-                      ? (completedCount === 0 ? (zh ? '未启用' : 'Draft') : (zh ? '已暂停' : 'Paused'))
-                      : runtimeStatus === 'completed'
-                        ? (zh ? '已完成' : 'Completed')
-                        : (zh ? '进行中' : 'Active')
-
-                  return (
-                    <section className={`tavern-quest${scenario.enabled === false ? ' paused' : ''}`} key={scenario.id}>
-                      <header>
-                        <div>
-                          <h3><BookOpen size={15} />{scenario.title}</h3>
-                          {scenario.description && <p>{scenario.description}</p>}
-                        </div>
-                        <div className="tavern-quest-actions">
-                          <span className={`tavern-flow-status${scenario.enabled === false ? ' paused' : hasActiveNode ? ' active' : ' completed'}`}>{statusLabel}</span>
-                          <strong>{t('tavern.questProgress', { completed: completedCount, total: scenario.stages.length })}</strong>
-                          {manageStories && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={performanceActive || !hasActiveNode || Boolean(scenarioEditSession)}
-                                onClick={() => onUpdateScenario({
-                                  ...scenario,
-                                  enabled: scenario.enabled === false,
-                                  ...(scenario.enabled === false ? { processedEventIds: processedEventIds() } : {}),
-                                })}
-                              >
-                                {scenario.enabled === false ? <Play size={13} /> : <Pause size={13} />}
-                                {scenario.enabled === false ? (zh ? '启用' : 'Enable') : (zh ? '暂停' : 'Pause')}
-                              </button>
-                              {!hasActiveNode && (
-                                <button
-                                  type="button"
-                                  disabled={Boolean(scenarioEditSession)}
-                                  onClick={() => onUpdateScenario(resetWorldScenarioFlow(
-                                    scenario,
-                                    world.events.map((event) => event.id),
-                                  ))}
-                                >
-                                  <RotateCcw size={13} />{zh ? '重开' : 'Restart'}
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                className={editingScenarioId === scenario.id ? 'active' : ''}
-                                disabled={performanceActive || (Boolean(scenarioEditSession) && editingScenarioId !== scenario.id)}
-                                onClick={() => {
-                                  if (editingScenarioId === scenario.id) return
-                                  beginScenarioEditing(scenario)
-                                }}
-                              >
-                                <Pencil size={13} />{editingScenarioId === scenario.id ? (zh ? '编辑中' : 'Editing') : (zh ? '编辑' : 'Edit')}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={Boolean(scenarioEditSession)}
-                                onClick={() => {
-                                  const copied = duplicateWorldScenarioFlow(
-                                    scenario,
-                                    world.scenarios,
-                                    world.events.map((event) => event.id),
-                                    locale,
-                                  )
-                                  onAddScenario(copied)
-                                  setScenarioEditSession({
-                                    baseline: copied,
-                                    draft: copied,
-                                    resumeAfterEditing: false,
-                                    past: [],
-                                    future: [],
-                                  })
-                                  setConfirmCloseEditor(false)
-                                }}
-                              >
-                                <Copy size={13} />{zh ? '复制' : 'Copy'}
-                              </button>
-                              <button
-                                type="button"
-                                className={confirmDeleteScenarioId === scenario.id ? 'danger confirm' : 'danger'}
-                                disabled={performanceActive || Boolean(scenarioEditSession)}
-                                onClick={() => {
-                                  if (confirmDeleteScenarioId !== scenario.id) {
-                                    setConfirmDeleteScenarioId(scenario.id)
-                                    return
-                                  }
-                                  onDeleteScenario(scenario.id)
-                                  setConfirmDeleteScenarioId('')
-                                }}
-                              >
-                                <Trash2 size={13} />{confirmDeleteScenarioId === scenario.id ? (zh ? '确认' : 'Confirm') : (zh ? '删除' : 'Delete')}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </header>
-                      <ol>
-                        {scenario.stages.filter((stage) => manageStories || stage.status === 'active').map((stage) => (
-                          <li key={stage.id} className={stage.status}>
-                            {stage.status === 'completed'
-                              ? <CheckCircle2 size={16} />
-                              : stage.status === 'active' ? <Circle size={16} /> : <LockKeyhole size={15} />}
-                            <div>
-                              <strong>{stage.title}</strong>
-                              <span>{stage.description}</span>
-                            </div>
-                            {stage.status === 'active' && <small>{t('tavern.currentObjective')}</small>}
-                          </li>
-                        ))}
-                      </ol>
-                      {scenario.outcomeId && (
-                        <div className="tavern-scenario-outcome">
-                          {zh ? '结局' : 'Outcome'} · {scenario.stages.flatMap((stage) => stage.branches ?? []).find((branch) => branch.id === scenario.outcomeId)?.title ?? scenario.outcomeId}
-                        </div>
-                      )}
-                      {manageStories && editingScenarioId === scenario.id && !scenario.activeDialogue && (
-                        <>
-                          <div className="scenario-edit-session-bar">
-                            <span className={scenarioDraftChanged ? 'dirty' : ''}>
-                              {scenarioDraftChanged ? (zh ? '有未保存修改' : 'Unsaved changes') : (zh ? '草稿未修改' : 'No changes')}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={!scenarioEditSession?.past.length}
-                              onClick={() => setScenarioEditSession((current) => {
-                                if (!current) return current
-                                const previous = current.past.at(-1)
-                                return previous ? { ...current, draft: previous, past: current.past.slice(0, -1), future: [current.draft, ...current.future].slice(0, 40) } : current
-                              })}
-                            >
-                              {zh ? '撤销' : 'Undo'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={!scenarioEditSession?.future.length}
-                              onClick={() => setScenarioEditSession((current) => {
-                                if (!current) return current
-                                const next = current.future[0]
-                                return next ? { ...current, draft: next, past: [...current.past, current.draft].slice(-40), future: current.future.slice(1) } : current
-                              })}
-                            >
-                              {zh ? '重做' : 'Redo'}
-                            </button>
-                            <button type="button" onClick={() => closeScenarioEditing(false)}>
-                              <X size={13} />{zh ? '取消' : 'Cancel'}
-                            </button>
-                            <button
-                              type="button"
-                              className="primary"
-                              disabled={!scenarioDraftChanged || scenarioDraftErrorCount > 0}
-                              title={scenarioDraftErrorCount > 0
-                                ? (zh ? `请先修复 ${scenarioDraftErrorCount} 个错误` : `Fix ${scenarioDraftErrorCount} error(s) first`)
-                                : undefined}
-                              onClick={() => closeScenarioEditing(true)}
-                            >
-                              <Save size={13} />{zh ? '保存' : 'Save'}
-                            </button>
-                          </div>
-                          {scenarioEditSession && (
-                            <WorldScenarioEditor
-                              scenario={scenarioEditSession.draft}
-                              entities={world.entities}
-                              structures={structures}
-                              bricks={bricks}
-                              hiddenTargets={world.hiddenTargets}
-                              llmConfigured={llmConfigured}
-                              locale={locale}
-                              onChange={(draft) => {
-                                setScenarioEditSession((current) => current && JSON.stringify(current.draft) !== JSON.stringify(draft) ? {
-                                  ...current,
-                                  draft,
-                                  past: [...current.past, current.draft].slice(-40),
-                                  future: [],
-                                } : current)
-                                setConfirmCloseEditor(false)
-                              }}
-                              onSetTargetVisibility={onSetTargetVisibility}
-                              onPlaytestStage={(draft, stageId) => {
-                                onPlaytestStage(draft, stageId)
-                                setScenarioEditSession(null)
-                              }}
-                            />
-                          )}
-                        </>
-                      )}
-                    </section>
+              <WorldScenarioEditor
+                scenarios={world.scenarios}
+                entities={world.entities}
+                structures={structures}
+                bricks={bricks}
+                hiddenTargets={world.hiddenTargets}
+                llmConfigured={llmConfigured}
+                locale={locale}
+                canContinueStory={livingCount > 0}
+                onContinueStory={onContinueStory}
+                onUpdateScenario={onUpdateScenario}
+                onAddScenario={() => {
+                  const scenario = createWorldScenarioFlow(
+                    world.scenarios,
+                    world.entities.map((entity) => entity.id),
+                    world.events.map((event) => event.id),
+                    locale,
                   )
-                })}
-
-                {world.scenarios.length === 0 && (
-                  <p className="tavern-empty-state">
-                    {zh ? '当前场景没有预设剧本，点击「进入剧情对话」即可自由互动。' : 'No preset story yet. Click Open Dialogue to interact freely.'}
-                  </p>
-                )}
-              </>
+                  onAddScenario(scenario)
+                }}
+                onToggleScenarioEnabled={(scenarioId) => {
+                  const scenario = world.scenarios.find((item) => item.id === scenarioId)
+                  if (!scenario) return
+                  onUpdateScenario({
+                    ...scenario,
+                    enabled: scenario.enabled === false,
+                    ...(scenario.enabled === false ? { processedEventIds: processedEventIds() } : {}),
+                  })
+                }}
+                onRestartScenario={(scenarioId) => {
+                  const scenario = world.scenarios.find((item) => item.id === scenarioId)
+                  if (!scenario) return
+                  onUpdateScenario(resetWorldScenarioFlow(
+                    scenario,
+                    world.events.map((event) => event.id),
+                  ))
+                }}
+                onDuplicateScenario={(scenarioId) => {
+                  const scenario = world.scenarios.find((item) => item.id === scenarioId)
+                  if (!scenario) return
+                  const copied = duplicateWorldScenarioFlow(
+                    scenario,
+                    world.scenarios,
+                    world.events.map((event) => event.id),
+                    locale,
+                  )
+                  onAddScenario(copied)
+                }}
+                onDeleteScenario={onDeleteScenario}
+                onSetTargetVisibility={onSetTargetVisibility}
+                onPlaytestStage={onPlaytestStage}
+              />
             )}
 
             {tab === 'character' && (

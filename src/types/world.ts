@@ -424,7 +424,20 @@ export type WorldScenarioStage = {
   actions?: WorldScenarioAction[]
   nextStageId?: string | null
   branches?: WorldScenarioBranch[]
+  position?: { x: number; y: number }
   completedAtSeconds?: number
+}
+
+export type WorldScenarioGroupColor = 'amber' | 'blue' | 'green' | 'purple'
+
+export type WorldScenarioGroup = {
+  id: string
+  title: string
+  color: WorldScenarioGroupColor
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 export type WorldScenarioRuntime = {
@@ -437,6 +450,7 @@ export type WorldScenarioRuntime = {
   mutexGroup?: string
   castEntityIds?: string[]
   stages: WorldScenarioStage[]
+  groups?: WorldScenarioGroup[]
   processedEventIds: string[]
   claimedEventIds?: string[]
   pendingAi?: WorldScenarioAiPendingState
@@ -524,6 +538,7 @@ export type WorldState = {
   narrative: WorldNarrativeState
   scenarios: WorldScenarioRuntime[]
   hiddenTargets: Array<Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>>
+  settings?: WorldSettings
 }
 
 export type WorldDirectorCheckpoint = Omit<WorldState, 'narrative'> & {

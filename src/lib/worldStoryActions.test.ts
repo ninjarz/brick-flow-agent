@@ -42,7 +42,7 @@ describe('player-facing story actions', () => {
     let world = beginDialogue(setup.world)
     const scenarioId = world.scenarios.find(candidate => candidate.activeDialogue)!.id
     for (let i = 0; i < 3; i++) world = advanceWorldScenarioDialogue(world, scenarioId)
-    expect(getWorldStoryActions(world, setup.plan.structures).map(action => action.label)).toEqual(['前往采石场查证', '邀请艾琳同行'])
+    expect(getWorldStoryActions(world, setup.plan.structures).map(action => action.label)).toEqual(['前往采石场查证', '邀请艾琳同行', '向玛拉打听使者来历'])
     expect((world.narrative.cluesByEntityId[world.entities.find(entity => entity.controller === 'player')!.id] ?? []).filter(clue => clue.id === 'gray-raven-broken-arrow')).toHaveLength(1)
     expect(advanceWorldScenarioDialogue(world, scenarioId)).toBe(world)
   })

@@ -19,9 +19,10 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Pencil, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
+import { PlayLocationCard } from './components/PlayLocationCard'
 import { WorldUnitRoster } from './components/WorldUnitRoster'
 import type { WorldCommandTargetOption } from './components/WorldEntityEditorPanel'
 import type { BrickSceneTransform, BrickSceneViewMode } from './components/BrickScene'
@@ -77,6 +78,7 @@ import { ldrawImportLimits, parseLDrawPlan } from './lib/ldrawPlan'
 import { getEffectiveInventory, loadInventoryOverrides, saveInventoryOverrides } from './lib/userInventory'
 import { importAssetPlanIncrementally } from './lib/incrementalAssetImport'
 import { addWorldScenario, startWorldScenario } from './lib/worldScenarioImport'
+import { resolveWorldSettings } from './lib/worldSettings'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios, getActiveWorldScenarioStages, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
 import { beginWorldScenarioPlaytest } from './lib/worldScenarioPlaytest'
@@ -344,7 +346,11 @@ function App() {
   const [isFileDragActive, setIsFileDragActive] = useState(false)
   const fileDragDepthRef = useRef(0)
   const [isStabilityLabOpen, setIsStabilityLabOpen] = useState(false)
-  const { worldSettings, updateWorldSettings, gravityCollapseEnabled, setGravityCollapseEnabled } = useWorldSettings()
+  const { worldSettings, updateWorldSettings, gravityCollapseEnabled } = useWorldSettings(world, editWorld)
+  const [workspaceMode, setWorkspaceMode] = useState<'edit' | 'play'>('edit')
+  const playModeSnapshotRef = useRef<{ plan: BuildPlan; world: WorldState; prompt: string } | undefined>(undefined)
+  const isPlayMode = isSharedScenarioPreview || workspaceMode === 'play'
+  const isImmersivePlayLocked = isPlayMode
   const [isTavernOpen, setIsTavernOpen] = useState(false)
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => worldSettings.autoOpenStoryDock)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
@@ -492,6 +498,20 @@ function App() {
     firstPersonHudStore.reset()
     clearDestructionHistory()
 
+    // 0. If currently in Play Mode with a pre-play snapshot, restore that exact snapshot
+    if (workspaceMode === 'play' && playModeSnapshotRef.current) {
+      const snap = playModeSnapshotRef.current
+      const restoredWorld = JSON.parse(JSON.stringify(snap.world)) as WorldState
+      restoredWorld.paused = true
+      restoredWorld.elapsedSeconds = 0
+      workspaceSession.replace({
+        plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
+        world: restoredWorld,
+        prompt: snap.prompt,
+      })
+      return
+    }
+
     // 1. If this is a built-in world scenario (even after page reload), rebuild it fresh so all buildings & units restore 100%
     const currentPlanId = planRef.current.id
     const currentPlanTitle = planRef.current.title
@@ -519,6 +539,8 @@ function App() {
     const snap = worldResetSnapshotRef.current
     if (snap && snap.planId === currentPlanId) {
       const restoredWorld = JSON.parse(JSON.stringify(snap.world)) as WorldState
+      restoredWorld.paused = true
+      restoredWorld.elapsedSeconds = 0
       restoredWorld.entities = restoredWorld.entities.map((entity) => ({
         ...entity,
         combat: { ...entity.combat, totals: undefined },
@@ -534,6 +556,7 @@ function App() {
     // 3. Final fallback: revive all entities at their home positions
     setWorld((current) => ({
       ...current,
+      paused: true,
       elapsedSeconds: 0,
       pendingImpacts: [],
       entities: current.entities.map((entity) => ({
@@ -548,7 +571,7 @@ function App() {
         combat: { cooldownRemainingSeconds: 0 },
       })),
     }))
-  }, [clearDestructionHistory, locale, planRef, setControlledWorldEntityId, setWorld, worldRef, workspaceSession])
+  }, [clearDestructionHistory, locale, planRef, setControlledWorldEntityId, setWorld, workspaceMode, worldRef, workspaceSession])
 
   useEffect(() => {
     if (world.hiddenTargets.length === 0) setShowHiddenScenarioObjects(false)
@@ -676,6 +699,17 @@ function App() {
   const selectBrick = useCallback((id: string, options?: { toggle?: boolean }) => {
     connectedSelectionRequest.current += 1
     setSelectedWorldEntityId('')
+    if (isPlayMode) {
+      const structure = id ? getBrickStructure(planRef.current, id) : undefined
+      if (structure) {
+        setSelectedId(id)
+        setSelectedGroupIds(structure.brickIds.length > 1 ? structure.brickIds : [])
+      } else {
+        setSelectedId('')
+        setSelectedGroupIds([])
+      }
+      return
+    }
     if (!options?.toggle || !id) {
       const structure = id ? getBrickStructure(planRef.current, id) : undefined
       setSelectedId(id)
@@ -686,7 +720,7 @@ function App() {
     const nextSelection = toggleBrickSelection(selectedId, selectedGroupIds, id)
     setSelectedId(nextSelection.selectedId)
     setSelectedGroupIds(nextSelection.selectedGroupIds)
-  }, [planRef, selectedGroupIds, selectedId])
+  }, [isPlayMode, planRef, selectedGroupIds, selectedId])
 
   const selectWorldEntity = useCallback((id: string) => {
     connectedSelectionRequest.current += 1
@@ -1106,7 +1140,7 @@ function App() {
 
   useWorldSimulationLoop({
     active: workspaceStorage.hydrated && !workspaceStorage.busy && !isLaunchingSharedScenario && !isPreparingSharedScenario
-      && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement,
+      && isPlayMode && world.entities.length > 0 && !world.paused && !placementSession && !worldEntityPlacement,
     enableAi: llmConfigComplete,
     readPlan: () => planRef.current,
     readWorld: () => worldRef.current,
@@ -1207,7 +1241,7 @@ function App() {
   }, [closeManual, isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImportDiagnosticsOpen, isManualOpen, isManualPreparing, isObjImportOpen, isPromptPreviewOpen, isStabilityLabOpen, isTavernOpen])
 
   useEffect(() => {
-    if (isSharedScenarioPreview) return
+    if (isSharedScenarioPreview || isImmersivePlayLocked) return
     const handleHistoryKeyDown = (event: KeyboardEvent) => {
       if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isStabilityLabOpen || isTavernOpen) return
       if (isTypingElement(event.target)) return
@@ -1228,7 +1262,7 @@ function App() {
 
     window.addEventListener('keydown', handleHistoryKeyDown)
     return () => window.removeEventListener('keydown', handleHistoryKeyDown)
-  }, [isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImportDiagnosticsOpen, isManualOpen, isManualPreparing, isObjImportOpen, isPromptPreviewOpen, isSharedScenarioPreview, isStabilityLabOpen, isTavernOpen, redoPlan, undoPlan])
+  }, [isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImmersivePlayLocked, isImportDiagnosticsOpen, isManualOpen, isManualPreparing, isObjImportOpen, isPromptPreviewOpen, isSharedScenarioPreview, isStabilityLabOpen, isTavernOpen, redoPlan, undoPlan])
 
 
   const handleImage = async (file?: File) => {
@@ -1832,6 +1866,7 @@ function App() {
   }
 
   const updateBrick = (updated: PlacedBrick) => {
+    if (isImmersivePlayLocked) return
     keyboardMove.current?.session.cancel()
     setPlan((current) => {
       const currentBrick = current.bricks.find((brick) => brick.id === updated.id)
@@ -1911,6 +1946,7 @@ function App() {
   }
 
   const beginNewBrickPlacement = (brickId: string, preferredColor?: BrickColor) => {
+    if (isImmersivePlayLocked) return
     const definition = brickById.get(brickId)
     if (!definition) return
     const inventory = getEffectiveInventory(brickId, definition.inventory, inventoryOverrides)
@@ -1953,6 +1989,7 @@ function App() {
   ), [planRef])
 
   const beginWorldEntityPlacement = useCallback((definitionId: string, options?: { continuous?: boolean }) => {
+    if (isImmersivePlayLocked) return
     const definition = worldEntityDefinitionById.get(definitionId)
     if (!definition) return
     const template = copyWorldEntityToClipboard(createWorldEntity(localizeWorldEntityDefinition(definition, locale), {
@@ -1972,7 +2009,7 @@ function App() {
       count: npcPlacementBatchCount,
       continuous: options?.continuous ?? true,
     })
-  }, [buildNpcPlacementBatch, locale, npcPlacementBatchCount, npcPlacementFaction, setPlacementSession, worldRef])
+  }, [buildNpcPlacementBatch, isImmersivePlayLocked, locale, npcPlacementBatchCount, npcPlacementFaction, setPlacementSession, worldRef])
 
   const handleNpcPlacementFactionChange = useCallback((faction: WorldEntityFactionOption) => {
     setNpcPlacementFaction(faction)
@@ -2333,11 +2370,12 @@ function App() {
   }, [])
 
   const updateWorldEntity = useCallback((updated: WorldEntity) => {
+    if (isImmersivePlayLocked) return
     editWorld((current) => ({
       ...current,
       entities: current.entities.map((entity) => entity.id === updated.id ? updated : entity),
     }))
-  }, [editWorld])
+  }, [editWorld, isImmersivePlayLocked])
 
   const updateWorldScenario = useCallback((updated: WorldState['scenarios'][number]) => {
     editWorld((current) => ({
@@ -2390,6 +2428,7 @@ function App() {
   }, [editWorld])
 
   const deleteWorldEntity = useCallback((entityId: string) => {
+    if (isImmersivePlayLocked) return
     editWorld((current) => {
       const withoutPartyMembership = leaveWorldParty(current, entityId)
       return {
@@ -2399,7 +2438,7 @@ function App() {
     })
     setSelectedWorldEntityId((current) => current === entityId ? '' : current)
     setControlledWorldEntityId((current) => current === entityId ? '' : current)
-  }, [editWorld, setControlledWorldEntityId])
+  }, [editWorld, isImmersivePlayLocked, setControlledWorldEntityId])
 
   const issuePlayerWorldCommand = useCallback((entityId: string, command: WorldEntityCommand) => {
     const currentWorld = worldRef.current
@@ -3045,7 +3084,15 @@ function App() {
   useEffect(() => () => window.clearTimeout(clipboardNoticeTimerRef.current), [])
 
   useEffect(() => {
-    if (isSharedScenarioPreview) return
+    if (!isImmersivePlayLocked) return
+    setPlacementSession(undefined)
+    setWorldEntityPlacement(undefined)
+    setSelectedId('')
+    setSelectedGroupIds([])
+  }, [isImmersivePlayLocked, setPlacementSession])
+
+  useEffect(() => {
+    if (isSharedScenarioPreview || isImmersivePlayLocked) return
     const handleClipboardKeyDown = (event: KeyboardEvent) => {
       if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isStabilityLabOpen || isTavernOpen) return
       if (activeControlledWorldEntityId) return
@@ -3066,7 +3113,7 @@ function App() {
 
     window.addEventListener('keydown', handleClipboardKeyDown)
     return () => window.removeEventListener('keydown', handleClipboardKeyDown)
-  }, [activeControlledWorldEntityId, beginClipboardPastePlacement, beginWorldEntityPastePlacement, copySelectedBricks, copySelectedWorldEntity, isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImportDiagnosticsOpen, isManualOpen, isObjImportOpen, isPromptPreviewOpen, isSharedScenarioPreview, isStabilityLabOpen, isTavernOpen])
+  }, [activeControlledWorldEntityId, beginClipboardPastePlacement, beginWorldEntityPastePlacement, copySelectedBricks, copySelectedWorldEntity, isAssetLibraryOpen, isConfigOpen, isGuideOpen, isImmersivePlayLocked, isImportDiagnosticsOpen, isManualOpen, isObjImportOpen, isPromptPreviewOpen, isSharedScenarioPreview, isStabilityLabOpen, isTavernOpen])
 
   useEffect(() => {
     if (!placementSession && !worldEntityPlacement) return
@@ -3244,6 +3291,7 @@ function App() {
   }
 
   const deleteSelected = () => {
+    if (isImmersivePlayLocked) return
     if (!selectedBrick) return
     const selectionIds = activeSelectedIds.length > 0 ? activeSelectedIds : [selectedBrick.id]
     const selectionIdSet = new Set(selectionIds)
@@ -3503,7 +3551,8 @@ function App() {
     setWorldEntityPlacement(undefined)
     setAssetImportFrameVersion((version) => version + 1)
     setIsAssetLibraryOpen(false)
-    if (mode === 'start' && worldSettings.autoOpenStoryDock && Boolean(scenario.scenario)) {
+    const targetWorldSettings = resolveWorldSettings(result.world)
+    if (mode === 'start' && targetWorldSettings.autoOpenStoryDock && Boolean(scenario.scenario)) {
       setIsWorldStoryDockOpen(true)
       setStoryDockOpenRequest(request => request + 1)
     } else if (mode === 'start') {
@@ -3678,8 +3727,57 @@ function App() {
     }
   }
 
+  const enterPlayMode = useCallback(() => {
+    if (workspaceMode === 'play') return
+    playModeSnapshotRef.current = {
+      plan: JSON.parse(JSON.stringify(planRef.current)) as BuildPlan,
+      world: JSON.parse(JSON.stringify(worldRef.current)) as WorldState,
+      prompt: promptRef.current,
+    }
+    setPlacementSession(undefined)
+    setWorldEntityPlacement(undefined)
+    setSelectedId('')
+    setSelectedGroupIds([])
+    setShowHiddenScenarioObjects(false)
+    setWorkspaceMode('play')
+    setWorld((current) => ({ ...current, paused: false }))
+  }, [planRef, promptRef, setPlacementSession, setWorld, workspaceMode, worldRef])
+
+  const exitPlayMode = useCallback(() => {
+    if (workspaceMode !== 'play') return
+    setBattleFocus(undefined)
+    setControlledWorldEntityId('')
+    firstPersonHudStore.reset()
+    setIsContinuousAiDirectorEnabled(false)
+    stopTavernDirector()
+    clearDestructionHistory()
+    setSelectedId('')
+    setSelectedGroupIds([])
+    setSelectedWorldEntityId('')
+    const snapshot = playModeSnapshotRef.current
+    playModeSnapshotRef.current = undefined
+    if (snapshot) {
+      workspaceSession.replace({
+        plan: JSON.parse(JSON.stringify(snapshot.plan)) as BuildPlan,
+        world: {
+          ...(JSON.parse(JSON.stringify(snapshot.world)) as WorldState),
+          paused: true,
+        },
+        prompt: snapshot.prompt,
+      })
+    } else {
+      setWorld((current) => ({ ...current, paused: true }))
+    }
+    setWorkspaceMode('edit')
+  }, [clearDestructionHistory, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
+
+  const playableHeroEntity = useMemo(() => (
+    world.entities.find((entity) => entity.id === selectedWorldEntityId && entity.controller === 'player' && entity.health > 0)
+    ?? world.entities.find((entity) => entity.controller === 'player' && entity.health > 0)
+  ), [selectedWorldEntityId, world.entities])
+
   return (
-    <main className={`app-shell${isSharedScenarioPreview ? ' app-shell--scenario-preview' : ''}`} data-workspace-storage={workspaceStorage.status}>
+    <main className={`app-shell${isSharedScenarioPreview ? ' app-shell--scenario-preview' : ''}${workspaceMode === 'play' && !isSharedScenarioPreview ? ' app-shell--play-mode' : ''}`} data-workspace-storage={workspaceStorage.status}>
       {!isSharedScenarioPreview && <WorkspaceStorageStatus {...workspaceStorage} />}
       {!isSharedScenarioPreview && isFileDragActive && (
         <div className="workspace-file-drop-overlay" role="status">
@@ -3696,7 +3794,7 @@ function App() {
             <output className="workspace-work-title" aria-label={t('asset.currentTitle')}>{plan.title || t('control.planNamePlaceholder')}</output>
           </div>
           <nav className="topbar-toolbars" aria-label={t('top.toolbar')}>
-            <section className="toolbar-group" aria-label={t('top.editingTools')}>
+            {workspaceMode === 'edit' && <section className="toolbar-group" aria-label={t('top.editingTools')}>
               <span className="toolbar-group-label">{t('top.editingTools')}</span>
               <div className="engine-actions">
                 <button
@@ -3759,7 +3857,7 @@ function App() {
                   <Trash2 size={18} />
                 </button>
               </div>
-            </section>
+            </section>}
 
             <section className="toolbar-group" aria-label={t('top.projectTools')}>
               <span className="toolbar-group-label">{t('top.projectTools')}</span>
@@ -3858,11 +3956,34 @@ function App() {
                   <X size={14} />{t('asset.exitScenarioPreview')}
                 </button>}
                 <span>{t('worldEntity.worldCount', { count: visibleWorldEntities.length })}</span>
+                {!isSharedScenarioPreview && world.entities.length > 0 && (
+                  <div className="workspace-mode-switch" role="group" aria-label={locale === 'zh-CN' ? '工作区模式' : 'Workspace mode'}>
+                    <button
+                      type="button"
+                      className={workspaceMode === 'edit' ? 'active' : ''}
+                      aria-pressed={workspaceMode === 'edit'}
+                      title={workspaceMode === 'play' ? (locale === 'zh-CN' ? '退出游玩并自动还原开玩前的编辑快照' : 'Exit play mode and restore pre-play snapshot') : undefined}
+                      onClick={exitPlayMode}
+                    >
+                      <Pencil size={13} />
+                      {locale === 'zh-CN' ? '编辑' : 'Edit'}
+                    </button>
+                    <button
+                      type="button"
+                      className={workspaceMode === 'play' ? 'active is-play' : 'is-play'}
+                      aria-pressed={workspaceMode === 'play'}
+                      onClick={enterPlayMode}
+                    >
+                      <Play size={13} />
+                      {locale === 'zh-CN' ? '游玩' : 'Play'}
+                    </button>
+                  </div>
+                )}
                 {world.entities.length > 0 && (
                   <>
                     {visibleWorldEntities.length > 0 && !viewerFullscreen && (!sharedScenarioPlaying || activeWorldScenarios.length > 0) && (
                       <>
-                        <button
+                        {isPlayMode && <button
                           type="button"
                           className={isWorldStoryDockOpen ? 'active' : ''}
                           aria-pressed={isWorldStoryDockOpen}
@@ -3876,7 +3997,7 @@ function App() {
                         >
                           <MessageCircle size={14} />
                           {locale === 'zh-CN' ? '剧情' : 'Story'}
-                        </button>
+                        </button>}
                         <button
                           type="button"
                           aria-label={t('top.tavern')}
@@ -3900,39 +4021,30 @@ function App() {
                       {battleResultLabel ? <Trophy size={14} /> : <Globe2 size={14} />}
                       {battleResultLabel ?? t('worldEntity.roster')}
                     </button>
-                    {!sharedScenarioPlaying && <button
-                      type="button"
-                      className={gravityCollapseEnabled ? 'world-authoring-reveal active' : undefined}
-                      aria-pressed={gravityCollapseEnabled}
-                      aria-label={locale === 'zh-CN' ? '重力坍塌：未支撑砖块自动坠落' : 'Gravity collapse: unsupported bricks fall'}
-                      title={locale === 'zh-CN' ? '开启后，世界运行时未支撑的红色悬空砖块将自动坠落（暂停或搭建时不影响）' : 'When enabled and running, unsupported red bricks detach and fall'}
-                      onClick={() => setGravityCollapseEnabled((enabled) => !enabled)}
-                    >
-                      <Boxes size={14} />
-                      {locale === 'zh-CN' ? '重力坍塌' : 'Gravity'}
-                    </button>}
-                    <button
-                      type="button"
-                      disabled={isPreparingSharedScenario}
-                      aria-label={isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
-                      title={isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}
-                      onClick={() => setWorld((current) => ({ ...current, paused: !current.paused }))}
-                    >
-                      {world.paused ? <Play size={14} /> : <Pause size={14} />}
-                      <span className="scenario-preview-compact-label">{isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? t('worldEntity.resume') : t('worldEntity.pause')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={locale === 'zh-CN' ? '重置世界与建筑' : 'Reset world and bricks'}
-                      title={locale === 'zh-CN' ? '重置角色状态并复原战损建筑' : 'Reset characters and restore destroyed bricks'}
-                      onClick={resetWorldScene}
-                    >
-                      <RotateCcw size={14} />
-                      <span className="scenario-preview-compact-label">{locale === 'zh-CN' ? '重置' : 'Reset'}</span>
-                    </button>
+                    {isPlayMode && <>
+                      <button
+                        type="button"
+                        disabled={isPreparingSharedScenario}
+                        aria-label={isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? (world.elapsedSeconds > 0 ? t('worldEntity.resume') : t('worldEntity.start')) : t('worldEntity.pause')}
+                        title={isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? (world.elapsedSeconds > 0 ? t('worldEntity.resume') : t('worldEntity.start')) : t('worldEntity.pause')}
+                        onClick={() => setWorld((current) => ({ ...current, paused: !current.paused }))}
+                      >
+                        {world.paused ? <Play size={14} /> : <Pause size={14} />}
+                        <span className="scenario-preview-compact-label">{isPreparingSharedScenario ? t('asset.preparingScenarioPreview') : world.paused ? (world.elapsedSeconds > 0 ? t('worldEntity.resume') : t('worldEntity.start')) : t('worldEntity.pause')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={locale === 'zh-CN' ? '重置世界与建筑' : 'Reset world and bricks'}
+                        title={locale === 'zh-CN' ? '重置角色状态并复原战损建筑' : 'Reset characters and restore destroyed bricks'}
+                        onClick={resetWorldScene}
+                      >
+                        <RotateCcw size={14} />
+                        <span className="scenario-preview-compact-label">{locale === 'zh-CN' ? '重置' : 'Reset'}</span>
+                      </button>
+                    </>}
                   </>
                 )}
-                {!sharedScenarioPlaying && world.hiddenTargets.length > 0 && (
+                {!isPlayMode && world.hiddenTargets.length > 0 && (
                   <button
                     className={`world-authoring-reveal${showHiddenScenarioObjects ? ' active' : ''}`}
                     type="button"
@@ -4149,7 +4261,7 @@ function App() {
               worldEvents={world.events}
               worldStructures={plan.structures}
               worldElapsedSeconds={world.elapsedSeconds}
-              worldPaused={world.paused || isPreparingSharedScenario}
+              worldPaused={world.paused || isPreparingSharedScenario || !isPlayMode}
               hiddenBrickIds={hiddenScenarioBrickIds}
               hiddenWorldEntityIds={hiddenScenarioEntityIds}
               showHiddenObjects={showHiddenScenarioObjects}
@@ -4182,19 +4294,19 @@ function App() {
               placementGhostOffset={placementGhostOffset}
               placementSourceBrickIds={placementSourceBrickIds}
               placementActive={Boolean(placementSession || worldEntityPlacement)}
-              onSelect={sharedScenarioPlaying || generationPreview || activeControlledWorldEntityId ? () => undefined : selectBrick}
-              onSelectConnected={sharedScenarioPlaying || generationPreview || activeControlledWorldEntityId ? undefined : selectConnectedGroup}
+              onSelect={generationPreview || activeControlledWorldEntityId ? () => undefined : selectBrick}
+              onSelectConnected={isPlayMode || generationPreview || activeControlledWorldEntityId ? undefined : selectConnectedGroup}
               onSelectWorldEntity={activeControlledWorldEntityId ? undefined : selectWorldEntity}
               onPlacementPointChange={updatePlacementPoint}
               onConfirmPlacement={confirmActivePlacement}
               onCancelPlacement={cancelPlacement}
-              onBeginDragSelected={sharedScenarioPlaying || activeControlledWorldEntityId ? undefined : beginSelectedPlacement}
+              onBeginDragSelected={isPlayMode || activeControlledWorldEntityId ? undefined : beginSelectedPlacement}
               analysisPaused={isGenerating || Boolean(keyboardTransforms) || Boolean(activeControlledWorldEntityId)}
               transformsByBrickId={keyboardTransforms}
               onEndNudge={endKeyboardMove}
               onNudgeSelected={nudgeSelected}
               onRotateSelected={rotateSelected}
-              keyboardEnabled={!isGenerating && !isConfigOpen && !isGuideOpen && !isPromptPreviewOpen && !isAssetLibraryOpen && !isObjImportOpen && !isImportDiagnosticsOpen && !isManualOpen && !isStabilityLabOpen && !isTavernOpen}
+              keyboardEnabled={!isPlayMode && !isGenerating && !isConfigOpen && !isGuideOpen && !isPromptPreviewOpen && !isAssetLibraryOpen && !isObjImportOpen && !isImportDiagnosticsOpen && !isManualOpen && !isStabilityLabOpen}
               onDeleteSelected={deleteSelected}
             />
           </Suspense>
@@ -4241,7 +4353,7 @@ function App() {
               />
             </Suspense>
           )}
-          {!isSharedScenarioPreview && <BrickEditorPanel
+          {!isPlayMode && <BrickEditorPanel
             plan={plan}
             selectedBrick={selectedBrick}
             selectedCount={selectedBatchCount}
@@ -4255,6 +4367,19 @@ function App() {
             onDissolveStructure={dissolveSelectedStructure}
             onClose={() => selectBrick('')}
           />}
+          {isPlayMode && selectedStructure && !selectedWorldEntity && !activeControlledWorldEntityId && (
+            <PlayLocationCard
+              structure={selectedStructure}
+              heroEntity={playableHeroEntity}
+              locale={locale}
+              onMoveHeroToStructure={(entityId, structureId) => {
+                const ok = issuePlayerWorldCommand(entityId, { type: 'move', target: { kind: 'structure', id: structureId } })
+                if (ok) setWorld((current) => ({ ...current, paused: false }))
+                return ok
+              }}
+              onClose={() => selectBrick('')}
+            />
+          )}
           {controlledWorldEntity && (
             <FirstPersonHudOverlay
               controlledEntity={controlledWorldEntity}
@@ -4279,6 +4404,7 @@ function App() {
               <WorldEntityEditorPanel
                 entity={selectedWorldEntity}
                 commandTargets={worldCommandTargets}
+                mode={isPlayMode ? 'play' : 'edit'}
                 onUpdate={updateWorldEntity}
                 onIssueCommand={issuePlayerWorldCommand}
                 onEnterThirdPerson={enterThirdPersonControl}
@@ -4289,7 +4415,7 @@ function App() {
           )}
         </div>
 
-        {!isSharedScenarioPreview && <BrickCountsPanel
+        {!isPlayMode && <BrickCountsPanel
           plan={plan}
           brickCounts={brickCounts}
           onAddBrick={beginNewBrickPlacement}
@@ -4300,7 +4426,7 @@ function App() {
         />}
       </section>
 
-      {!isSharedScenarioPreview && <ControlPanel
+      {!isPlayMode && <ControlPanel
         debugMode={debugMode}
         engineStatusLabel={t('control.engineStatus', { status: llmEngineStatusLabel })}
         engineStatusTone={llmEngineStatusTone}

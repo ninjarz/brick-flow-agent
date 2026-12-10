@@ -415,9 +415,7 @@ export const WorldStoryDock = ({
     ? world.entities.find(entity => entity.id === outcomeBranch.trigger.targetId)
     : undefined
   const recoveredActor = defeatedActor && defeatedActor.health > 0 ? defeatedActor : undefined
-  const outcomeTitle = recoveredActor && outcomeBranch?.id === 'gray-raven-retreat'
-    ? (locale === 'zh-CN' ? '本章结局 · 停战撤退' : 'Chapter outcome · Retreat')
-    : outcomeBranch?.title
+  const outcomeTitle = outcomeBranch?.title
   const storyActions = getWorldStoryActions(world, structures)
   const dialogueScenario = world.scenarios.find(scenario => scenario.enabled !== false && scenario.activeDialogue)
   const dialogueStage = dialogueScenario?.stages.find(stage => stage.id === dialogueScenario.activeDialogue?.stageId)

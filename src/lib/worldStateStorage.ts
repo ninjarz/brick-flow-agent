@@ -727,6 +727,9 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
               ? { nextStageId: null }
               : typeof stage.nextStageId === 'string' ? { nextStageId: stage.nextStageId } : {}),
             ...(branches?.length ? { branches } : {}),
+            ...(isRecord(stage.position) && isFiniteNumber(stage.position.x) && isFiniteNumber(stage.position.y)
+              ? { position: { x: Math.round(stage.position.x), y: Math.round(stage.position.y) } }
+              : {}),
             ...(isFiniteNumber(stage.completedAtSeconds) ? { completedAtSeconds: Math.max(0, stage.completedAtSeconds) } : {}),
           }]
         })
@@ -864,6 +867,32 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
             : {}),
           ...(castEntityIds.length ? { castEntityIds } : {}),
           stages: upgradedStages,
+          ...(Array.isArray(scenario.groups)
+            ? {
+                groups: scenario.groups.flatMap((group) => {
+                  if (
+                    !isRecord(group) ||
+                    typeof group.id !== 'string' ||
+                    typeof group.title !== 'string' ||
+                    !isFiniteNumber(group.x) ||
+                    !isFiniteNumber(group.y) ||
+                    !isFiniteNumber(group.width) ||
+                    !isFiniteNumber(group.height)
+                  ) return []
+                  const color: 'amber' | 'blue' | 'green' | 'purple' =
+                    group.color === 'blue' || group.color === 'green' || group.color === 'purple' ? group.color : 'amber'
+                  return [{
+                    id: group.id.slice(0, 120),
+                    title: group.title.slice(0, 120),
+                    color,
+                    x: Math.round(group.x),
+                    y: Math.round(group.y),
+                    width: Math.max(220, Math.round(group.width)),
+                    height: Math.max(150, Math.round(group.height)),
+                  }]
+                }).slice(0, 24),
+              }
+            : {}),
           processedEventIds: Array.isArray(scenario.processedEventIds)
             ? scenario.processedEventIds.filter((id): id is string => typeof id === 'string').slice(-500)
             : [],
@@ -1078,6 +1107,14 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     : isRecord(value.siegeBattle) && typeof value.siegeBattle.assetId === 'string'
       ? value.siegeBattle.assetId.slice(0, 160)
       : undefined
+  const parsedSettings = isRecord(value.settings)
+    ? {
+        autoOpenStoryDock: typeof value.settings.autoOpenStoryDock === 'boolean' ? value.settings.autoOpenStoryDock : false,
+        gravityCollapseEnabled: typeof value.settings.gravityCollapseEnabled === 'boolean' ? value.settings.gravityCollapseEnabled : true,
+        showSpeechBubbles: typeof value.settings.showSpeechBubbles === 'boolean' ? value.settings.showSpeechBubbles : true,
+        showNameplates: typeof value.settings.showNameplates === 'boolean' ? value.settings.showNameplates : true,
+      }
+    : undefined
   return {
     id: typeof value.id === 'string' && value.id.trim() ? value.id.trim() : `world-${planId}`,
     planId,
@@ -1085,6 +1122,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     elapsedSeconds: isFiniteNumber(value.elapsedSeconds) ? Math.max(0, value.elapsedSeconds) : 0,
     paused: value.paused === true,
     ...(scenarioAssetId ? { scenarioAssetId } : {}),
+    ...(parsedSettings ? { settings: parsedSettings } : {}),
     entities: restoredEntities,
     parties,
     events: migratedEvents,

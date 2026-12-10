@@ -34,13 +34,14 @@ describe('world scenario import', () => {
 
     expect(result.plan.id).not.toBe(asset.plan.id)
     expect(result.world.planId).toBe(result.plan.id)
-    expect(result.world.entities).toHaveLength(4)
+    expect(result.world.entities).toHaveLength(6)
     expect(result.world.paused).toBe(true)
-    expect(result.world.narrative.stories[0].characterIds).toEqual(result.importedEntityIds)
-    expect(result.world.scenarios).toHaveLength(2)
+    expect(result.world.narrative.stories[0].characterIds).toEqual(result.importedEntityIds.slice(0, 4))
+    expect(result.world.scenarios).toHaveLength(3)
     expect(result.world.entities.every((entity) => entity.storylineId === result.world.scenarios[0].id)).toBe(true)
     expect(result.world.scenarios[0].castEntityIds).toEqual(result.importedEntityIds)
     expect(result.world.scenarios[1].castEntityIds).toEqual(result.importedEntityIds.slice(1, 3))
+    expect(result.world.scenarios[2].castEntityIds).toEqual([result.importedEntityIds[1], result.importedEntityIds[0]])
     expect(result.world.scenarios[1].stages[0].trigger).toMatchObject({
       actorId: result.importedEntityIds[1],
       targetId: result.importedEntityIds[2],
@@ -51,18 +52,28 @@ describe('world scenario import', () => {
       entityId: result.importedEntityIds[1],
       clueId: 'gray-raven-broken-arrow',
     })
-    expect(result.world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['active', 'locked', 'locked', 'locked', 'locked'])
+    expect(result.world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['active', 'locked', 'locked', 'locked', 'locked', 'locked'])
     expect(result.world.scenarios[0].stages[0].trigger.actorId).toBe(result.importedEntityIds[1])
     expect(result.world.scenarios[0].stages[0].trigger.targetId).toBe(result.importedEntityIds[2])
     expect(result.world.entities[1].controller).toBe('player')
     expect(result.world.entities[3].factionId).toBe('neutral')
     expect(result.world.entities[3]).toMatchObject({ health: 180, maxHealth: 180 })
-    expect(result.world.hiddenTargets).toHaveLength(2)
-    expect(result.world.hiddenTargets.every((target) => target.kind === 'structure')).toBe(true)
+    expect(result.world.hiddenTargets).toHaveLength(4)
+    expect(result.world.hiddenTargets.filter((target) => target.kind === 'structure')).toHaveLength(2)
+    expect(result.world.hiddenTargets.filter((target) => target.kind === 'entity')).toHaveLength(2)
     expect(result.plan.structures).toHaveLength(4)
     expect(result.world.hiddenTargets.every((target) => (
-      target.kind === 'structure' && result.plan.structures?.some((structure) => structure.id === target.id)
+      target.kind === 'structure'
+        ? result.plan.structures?.some((structure) => structure.id === target.id)
+        : result.world.entities.some((entity) => entity.id === target.id)
     ))).toBe(true)
+    for (const entity of result.world.entities) {
+      expect(isWorldEntityGroundPointBlockedByBricks(
+        entity,
+        { x: entity.transform.x, z: entity.transform.z },
+        result.plan.bricks,
+      )).toBe(false)
+    }
     expect(result.world.entities.flatMap((entity) => entity.commandQueue).some((command) => (
       'target' in command && command.target.kind === 'entity' && result.importedEntityIds.includes(command.target.id)
     ))).toBe(true)
@@ -108,12 +119,12 @@ describe('world scenario import', () => {
     expect(result.plan.id).toBe(currentPlan.id)
     expect(result.plan.bricks[0]).toBe(currentBrick)
     expect(result.world.entities[0]).toBe(existing)
-    expect(result.world.entities).toHaveLength(5)
-    expect(new Set(result.world.entities.map((entity) => entity.id)).size).toBe(5)
-    expect(new Set(result.world.entities.map((entity) => entity.name)).size).toBe(5)
+    expect(result.world.entities).toHaveLength(7)
+    expect(new Set(result.world.entities.map((entity) => entity.id)).size).toBe(7)
+    expect(new Set(result.world.entities.map((entity) => entity.name)).size).toBe(7)
     expect(result.world.narrative.stories.map((story) => story.id)).toContain('existing-story')
     expect(result.world.narrative.stories.at(-1)?.chapterNumber).toBeUndefined()
-    expect(result.world.scenarios).toHaveLength(2)
+    expect(result.world.scenarios).toHaveLength(3)
     expect(result.world.scenarios[0].stages.find(stage => stage.id.endsWith('stand-off'))?.actions).toContainEqual({
       type: 'issue-command',
       entityId: result.importedEntityIds[3],
@@ -133,18 +144,18 @@ describe('world scenario import', () => {
     expect(getBlockingBuildPlanIssues(validateBuildPlan(result.plan))).toEqual([])
   })
 
-  it('plays the Gray Raven investigation through confrontation and defense', () => {
+  it('plays the Gray Raven investigation through confrontation, defense, and survivor rescue', () => {
     const result = startWorldScenario(createDefaultWorldScenarios('zh-CN')[0], deterministicIds())!
-    const [, rolandId, eileenId, envoyId] = result.importedEntityIds
+    const [, rolandId, eileenId, envoyId, sentryId, survivorId] = result.importedEntityIds
     let world = advanceWorldScenarios({
       ...result.world,
       events: [{ id: 'investigated', timeSeconds: 2, type: 'interaction', actorId: rolandId, targetId: eileenId }],
     })
     expect(world.scenarios[0].activeDialogue?.lineIndex).toBe(0)
     world = finishDialogue(world)
-    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'active', 'locked', 'locked', 'locked'])
+    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'active', 'locked', 'locked', 'locked', 'locked'])
     expect(world.narrative.stories.at(-1)?.title).toContain('断箭')
-    expect(world.hiddenTargets).toHaveLength(1)
+    expect(world.hiddenTargets).toHaveLength(3)
 
     const quarry = result.plan.structures!.find(structure => structure.name === '旧采石场密门')!
     world = advanceWorldScenarios({
@@ -160,24 +171,37 @@ describe('world scenario import', () => {
     expect(world.entities.find((entity) => entity.id === envoyId)?.factionId).toBe('neutral')
     expect(world.entities.find((entity) => entity.id === rolandId)?.speech?.text).toContain('货封')
     world = finishDialogue(world)
-    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'completed', 'completed', 'active', 'locked'])
+    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'completed', 'completed', 'active', 'locked', 'locked'])
     expect(world.entities.find(entity => entity.id === envoyId)?.factionId).toBe('neutral')
+    expect(world.hiddenTargets).toEqual([{ kind: 'entity', id: survivorId }])
+
     world = advanceWorldScenarios({
       ...world,
       events: [...world.events, { id: 'fight', timeSeconds: 8, type: 'command-issued', commandType: 'attack', actorId: rolandId, targetId: envoyId }],
     })
     expect(world.entities.find((entity) => entity.id === envoyId)?.factionId).toBe('red')
+    expect(world.entities.find((entity) => entity.id === sentryId)?.factionId).toBe('red')
     expect(world.entities.find((entity) => entity.id === envoyId)?.commandQueue[0]).toEqual({
       type: 'attack', target: { kind: 'entity', id: rolandId },
     })
-    expect(world.hiddenTargets).toEqual([])
 
     world = advanceWorldScenarios({
       ...world,
       events: [...world.events, { id: 'defended', timeSeconds: 9, type: 'defeated', actorId: rolandId, targetId: envoyId }],
     })
-    expect(world.scenarios[0].stages.every((stage) => stage.status === 'completed')).toBe(true)
+    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'completed', 'completed', 'completed', 'completed', 'active'])
+    expect(world.hiddenTargets).toEqual([{ kind: 'entity', id: sentryId }])
     expect(world.narrative.stories.at(-1)?.title).toContain('黎明')
+
+    world = advanceWorldScenarios({
+      ...world,
+      events: [...world.events, { id: 'rescued', timeSeconds: 12, type: 'interaction', actorId: rolandId, targetId: survivorId }],
+    })
+    world = finishDialogue(world)
+    expect(world.scenarios[0].stages.every((stage) => stage.status === 'completed')).toBe(true)
+    expect(world.entities.find((entity) => entity.id === survivorId)?.factionId).toBe('blue')
+    expect(world.narrative.cluesByEntityId[rolandId]).toContainEqual(expect.objectContaining({ id: 'gray-raven-blackrock-ledger' }))
+    expect(world.narrative.stories.at(-1)?.title).toContain('账簿')
   })
 
   it('removes the Blackrock Envoy from combat when Roland falls', () => {
@@ -204,7 +228,7 @@ describe('world scenario import', () => {
         : entity),
       events: [{ id: 'roland-fell', timeSeconds: 9, type: 'defeated', actorId: envoyId, targetId: rolandId }],
     })
-    expect(world.scenarios[0].activeTimeline?.actionIndex).toBe(3)
+    expect(world.scenarios[0].activeTimeline?.actionIndex).toBe(5)
     world = advanceWorldScenarios({ ...world, elapsedSeconds: 2.5 })
 
     const envoy = world.entities.find((entity) => entity.id === envoyId)!

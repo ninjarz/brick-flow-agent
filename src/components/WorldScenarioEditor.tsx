@@ -1,5 +1,5 @@
-import { Bot, GitBranch, ListTree, Plus, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Bot, PanelRightClose, Plus, Settings2, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import type { WorldEntity, WorldEntityCommand, WorldEvent, WorldScenarioAction, WorldScenarioBranch, WorldScenarioCondition, WorldScenarioConditionGroup, WorldScenarioRuntime, WorldScenarioStage } from '../types/world'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 import { getVoxelInteractionKind } from '../lib/voxelBlockState'
@@ -8,20 +8,26 @@ import {
   addWorldScenarioStage,
   deleteWorldScenarioStage,
   duplicateWorldScenarioStage,
-  moveWorldScenarioStage,
   updateWorldScenarioStageTransition,
 } from '../lib/worldScenarioAuthoring'
 import { WorldScenarioFlowEditor } from './WorldScenarioFlowEditor'
 
 type Props = {
-  scenario: WorldScenarioRuntime
+  scenarios: WorldScenarioRuntime[]
   entities: WorldEntity[]
   structures: BrickStructure[]
   bricks: PlacedBrick[]
   hiddenTargets: Array<{ kind: 'entity' | 'brick' | 'structure'; id: string }>
   llmConfigured: boolean
   locale: 'zh-CN' | 'en-US'
-  onChange: (scenario: WorldScenarioRuntime) => void
+  canContinueStory: boolean
+  onContinueStory: () => void
+  onUpdateScenario: (scenario: WorldScenarioRuntime) => void
+  onAddScenario: () => void
+  onToggleScenarioEnabled: (scenarioId: string) => void
+  onRestartScenario: (scenarioId: string) => void
+  onDuplicateScenario: (scenarioId: string) => void
+  onDeleteScenario: (scenarioId: string) => void
   onSetTargetVisibility: (target: { kind: 'entity' | 'brick' | 'structure'; id: string }, visible: boolean) => void
   onPlaytestStage?: (scenario: WorldScenarioRuntime, stageId: string) => void
 }
@@ -53,18 +59,34 @@ const commandLabel = (type: WorldEntityCommand['type'], zh: boolean) => {
   return labels[type] ?? type
 }
 
-const makeCommand = (type: WorldEntityCommand['type'], targetId?: string): WorldEntityCommand => {
+const makeCommand = (
+  type: WorldEntityCommand['type'],
+  targetId?: string,
+  targetKind: 'entity' | 'structure' = 'entity',
+): WorldEntityCommand => {
   if (type === 'stop' || type === 'wander') return { type }
+  if (type === 'patrol') return { type, waypointIds: [] }
+  if ((type === 'move' || type === 'guard') && targetKind === 'structure') {
+    return { type, target: { kind: 'structure', id: targetId ?? '' } }
+  }
   const target = { kind: 'entity' as const, id: targetId ?? '' }
   if (type === 'attack') return { type, target }
   if (type === 'revive' || type === 'follow') return { type, target }
-  if (type === 'patrol') return { type, waypointIds: [] }
   return { type, target }
 }
 
-const getCommandTargetId = (command: WorldEntityCommand) => 'target' in command && command.target.kind === 'entity'
-  ? command.target.id
-  : ''
+const getCommandTargetValue = (command: WorldEntityCommand) => {
+  if (!('target' in command)) return ''
+  if (command.target.kind === 'entity') return `entity:${command.target.id}`
+  if (command.target.kind === 'structure') return `structure:${command.target.id}`
+  return ''
+}
+
+const parseCommandTargetValue = (value: string): { kind: 'entity' | 'structure'; id: string } => (
+  value.startsWith('structure:')
+    ? { kind: 'structure', id: value.slice('structure:'.length) }
+    : { kind: 'entity', id: value.startsWith('entity:') ? value.slice('entity:'.length) : value }
+)
 
 const makeCondition = (
   type: WorldScenarioCondition['type'],
@@ -252,6 +274,7 @@ const ScenarioBranchContentEditor = ({
             )}
             {action.type === 'grant-clue' && <>
               <select value={action.entityId} onChange={(event) => patchAction(actionIndex, { ...action, entityId: event.target.value })}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
+              <input value={action.clue.id} placeholder={zh ? '线索 ID' : 'Clue ID'} title={zh ? '线索 ID（供条件引用）' : 'Clue ID (for condition matching)'} onChange={(event) => patchAction(actionIndex, { ...action, clue: { ...action.clue, id: event.target.value.trim() || action.clue.id } })} />
               <select value={action.clue.kind} onChange={(event) => patchAction(actionIndex, { ...action, clue: { ...action.clue, kind: event.target.value as 'fact' | 'rumor' | 'secret' } })}><option value="fact">{zh ? '事实' : 'Fact'}</option><option value="rumor">{zh ? '传闻' : 'Rumor'}</option><option value="secret">{zh ? '秘密' : 'Secret'}</option></select>
               <input type="number" min="0.05" max="1" step="0.05" value={action.clue.confidence} title={zh ? '可信度' : 'Confidence'} onChange={(event) => patchAction(actionIndex, { ...action, clue: { ...action.clue, confidence: Math.max(0.05, Math.min(1, Number(event.target.value) || 0.05)) } })} />
               <textarea rows={2} value={action.clue.text} placeholder={zh ? '角色获得的线索' : 'Clue learned by this character'} onChange={(event) => patchAction(actionIndex, { ...action, clue: { ...action.clue, text: event.target.value } })} />
@@ -259,8 +282,21 @@ const ScenarioBranchContentEditor = ({
             </>}
             {action.type === 'issue-command' && <>
               <select value={action.entityId} onChange={(event) => patchAction(actionIndex, { ...action, entityId: event.target.value })}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
-              <select value={action.command.type} onChange={(event) => patchAction(actionIndex, { ...action, command: makeCommand(event.target.value as WorldEntityCommand['type'], getCommandTargetId(action.command) || firstEntityId) })}>{commandTypes.map((type) => <option key={type} value={type}>{commandLabel(type, zh)}</option>)}</select>
-              {'target' in action.command && <select value={getCommandTargetId(action.command)} onChange={(event) => patchAction(actionIndex, { ...action, command: makeCommand(action.command.type, event.target.value) })}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>}
+              <select value={action.command.type} onChange={(event) => {
+                const parsed = parseCommandTargetValue(getCommandTargetValue(action.command) || `entity:${firstEntityId}`)
+                patchAction(actionIndex, { ...action, command: makeCommand(event.target.value as WorldEntityCommand['type'], parsed.id, parsed.kind) })
+              }}>{commandTypes.map((type) => <option key={type} value={type}>{commandLabel(type, zh)}</option>)}</select>
+              {'target' in action.command && (
+                <select value={getCommandTargetValue(action.command)} onChange={(event) => {
+                  const parsed = parseCommandTargetValue(event.target.value)
+                  patchAction(actionIndex, { ...action, command: makeCommand(action.command.type, parsed.id, parsed.kind) })
+                }}>
+                  <optgroup label={zh ? '角色' : 'Characters'}>{entities.map((entity) => <option key={entity.id} value={`entity:${entity.id}`}>{entity.name}</option>)}</optgroup>
+                  {(action.command.type === 'move' || action.command.type === 'guard') && structures.length > 0 && (
+                    <optgroup label={zh ? '建筑' : 'Structures'}>{structures.map((structure) => <option key={structure.id} value={`structure:${structure.id}`}>{structure.name}</option>)}</optgroup>
+                  )}
+                </select>
+              )}
             </>}
             {action.type === 'set-visibility' && <>
               <select value={action.target.kind} onChange={(event) => {
@@ -313,119 +349,354 @@ const ScenarioBranchContentEditor = ({
   )
 }
 
-export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hiddenTargets, llmConfigured, locale, onChange, onSetTargetVisibility, onPlaytestStage }: Props) => {
+export const WorldScenarioEditor = ({
+  scenarios,
+  entities,
+  structures,
+  bricks,
+  hiddenTargets,
+  llmConfigured,
+  locale,
+  canContinueStory,
+  onContinueStory,
+  onUpdateScenario,
+  onAddScenario,
+  onToggleScenarioEnabled,
+  onRestartScenario,
+  onDuplicateScenario,
+  onDeleteScenario,
+  onSetTargetVisibility,
+  onPlaytestStage,
+}: Props) => {
   const zh = locale === 'zh-CN'
-  const [editorMode, setEditorMode] = useState<'flow' | 'form'>('flow')
+  const [inspectorTab, setInspectorTab] = useState<'node' | 'flow'>('node')
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [selectedScenarioId, setSelectedScenarioId] = useState(() => scenarios[0]?.id ?? '')
+  const scenario = scenarios.find((item) => item.id === selectedScenarioId) ?? scenarios[0]
   const [selectedStageId, setSelectedStageId] = useState(
-    () => scenario.stages.find((stage) => stage.status === 'active')?.id ?? scenario.stages[0]?.id ?? '',
+    () => scenario?.stages.find((stage) => stage.status === 'active')?.id ?? scenario?.stages[0]?.id ?? '',
   )
+
   useEffect(() => {
-    if (scenario.stages.some((stage) => stage.id === selectedStageId)) return
-    setSelectedStageId(scenario.stages.find((stage) => stage.status === 'active')?.id ?? scenario.stages[0]?.id ?? '')
-  }, [scenario.stages, selectedStageId])
-  const patchScenario = (patch: Partial<WorldScenarioRuntime>) => onChange({ ...scenario, ...patch, authoringVersion: 3 })
-  const patchStage = (stageIndex: number, patch: Partial<WorldScenarioStage>) => patchScenario({
-    stages: scenario.stages.map((stage, index) => index === stageIndex ? { ...stage, ...patch } : stage),
-  })
+    if (scenarios.length === 0) {
+      if (selectedScenarioId) setSelectedScenarioId('')
+      if (selectedStageId) setSelectedStageId('')
+      return
+    }
+    if (!scenarios.some((item) => item.id === selectedScenarioId)) {
+      const first = scenarios[0]
+      setSelectedScenarioId(first.id)
+      setSelectedStageId(first.stages.find((stage) => stage.status === 'active')?.id ?? first.stages[0]?.id ?? '')
+      return
+    }
+    if (scenario && !scenario.stages.some((stage) => stage.id === selectedStageId)) {
+      setSelectedStageId(scenario.stages.find((stage) => stage.status === 'active')?.id ?? scenario.stages[0]?.id ?? '')
+    }
+  }, [scenario, scenarios, selectedScenarioId, selectedStageId])
+
+  const getScenarioById = (scenarioId: string) => scenarios.find((item) => item.id === scenarioId)
+
+  const patchScenarioById = (scenarioId: string, patch: Partial<WorldScenarioRuntime>) => {
+    const target = getScenarioById(scenarioId)
+    if (!target) return
+    onUpdateScenario({ ...target, ...patch, authoringVersion: 3 })
+  }
+
+  const patchScenario = (patch: Partial<WorldScenarioRuntime>) => {
+    if (!scenario) return
+    onUpdateScenario({ ...scenario, ...patch, authoringVersion: 3 })
+  }
+
+  const patchStage = (stageIndex: number, patch: Partial<WorldScenarioStage>) => {
+    if (!scenario) return
+    patchScenario({
+      stages: scenario.stages.map((stage, index) => index === stageIndex ? { ...stage, ...patch } : stage),
+    })
+  }
+
   const firstEntityId = entities[0]?.id ?? ''
   const interactiveBricks = bricks.filter((brick) => getVoxelInteractionKind(brick))
   const hiddenTargetKeys = new Set(hiddenTargets.map((target) => `${target.kind}:${target.id}`))
-  const validationIssues = validateWorldScenario(scenario, {
-    entityIds: entities.map((entity) => entity.id),
-    structureIds: structures.map((structure) => structure.id),
-    brickIds: bricks.map((brick) => brick.id),
-  })
+
+  const issuesByScenarioId = useMemo(() => {
+    const entityIds = entities.map((entity) => entity.id)
+    const structureIds = structures.map((structure) => structure.id)
+    const brickIds = bricks.map((brick) => brick.id)
+    const map: Record<string, WorldScenarioValidationIssue[]> = {}
+    for (const item of scenarios) {
+      map[item.id] = validateWorldScenario(item, { entityIds, structureIds, brickIds })
+    }
+    return map
+  }, [bricks, entities, scenarios, structures])
+
+  const validationIssues = scenario ? (issuesByScenarioId[scenario.id] ?? []) : []
   const validationErrorCount = validationIssues.filter((issue) => issue.severity === 'error').length
-  const visibleStages = editorMode === 'flow'
-    ? scenario.stages.filter((stage) => stage.id === selectedStageId)
-    : scenario.stages
+  const visibleStages = scenario ? scenario.stages.filter((stage) => stage.id === selectedStageId) : []
 
   return (
-    <div className="scenario-editor">
-      <div className="scenario-editor-grid">
-        <label>{zh ? '流程名称' : 'Flow title'}<input value={scenario.title} onChange={(event) => patchScenario({ title: event.target.value })} /></label>
-        <label>{zh ? '流程简介' : 'Description'}<input value={scenario.description} onChange={(event) => patchScenario({ description: event.target.value })} /></label>
-        <label>{zh ? '演出优先级' : 'Playback priority'}<input type="number" min="-100" max="100" value={scenario.priority ?? 0} onChange={(event) => patchScenario({ priority: Math.max(-100, Math.min(100, Math.floor(Number(event.target.value) || 0))) })} /></label>
-        <label>{zh ? '互斥组（可选）' : 'Mutex group (optional)'}<input value={scenario.mutexGroup ?? ''} placeholder={zh ? '同组流程不会重复消费同一事件' : 'Same group shares event claims'} onChange={(event) => patchScenario({ mutexGroup: event.target.value || undefined })} /></label>
-      </div>
-      <div className="scenario-editor-mode" role="group" aria-label={zh ? '剧情编辑模式' : 'Scenario editor mode'}>
-        <button type="button" className={editorMode === 'flow' ? 'active' : ''} aria-pressed={editorMode === 'flow'} onClick={() => setEditorMode('flow')}><GitBranch size={14} />{zh ? '流程图' : 'Flowchart'}</button>
-        <button type="button" className={editorMode === 'form' ? 'active' : ''} aria-pressed={editorMode === 'form'} onClick={() => setEditorMode('form')}><ListTree size={14} />{zh ? '完整表单' : 'Full form'}</button>
-      </div>
-      {editorMode === 'flow' && (
+    <div className={`scenario-editor scenario-editor-studio${inspectorOpen && scenario ? '' : ' inspector-collapsed'}`}>
+      <div className="scenario-studio-canvas">
         <WorldScenarioFlowEditor
-          scenario={scenario}
+          scenarios={scenarios}
+          selectedScenarioId={scenario?.id ?? ''}
           selectedStageId={selectedStageId}
-          issues={validationIssues}
+          issuesByScenarioId={issuesByScenarioId}
           locale={locale}
-          onSelectStage={setSelectedStageId}
-          onAddStage={() => {
-            const result = addWorldScenarioStage(scenario, locale)
-            setSelectedStageId(result.stageId)
-            onChange({ ...result.scenario, authoringVersion: 3 })
+          inspectorOpen={inspectorOpen}
+          canContinueStory={canContinueStory}
+          onToggleInspector={() => setInspectorOpen((open) => !open)}
+          onContinueStory={onContinueStory}
+          onSelectScenario={(scenarioId) => {
+            setSelectedScenarioId(scenarioId)
+            const target = getScenarioById(scenarioId)
+            if (target && !target.stages.some((stage) => stage.id === selectedStageId)) {
+              setSelectedStageId(target.stages.find((stage) => stage.status === 'active')?.id ?? target.stages[0]?.id ?? '')
+            }
+            setInspectorTab('flow')
+            setInspectorOpen(true)
           }}
-          onDuplicateStage={() => {
-            const result = duplicateWorldScenarioStage(scenario, selectedStageId, locale)
-            if (!result) return
-            setSelectedStageId(result.stageId)
-            onChange({ ...result.scenario, authoringVersion: 3 })
+          onSelectStage={(scenarioId, stageId) => {
+            setSelectedScenarioId(scenarioId)
+            setSelectedStageId(stageId)
+            setInspectorTab('node')
           }}
-          onDeleteStage={() => {
-            const result = deleteWorldScenarioStage(scenario, selectedStageId)
+          onAddScenario={() => {
+            onAddScenario()
+            setInspectorTab('flow')
+          }}
+          onRenameScenario={(scenarioId, title) => patchScenarioById(scenarioId, { title })}
+          onToggleScenarioEnabled={onToggleScenarioEnabled}
+          onRestartScenario={onRestartScenario}
+          onDuplicateScenario={onDuplicateScenario}
+          onDeleteScenario={onDeleteScenario}
+          onAddStage={(scenarioId, position) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            const result = addWorldScenarioStage(target, locale)
+            const stages = position
+              ? result.scenario.stages.map((stage) => stage.id === result.stageId ? { ...stage, position } : stage)
+              : result.scenario.stages
+            setSelectedScenarioId(scenarioId)
+            setSelectedStageId(result.stageId)
+            setInspectorTab('node')
+            setInspectorOpen(true)
+            onUpdateScenario({ ...result.scenario, stages, authoringVersion: 3 })
+          }}
+          onDuplicateStage={(scenarioId, stageId) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            const result = duplicateWorldScenarioStage(target, stageId, locale)
             if (!result) return
+            const sourceStage = target.stages.find((stage) => stage.id === stageId)
+            const stages = sourceStage?.position
+              ? result.scenario.stages.map((stage) => stage.id === result.stageId
+                  ? { ...stage, position: { x: sourceStage.position!.x + 40, y: sourceStage.position!.y + 40 } }
+                  : stage)
+              : result.scenario.stages
+            setSelectedScenarioId(scenarioId)
+            setSelectedStageId(result.stageId)
+            onUpdateScenario({ ...result.scenario, stages, authoringVersion: 3 })
+          }}
+          onDeleteStage={(scenarioId, stageId) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            const result = deleteWorldScenarioStage(target, stageId)
+            if (!result) return
+            setSelectedScenarioId(scenarioId)
             setSelectedStageId(result.selectedStageId)
-            onChange({ ...result.scenario, authoringVersion: 3 })
+            onUpdateScenario({ ...result.scenario, authoringVersion: 3 })
           }}
-          onMoveStage={(direction) => onChange({
-            ...moveWorldScenarioStage(scenario, selectedStageId, direction),
-            authoringVersion: 3,
-          })}
-          onPlaytestStage={onPlaytestStage ? (stageId) => onPlaytestStage(scenario, stageId) : undefined}
+          onUpdateStagePositions={(scenarioId, positions) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            patchScenarioById(scenarioId, {
+              stages: target.stages.map((stage) => positions[stage.id]
+                ? { ...stage, position: positions[stage.id] }
+                : stage),
+            })
+          }}
+          onRenameStage={(scenarioId, stageId, title) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            patchScenarioById(scenarioId, {
+              stages: target.stages.map((stage) => stage.id === stageId ? { ...stage, title } : stage),
+            })
+          }}
+          onConnectTransition={(scenarioId, sourceStageId, targetStageId, branchId) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            if (!branchId) {
+              onUpdateScenario({
+                ...updateWorldScenarioStageTransition(target, sourceStageId, targetStageId),
+                authoringVersion: 3,
+              })
+              return
+            }
+            patchScenarioById(scenarioId, {
+              stages: target.stages.map((stage) => stage.id === sourceStageId
+                ? {
+                    ...stage,
+                    branches: stage.branches?.map((branch) => branch.id === branchId
+                      ? { ...branch, nextStageId: targetStageId ?? undefined }
+                      : branch),
+                  }
+                : stage),
+            })
+          }}
+          onCreateConnectedStage={(scenarioId, sourceStageId, position, branchId) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            const result = addWorldScenarioStage(target, locale)
+            const newId = result.stageId
+            let nextScenario: WorldScenarioRuntime = {
+              ...result.scenario,
+              stages: result.scenario.stages.map((stage) => stage.id === newId ? { ...stage, position } : stage),
+            }
+            if (!branchId) {
+              nextScenario = updateWorldScenarioStageTransition(nextScenario, sourceStageId, newId)
+            } else {
+              nextScenario = {
+                ...nextScenario,
+                stages: nextScenario.stages.map((stage) => stage.id === sourceStageId
+                  ? {
+                      ...stage,
+                      branches: stage.branches?.map((branch) => branch.id === branchId
+                        ? { ...branch, nextStageId: newId }
+                        : branch),
+                    }
+                  : stage),
+              }
+            }
+            setSelectedScenarioId(scenarioId)
+            setSelectedStageId(newId)
+            setInspectorTab('node')
+            setInspectorOpen(true)
+            onUpdateScenario({ ...nextScenario, authoringVersion: 3 })
+          }}
+          onAddBranch={(scenarioId, stageId) => {
+            const target = getScenarioById(scenarioId)
+            if (!target) return
+            patchScenarioById(scenarioId, {
+              stages: target.stages.map((stage) => stage.id === stageId
+                ? {
+                    ...stage,
+                    branches: [
+                      ...(stage.branches ?? []),
+                      {
+                        id: `branch-${Date.now()}`,
+                        title: zh ? `分支 ${(stage.branches?.length ?? 0) + 1}` : `Branch ${(stage.branches?.length ?? 0) + 1}`,
+                        trigger: { eventType: 'interaction', actorId: firstEntityId || undefined },
+                      },
+                    ],
+                  }
+                : stage),
+            })
+            setSelectedScenarioId(scenarioId)
+            setSelectedStageId(stageId)
+            setInspectorTab('node')
+            setInspectorOpen(true)
+          }}
+          onUpdateGroups={(scenarioId, groups) => patchScenarioById(scenarioId, { groups: groups.length > 0 ? groups : undefined })}
+          onPlaytestStage={onPlaytestStage ? (scenarioId, stageId) => {
+            const target = getScenarioById(scenarioId)
+            if (target) onPlaytestStage(target, stageId)
+          } : undefined}
         />
-      )}
-      <section className={`scenario-validation-summary${validationErrorCount > 0 ? ' has-errors' : ''}`} aria-live="polite">
-        <header>
-          <strong>{validationIssues.length === 0
-            ? (zh ? '剧情结构检查通过' : 'Scenario structure is valid')
-            : (zh ? `发现 ${validationIssues.length} 个创作问题` : `${validationIssues.length} authoring issue(s)`)}</strong>
-          {validationIssues.length > 0 && <small>{zh ? `${validationErrorCount} 个错误 · ${validationIssues.length - validationErrorCount} 个提醒` : `${validationErrorCount} error(s) · ${validationIssues.length - validationErrorCount} warning(s)`}</small>}
-        </header>
-        {validationIssues.length > 0 && (
-          <ol>
-            {validationIssues.map((issue, issueIndex) => (
-              <li className={issue.severity} key={`${issue.code}-${issue.stageIndex ?? 'scenario'}-${issue.branchIndex ?? ''}-${issue.referenceId ?? ''}-${issueIndex}`}>
-                {issue.stageIndex === undefined
-                  ? <span>{formatValidationIssue(issue, scenario, zh)}</span>
-                  : <a
-                      href={editorMode === 'flow' ? `#scenario-flow-stage-${issue.stageIndex}` : `#scenario-stage-${issue.stageIndex}`}
-                      onClick={() => {
-                        if (editorMode === 'flow') setSelectedStageId(scenario.stages[issue.stageIndex!]?.id ?? selectedStageId)
-                      }}
-                    >
-                      {formatValidationIssue(issue, scenario, zh)}
-                    </a>}
-              </li>
-            ))}
-          </ol>
-        )}
-      </section>
-      <div className="scenario-editor-section scenario-revealables">
-        <header><strong>{zh ? '登场对象' : 'Revealable objects'}</strong><small>{zh ? '隐藏对象在游玩时不显示、不碰撞、也不会执行 AI；可用场景上方的“显影”按钮查看和编辑幽灵。' : 'Hidden objects do not render, collide, or run AI during play. Use Reveal above the scene to edit their ghosts.'}</small></header>
-        <div>
-          {entities.map((entity) => {
-            const hidden = hiddenTargetKeys.has(`entity:${entity.id}`)
-            return <button type="button" className={hidden ? 'hidden' : ''} key={entity.id} onClick={() => onSetTargetVisibility({ kind: 'entity', id: entity.id }, hidden)}>{entity.name}<small>{hidden ? (zh ? '隐藏' : 'Hidden') : (zh ? '显示' : 'Visible')}</small></button>
-          })}
-          {structures.map((structure) => {
-            const hidden = hiddenTargetKeys.has(`structure:${structure.id}`)
-            return <button type="button" className={hidden ? 'hidden' : ''} key={structure.id} onClick={() => onSetTargetVisibility({ kind: 'structure', id: structure.id }, hidden)}>{structure.name}<small>{hidden ? (zh ? '隐藏建筑' : 'Hidden structure') : (zh ? '显示建筑' : 'Visible structure')} · #{structure.id.slice(-5)}</small></button>
-          })}
-        </div>
       </div>
-      {visibleStages.map((stage) => {
-        const stageIndex = scenario.stages.findIndex((candidate) => candidate.id === stage.id)
-        return (
-        <details id={`scenario-stage-${stageIndex}`} key={`${stage.id}-${stageIndex}`} open={editorMode === 'flow' || stage.status === 'active'}>
+      {scenario && inspectorOpen && (
+      <aside className="scenario-studio-inspector" aria-label={zh ? '节点与流程检查器' : 'Node and flow inspector'}>
+        <header className="scenario-inspector-header">
+          <div className="scenario-inspector-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === 'node'}
+              className={inspectorTab === 'node' ? 'active' : ''}
+              onClick={() => setInspectorTab('node')}
+            >
+              <SlidersHorizontal size={13} />
+              {zh ? '节点属性' : 'Node'}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={inspectorTab === 'flow'}
+              className={inspectorTab === 'flow' ? 'active' : ''}
+              onClick={() => setInspectorTab('flow')}
+            >
+              <Settings2 size={13} />
+              {zh ? '流程设置' : 'Flow'}
+              {validationIssues.length > 0 && (
+                <b className={validationErrorCount > 0 ? 'error' : 'warning'}>{validationIssues.length}</b>
+              )}
+            </button>
+          </div>
+          <button
+            type="button"
+            className="icon-button scenario-inspector-toggle"
+            title={zh ? '收起右侧属性栏' : 'Collapse inspector'}
+            aria-label={zh ? '收起右侧属性栏' : 'Collapse inspector'}
+            onClick={() => setInspectorOpen(false)}
+          >
+            <PanelRightClose size={16} />
+          </button>
+        </header>
+        <div className="scenario-inspector-body">
+            {inspectorTab === 'flow' ? (
+              <>
+                <div className="scenario-editor-grid">
+                  <label>{zh ? '流程名称' : 'Flow title'}<input value={scenario.title} onChange={(event) => patchScenario({ title: event.target.value })} /></label>
+                  <label>{zh ? '流程简介' : 'Description'}<input value={scenario.description} onChange={(event) => patchScenario({ description: event.target.value })} /></label>
+                  <label>{zh ? '演出优先级' : 'Playback priority'}<input type="number" min="-100" max="100" value={scenario.priority ?? 0} onChange={(event) => patchScenario({ priority: Math.max(-100, Math.min(100, Math.floor(Number(event.target.value) || 0))) })} /></label>
+                  <label>{zh ? '互斥组（可选）' : 'Mutex group (optional)'}<input value={scenario.mutexGroup ?? ''} placeholder={zh ? '同组流程不会重复消费同一事件' : 'Same group shares event claims'} onChange={(event) => patchScenario({ mutexGroup: event.target.value || undefined })} /></label>
+                </div>
+                <section className={`scenario-validation-summary${validationErrorCount > 0 ? ' has-errors' : ''}`} aria-live="polite">
+                  <header>
+                    <strong>{validationIssues.length === 0
+                      ? (zh ? '剧情结构检查通过' : 'Scenario structure is valid')
+                      : (zh ? `发现 ${validationIssues.length} 个创作问题` : `${validationIssues.length} authoring issue(s)`)}</strong>
+                    {validationIssues.length > 0 && <small>{zh ? `${validationErrorCount} 个错误 · ${validationIssues.length - validationErrorCount} 个提醒` : `${validationErrorCount} error(s) · ${validationIssues.length - validationErrorCount} warning(s)`}</small>}
+                  </header>
+                  {validationIssues.length > 0 && (
+                    <ol>
+                      {validationIssues.map((issue, issueIndex) => (
+                        <li className={issue.severity} key={`${issue.code}-${issue.stageIndex ?? 'scenario'}-${issue.branchIndex ?? ''}-${issue.referenceId ?? ''}-${issueIndex}`}>
+                          {issue.stageIndex === undefined
+                            ? <span>{formatValidationIssue(issue, scenario, zh)}</span>
+                            : <a
+                                href={`#scenario-flow-stage-${issue.stageIndex}`}
+                                onClick={(event) => {
+                                  event.preventDefault()
+                                  setSelectedStageId(scenario.stages[issue.stageIndex!]?.id ?? selectedStageId)
+                                  setInspectorTab('node')
+                                }}
+                              >
+                                {formatValidationIssue(issue, scenario, zh)}
+                              </a>}
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </section>
+                <div className="scenario-editor-section scenario-revealables">
+                  <header><strong>{zh ? '登场对象' : 'Revealable objects'}</strong><small>{zh ? '隐藏对象在游玩时不显示、不碰撞、也不会执行 AI；可用场景上方的“显影”按钮查看和编辑幽灵。' : 'Hidden objects do not render, collide, or run AI during play. Use Reveal above the scene to edit their ghosts.'}</small></header>
+                  <div>
+                    {entities.map((entity) => {
+                      const hidden = hiddenTargetKeys.has(`entity:${entity.id}`)
+                      return <button type="button" className={hidden ? 'hidden' : ''} key={entity.id} onClick={() => onSetTargetVisibility({ kind: 'entity', id: entity.id }, hidden)}>{entity.name}<small>{hidden ? (zh ? '隐藏' : 'Hidden') : (zh ? '显示' : 'Visible')}</small></button>
+                    })}
+                    {structures.map((structure) => {
+                      const hidden = hiddenTargetKeys.has(`structure:${structure.id}`)
+                      return <button type="button" className={hidden ? 'hidden' : ''} key={structure.id} onClick={() => onSetTargetVisibility({ kind: 'structure', id: structure.id }, hidden)}>{structure.name}<small>{hidden ? (zh ? '隐藏建筑' : 'Hidden structure') : (zh ? '显示建筑' : 'Visible structure')} · #{structure.id.slice(-5)}</small></button>
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              visibleStages.map((stage) => {
+                const stageIndex = scenario.stages.findIndex((candidate) => candidate.id === stage.id)
+                return (
+                  <details id={`scenario-stage-${stageIndex}`} key={`${stage.id}-${stageIndex}`} open>
           <summary>{stageIndex + 1}. {stage.title} · {zh ? ({ locked: '等待进入', active: '等待触发', completed: '已完成' }[stage.status]) : stage.status}</summary>
           <div className="scenario-stage-editor">
             <div className="scenario-editor-grid">
@@ -437,7 +708,7 @@ export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hi
                   onChange={(event) => {
                     const value = event.target.value
                     const nextStageId = value === '__auto__' ? undefined : value === '__end__' ? null : value
-                    onChange({
+                    onUpdateScenario({
                       ...updateWorldScenarioStageTransition(scenario, stage.id, nextStageId),
                       authoringVersion: 3,
                     })
@@ -449,10 +720,27 @@ export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hi
                 </select>
               </label>
               <label>{zh ? '触发事件' : 'Trigger event'}
-                <select value={stage.trigger.eventType} onChange={(event) => patchStage(stageIndex, { trigger: { ...stage.trigger, eventType: event.target.value as WorldEvent['type'] } })}>
+                <select value={stage.trigger.eventType} onChange={(event) => {
+                  const eventType = event.target.value as WorldEvent['type']
+                  patchStage(stageIndex, {
+                    trigger: {
+                      ...stage.trigger,
+                      eventType,
+                      commandType: eventType === 'command-complete' || eventType === 'command-issued' ? (stage.trigger.commandType ?? 'move') : undefined,
+                    },
+                  })
+                }}>
                   {triggerTypes.map((type) => <option key={type} value={type}>{triggerLabel(type, zh)}</option>)}
                 </select>
               </label>
+              {(stage.trigger.eventType === 'command-complete' || stage.trigger.eventType === 'command-issued') && (
+                <label>{zh ? '命令类型' : 'Command type'}
+                  <select value={stage.trigger.commandType ?? ''} onChange={(event) => patchStage(stageIndex, { trigger: { ...stage.trigger, commandType: (event.target.value || undefined) as WorldEntityCommand['type'] | undefined } })}>
+                    <option value="">{zh ? '任意命令' : 'Any command'}</option>
+                    {commandTypes.map((type) => <option key={type} value={type}>{commandLabel(type, zh)}</option>)}
+                  </select>
+                </label>
+              )}
               <label>{zh ? '发起者' : 'Actor'}
                 <select value={stage.trigger.actorId ?? ''} onChange={(event) => patchStage(stageIndex, { trigger: { ...stage.trigger, actorId: event.target.value || undefined } })}>
                   <option value="">{zh ? '任意单位' : 'Any entity'}</option>
@@ -462,7 +750,8 @@ export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hi
               <label>{zh ? '目标' : 'Target'}
                 <select value={stage.trigger.targetId ?? ''} onChange={(event) => patchStage(stageIndex, { trigger: { ...stage.trigger, targetId: event.target.value || undefined } })}>
                   <option value="">{zh ? '任意目标' : 'Any target'}</option>
-                  {entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
+                  <optgroup label={zh ? '角色' : 'Characters'}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</optgroup>
+                  {structures.length > 0 && <optgroup label={zh ? '建筑' : 'Structures'}>{structures.map((structure) => <option key={structure.id} value={structure.id}>{structure.name}</option>)}</optgroup>}
                 </select>
               </label>
               <label>{zh ? '最低好感（可选）' : 'Minimum affinity (optional)'}
@@ -643,6 +932,7 @@ export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hi
                   )}
                   {action.type === 'grant-clue' && <>
                     <select value={action.entityId} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, entityId: event.target.value } : item) })}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
+                    <input value={action.clue.id} placeholder={zh ? '线索 ID' : 'Clue ID'} title={zh ? '线索 ID（供条件引用）' : 'Clue ID (for condition matching)'} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, clue: { ...action.clue, id: event.target.value.trim() || action.clue.id } } : item) })} />
                     <select value={action.clue.kind} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, clue: { ...action.clue, kind: event.target.value as 'fact' | 'rumor' | 'secret' } } : item) })}><option value="fact">{zh ? '事实' : 'Fact'}</option><option value="rumor">{zh ? '传闻' : 'Rumor'}</option><option value="secret">{zh ? '秘密' : 'Secret'}</option></select>
                     <input type="number" min="0.05" max="1" step="0.05" value={action.clue.confidence} title={zh ? '可信度' : 'Confidence'} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, clue: { ...action.clue, confidence: Math.max(0.05, Math.min(1, Number(event.target.value) || 0.05)) } } : item) })} />
                     <textarea rows={2} value={action.clue.text} placeholder={zh ? '角色获得的线索' : 'Clue learned by this character'} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, clue: { ...action.clue, text: event.target.value } } : item) })} />
@@ -661,8 +951,21 @@ export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hi
                   </>}
                   {action.type === 'issue-command' && <>
                     <select value={action.entityId} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, entityId: event.target.value } : item) })}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
-                    <select value={action.command.type} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, command: makeCommand(event.target.value as WorldEntityCommand['type'], getCommandTargetId(action.command) || firstEntityId) } : item) })}>{commandTypes.map((type) => <option key={type} value={type}>{commandLabel(type, zh)}</option>)}</select>
-                    {'target' in action.command && <select value={getCommandTargetId(action.command)} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, command: makeCommand(action.command.type, event.target.value) } : item) })}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>}
+                    <select value={action.command.type} onChange={(event) => {
+                      const parsed = parseCommandTargetValue(getCommandTargetValue(action.command) || `entity:${firstEntityId}`)
+                      patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, command: makeCommand(event.target.value as WorldEntityCommand['type'], parsed.id, parsed.kind) } : item) })
+                    }}>{commandTypes.map((type) => <option key={type} value={type}>{commandLabel(type, zh)}</option>)}</select>
+                    {'target' in action.command && (
+                      <select value={getCommandTargetValue(action.command)} onChange={(event) => {
+                        const parsed = parseCommandTargetValue(event.target.value)
+                        patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, command: makeCommand(action.command.type, parsed.id, parsed.kind) } : item) })
+                      }}>
+                        <optgroup label={zh ? '角色' : 'Characters'}>{entities.map((entity) => <option key={entity.id} value={`entity:${entity.id}`}>{entity.name}</option>)}</optgroup>
+                        {(action.command.type === 'move' || action.command.type === 'guard') && structures.length > 0 && (
+                          <optgroup label={zh ? '建筑' : 'Structures'}>{structures.map((structure) => <option key={structure.id} value={`structure:${structure.id}`}>{structure.name}</option>)}</optgroup>
+                        )}
+                      </select>
+                    )}
                   </>}
                   {action.type === 'add-story' && <>
                     <input value={action.title} placeholder={zh ? '段落标题' : 'Passage title'} onChange={(event) => patchStage(stageIndex, { actions: stage.actions?.map((item, index) => index === actionIndex ? { ...action, title: event.target.value } : item) })} />
@@ -718,12 +1021,34 @@ export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hi
                         onChange={(event) => patchStage(stageIndex, { branches: stage.branches?.map((item, index) => index === branchIndex ? { ...item, aiGuidance: event.target.value } : item) })}
                       />
                     : <>
-                        <select value={branch.trigger.eventType} aria-label={zh ? '分支触发事件' : 'Branch trigger'} onChange={(event) => patchStage(stageIndex, { branches: stage.branches?.map((item, index) => index === branchIndex ? { ...item, trigger: { ...item.trigger, eventType: event.target.value as WorldEvent['type'] } } : item) })}>{triggerTypes.map((type) => <option key={type} value={type}>{triggerLabel(type, zh)}</option>)}</select>
+                        <select value={branch.trigger.eventType} aria-label={zh ? '分支触发事件' : 'Branch trigger'} onChange={(event) => {
+                          const eventType = event.target.value as WorldEvent['type']
+                          patchStage(stageIndex, {
+                            branches: stage.branches?.map((item, index) => index === branchIndex
+                              ? {
+                                  ...item,
+                                  trigger: {
+                                    ...item.trigger,
+                                    eventType,
+                                    commandType: eventType === 'command-complete' || eventType === 'command-issued' ? (item.trigger.commandType ?? 'move') : undefined,
+                                  },
+                                }
+                              : item),
+                          })
+                        }}>{triggerTypes.map((type) => <option key={type} value={type}>{triggerLabel(type, zh)}</option>)}</select>
+                        {(branch.trigger.eventType === 'command-complete' || branch.trigger.eventType === 'command-issued') && (
+                          <select value={branch.trigger.commandType ?? ''} aria-label={zh ? '分支命令类型' : 'Branch command type'} onChange={(event) => patchStage(stageIndex, { branches: stage.branches?.map((item, index) => index === branchIndex ? { ...item, trigger: { ...item.trigger, commandType: (event.target.value || undefined) as WorldEntityCommand['type'] | undefined } } : item) })}>
+                            <option value="">{zh ? '任意命令' : 'Any command'}</option>
+                            {commandTypes.map((type) => <option key={type} value={type}>{commandLabel(type, zh)}</option>)}
+                          </select>
+                        )}
                         <select value={branch.trigger.actorId ?? ''} aria-label={zh ? '分支发起者' : 'Branch actor'} onChange={(event) => patchStage(stageIndex, { branches: stage.branches?.map((item, index) => index === branchIndex ? { ...item, trigger: { ...item.trigger, actorId: event.target.value || undefined } } : item) })}>
                           <option value="">{zh ? '任意发起者' : 'Any actor'}</option>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
                         </select>
                         <select value={branch.trigger.targetId ?? ''} aria-label={zh ? '分支目标' : 'Branch target'} onChange={(event) => patchStage(stageIndex, { branches: stage.branches?.map((item, index) => index === branchIndex ? { ...item, trigger: { ...item.trigger, targetId: event.target.value || undefined } } : item) })}>
-                          <option value="">{zh ? '任意目标' : 'Any target'}</option>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}
+                          <option value="">{zh ? '任意目标' : 'Any target'}</option>
+                          <optgroup label={zh ? '角色' : 'Characters'}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</optgroup>
+                          {structures.length > 0 && <optgroup label={zh ? '建筑' : 'Structures'}>{structures.map((structure) => <option key={structure.id} value={structure.id}>{structure.name}</option>)}</optgroup>}
                         </select>
                         <input
                           type="number"
@@ -784,8 +1109,12 @@ export const WorldScenarioEditor = ({ scenario, entities, structures, bricks, hi
             </div>
           </div>
         </details>
-        )
-      })}
+                )
+              })
+            )}
+        </div>
+      </aside>
+      )}
     </div>
   )
 

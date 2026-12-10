@@ -1395,6 +1395,29 @@ const createConversationSpeech = (
   expiresAtSeconds: timeSeconds + conversationSpeechDurationSeconds,
 })
 
+const computeFacingRadians = (
+  from: { x: number; z: number },
+  to: { x: number; z: number },
+  fallback: number,
+): number => {
+  const dx = to.x - from.x
+  const dz = to.z - from.z
+  return dx * dx + dz * dz > 1e-4 ? Math.atan2(dx, dz) : fallback
+}
+
+const canTurnForConversation = (entity: WorldEntity): boolean => {
+  if (entity.health <= 0) return false
+  if (entity.behaviorState === 'attacking' || Boolean(entity.combat.attackTargetId)) return false
+  const cmdType = entity.activeCommand?.type
+  if (cmdType === 'attack' || cmdType === 'move' || cmdType === 'follow' || cmdType === 'patrol' || cmdType === 'revive') {
+    return false
+  }
+  if (entity.navigation.status === 'moving' && cmdType !== 'wander' && cmdType !== undefined) {
+    return false
+  }
+  return true
+}
+
 const normalizeAngleRadians = (value: number) => Math.atan2(Math.sin(value), Math.cos(value))
 
 const turnEntityToward = (
@@ -1772,6 +1795,55 @@ const tryTabsSteeringMove = (
       arrived: false,
     }
   }
+  const sidestepAngles = directBrickBlocked && allowWallSlide
+    ? (stableDirectionRadians(decisionKey(entity)) >= Math.PI ? [1.45, -1.45] : [-1.45, 1.45])
+    : []
+  for (let i = 0; i < sidestepAngles.length; i += 1) {
+    const angle = sidestepAngles[i]
+    const cosA = Math.cos(angle)
+    const sinA = Math.sin(angle)
+    const dirX = seekX * cosA - seekZ * sinA
+    const dirZ = seekX * sinA + seekZ * cosA
+    // Only sidestep around a standalone obstacle if clearing its corner opens a passable lane forward.
+    const cornerProbe = clampEntityPointToGround(entity, {
+      x: entity.transform.x + dirX * 1.9 + seekX * 1.8,
+      z: entity.transform.z + dirZ * 1.9 + seekZ * 1.8,
+    }, groundBounds)
+    if (isWorldEntityGroundPointBlockedByBricks(entity, cornerProbe, bricks)) continue
+    const nextRotation = turnEntityToward(
+      entity,
+      { x: entity.transform.x + dirX, y: entity.transform.y, z: entity.transform.z + dirZ },
+      definition.movement.turningRadiansPerSecond,
+      deltaSeconds,
+    )
+    const step = Math.min(distToGoal, definition.movement.speedStudsPerSecond * deltaSeconds * 0.85)
+    const nextPoint = clampEntityPointToGround(entity, {
+      x: entity.transform.x + dirX * step,
+      z: entity.transform.z + dirZ * step,
+    }, groundBounds)
+    if (isWorldEntityGroundPointBlockedByBricks(entity, nextPoint, bricks)) continue
+    if (isWorldEntityPositionOccupied(entityOccupancy, entity, nextPoint, { allowSeparatingFromCurrent: true })) continue
+    return {
+      entity: {
+        ...entity,
+        behaviorState: 'moving' as const,
+        transform: {
+          ...entity.transform,
+          x: nextPoint.x,
+          z: nextPoint.z,
+          rotationRadians: nextRotation,
+        },
+        navigation: {
+          status: 'moving' as const,
+          target,
+          plannedTargetPoint: { x: boundedTargetPoint.x, z: boundedTargetPoint.z },
+          path: [],
+          pathIndex: 0,
+        },
+      },
+      arrived: false,
+    }
+  }
   return undefined
 }
 
@@ -1880,12 +1952,12 @@ const moveEntityToward = (
     const blocked = createObstacleTest(bricks, entity, entityOccupancy, groundBounds)
     path = findWorldPath(entity.transform, boundedTargetPoint, blocked,
       goalRange ? Math.max(maxPathNodes, goalRange.searchNodes ?? 1_200) : maxPathNodes, goalRange)
-    if (path.length === 0 && (goalRange || (entity.activeCommand?.type === 'move' && steeringContext?.allowWallSlide))) {
-      // Moving units can briefly fill a gate. Plan for the permanent geometry
-      // and let local movement yield to the units currently in the lane.
+    if (path.length === 0 && (goalRange || steeringContext?.allowWallSlide)) {
+      // Moving or attacking units can face a crowded gate/melee. Plan around permanent
+      // geometry so units walk around standalone obstacles instead of breaching them.
       path = findWorldPath(entity.transform, boundedTargetPoint, createObstacleTest(bricks, entity, undefined, groundBounds),
         goalRange ? Math.max(maxPathNodes, (goalRange.searchNodes ?? 1_200) * 2)
-          : Math.max(maxPathNodes, retryCrowdedWaypoint ? 1_200 : 360), goalRange)
+          : Math.max(maxPathNodes, retryCrowdedWaypoint ? 1_200 : 480), goalRange)
     }
     if ((goalRange || retryCrowdedWaypoint) && path.length > 0) {
       // Reach the rounded start cell before following its grid edges.
@@ -3273,8 +3345,12 @@ export const stepWorldSimulation = (
       const speechDurationSeconds = scriptedSpeech
         ? Math.min(14, Math.max(5, scriptedSpeech.length / 5))
         : conversationSpeechDurationSeconds
+      const speakerFacing = listener
+        ? computeFacingRadians(entity.transform, listener.transform, entity.transform.rotationRadians)
+        : entity.transform.rotationRadians
       entities[index] = {
         ...entity,
+        transform: { ...entity.transform, rotationRadians: speakerFacing },
         activeCommand: scriptedSpeech ? undefined : { type: 'wander', seed: Math.floor(timeSeconds * 10) + 1 },
         behaviorState: 'idle',
         speech: scriptedSpeech
@@ -3286,14 +3362,46 @@ export const stepWorldSimulation = (
           : listener ? createConversationSpeech(entity, listener, timeSeconds) : entity.speech,
         navigation: { status: 'idle', path: [], pathIndex: 0 },
       }
-      if (!scriptedSpeech && listener && listener.health > 0) {
-        entities[listenerIndex!] = {
-          ...listener,
-          speech: createConversationSpeech(listener, entity, timeSeconds, true),
-          autonomy: {
-            ...listener.autonomy,
-            nextDecisionAtSeconds: Math.max(listener.autonomy.nextDecisionAtSeconds, timeSeconds + 4),
-          },
+      if (listener && listener.health > 0) {
+        const shouldTurnListener = canTurnForConversation(listener)
+        const listenerFacing = shouldTurnListener
+          ? computeFacingRadians(listener.transform, entity.transform, listener.transform.rotationRadians)
+          : listener.transform.rotationRadians
+        if (!scriptedSpeech) {
+          entities[listenerIndex!] = {
+            ...listener,
+            transform: shouldTurnListener
+              ? { ...listener.transform, rotationRadians: listenerFacing }
+              : listener.transform,
+            ...(shouldTurnListener && listener.activeCommand?.type === 'wander'
+              ? {
+                  activeCommand: undefined,
+                  behaviorState: 'idle' as const,
+                  navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
+                }
+              : {}),
+            speech: createConversationSpeech(listener, entity, timeSeconds, true),
+            autonomy: {
+              ...listener.autonomy,
+              nextDecisionAtSeconds: Math.max(listener.autonomy.nextDecisionAtSeconds, timeSeconds + 4),
+            },
+          }
+        } else if (shouldTurnListener) {
+          entities[listenerIndex!] = {
+            ...listener,
+            transform: { ...listener.transform, rotationRadians: listenerFacing },
+            ...(listener.activeCommand?.type === 'wander'
+              ? {
+                  activeCommand: undefined,
+                  behaviorState: 'idle' as const,
+                  navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
+                }
+              : {}),
+            autonomy: {
+              ...listener.autonomy,
+              nextDecisionAtSeconds: Math.max(listener.autonomy.nextDecisionAtSeconds, timeSeconds + 4),
+            },
+          }
         }
       }
       continue
@@ -3706,8 +3814,11 @@ export const stepWorldSimulation = (
         : undefined
       const lowOrigin = { ...origin, y: entity.transform.y + 0.45 }
       const horizontalAim = { x: dx, y: 0, z: dz }
+      const closeLowRange = projectileKind ? Math.min(range, 3.2) : range
+      const facingAim = { x: Math.sin(entity.transform.rotationRadians), y: 0, z: Math.cos(entity.transform.rotationRadians) }
       const strike = obstruction ?? aerialObstruction
-        ?? (!projectileKind ? findCombatObstruction(lowOrigin, horizontalAim, range, bricks) : undefined)
+        ?? findCombatObstruction(lowOrigin, horizontalAim, closeLowRange, bricks)
+        ?? findCombatObstruction(lowOrigin, facingAim, Math.min(range, 2.2), bricks)
       const jump = aerialObstruction ? { startedAtSeconds: timeSeconds, from: entity.transform, landing: entity.transform, strike: aerialObstruction } : undefined
       if (strike && (!jump || isCombatJumpClear(entity, jump, 0, 1, bricks, entityOccupancy))) {
         const rotationRadians = turnEntityToward(entity, strike.point, definition.movement.turningRadiansPerSecond, deltaSeconds)
@@ -3810,8 +3921,12 @@ export const stepWorldSimulation = (
         const speechDurationSeconds = scriptedSpeech
           ? Math.min(14, Math.max(5, scriptedSpeech.length / 5))
           : conversationSpeechDurationSeconds
+        const speakerFacing = listener
+          ? computeFacingRadians(entity.transform, listener.transform, entity.transform.rotationRadians)
+          : entity.transform.rotationRadians
         entity = {
           ...entity,
+          transform: { ...entity.transform, rotationRadians: speakerFacing },
           activeCommand: scriptedSpeech ? undefined : { type: 'wander', seed: Math.floor(timeSeconds * 10) + 1 },
           behaviorState: 'idle',
           speech: scriptedSpeech
@@ -3823,14 +3938,46 @@ export const stepWorldSimulation = (
             : listener ? createConversationSpeech(entity, listener, timeSeconds) : entity.speech,
           navigation: { status: 'idle', path: [], pathIndex: 0 },
         }
-        if (!scriptedSpeech && listener && listener.health > 0) {
-          entities[listenerIndex!] = {
-            ...listener,
-            speech: createConversationSpeech(listener, entity, timeSeconds, true),
-            autonomy: {
-              ...listener.autonomy,
-              nextDecisionAtSeconds: Math.max(listener.autonomy.nextDecisionAtSeconds, timeSeconds + 4),
-            },
+        if (listener && listener.health > 0) {
+          const shouldTurnListener = canTurnForConversation(listener)
+          const listenerFacing = shouldTurnListener
+            ? computeFacingRadians(listener.transform, entity.transform, listener.transform.rotationRadians)
+            : listener.transform.rotationRadians
+          if (!scriptedSpeech) {
+            entities[listenerIndex!] = {
+              ...listener,
+              transform: shouldTurnListener
+                ? { ...listener.transform, rotationRadians: listenerFacing }
+                : listener.transform,
+              ...(shouldTurnListener && listener.activeCommand?.type === 'wander'
+                ? {
+                    activeCommand: undefined,
+                    behaviorState: 'idle' as const,
+                    navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
+                  }
+                : {}),
+              speech: createConversationSpeech(listener, entity, timeSeconds, true),
+              autonomy: {
+                ...listener.autonomy,
+                nextDecisionAtSeconds: Math.max(listener.autonomy.nextDecisionAtSeconds, timeSeconds + 4),
+              },
+            }
+          } else if (shouldTurnListener) {
+            entities[listenerIndex!] = {
+              ...listener,
+              transform: { ...listener.transform, rotationRadians: listenerFacing },
+              ...(listener.activeCommand?.type === 'wander'
+                ? {
+                    activeCommand: undefined,
+                    behaviorState: 'idle' as const,
+                    navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
+                  }
+                : {}),
+              autonomy: {
+                ...listener.autonomy,
+                nextDecisionAtSeconds: Math.max(listener.autonomy.nextDecisionAtSeconds, timeSeconds + 4),
+              },
+            }
           }
         }
       } else {

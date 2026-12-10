@@ -205,7 +205,16 @@ const applyScenarioAction = (
 
 const stopDialogueParticipants = (world: WorldState, scenario: WorldScenarioRuntime, dialogue: WorldScenarioDialogueLine[], lineIndex: number, lineEndsAtSeconds: number) => {
   const currentLine = dialogue[lineIndex]
-  const participantIds = new Set([...(scenario.castEntityIds ?? []), ...dialogue.map((line) => line.speakerId)])
+  const dialogueSpeakerIds = new Set(dialogue.map((line) => line.speakerId))
+  const participantIds = new Set([...(scenario.castEntityIds ?? []), ...dialogueSpeakerIds])
+  const entityById = new Map(world.entities.map((entity) => [entity.id, entity]))
+  const currentSpeaker = currentLine ? entityById.get(currentLine.speakerId) : undefined
+  const partnerId = currentLine
+    ? (dialogue.slice(lineIndex + 1).find((line) => line.speakerId !== currentLine.speakerId)?.speakerId
+      ?? dialogue.slice(0, lineIndex).reverse().find((line) => line.speakerId !== currentLine.speakerId)?.speakerId
+      ?? [...dialogueSpeakerIds].find((id) => id !== currentLine.speakerId))
+    : undefined
+  const partnerEntity = partnerId ? entityById.get(partnerId) : undefined
   let changed = false
   const entities = world.entities.map((entity) => {
     if (!participantIds.has(entity.id) || entity.health <= 0) return entity
@@ -214,15 +223,38 @@ const stopDialogueParticipants = (world: WorldState, scenario: WorldScenarioRunt
       text: currentLine.text,
       expiresAtSeconds: lineEndsAtSeconds,
     } : entity.speech?.message === 'scenario-dialogue' ? undefined : entity.speech
+
+    let nextRotation = entity.transform.rotationRadians
+    if (dialogueSpeakerIds.has(entity.id)) {
+      const lookTarget = entity.id === currentLine?.speakerId
+        ? (partnerEntity && partnerEntity.health > 0 ? partnerEntity : undefined)
+        : (currentSpeaker && currentSpeaker.health > 0 ? currentSpeaker : undefined)
+      if (lookTarget) {
+        const dx = lookTarget.transform.x - entity.transform.x
+        const dz = lookTarget.transform.z - entity.transform.z
+        if (dx * dx + dz * dz > 1e-4) {
+          nextRotation = Math.atan2(dx, dz)
+        }
+      }
+    }
+    const rotationDiff = Math.abs(Math.atan2(
+      Math.sin(nextRotation - entity.transform.rotationRadians),
+      Math.cos(nextRotation - entity.transform.rotationRadians),
+    ))
+    const rotationChanged = rotationDiff > 0.02
+
     const alreadyStopped = !entity.activeCommand && entity.commandQueue.length === 0 &&
       entity.navigation.status === 'idle' && entity.navigation.path.length === 0 &&
       entity.behaviorState === 'idle'
     const sameSpeech = entity.speech?.message === speech?.message && entity.speech?.text === speech?.text &&
       entity.speech?.expiresAtSeconds === speech?.expiresAtSeconds
-    if (alreadyStopped && sameSpeech) return entity
+    if (alreadyStopped && sameSpeech && !rotationChanged) return entity
     changed = true
     return {
       ...entity,
+      transform: rotationChanged
+        ? { ...entity.transform, rotationRadians: nextRotation }
+        : entity.transform,
       activeCommand: undefined,
       commandQueue: [],
       navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
