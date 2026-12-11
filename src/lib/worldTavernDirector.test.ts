@@ -161,13 +161,25 @@ describe('tavern director protocol', () => {
         title: 'Story',
         description: 'Story',
         processedEventIds: [],
-        stages: [{
-          id: 'talk',
-          title: 'Talk',
-          description: 'Talk',
-          status: 'active' as const,
-          trigger: { eventType: 'interaction' as const, actorId: roland.id, targetId: eileen.id },
-        }],
+        graph: {
+          nodes: [
+            { id: 'start', kind: 'start' as const },
+            { id: 'talk', kind: 'wait' as const, title: 'Talk', description: 'Talk', cases: [{ id: 'c1', trigger: { eventType: 'interaction' as const, actorId: roland.id, targetId: eileen.id } }] },
+            { id: 'say', kind: 'dialogue' as const, title: 'Say', lines: [{ id: 'l1', speakerId: eileen.id, text: 'hi', durationSeconds: 2 }] },
+          ],
+          edges: [
+            { id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'talk' },
+            { id: 'e2', from: { nodeId: 'talk', port: 'c1' }, to: 'say' },
+          ],
+        },
+        graphState: {
+          tokens: [{ id: 'token-1', nodeId: 'talk', status: 'waiting' as const, activatedAtSeconds: 0 }],
+          nodeRunCounts: {},
+          nodeLastFiredAt: {},
+          joinArrivals: {},
+          consumedEventIds: [],
+          nextTokenSeq: 1,
+        },
       }],
     }
     const applied = applyTavernDirectorEvent(world, {
@@ -195,7 +207,21 @@ describe('tavern director protocol', () => {
       ...applied.world,
       scenarios: [{
         ...world.scenarios[0],
-        activeDialogue: { stageId: 'talk', eventId: 'interaction', lineIndex: 0, lineEndsAtSeconds: 2 },
+        graphState: {
+          tokens: [{
+            id: 'token-1',
+            nodeId: 'say',
+            status: 'dialogue',
+            activatedAtSeconds: 0,
+            triggerEventId: 'interaction',
+            dialogue: { lineIndex: 0, lineEndsAtSeconds: 2 },
+          }],
+          nodeRunCounts: {},
+          nodeLastFiredAt: {},
+          joinArrivals: {},
+          consumedEventIds: [],
+          nextTokenSeq: 1,
+        },
       }],
     }, {
       type: 'dialogue',

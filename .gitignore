@@ -34,3 +34,4 @@ test-results
 
 # Local documentation and review evidence
 /docs/
+.stage0/

@@ -1,6 +1,6 @@
 import { orderWorldScenariosForEvaluation } from '../lib/worldScenarioScheduler'
 import { getWorldStoryActions } from '../lib/worldStoryActions'
-import { visibleScenarioDialogue } from '../lib/worldScenarioDialogue'
+import { graphActiveDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
 import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, TrendingUp, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { resizeBottomDockHeight, resizeBottomDockWidth } from '../lib/bottomDockResize'
@@ -30,6 +30,7 @@ import type { TavernDirectorEntry, TavernDirectorStreamPreview } from '../lib/wo
 import type { TavernActivityKind, TavernActivityResult } from '../lib/worldTavernActivities'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 import type { WorldDirectorTurn, WorldState } from '../types/world'
+import { isScenarioFinished, scenarioOutcomeCause } from '../lib/worldScenarioObjectives'
 
 type WorldStoryDockProps = {
   openRequest: number
@@ -373,8 +374,7 @@ export const WorldStoryDock = ({
   const protagonist = useMemo(() => (
     world.entities.find(entity => entity.controller === 'player')
     ?? world.scenarios
-      .flatMap((scenario) => scenario.stages)
-      .map((stage) => stage.trigger.actorId)
+      .flatMap((scenario) => scenario.graph.nodes.flatMap((node) => node.kind === 'wait' ? node.cases.map((item) => item.trigger.actorId) : []))
       .map((actorId) => world.entities.find((entity) => entity.id === actorId && entity.health > 0))
       .find((entity) => Boolean(entity))
       ?? world.entities.find((entity) => entity.controller === 'player' && entity.health > 0)
@@ -407,21 +407,28 @@ export const WorldStoryDock = ({
   ), [world.narrative.directorTurns])
   const scenarioRuntimeIssues = useMemo(() => inspectWorldScenarioRuntime(world), [world])
   const displayedInputTokens = latestContextStats?.inputTokens ?? latestContextStats?.estimatedInputTokens
-  const isScenarioPlaying = world.scenarios.some(scenario => scenario.enabled !== false && Boolean(scenario.activeDialogue || scenario.pendingAi || scenario.activeTimeline))
+  const isScenarioPlaying = world.scenarios.some(scenario => scenario.enabled !== false && Boolean(
+    scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
+  ))
   const primaryStory = orderWorldScenariosForEvaluation(world.scenarios)[0]?.scenario
-  const storyFinished = primaryStory?.enabled !== false && primaryStory?.stages.length && primaryStory.stages.every(stage => stage.status === 'completed')
-  const outcomeBranch = primaryStory?.stages.flatMap(stage => stage.branches ?? []).find(branch => branch.id === primaryStory.outcomeId)
-  const defeatedActor = outcomeBranch?.trigger.eventType === 'defeated'
-    ? world.entities.find(entity => entity.id === outcomeBranch.trigger.targetId)
+  const storyFinished = primaryStory?.enabled !== false && primaryStory !== undefined && isScenarioFinished(primaryStory)
+  const outcomeCause = primaryStory ? scenarioOutcomeCause(primaryStory) : undefined
+  const defeatedActor = outcomeCause?.trigger?.eventType === 'defeated'
+    ? world.entities.find(entity => entity.id === outcomeCause.trigger?.targetId)
     : undefined
   const recoveredActor = defeatedActor && defeatedActor.health > 0 ? defeatedActor : undefined
-  const outcomeTitle = outcomeBranch?.title
+  const outcomeTitle = outcomeCause?.title
   const storyActions = getWorldStoryActions(world, structures)
-  const dialogueScenario = world.scenarios.find(scenario => scenario.enabled !== false && scenario.activeDialogue)
-  const dialogueStage = dialogueScenario?.stages.find(stage => stage.id === dialogueScenario.activeDialogue?.stageId)
-  const dialogueLines = dialogueScenario?.activeDialogue && dialogueStage ? visibleScenarioDialogue(world, dialogueStage, dialogueScenario.activeDialogue) : []
-  const pendingScenario = world.scenarios.find(scenario => scenario.enabled !== false && (scenario.pendingAi || scenario.activeTimeline))
-  const dialogueIndex = dialogueScenario?.activeDialogue?.lineIndex ?? 0
+  const dialogueEntry = world.scenarios
+    .filter((scenario) => scenario.enabled !== false)
+    .map((scenario) => ({ scenario, active: graphActiveDialogue(world, scenario) }))
+    .find((entry) => Boolean(entry.active))
+  const dialogueScenario = dialogueEntry?.scenario
+  const dialogueLines = dialogueEntry?.active?.generatedDialogue ?? []
+  const pendingScenario = world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
+    scenario.graphState?.tokens.some((token) => token.status === 'ai' || token.status === 'delay'),
+  ))
+  const dialogueIndex = dialogueEntry?.active?.lineIndex ?? 0
   const [actionError, setActionError] = useState('')
   const feedVersion = feed.reduce((total, item) => total + item.blocks.length, 0)
   const streamVersion = activeTurn
@@ -624,7 +631,7 @@ export const WorldStoryDock = ({
     const runPulse = async () => {
       const runtime = continuousRuntimeRef.current
       const scenarioPerformanceActive = runtime.world.scenarios.some((scenario) => Boolean(
-        scenario.activeDialogue || scenario.activeTimeline || scenario.pendingAi,
+        scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
       ))
       if (
         continuousPulseInFlightRef.current
@@ -1106,7 +1113,7 @@ export const WorldStoryDock = ({
             {onRestartStory && <button type="button" disabled={isDirectorThinking || isScenarioPlaying} onClick={onRestartStory}><RefreshCw size={12} />{locale === 'zh-CN' ? '重新挑战' : 'Play again'}</button>}
           </section>}
           {(storyActions.length > 0 || dialogueScenario || pendingScenario) && <section className="world-story-actions" aria-label={locale === 'zh-CN' ? '当前可做' : 'Available actions'}>
-            {pendingScenario && <span role="status">{pendingScenario.pendingAi
+            {pendingScenario && <span role="status">{graphPendingAi(pendingScenario)
               ? (locale === 'zh-CN' ? '正在构思回应…' : 'Preparing a response…')
               : (locale === 'zh-CN' ? '剧情行动执行中…' : 'Story actions are playing…')}</span>}
             {dialogueScenario && <>

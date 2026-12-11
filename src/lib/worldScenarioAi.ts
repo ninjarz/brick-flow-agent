@@ -1,6 +1,8 @@
 import type { WorldScenarioAiResolution } from './worldScenarioRuntime'
 import { createWorldHiddenTargetIndex } from './worldVisibility'
 import type { WorldScenarioRuntime, WorldState } from '../types/world'
+import { graphAiStageView, graphPendingAi } from './worldScenarioGraph'
+import { getScenarioObjectives } from './worldScenarioObjectives'
 
 export const worldScenarioAiSystemPrompt = `You are the constrained scene writer inside an interactive story graph.
 The authored graph owns triggers, legal branches, transitions, and world actions.
@@ -25,8 +27,8 @@ const compactRecentStory = (world: WorldState) => [
 const compactActiveFlows = (world: WorldState, currentScenarioId: string) => world.scenarios
   .filter((scenario) => scenario.enabled !== false && scenario.id !== currentScenarioId)
   .flatMap((scenario) => {
-    const stage = scenario.stages.find((candidate) => candidate.status === 'active')
-    return stage ? [{ flow: scenario.title, node: stage.title }] : []
+    const objective = getScenarioObjectives(scenario)[0]
+    return objective ? [{ flow: scenario.title, node: objective.title }] : []
   })
   .slice(0, 8)
 
@@ -35,10 +37,8 @@ export const buildWorldScenarioAiPrompt = (
   scenario: WorldScenarioRuntime,
   locale: 'zh-CN' | 'en-US',
 ) => {
-  const pending = scenario.pendingAi
-  const stage = pending
-    ? scenario.stages.find((candidate) => candidate.id === pending.stageId)
-    : undefined
+  const pending = graphPendingAi(scenario)
+  const stage = pending ? graphAiStageView(scenario, pending.stageId) : undefined
   if (!pending || !stage?.ai) return ''
   const event = world.events.find((candidate) => candidate.id === pending.eventId)
   const allowedSpeakerIds = stage.ai.speakerIds?.length
@@ -83,7 +83,7 @@ ${JSON.stringify({
   })}
 
 TRIGGER EVENT:
-${JSON.stringify(event ?? { id: pending.eventId, type: stage.trigger.eventType })}
+${JSON.stringify(event ?? { id: pending.eventId, type: 'interaction' })}
 
 ALLOWED SPEAKERS:
 ${JSON.stringify(allowedSpeakers)}

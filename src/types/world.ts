@@ -98,8 +98,14 @@ export type WorldEntity = {
   navigation: WorldEntityNavigationState
   speech?: WorldEntitySpeech
   behaviorState: 'idle' | 'moving' | 'following' | 'guarding' | 'attacking' | 'reviving' | 'blocked' | 'dead'
+  /** Scenario protection (extension E1): lethal damage downs the entity instead of defeating it. */
+  essential?: boolean
+  /** Scenario area ids the entity occupied on the last simulation step (extension T1). */
+  areaIds?: string[]
   combat: {
     cooldownRemainingSeconds: number
+    /** Set while an essential entity is downed (extension E1). */
+    downedUntilSeconds?: number
     attackTargetId?: string
     lastAttackerId?: string
     lastDamagedAtSeconds?: number
@@ -156,10 +162,16 @@ export type WorldParty = {
   }>
 }
 
+export type WorldEventType =
+  | 'attack' | 'damage' | 'miss' | 'defeated' | 'heal' | 'revive' | 'brick-hit' | 'structure-hit'
+  | 'interaction' | 'object-interaction' | 'command-issued' | 'command-complete'
+  // Scenario extensions v2 (docs/world_scenario_engine_extensions_zh.md).
+  | 'area-enter' | 'area-exit' | 'health-threshold' | 'stage-timer' | 'downed'
+
 export type WorldEvent = {
   id: string
   timeSeconds: number
-  type: 'attack' | 'damage' | 'miss' | 'defeated' | 'heal' | 'revive' | 'brick-hit' | 'structure-hit' | 'interaction' | 'object-interaction' | 'command-issued' | 'command-complete'
+  type: WorldEventType
   actorId: string
   actorName?: string
   targetId?: string
@@ -175,6 +187,8 @@ export type WorldEvent = {
   blocked?: boolean
   origin?: { x: number; y: number; z: number }
   impactPoint?: { x: number; y: number; z: number }
+  /** Health ratio crossed by a `health-threshold` event (extension T2). */
+  threshold?: number
 }
 
 export type WorldPendingImpact = {
@@ -323,6 +337,12 @@ export type WorldScenarioTrigger = {
   commandType?: WorldEntityCommand['type']
   minimumAffinity?: number
   conditions?: WorldScenarioConditionGroup
+  /** `health-threshold`: ratio in (0, 1] that the target's health must fall through (T2). */
+  threshold?: number
+  /** `stage-timer`: seconds after the stage activation (T3). */
+  delaySeconds?: number
+  /** Any of these triggers also matches; each has its own conditions (T4). */
+  alternatives?: WorldScenarioTrigger[]
 }
 
 export type WorldScenarioCondition =
@@ -334,6 +354,17 @@ export type WorldScenarioCondition =
   | { type: 'scenario-outcome'; scenarioId: string; outcomeId?: string }
   | { type: 'visibility'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; visible: boolean }
   | { type: 'entity-alive'; entityId: string; alive: boolean }
+  // Scenario extensions v2.
+  | { type: 'in-area'; entityId: string; areaId: string }
+  | { type: 'relationship'; fromId: string; toId: string; metric: WorldRelationshipMetric; comparison: 'gte' | 'lte'; value: number }
+  | { type: 'stage-status'; scenarioId: string; stageId: string; status?: 'locked' | 'active' | 'completed'; minRuns?: number }
+  | { type: 'party-size'; leaderId: string; comparison: 'gte' | 'lte'; value: number; aliveOnly?: boolean; status?: 'active' | 'reserve' }
+  | { type: 'definition'; entityId: string; definitionId: string }
+  | { type: 'stage-elapsed'; comparison: 'gte' | 'lte'; seconds: number }
+  | { type: 'alive-count'; entityIds: string[]; comparison: 'gte' | 'lte'; value: number; includeHidden?: boolean }
+  | { type: 'entity-downed'; entityId: string; downed: boolean }
+
+export type WorldRelationshipMetric = 'affinity' | 'trust' | 'hostility' | 'fear'
 
 export type WorldScenarioConditionGroup = {
   mode: 'all' | 'any'
@@ -354,6 +385,33 @@ export type WorldScenarioAction = (
     }
   | { type: 'set-visibility'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; visible: boolean }
   | { type: 'world-object'; brickId: string; action: WorldObjectActionKind; actorId?: string }
+  // Scenario extensions v2.
+  | {
+      type: 'teleport'
+      entityId: string
+      target: WorldTargetRef
+      rotationRadians?: number
+      includeParty?: boolean
+      suppressAreaEvents?: boolean
+    }
+  | {
+      type: 'adjust-relationship'
+      fromId: string
+      toId: string
+      affinityDelta?: number
+      trustDelta?: number
+      hostilityDelta?: number
+      fearDelta?: number
+      mutual?: boolean
+      reason: string
+    }
+  | { type: 'set-outcome'; outcomeId: string; lock?: boolean; haltCampaign?: boolean }
+  | { type: 'set-definition'; entityId: string; definitionId: string; healthMode?: 'keep-ratio' | 'full' | 'keep-value' }
+  | { type: 'set-health'; entityId: string; mode: 'set-ratio' | 'heal' | 'damage'; value: number }
+  | { type: 'revoke-clue'; entityId: string; clueId: string }
+  | { type: 'set-controller'; entityId: string; controller: WorldEntityControllerKind; focusCamera?: boolean }
+  | { type: 'set-scenario-state'; scenarioId: string; state: 'enabled' | 'disabled' | 'halted'; reason?: string }
+  | { type: 'set-essential'; entityId: string; essential: boolean }
 ) & {
   /** Delay after the previous action before this action is applied. */
   delaySeconds?: number
@@ -368,36 +426,6 @@ export type WorldScenarioDialogueLine = {
   durationSeconds: number
 }
 
-export type WorldScenarioDialogueState = {
-  stageId: string
-  eventId: string
-  branchId?: string
-  generatedDialogue?: WorldScenarioDialogueLine[]
-  source?: 'authored' | 'ai'
-  lineIndex: number
-  lineEndsAtSeconds: number
-}
-
-export type WorldScenarioTimelineState = {
-  stageId: string
-  eventId: string
-  branchId?: string
-  generatedDialogue?: WorldScenarioDialogueLine[]
-  source?: 'authored' | 'ai'
-  actionIndex: number
-  nextActionAtSeconds: number
-}
-
-export type WorldScenarioBranch = {
-  id: string
-  title: string
-  aiGuidance?: string
-  trigger: WorldScenarioTrigger
-  nextStageId?: string
-  dialogue?: WorldScenarioDialogueLine[]
-  actions?: WorldScenarioAction[]
-}
-
 export type WorldScenarioAiConfig = {
   mode: 'dialogue' | 'choice'
   instruction: string
@@ -406,26 +434,13 @@ export type WorldScenarioAiConfig = {
   fallbackBranchId?: string
 }
 
-export type WorldScenarioAiPendingState = {
-  stageId: string
-  eventId: string
-  branchId?: string
-  requestedAtSeconds: number
-}
-
-export type WorldScenarioStage = {
+export type WorldScenarioArea = {
   id: string
-  title: string
-  description: string
-  status: 'locked' | 'active' | 'completed'
-  trigger: WorldScenarioTrigger
-  ai?: WorldScenarioAiConfig
-  dialogue?: WorldScenarioDialogueLine[]
-  actions?: WorldScenarioAction[]
-  nextStageId?: string | null
-  branches?: WorldScenarioBranch[]
-  position?: { x: number; y: number }
-  completedAtSeconds?: number
+  name: string
+  shape:
+    | { kind: 'structure'; structureId: string; padding?: number }
+    | { kind: 'box'; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }
+    | { kind: 'circle'; x: number; z: number; radius: number }
 }
 
 export type WorldScenarioGroupColor = 'amber' | 'blue' | 'green' | 'purple'
@@ -449,21 +464,105 @@ export type WorldScenarioRuntime = {
   priority?: number
   mutexGroup?: string
   castEntityIds?: string[]
-  stages: WorldScenarioStage[]
   groups?: WorldScenarioGroup[]
   processedEventIds: string[]
   claimedEventIds?: string[]
-  pendingAi?: WorldScenarioAiPendingState
-  activeDialogue?: WorldScenarioDialogueState
-  activeTimeline?: WorldScenarioTimelineState
-  queuedTransition?: {
-    stageId: string
-    eventId: string
-    branchId?: string
-    queuedAtSeconds: number
-  }
   outcomeId?: string
   authoringVersion?: number
+  /** Scenario areas used by `area-enter` / `area-exit` / `in-area` (2.4). */
+  areas?: WorldScenarioArea[]
+  /** Set by `set-outcome` with `lock`; completion no longer overwrites `outcomeId` (R3). */
+  outcomeLocked?: boolean
+  /** Storylines sharing a campaign stop together on `haltCampaign` (R8). */
+  campaignId?: string
+  /** Terminal stop written by `haltCampaign` or `set-scenario-state(halted)` (R8). */
+  haltedAtSeconds?: number
+  haltReason?: string
+  /** Per node / target / threshold arming state for `health-threshold` (S4). Keys: `${nodeId}|${targetId}|${threshold}`. */
+  disarmedThresholds?: string[]
+  /** Node graph storyline. */
+  graph: WorldScenarioGraph
+  graphState?: WorldScenarioGraphState
+}
+
+export type WorldScenarioGraphNodeKind = 'start' | 'wait' | 'check' | 'dialogue' | 'action' | 'delay' | 'join' | 'outcome'
+
+type WorldScenarioGraphNodeBase = {
+  id: string
+  title?: string
+  /** Wait nodes: what the player should do, shown as the current objective. */
+  description?: string
+  position?: { x: number; y: number }
+}
+
+export type WorldScenarioWaitCase = { id: string; label?: string; trigger: WorldScenarioTrigger }
+export type WorldScenarioCheckCase = { id: string; label?: string; conditions: WorldScenarioConditionGroup }
+
+/**
+ * Output ports: start / action / delay / join → `out`; wait → each case id + `timeout`;
+ * check → each case id + `else`; dialogue → `out`, or each choice id; outcome → `out` when `endStoryline` is false.
+ */
+export type WorldScenarioGraphNode = WorldScenarioGraphNodeBase & (
+  | { kind: 'start' }
+  | { kind: 'wait'; cases: WorldScenarioWaitCase[]; timeoutSeconds?: number; cooldownSeconds?: number }
+  | { kind: 'check'; cases: WorldScenarioCheckCase[] }
+  | {
+      kind: 'dialogue'
+      lines: WorldScenarioDialogueLine[]
+      ai?: WorldScenarioAiConfig
+      /** AI choice mode: one output port per choice; a choice may bring its own lines. */
+      choices?: Array<{ id: string; label: string; aiGuidance?: string; lines?: WorldScenarioDialogueLine[] }>
+      fallbackChoiceId?: string
+    }
+  /** The action's `delaySeconds` is a wait before it runs. */
+  | { kind: 'action'; action: WorldScenarioAction }
+  | { kind: 'delay'; seconds: number }
+  | { kind: 'join'; mode: 'all' | 'any'; cancelOthers?: boolean }
+  | { kind: 'outcome'; outcomeId: string; lock?: boolean; haltCampaign?: boolean; endStoryline?: boolean }
+)
+
+export type WorldScenarioGraphEdge = {
+  id: string
+  from: { nodeId: string; port: string }
+  to: string
+}
+
+export type WorldScenarioGraph = {
+  nodes: WorldScenarioGraphNode[]
+  edges: WorldScenarioGraphEdge[]
+}
+
+export type WorldScenarioGraphToken = {
+  id: string
+  nodeId: string
+  status: 'running' | 'waiting' | 'queued' | 'dialogue' | 'delay' | 'ai'
+  activatedAtSeconds: number
+  /** Wait nodes only see events after this one (events that existed when the token was created are old). */
+  afterEventId?: string
+  triggerEventId?: string
+  fromNodeId?: string
+  readyAtSeconds?: number
+  queuedAtSeconds?: number
+  requestedAtSeconds?: number
+  dialogue?: { lineIndex: number; lineEndsAtSeconds: number }
+  aiResolved?: boolean
+  aiLines?: WorldScenarioDialogueLine[]
+  choiceId?: string
+  /** This path already holds the dialogue lane (it does not queue again). */
+  lane?: boolean
+  /** A wait node matched while the lane was busy: the case to take once it frees. */
+  queuedCaseId?: string
+}
+
+export type WorldScenarioGraphState = {
+  tokens: WorldScenarioGraphToken[]
+  nodeRunCounts: Record<string, number>
+  nodeLastFiredAt: Record<string, number>
+  joinArrivals: Record<string, string[]>
+  /** Events already used by a wait node of this storyline. */
+  consumedEventIds: string[]
+  nextTokenSeq: number
+  ended?: boolean
 }
 
 export type WorldEntityBody =

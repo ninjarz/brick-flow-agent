@@ -13,6 +13,7 @@ import { deriveWorldReflections, rankWorldCognitionCandidates, rankWorldSpeakers
 import { requestLlmJsonContent } from './llmGenerator'
 import { createWorldEntityProximityIndex, queryNearbyWorldEntities } from './worldEntityProximity'
 import { createWorldVisibilityIndex } from './worldVisibility'
+import { getScenarioObjectives } from './worldScenarioObjectives'
 
 type WorldAiLocale = 'zh-CN' | 'en-US'
 
@@ -265,16 +266,16 @@ export const createWorldAiSnapshot = (
     : [],
   activeFlows: world.scenarios.flatMap((scenario) => {
     if (scenario.enabled === false) return []
-    const stage = scenario.stages.find((candidate) => candidate.status === 'active')
-    return stage ? [{
+    const objective = getScenarioObjectives(scenario)[0]
+    return objective ? [{
       id: scenario.id,
       title: scenario.title,
-      nodeId: stage.id,
-      nodeTitle: stage.title,
-      nodeDescription: stage.description,
-      allowedSpeakerIds: (stage.ai?.speakerIds ?? scenario.castEntityIds ?? [])
+      nodeId: objective.id,
+      nodeTitle: objective.title,
+      nodeDescription: objective.description,
+      allowedSpeakerIds: (objective.ai?.speakerIds ?? scenario.castEntityIds ?? [])
         .filter((entityId) => visibility.visibleEntities.some(({ id }) => id === entityId)),
-      aiMode: stage.ai?.mode,
+      aiMode: objective.ai?.mode,
     }] : []
   }).slice(0, 8),
   entities: visibleEntities.map((entity) => {

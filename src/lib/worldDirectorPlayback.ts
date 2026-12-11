@@ -21,7 +21,9 @@ export const beginWorldDirectorPlayback = (world: WorldState): {
   session: WorldDirectorPlaybackSession
 } => {
   const suspendedScenarioIds = world.scenarios
-    .filter((scenario) => Boolean(scenario.activeDialogue || scenario.activeTimeline || scenario.pendingAi))
+    .filter((scenario) => Boolean(
+      scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
+    ))
     .map((scenario) => scenario.id)
   const shouldClearScenarioSpeech = suspendedScenarioIds.length > 0
   const entities = shouldClearScenarioSpeech
@@ -54,18 +56,18 @@ export const finishWorldDirectorPlayback = (
         if (!suspendedScenarioIds.has(scenario.id)) return scenario
         return {
           ...scenario,
-          activeDialogue: scenario.activeDialogue ? {
-            ...scenario.activeDialogue,
-            lineEndsAtSeconds: scenario.activeDialogue.lineEndsAtSeconds + suspendedDurationSeconds,
-          } : undefined,
-          activeTimeline: scenario.activeTimeline ? {
-            ...scenario.activeTimeline,
-            nextActionAtSeconds: scenario.activeTimeline.nextActionAtSeconds + suspendedDurationSeconds,
-          } : undefined,
-          queuedTransition: scenario.queuedTransition ? {
-            ...scenario.queuedTransition,
-            queuedAtSeconds: scenario.queuedTransition.queuedAtSeconds + suspendedDurationSeconds,
-          } : undefined,
+          // Node graph tokens: the playing line and timed nodes resume where they were.
+          ...(scenario.graphState ? {
+            graphState: {
+              ...scenario.graphState,
+              tokens: scenario.graphState.tokens.map((token) => ({
+                ...token,
+                ...(token.dialogue ? { dialogue: { ...token.dialogue, lineEndsAtSeconds: token.dialogue.lineEndsAtSeconds + suspendedDurationSeconds } } : {}),
+                ...(token.readyAtSeconds !== undefined ? { readyAtSeconds: token.readyAtSeconds + suspendedDurationSeconds } : {}),
+                ...(token.queuedAtSeconds !== undefined ? { queuedAtSeconds: token.queuedAtSeconds + suspendedDurationSeconds } : {}),
+              })),
+            },
+          } : {}),
         }
       })
     : world.scenarios

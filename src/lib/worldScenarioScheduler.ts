@@ -14,13 +14,22 @@ export type WorldScenarioRuntimeStatus =
 
 export const getWorldScenarioPerformanceKind = (
   scenario: WorldScenarioRuntime,
-): WorldScenarioPerformanceKind | undefined => scenario.activeDialogue
-  ? 'dialogue'
-  : scenario.activeTimeline
-    ? 'timeline'
-    : scenario.pendingAi
-      ? 'ai'
-      : undefined
+): WorldScenarioPerformanceKind | undefined => {
+  const tokens = scenario.graphState?.tokens
+  if (!tokens?.length) return undefined
+  if (tokens.some((token) => token.status === 'dialogue')) return 'dialogue'
+  if (tokens.some((token) => token.status === 'delay')) return 'timeline'
+  if (tokens.some((token) => token.status === 'ai')) return 'ai'
+  return undefined
+}
+
+const earliestQueuedToken = (scenario: WorldScenarioRuntime) => {
+  const queued = scenario.graphState?.tokens.filter((token) => token.status === 'queued') ?? []
+  if (queued.length === 0) return undefined
+  return queued.reduce((best, token) => (
+    (token.queuedAtSeconds ?? token.activatedAtSeconds) < (best.queuedAtSeconds ?? best.activatedAtSeconds) ? token : best
+  ))
+}
 
 export const getWorldScenarioRuntimeStatus = (
   scenario: WorldScenarioRuntime,
@@ -28,14 +37,15 @@ export const getWorldScenarioRuntimeStatus = (
 ): WorldScenarioRuntimeStatus => {
   if (authoring) return 'authoring'
   if (scenario.enabled === false) return 'paused'
+  if (scenario.haltedAtSeconds !== undefined) return 'completed'
   const performance = getWorldScenarioPerformanceKind(scenario)
   if (performance) return performance
-  if (scenario.queuedTransition) return 'queued'
-  return scenario.stages.some((stage) => stage.status === 'active') ? 'exploring' : 'completed'
+  if (earliestQueuedToken(scenario)) return 'queued'
+  return scenario.graphState?.ended ? 'completed' : 'exploring'
 }
 
 export const getWorldScenarioPlaybackLane = (world: Pick<WorldState, 'scenarios'>) => {
-  const enabled = world.scenarios.filter((scenario) => scenario.enabled !== false)
+  const enabled = world.scenarios.filter((scenario) => scenario.enabled !== false && scenario.haltedAtSeconds === undefined)
   const owners = enabled
     .flatMap((scenario, index) => {
       const kind = getWorldScenarioPerformanceKind(scenario)
@@ -43,14 +53,17 @@ export const getWorldScenarioPlaybackLane = (world: Pick<WorldState, 'scenarios'
     })
     .sort((left, right) => right.priority - left.priority || left.index - right.index)
   const queued = enabled
-    .flatMap((scenario, index) => scenario.queuedTransition ? [{
-      scenarioId: scenario.id,
-      title: scenario.title,
-      eventId: scenario.queuedTransition.eventId,
-      queuedAtSeconds: scenario.queuedTransition.queuedAtSeconds,
-      priority: scenario.priority ?? 0,
-      index,
-    }] : [])
+    .flatMap((scenario, index) => {
+      const token = earliestQueuedToken(scenario)
+      return token ? [{
+        scenarioId: scenario.id,
+        title: scenario.title,
+        eventId: token.triggerEventId ?? token.id,
+        queuedAtSeconds: token.queuedAtSeconds ?? token.activatedAtSeconds,
+        priority: scenario.priority ?? 0,
+        index,
+      }] : []
+    })
     .sort((left, right) => (
       left.queuedAtSeconds - right.queuedAtSeconds
       || right.priority - left.priority
@@ -71,8 +84,10 @@ export const orderWorldScenariosForEvaluation = (
     const leftOwnsLane = Boolean(getWorldScenarioPerformanceKind(left.scenario))
     const rightOwnsLane = Boolean(getWorldScenarioPerformanceKind(right.scenario))
     if (leftOwnsLane !== rightOwnsLane) return leftOwnsLane ? -1 : 1
-    const leftQueuedAt = left.scenario.queuedTransition?.queuedAtSeconds
-    const rightQueuedAt = right.scenario.queuedTransition?.queuedAtSeconds
+    const leftToken = earliestQueuedToken(left.scenario)
+    const rightToken = earliestQueuedToken(right.scenario)
+    const leftQueuedAt = leftToken ? (leftToken.queuedAtSeconds ?? leftToken.activatedAtSeconds) : undefined
+    const rightQueuedAt = rightToken ? (rightToken.queuedAtSeconds ?? rightToken.activatedAtSeconds) : undefined
     if (leftQueuedAt !== undefined || rightQueuedAt !== undefined) {
       if (leftQueuedAt === undefined) return 1
       if (rightQueuedAt === undefined) return -1

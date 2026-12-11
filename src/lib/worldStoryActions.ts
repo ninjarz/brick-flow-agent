@@ -1,7 +1,8 @@
 import type { BrickStructure } from '../types/bricks'
 import type { WorldEntityCommand, WorldState } from '../types/world'
 import { evaluateWorldScenarioConditions } from './worldScenarioRuntime'
-import { orderWorldScenariosForEvaluation } from './worldScenarioScheduler'
+import { getWorldScenarioPerformanceKind, orderWorldScenariosForEvaluation } from './worldScenarioScheduler'
+import { getScenarioObjectives } from './worldScenarioObjectives'
 
 export type WorldStoryAction = {
   id: string
@@ -15,18 +16,13 @@ export type WorldStoryAction = {
 
 /** Suggest only currently available authored objectives, using the runtime's conditions. */
 export const getWorldStoryActions = (world: WorldState, structures: readonly BrickStructure[] = []): WorldStoryAction[] => {
-  if (world.scenarios.some(scenario => scenario.enabled !== false && (scenario.activeDialogue || scenario.activeTimeline || scenario.pendingAi))) return []
+  if (world.scenarios.some(scenario => scenario.enabled !== false && Boolean(getWorldScenarioPerformanceKind(scenario)))) return []
   const hidden = new Set(world.hiddenTargets.filter(target => target.kind === 'entity').map(target => target.id))
   const actions: WorldStoryAction[] = []
   for (const { scenario } of orderWorldScenariosForEvaluation(world.scenarios)) {
-    if (scenario.enabled === false || scenario.queuedTransition) continue
-    const stage = scenario.stages.find(candidate => candidate.status === 'active')
-    if (!stage) continue
-    const choices = [
-      { id: stage.id, label: stage.title, trigger: stage.trigger },
-      ...(stage.branches ?? []).filter(branch => branch.trigger.eventType === 'command-complete')
-        .map(branch => ({ id: branch.id, label: branch.title, trigger: branch.trigger })),
-    ]
+    if (scenario.enabled === false || scenario.graphState?.tokens.some((token) => token.status === 'queued')) continue
+    const choices = getScenarioObjectives(scenario).flatMap((objective) => objective.choices)
+      .filter((choice) => choice.primary || choice.trigger.eventType === 'command-complete')
     for (const { id, label, trigger } of choices) {
       const type = trigger.eventType === 'interaction' ? 'interact'
         : trigger.eventType === 'defeated' || (trigger.eventType === 'command-issued' && trigger.commandType === 'attack') ? 'attack'
@@ -41,6 +37,8 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       const structure = type === 'move' ? structures.find(candidate => candidate.id === trigger.targetId) : undefined
       if (structure && world.hiddenTargets.some(target => target.kind === 'structure' && target.id === structure.id)) continue
       if (!structure && (!entity || actor.id === entity.id || entity.health <= 0 || hidden.has(entity.id))) continue
+      // Never suggest attacking an ally (a "defeated" case is often a losing condition).
+      if (type === 'attack' && entity && entity.factionId === actor.factionId) continue
       if (trigger.conditions && !evaluateWorldScenarioConditions(world, trigger.conditions)) continue
       const target = structure ? { kind: 'structure' as const, id: structure.id } : { kind: 'entity' as const, id: entity!.id }
       const affinity = world.narrative.relationshipsByEntityId[actor.id]?.[target.id]?.affinity ?? 0

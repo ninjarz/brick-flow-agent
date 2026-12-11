@@ -80,7 +80,9 @@ import { importAssetPlanIncrementally } from './lib/incrementalAssetImport'
 import { addWorldScenario, startWorldScenario } from './lib/worldScenarioImport'
 import { resolveWorldSettings } from './lib/worldSettings'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
-import { advanceWorldScenarioDialogue, advanceWorldScenarios, getActiveWorldScenarioStages, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
+import { graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
+import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
+import { getWorldScenarioObjectives, scenarioTriggerActorIds } from './lib/worldScenarioObjectives'
 import { beginWorldScenarioPlaytest } from './lib/worldScenarioPlaytest'
 import { clearWorkspaceDraft, loadWorkspaceDraft } from './lib/workspaceDraft'
 import { applyVoxelPlacementSurface, isVoxelDoorStateClear, isVoxelPlantSupported, synchronizePlanVoxelBlockStates, synchronizeVoxelBlockStates, type VoxelPlacementSurface } from './lib/voxelBlockState'
@@ -860,7 +862,7 @@ function App() {
       ? firstController
       : 'mixed'
   }, [world.entities])
-  const activeWorldScenarios = useMemo(() => getActiveWorldScenarioStages(world), [world])
+  const activeWorldScenarios = useMemo(() => getWorldScenarioObjectives(world), [world])
   const hiddenScenarioEntityIds = useMemo(() => [...worldHiddenTargets.hiddenEntityIds], [worldHiddenTargets])
   const hiddenScenarioBrickIds = useMemo(() => [...worldHiddenTargets.hiddenBrickIds], [worldHiddenTargets])
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
@@ -1060,8 +1062,8 @@ function App() {
 
   useEffect(() => {
     if (!workspaceStorage.hydrated || !llmConfigComplete || worldScenarioAiAbortRef.current) return
-    const scenario = world.scenarios.find((candidate) => Boolean(candidate.pendingAi))
-    const pending = scenario?.pendingAi
+    const scenario = world.scenarios.find((candidate) => Boolean(graphPendingAi(candidate)))
+    const pending = scenario ? graphPendingAi(scenario) : undefined
     if (!scenario || !pending) return
     const requestKey = `${scenario.id}:${pending.stageId}:${pending.eventId}:${pending.requestedAtSeconds}`
     if (worldScenarioAiRequestKeyRef.current === requestKey) return
@@ -1086,7 +1088,8 @@ function App() {
       aiTasks.phase(controller.signal, 'validating')
       if (controller.signal.aborted) return
       const latest = worldRef.current
-      const latestPending = latest.scenarios.find((candidate) => candidate.id === scenario.id)?.pendingAi
+      const latestScenario = latest.scenarios.find((candidate) => candidate.id === scenario.id)
+      const latestPending = latestScenario ? graphPendingAi(latestScenario) : undefined
       if (!latestPending || latestPending.stageId !== pending.stageId || latestPending.eventId !== pending.eventId) return
       const resolved = resolveWorldScenarioAi(latest, scenario.id, parseWorldScenarioAiResolution(content), planRef.current)
 
@@ -1095,7 +1098,8 @@ function App() {
     }).catch(() => {
       if (controller.signal.aborted) return
       const latest = worldRef.current
-      const latestPending = latest.scenarios.find((candidate) => candidate.id === scenario.id)?.pendingAi
+      const latestScenario = latest.scenarios.find((candidate) => candidate.id === scenario.id)
+      const latestPending = latestScenario ? graphPendingAi(latestScenario) : undefined
       if (!latestPending || latestPending.stageId !== pending.stageId || latestPending.eventId !== pending.eventId) return
       const fallback = resolveWorldScenarioAi(latest, scenario.id, {}, planRef.current)
 
@@ -2671,8 +2675,7 @@ function App() {
       let contextWorld = worldRef.current
       let contextSnapshot = createWorldAiSnapshot(contextWorld, requestPlan.bricks, requestPlan.structures)
       let protagonist = contextWorld.scenarios
-        .flatMap((scenario) => scenario.stages)
-        .map((stage) => stage.trigger.actorId)
+        .flatMap(scenarioTriggerActorIds)
         .map((actorId) => contextWorld.entities.find((entity) => entity.id === actorId))
         .find((entity) => Boolean(entity))
         ?? contextWorld.entities.find((entity) => entity.controller === 'player')
@@ -2690,8 +2693,7 @@ function App() {
       contextWorld = worldRef.current
       contextSnapshot = createWorldAiSnapshot(contextWorld, requestPlan.bricks, requestPlan.structures)
       protagonist = contextWorld.scenarios
-        .flatMap((scenario) => scenario.stages)
-        .map((stage) => stage.trigger.actorId)
+        .flatMap(scenarioTriggerActorIds)
         .map((actorId) => contextWorld.entities.find((entity) => entity.id === actorId))
         .find((entity) => Boolean(entity))
         ?? contextWorld.entities.find((entity) => entity.controller === 'player')
@@ -2776,7 +2778,7 @@ function App() {
           !controller.signal.aborted
           && !worldRef.current.paused
           && performance.now() < scenarioDeadline
-          && worldRef.current.scenarios.some((scenario) => Boolean(scenario.activeDialogue || scenario.pendingAi))
+          && worldRef.current.scenarios.some((scenario) => graphHasDialogueToken(scenario) || Boolean(graphPendingAi(scenario)))
         ) {
           await new Promise((resolve) => window.setTimeout(resolve, 100))
         }
@@ -4036,12 +4038,12 @@ function App() {
                   <button
                     type="button"
                     className="world-scenario-objective"
-                    title={activeWorldScenarios.map(({ scenario, stage }) => `${scenario.title}：${stage.title} — ${stage.description}`).join('\n')}
+                    title={activeWorldScenarios.map(({ scenario, title, description }) => `${scenario.title}：${title}${description ? ` — ${description}` : ''}`).join('\n')}
                     onClick={() => setIsTavernOpen(true)}
                   >
                     <BookOpen size={14} />
                     <span>{activeWorldScenarios.length === 1
-                      ? activeWorldScenarios[0].stage.title
+                      ? activeWorldScenarios[0].title
                       : (locale === 'zh-CN' ? `${activeWorldScenarios.length} 条剧情可探索` : `${activeWorldScenarios.length} story flows`)}</span>
                   </button>
                 )}
@@ -4570,7 +4572,7 @@ function App() {
                 world: structuredClone(worldRef.current),
                 plan: structuredClone(planRef.current),
                 scenarioTitle: scenario.title,
-                stageTitle: scenario.stages.find((stage) => stage.id === stageId)?.title ?? stageId,
+                stageTitle: scenario.graph.nodes.find((node) => node.id === stageId)?.title ?? stageId,
               })
               workspaceSession.beginPlaytest(result.world)
               setIsTavernOpen(false)

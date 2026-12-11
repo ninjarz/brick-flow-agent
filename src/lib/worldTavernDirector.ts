@@ -4,6 +4,8 @@ import type { WorldAiSnapshot } from './worldAi'
 import { issueWorldEntityCommand } from './worldEntity'
 import { getWorldEntityCollisionRadius } from './worldEntityCollision'
 import { resolveDirectorIntentReferences } from './worldDirectorIntent'
+import { getWorldScenarioObjectives } from './worldScenarioObjectives'
+import { graphHasDialogueToken } from './worldScenarioGraph'
 
 export type TavernDirectorEvent = WorldDirectorEvent
 export type TavernDirectorEntry = WorldDirectorEntry
@@ -291,21 +293,19 @@ const resolveDialogueInteraction = (
   listenerId: string | undefined,
   isAvailable: (id: string) => boolean,
 ) => {
-  const activeInteraction = world.scenarios
-    .filter((scenario) => !scenario.activeDialogue)
-    .flatMap((scenario) => scenario.stages)
-    .find((stage) => (
-      stage.status === 'active'
-      && stage.trigger.eventType === 'interaction'
-      && stage.trigger.actorId
-      && stage.trigger.targetId
+  const activeInteraction = getWorldScenarioObjectives({ scenarios: world.scenarios.filter((scenario) => !graphHasDialogueToken(scenario)) })
+    .flatMap((objective) => objective.choices.filter((choice) => choice.primary).map((choice) => choice.trigger))
+    .find((trigger) => (
+      trigger.eventType === 'interaction'
+      && trigger.actorId
+      && trigger.targetId
       && (
-        (speakerId === stage.trigger.targetId && (!listenerId || listenerId === stage.trigger.actorId))
-        || (speakerId === stage.trigger.actorId && listenerId === stage.trigger.targetId)
+        (speakerId === trigger.targetId && (!listenerId || listenerId === trigger.actorId))
+        || (speakerId === trigger.actorId && listenerId === trigger.targetId)
       )
     ))
-  const expectedActorId = activeInteraction?.trigger.actorId
-  const expectedTargetId = activeInteraction?.trigger.targetId
+  const expectedActorId = activeInteraction?.actorId
+  const expectedTargetId = activeInteraction?.targetId
 
   if (
     expectedActorId
@@ -361,7 +361,7 @@ export const applyTavernDirectorEvent = (
     return {
       world: {
         ...world,
-        events: listener && !world.scenarios.some((scenario) => scenario.activeDialogue) ? [...world.events, {
+        events: listener && !world.scenarios.some((scenario) => graphHasDialogueToken(scenario)) ? [...world.events, {
           id: `director-dialogue-${world.events.length}-${Math.round(world.elapsedSeconds * 1000)}`,
           timeSeconds: world.elapsedSeconds,
           type: 'interaction' as const,

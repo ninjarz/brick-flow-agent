@@ -37,7 +37,14 @@ describe('playTavernActivity', () => {
       ...world,
       scenarios: [{
         id: 'story', assetId: 'story', title: '故事', description: '', processedEventIds: [],
-        stages: [{ id: 'clue', title: '寻找断箭', description: '', status: 'active', trigger: { eventType: 'interaction' } }],
+        graph: {
+          nodes: [
+            { id: 'start', kind: 'start' },
+            { id: 'clue', kind: 'wait', title: '寻找断箭', description: '', cases: [{ id: 'c1', trigger: { eventType: 'interaction' } }] },
+          ],
+          edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'clue' }],
+        },
+        graphState: { tokens: [{ id: 'token-1', nodeId: 'clue', status: 'waiting', activatedAtSeconds: 0 }], nodeRunCounts: {}, nodeLastFiredAt: {}, joinArrivals: {}, consumedEventIds: [], nextTokenSeq: 1 },
       }],
     }, 'rumor', 'zh-CN', world.entities[0].id, () => 0)
     expect(result?.body).toContain('寻找断箭')

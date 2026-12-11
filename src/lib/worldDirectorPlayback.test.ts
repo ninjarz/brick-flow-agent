@@ -123,19 +123,27 @@ describe('world director playback', () => {
       description: 'Active story',
       castEntityIds: ['roland'],
       processedEventIds: [],
-      stages: [{
-        id: 'stage-1',
-        title: 'Stage',
-        description: 'Stage',
-        status: 'active',
-        trigger: { eventType: 'interaction', actorId: 'roland', targetId: 'erin' },
-        dialogue,
-      }],
-      activeDialogue: {
-        stageId: 'stage-1',
-        eventId: 'event-1',
-        lineIndex: 0,
-        lineEndsAtSeconds: 8,
+      graph: {
+        nodes: [
+          { id: 'start', kind: 'start' },
+          { id: 'stage-1', kind: 'dialogue', title: 'Stage', description: 'Stage', lines: dialogue },
+        ],
+        edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'stage-1' }],
+      },
+      graphState: {
+        tokens: [{
+          id: 'token-1',
+          nodeId: 'stage-1',
+          status: 'dialogue',
+          activatedAtSeconds: 5,
+          triggerEventId: 'event-1',
+          dialogue: { lineIndex: 0, lineEndsAtSeconds: 8 },
+        }],
+        nodeRunCounts: {},
+        nodeLastFiredAt: {},
+        joinArrivals: {},
+        consumedEventIds: [],
+        nextTokenSeq: 1,
       },
     }
     const playing = {
@@ -163,7 +171,7 @@ describe('world director playback', () => {
       elapsedSeconds: 9,
     }, started.session)
     expect(restored.paused).toBe(false)
-    expect(restored.scenarios[0].activeDialogue?.lineEndsAtSeconds).toBe(12)
+    expect(restored.scenarios[0].graphState?.tokens[0].dialogue?.lineEndsAtSeconds).toBe(12)
     expect(restored.entities.find((entity) => entity.id === 'roland')?.speech).toMatchObject({
       text: dialogue[0].text,
       expiresAtSeconds: 12,

@@ -22,6 +22,8 @@ import {
   updateWorldEntityOccupancy,
   type WorldEntityOccupancyIndex,
 } from './worldEntityCollision'
+import { applyScenarioSimulationPass, getDownedWorldEntityIds, recoverDownedWorldEntities } from './worldScenarioSimulation'
+import { activeGraphDialogueSpeakerIds, activeGraphWaitTriggers } from './worldScenarioGraph'
 
 const decisionKey = (entity: WorldEntity) => entity.autonomy.decisionKey ?? entity.id
 const compareByDecisionKey = (left: WorldEntity, right: WorldEntity) =>
@@ -2101,10 +2103,8 @@ const makeScenarioAwareInteractionEvent = (
   directedReply: boolean,
 ) => {
   const activeTriggers = world.scenarios.flatMap((scenario) => {
-    if (scenario.enabled === false || scenario.activeDialogue || scenario.pendingAi) return []
-    const stage = scenario.stages.find((candidate) => candidate.status === 'active')
-    if (!stage) return []
-    return [stage.trigger, ...(stage.branches ?? []).map((branch) => branch.trigger)]
+    if (scenario.enabled === false) return []
+    return activeGraphWaitTriggers(scenario)
   }).filter((trigger) => (
     trigger.eventType === 'interaction'
     && trigger.actorId
@@ -2165,7 +2165,32 @@ const createPendingImpact = (
   ),
 })
 
+/**
+ * Scenario extensions E1: downed essential entities sit out the step (treated like hidden
+ * entities: not simulated, not targetable) and stand up again when their downed time ends.
+ */
 export const stepWorldSimulation = (
+  world: WorldState,
+  allBricks: PlacedBrick[],
+  deltaSeconds = worldSimulationStepSeconds,
+  allStructures: BrickStructure[] = [],
+  options: { suspendAutomaticControllers?: boolean } = {},
+): WorldState => {
+  const downedIds = getDownedWorldEntityIds(world)
+  const addedHidden = [...downedIds].filter((id) => !world.hiddenTargets.some((target) => target.kind === 'entity' && target.id === id))
+  const stepInput = addedHidden.length
+    ? { ...world, hiddenTargets: [...world.hiddenTargets, ...addedHidden.map((id) => ({ kind: 'entity' as const, id }))] }
+    : world
+  const stepped = stepWorldSimulationCore(stepInput, allBricks, deltaSeconds, allStructures, options)
+  const restored = addedHidden.length && stepped !== stepInput
+    ? { ...stepped, hiddenTargets: stepped.hiddenTargets.filter((target) => !(target.kind === 'entity' && addedHidden.includes(target.id))) }
+    : stepped === stepInput ? world : stepped
+  return downedIds.size || restored.entities.some((entity) => entity.combat.downedUntilSeconds !== undefined)
+    ? recoverDownedWorldEntities(restored)
+    : restored
+}
+
+const stepWorldSimulationCore = (
   world: WorldState,
   allBricks: PlacedBrick[],
   deltaSeconds = worldSimulationStepSeconds,
@@ -2211,18 +2236,8 @@ export const stepWorldSimulation = (
     },
   }))
   const narrativeLockedEntityIds = new Set(world.scenarios.flatMap((scenario) => {
-    const performance = scenario.activeDialogue ?? scenario.activeTimeline ?? scenario.pendingAi
-    if (!performance) return []
-    const activeStage = scenario.stages.find((stage) => stage.id === performance.stageId)
-    const activeBranch = 'branchId' in performance && performance.branchId
-      ? activeStage?.branches?.find((branch) => branch.id === performance.branchId)
-      : undefined
-    const dialogue = activeBranch?.dialogue ?? activeStage?.dialogue ?? []
-    return [
-      ...(scenario.castEntityIds ?? []),
-      ...dialogue.map((line) => line.speakerId),
-      ...(activeStage?.ai?.speakerIds ?? []),
-    ]
+    const speakers = activeGraphDialogueSpeakerIds(scenario)
+    return speakers.length ? [...(scenario.castEntityIds ?? []), ...speakers] : []
   }))
   const reservePartyMemberIds = new Set(world.parties.flatMap((party) => (
     party.members.flatMap((member) => member.status === 'reserve' ? [member.entityId] : [])
@@ -3992,6 +4007,8 @@ export const stepWorldSimulation = (
     entities[index] = entity
     updateWorldEntityOccupancy(entityOccupancy, entity)
   }
+
+  applyScenarioSimulationPass(world.entities, entities, events, timeSeconds, world.scenarios, { bricks: allBricks, structures: allStructures })
 
   const entityNameById = new Map(entities.map((entity) => [entity.id, entity.name]))
   const structureNameById = new Map(structures.map((structure) => [structure.id, structure.name]))

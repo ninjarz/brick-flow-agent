@@ -1,4 +1,4 @@
-import { visibleScenarioDialogue } from './worldScenarioDialogue'
+import { graphActiveDialogue } from './worldScenarioGraph'
 import type {
   WorldDirectorEntry,
   WorldDirectorTurn,
@@ -101,7 +101,7 @@ const activeDialogueFeedItems = (
   world: WorldState,
   persistedStoryIds: ReadonlySet<string>,
 ): WorldNarrativeFeedItem[] => world.scenarios.flatMap((scenario) => {
-  const active = scenario.activeDialogue
+  const active = graphActiveDialogue(world, scenario)
   if (!active) return []
 
   const storyId = makeScenarioDialogueStoryId(
@@ -112,9 +112,9 @@ const activeDialogueFeedItems = (
   )
   if (persistedStoryIds.has(storyId)) return []
 
-  const stage = scenario.stages.find((candidate) => candidate.id === active.stageId)
-  if (!stage) return []
-  const dialogue = visibleScenarioDialogue(world, stage, active)
+  const graphNode = scenario.graph.nodes.find((node) => node.id === active.stageId)
+  if (!graphNode) return []
+  const dialogue = active.generatedDialogue
   const visibleDialogue = dialogue.slice(0, Math.min(dialogue.length, active.lineIndex + 1))
   if (visibleDialogue.length === 0) return []
 
@@ -123,7 +123,7 @@ const activeDialogueFeedItems = (
     id: `active:${storyId}`,
     kind: 'active-dialogue' as const,
     createdAtSeconds: triggerEvent?.timeSeconds ?? world.elapsedSeconds,
-    title: stage.title,
+    title: graphNode.title ?? scenario.title,
     blocks: visibleDialogue.map((line) => ({
       id: `${storyId}:line:${line.id}`,
       type: 'dialogue' as const,

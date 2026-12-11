@@ -5,6 +5,7 @@ import { findWorldPath, hasWorldLineOfSight, isWorldEntityGroundPointBlockedByBr
 import * as collision from './worldEntityCollision'
 import { getWorldEntityCollisionRadius } from './worldEntityCollision'
 import { makeBrick } from './planUtils'
+import { graphActiveDialogue } from './worldScenarioGraph'
 import { advanceWorldScenarios } from './worldScenarioRuntime'
 import { resolveStructuralHitDestruction } from './worldDestruction'
 import type { WorldState } from '../types/world'
@@ -623,13 +624,23 @@ describe('WorldEntity simulation', () => {
     const actor = createWorldEntity(worldEntityDefinitionById.get('knight')!, { id: 'actor' })
     actor.autonomy.nextDecisionAtSeconds = 0
     actor.commandQueue = [{ type: 'wander' }]
+    const lines = [{ id: 'line', speakerId: actor.id, text: 'Wait', durationSeconds: 5 }]
     const world = stepWorldSimulation({
       ...createEmptyWorldState('plan'),
       entities: [actor],
       scenarios: [{
         id: 'story', assetId: 'asset', title: 'Story', description: 'Story', castEntityIds: [actor.id], processedEventIds: [],
-        activeDialogue: { stageId: 'stage', eventId: 'event', lineIndex: 0, lineEndsAtSeconds: 5 },
-        stages: [{ id: 'stage', title: 'Stage', description: 'Stage', status: 'active', trigger: { eventType: 'interaction' }, dialogue: [{ id: 'line', speakerId: actor.id, text: 'Wait', durationSeconds: 5 }] }],
+        graph: {
+          nodes: [
+            { id: 'start', kind: 'start' },
+            { id: 'stage', kind: 'dialogue', title: 'Stage', description: 'Stage', lines },
+          ],
+          edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'stage' }],
+        },
+        graphState: {
+          tokens: [{ id: 't1', nodeId: 'stage', status: 'dialogue', activatedAtSeconds: 0, triggerEventId: 'event', dialogue: { lineIndex: 0, lineEndsAtSeconds: 5 } }],
+          nodeRunCounts: {}, nodeLastFiredAt: {}, joinArrivals: {}, consumedEventIds: [], nextTokenSeq: 1,
+        },
       }],
     }, [], 0.1)
 
@@ -638,19 +649,29 @@ describe('WorldEntity simulation', () => {
     expect(world.entities[0].behaviorState).toBe('idle')
   })
 
-  it('locks cast behavior while an AI node is thinking or its timeline is executing', () => {
+  it('locks cast behavior while an AI node is thinking or dialogue is playing', () => {
     const definition = worldEntityDefinitionById.get('knight')!
-    for (const performance of ['ai', 'timeline'] as const) {
+    for (const performance of ['ai', 'dialogue'] as const) {
       const actor = createWorldEntity(definition, { id: `actor-${performance}`, factionId: 'blue' })
       const enemy = createWorldEntity(definition, { id: `enemy-${performance}`, factionId: 'red', transform: { x: 2, z: 0 } })
       actor.activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id } }
       enemy.activeCommand = { type: 'attack', target: { kind: 'entity', id: actor.id } }
+      const lines = [{ id: 'line', speakerId: actor.id, text: 'Hold', durationSeconds: 5 }]
       const scenario = {
         id: `story-${performance}`, assetId: 'asset', title: 'Story', description: 'Story', castEntityIds: [actor.id], processedEventIds: [],
-        stages: [{ id: 'stage', title: 'Stage', description: 'Stage', status: 'active' as const, trigger: { eventType: 'interaction' as const }, ai: { mode: 'dialogue' as const, instruction: 'Talk', speakerIds: [actor.id] } }],
-        ...(performance === 'ai'
-          ? { pendingAi: { stageId: 'stage', eventId: 'event', requestedAtSeconds: 0 } }
-          : { activeTimeline: { stageId: 'stage', eventId: 'event', actionIndex: 0, nextActionAtSeconds: 2 } }),
+        graph: {
+          nodes: [
+            { id: 'start', kind: 'start' as const },
+            { id: 'stage', kind: 'dialogue' as const, title: 'Stage', description: 'Stage', lines, ai: { mode: 'dialogue' as const, instruction: 'Talk', speakerIds: [actor.id] } },
+          ],
+          edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'stage' }],
+        },
+        graphState: {
+          tokens: [performance === 'ai'
+            ? { id: 't1', nodeId: 'stage', status: 'ai' as const, activatedAtSeconds: 0, triggerEventId: 'event', requestedAtSeconds: 0 }
+            : { id: 't1', nodeId: 'stage', status: 'dialogue' as const, activatedAtSeconds: 0, triggerEventId: 'event', dialogue: { lineIndex: 0, lineEndsAtSeconds: 5 } }],
+          nodeRunCounts: {}, nodeLastFiredAt: {}, joinArrivals: {}, consumedEventIds: [], nextTokenSeq: 1,
+        },
       }
       const world = stepWorldSimulation({ ...createEmptyWorldState('plan'), entities: [actor, enemy], scenarios: [scenario] }, [], 0.1)
       expect(world.entities.every((entity) => entity.activeCommand === undefined)).toBe(true)
@@ -658,7 +679,7 @@ describe('WorldEntity simulation', () => {
     }
   })
 
-  it('locks branch speakers and prevents outsiders from interrupting active dialogue', () => {
+  it('locks choice speakers and prevents outsiders from interrupting active dialogue', () => {
     const knightDefinition = worldEntityDefinitionById.get('knight')!
     const actor = createWorldEntity(knightDefinition, { id: 'dialogue-actor', factionId: 'blue' })
     const branchSpeaker = createWorldEntity(knightDefinition, { id: 'branch-speaker', factionId: 'red', transform: { x: 2, z: 0 } })
@@ -666,6 +687,7 @@ describe('WorldEntity simulation', () => {
     actor.activeCommand = { type: 'attack', target: { kind: 'entity', id: branchSpeaker.id } }
     branchSpeaker.commandQueue = [{ type: 'attack', target: { kind: 'entity', id: actor.id } }]
     outsider.activeCommand = { type: 'attack', target: { kind: 'entity', id: actor.id } }
+    const branchLines = [{ id: 'branch-line', speakerId: branchSpeaker.id, text: 'Wait.', durationSeconds: 5 }]
     const world = stepWorldSimulation({
       ...createEmptyWorldState('plan'),
       entities: [actor, branchSpeaker, outsider],
@@ -676,26 +698,32 @@ describe('WorldEntity simulation', () => {
         description: 'Branch story',
         castEntityIds: [actor.id],
         processedEventIds: [],
-        activeDialogue: {
-          stageId: 'stage',
-          branchId: 'branch',
-          eventId: 'event',
-          lineIndex: 0,
-          lineEndsAtSeconds: 5,
+        graph: {
+          nodes: [
+            { id: 'start', kind: 'start' },
+            {
+              id: 'stage',
+              kind: 'dialogue',
+              title: 'Stage',
+              description: 'Stage',
+              lines: [],
+              choices: [{ id: 'branch', label: 'Branch', lines: branchLines }],
+            },
+          ],
+          edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'stage' }],
         },
-        stages: [{
-          id: 'stage',
-          title: 'Stage',
-          description: 'Stage',
-          status: 'active',
-          trigger: { eventType: 'interaction' },
-          branches: [{
-            id: 'branch',
-            title: 'Branch',
-            trigger: { eventType: 'interaction' },
-            dialogue: [{ id: 'branch-line', speakerId: branchSpeaker.id, text: 'Wait.', durationSeconds: 5 }],
+        graphState: {
+          tokens: [{
+            id: 't1',
+            nodeId: 'stage',
+            status: 'dialogue',
+            activatedAtSeconds: 0,
+            triggerEventId: 'event',
+            choiceId: 'branch',
+            dialogue: { lineIndex: 0, lineEndsAtSeconds: 5 },
           }],
-        }],
+          nodeRunCounts: {}, nodeLastFiredAt: {}, joinArrivals: {}, consumedEventIds: [], nextTokenSeq: 1,
+        },
       }],
     }, [], 0.1)
 
@@ -1418,15 +1446,21 @@ describe('WorldEntity simulation', () => {
         title: '断箭',
         description: '断箭',
         processedEventIds: [],
-        stages: [{
-          id: 'ask-eileen',
-          title: '询问艾琳',
-          description: '询问艾琳',
-          status: 'active' as const,
-          trigger: { eventType: 'interaction' as const, actorId: roland.id, targetId: eileen.id },
-          dialogue: [{ id: 'reply', speakerId: eileen.id, text: '旧采石场。', durationSeconds: 2 }],
-          nextStageId: null,
-        }],
+        graph: {
+          nodes: [
+            { id: 'start', kind: 'start' as const },
+            { id: 'ask-eileen', kind: 'wait' as const, title: '询问艾琳', description: '询问艾琳', cases: [{ id: 'c1', trigger: { eventType: 'interaction' as const, actorId: roland.id, targetId: eileen.id } }] },
+            { id: 'ask-eileen-say', kind: 'dialogue' as const, lines: [{ id: 'reply', speakerId: eileen.id, text: '旧采石场。', durationSeconds: 2 }] },
+          ],
+          edges: [
+            { id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'ask-eileen' },
+            { id: 'e2', from: { nodeId: 'ask-eileen', port: 'c1' }, to: 'ask-eileen-say' },
+          ],
+        },
+        graphState: {
+          tokens: [{ id: 't1', nodeId: 'ask-eileen', status: 'waiting' as const, activatedAtSeconds: 0 }],
+          nodeRunCounts: {}, nodeLastFiredAt: {}, joinArrivals: {}, consumedEventIds: [], nextTokenSeq: 1,
+        },
       }],
     }
 
@@ -1437,7 +1471,7 @@ describe('WorldEntity simulation', () => {
       targetId: eileen.id,
     })
     const advanced = advanceWorldScenarios(interacted, { enableAi: false })
-    expect(advanced.scenarios[0].activeDialogue?.stageId).toBe('ask-eileen')
+    expect(graphActiveDialogue(advanced, advanced.scenarios[0])?.stageId).toBe('ask-eileen-say')
   })
 
   it('keeps follow orders active after reaching a safe following distance', () => {

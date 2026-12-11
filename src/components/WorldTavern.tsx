@@ -2,7 +2,8 @@ import { Activity, Beer, BookOpen, RotateCcw, Settings, Trash2, Users, X } from 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useI18n } from '../lib/i18n'
 import { formatWorldEvent } from '../lib/worldNarrative'
-import { createWorldScenarioFlow, duplicateWorldScenarioFlow, resetWorldScenarioFlow } from '../lib/worldScenarioAuthoring'
+import { duplicateWorldScenarioFlow, resetWorldScenarioFlow } from '../lib/worldScenarioAuthoring'
+import { createWorldScenarioGraphFlow } from '../lib/worldScenarioGraphAuthoring'
 import { defaultWorldSettings, type WorldScenarioRuntime, type WorldSettings, type WorldState } from '../types/world'
 import { WorldScenarioEditor } from './WorldScenarioEditor'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
@@ -382,8 +383,10 @@ export const WorldTavern = ({
                 canContinueStory={livingCount > 0}
                 onContinueStory={onContinueStory}
                 onUpdateScenario={onUpdateScenario}
+                elapsedSeconds={world.elapsedSeconds}
                 onAddScenario={() => {
-                  const scenario = createWorldScenarioFlow(
+                  // New storylines are node graphs (G4); old stage storylines keep working.
+                  const scenario = createWorldScenarioGraphFlow(
                     world.scenarios,
                     world.entities.map((entity) => entity.id),
                     world.events.map((event) => event.id),

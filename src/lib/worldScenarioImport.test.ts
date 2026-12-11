@@ -2,6 +2,7 @@ import { parseStoredWorldState } from './worldStateStorage'
 import { describe, expect, it } from 'vitest'
 import { createDefaultWorldScenarios } from '../data/worldScenarios'
 import type { BuildPlan } from '../types/bricks'
+import type { WorldScenarioRuntime } from '../types/world'
 import { createEmptyWorldState, createWorldEntity } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { addWorldScenario, startWorldScenario } from './worldScenarioImport'
@@ -12,17 +13,24 @@ import { createWorldObstacleIndex } from './worldObstacleIndex'
 import { resolveStructuralHitDestruction } from './worldDestruction'
 import { getWorldEntityCollisionRadius } from './worldEntityCollision'
 import { hasWorldLineOfSight, isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from './worldSimulation'
+import { findScenarioTrigger, getScenarioObjectives, isScenarioFinished } from './worldScenarioObjectives'
+import { startGraphAtNode } from './worldScenarioGraphAuthoring'
+import { graphActiveDialogue, graphHasDialogueToken } from './worldScenarioGraph'
 
 const deterministicIds = () => {
   let index = 0
   return (prefix: string) => `${prefix}-scenario-${index++}`
 }
 
+const waitingAt = (world: { scenarios: WorldScenarioRuntime[] }) => getScenarioObjectives(world.scenarios[0]).map((objective) => objective.id)
+const graphActions = (scenario: WorldScenarioRuntime) => (scenario.graph?.nodes ?? []).flatMap((node) => node.kind === 'action' ? [node.action] : [])
+
 describe('world scenario import', () => {
   const finishDialogue = (world: ReturnType<typeof createEmptyWorldState>) => {
     let next = world
-    while (next.scenarios.some((scenario) => scenario.activeDialogue)) {
-      const endsAt = next.scenarios.find((scenario) => scenario.activeDialogue)?.activeDialogue?.lineEndsAtSeconds ?? next.elapsedSeconds
+    while (next.scenarios.some((scenario) => graphHasDialogueToken(scenario))) {
+      const scenario = next.scenarios.find((candidate) => graphHasDialogueToken(candidate))!
+      const endsAt = graphActiveDialogue(next, scenario)?.lineEndsAtSeconds ?? next.elapsedSeconds
       next = advanceWorldScenarios({ ...next, elapsedSeconds: endsAt })
     }
     return next
@@ -42,19 +50,20 @@ describe('world scenario import', () => {
     expect(result.world.scenarios[0].castEntityIds).toEqual(result.importedEntityIds)
     expect(result.world.scenarios[1].castEntityIds).toEqual(result.importedEntityIds.slice(1, 3))
     expect(result.world.scenarios[2].castEntityIds).toEqual([result.importedEntityIds[1], result.importedEntityIds[0]])
-    expect(result.world.scenarios[1].stages[0].trigger).toMatchObject({
+    const recruit = findScenarioTrigger(result.world.scenarios[1], 'recruit-eileen')!
+    expect(recruit).toMatchObject({
       actorId: result.importedEntityIds[1],
       targetId: result.importedEntityIds[2],
     })
-    expect(result.world.scenarios[1].stages[0].trigger.conditions?.mode).toBe('all')
-    expect(result.world.scenarios[1].stages[0].trigger.conditions?.conditions[0]).toMatchObject({
+    expect(recruit.conditions?.mode).toBe('all')
+    expect(recruit.conditions?.conditions[0]).toMatchObject({
       type: 'clue',
       entityId: result.importedEntityIds[1],
       clueId: 'gray-raven-broken-arrow',
     })
-    expect(result.world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['active', 'locked', 'locked', 'locked', 'locked', 'locked'])
-    expect(result.world.scenarios[0].stages[0].trigger.actorId).toBe(result.importedEntityIds[1])
-    expect(result.world.scenarios[0].stages[0].trigger.targetId).toBe(result.importedEntityIds[2])
+    expect(waitingAt(result.world)).toEqual(['scenario-border-tavern-investigate'])
+    expect(findScenarioTrigger(result.world.scenarios[0], 'investigate')?.actorId).toBe(result.importedEntityIds[1])
+    expect(findScenarioTrigger(result.world.scenarios[0], 'investigate')?.targetId).toBe(result.importedEntityIds[2])
     expect(result.world.entities[1].controller).toBe('player')
     expect(result.world.entities[3].factionId).toBe('neutral')
     expect(result.world.entities[3]).toMatchObject({ health: 180, maxHealth: 180 })
@@ -125,16 +134,15 @@ describe('world scenario import', () => {
     expect(result.world.narrative.stories.map((story) => story.id)).toContain('existing-story')
     expect(result.world.narrative.stories.at(-1)?.chapterNumber).toBeUndefined()
     expect(result.world.scenarios).toHaveLength(3)
-    expect(result.world.scenarios[0].stages.find(stage => stage.id.endsWith('stand-off'))?.actions).toContainEqual({
+    expect(graphActions(result.world.scenarios[0])).toContainEqual({
       type: 'issue-command',
       entityId: result.importedEntityIds[3],
       command: { type: 'attack', target: { kind: 'entity', id: result.importedEntityIds[1] } },
     })
-    expect(result.world.scenarios[0].stages.find(stage => stage.id.endsWith('defend'))?.branches?.[0]).toMatchObject({
-      id: 'gray-raven-retreat',
-      trigger: { eventType: 'defeated', targetId: result.importedEntityIds[1] },
+    expect(findScenarioTrigger(result.world.scenarios[0], 'defend', 'retreat')).toMatchObject({
+      eventType: 'defeated', targetId: result.importedEntityIds[1],
     })
-    expect(result.world.scenarios[0].stages.find(stage => stage.id.endsWith('defend'))?.branches?.[0].actions).toContainEqual({
+    expect(graphActions(result.world.scenarios[0])).toContainEqual({
       type: 'set-visibility',
       target: { kind: 'entity', id: result.importedEntityIds[3] },
       visible: false,
@@ -151,9 +159,9 @@ describe('world scenario import', () => {
       ...result.world,
       events: [{ id: 'investigated', timeSeconds: 2, type: 'interaction', actorId: rolandId, targetId: eileenId }],
     })
-    expect(world.scenarios[0].activeDialogue?.lineIndex).toBe(0)
+    expect(graphActiveDialogue(world, world.scenarios[0])?.lineIndex).toBe(0)
     world = finishDialogue(world)
-    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'active', 'locked', 'locked', 'locked', 'locked'])
+    expect(waitingAt(world)).toEqual(['scenario-border-tavern-search-quarry'])
     expect(world.narrative.stories.at(-1)?.title).toContain('断箭')
     expect(world.hiddenTargets).toHaveLength(3)
 
@@ -171,7 +179,7 @@ describe('world scenario import', () => {
     expect(world.entities.find((entity) => entity.id === envoyId)?.factionId).toBe('neutral')
     expect(world.entities.find((entity) => entity.id === rolandId)?.speech?.text).toContain('货封')
     world = finishDialogue(world)
-    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'completed', 'completed', 'active', 'locked', 'locked'])
+    expect(waitingAt(world)).toEqual(['scenario-border-tavern-stand-off'])
     expect(world.entities.find(entity => entity.id === envoyId)?.factionId).toBe('neutral')
     expect(world.hiddenTargets).toEqual([{ kind: 'entity', id: survivorId }])
 
@@ -189,7 +197,7 @@ describe('world scenario import', () => {
       ...world,
       events: [...world.events, { id: 'defended', timeSeconds: 9, type: 'defeated', actorId: rolandId, targetId: envoyId }],
     })
-    expect(world.scenarios[0].stages.map((stage) => stage.status)).toEqual(['completed', 'completed', 'completed', 'completed', 'completed', 'active'])
+    expect(waitingAt(world)).toEqual(['scenario-border-tavern-rescue'])
     expect(world.hiddenTargets).toEqual([{ kind: 'entity', id: sentryId }])
     expect(world.narrative.stories.at(-1)?.title).toContain('黎明')
 
@@ -198,7 +206,7 @@ describe('world scenario import', () => {
       events: [...world.events, { id: 'rescued', timeSeconds: 12, type: 'interaction', actorId: rolandId, targetId: survivorId }],
     })
     world = finishDialogue(world)
-    expect(world.scenarios[0].stages.every((stage) => stage.status === 'completed')).toBe(true)
+    expect(isScenarioFinished(world.scenarios[0])).toBe(true)
     expect(world.entities.find((entity) => entity.id === survivorId)?.factionId).toBe('blue')
     expect(world.narrative.cluesByEntityId[rolandId]).toContainEqual(expect.objectContaining({ id: 'gray-raven-blackrock-ledger' }))
     expect(world.narrative.stories.at(-1)?.title).toContain('账簿')
@@ -207,13 +215,8 @@ describe('world scenario import', () => {
   it('removes the Blackrock Envoy from combat when Roland falls', () => {
     const result = startWorldScenario(createDefaultWorldScenarios('zh-CN')[0], deterministicIds())!
     const [, rolandId, eileenId, envoyId] = result.importedEntityIds
-    const scenario = {
-      ...result.world.scenarios[0],
-      stages: result.world.scenarios[0].stages.map((stage) => ({
-        ...stage,
-        status: stage.id.endsWith('defend') ? 'active' as const : 'completed' as const,
-      })),
-    }
+    // Jump straight to the defence: one token on its wait node.
+    const scenario = startGraphAtNode(result.world.scenarios[0], 'scenario-border-tavern-defend', result.world)!
     let world = advanceWorldScenarios({
       ...result.world,
       paused: false,
@@ -228,7 +231,8 @@ describe('world scenario import', () => {
         : entity),
       events: [{ id: 'roland-fell', timeSeconds: 9, type: 'defeated', actorId: envoyId, targetId: rolandId }],
     })
-    expect(world.scenarios[0].activeTimeline?.actionIndex).toBe(5)
+    // Waiting 2.5 s before hiding the envoy (the sixth retreat action).
+    expect(world.scenarios[0].graphState?.tokens).toMatchObject([{ nodeId: 'retreat-act-6', status: 'delay' }])
     world = advanceWorldScenarios({ ...world, elapsedSeconds: 2.5 })
 
     const envoy = world.entities.find((entity) => entity.id === envoyId)!
@@ -265,12 +269,12 @@ describe('world scenario import', () => {
     })
 
     const notReady = advanceWorldScenarios(withClue(false))
-    expect(notReady.scenarios[0].activeDialogue).toBeUndefined()
-    expect(notReady.scenarios[0].stages[0].status).toBe('active')
+    expect(graphActiveDialogue(notReady, notReady.scenarios[0])).toBeUndefined()
+    expect(waitingAt(notReady)).toEqual(['scenario-border-tavern-recruit-eileen'])
     expect(notReady.entities.find((entity) => entity.id === eileenId)?.factionId).toBe('neutral')
 
     let recruited = advanceWorldScenarios(withClue(true))
-    expect(recruited.scenarios[0].activeDialogue?.stageId).toBe('scenario-border-tavern-recruit-eileen')
+    expect(graphActiveDialogue(recruited, recruited.scenarios[0])?.stageId).toBe('recruit-eileen-say')
     recruited = finishDialogue(recruited)
     const eileen = recruited.entities.find((entity) => entity.id === eileenId)!
     expect(recruited.scenarios[0].outcomeId).toBe('completed')

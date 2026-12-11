@@ -5,6 +5,7 @@ import type { Locale } from '../lib/i18n'
 import type { WorldEntityCommand, WorldRelationship, WorldScenarioAction, WorldState } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
+import { scenarioGraph, talkTo } from '../lib/worldScenarioGraphBuilder'
 
 const relationship = (targetEntityId: string, affinity: number): WorldRelationship => ({
   targetEntityId,
@@ -285,6 +286,430 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
     },
   }
 
+  // Storylines as node graphs (docs/world_scenario_node_graph_design_zh.md ch. 15). Node ids keep
+  // the former stage ids, so "node progress" conditions and old references stay readable.
+  const grayRavenMainGraph = () => {
+    const g = scenarioGraph()
+    const investigate = g.wait('scenario-border-tavern-investigate', { talk: talkTo(knight.id, archer.id) }, {
+      title: zh ? '询问北路斥候' : 'Question the Northern Scout',
+      description: zh
+        ? '让罗兰与艾琳交谈。对话结束后，断箭指向的旧采石场密门会显现。'
+        : 'Have Roland talk with Eileen. When the dialogue ends, the hidden quarry door indicated by the arrow will be revealed.',
+    })
+    const searchQuarry = g.wait('scenario-border-tavern-search-quarry', {
+      arrive: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: quarryEntranceStructureId },
+    }, {
+      title: zh ? '前往采石场查证' : 'Search the quarry entrance',
+      description: zh ? '沿庭院外的小路去密门，查看商队留下的痕迹。' : 'Take the path beyond the yard and look for traces of the caravan.',
+    })
+    const confront = g.wait('scenario-border-tavern-confront', { talk: talkTo(knight.id, stranger.id) }, {
+      title: zh ? '对质黑岩使者' : 'Confront the Blackrock Envoy',
+      description: zh
+        ? '拿商队货封与使者对质，查清前哨的位置。'
+        : 'Confront the envoy with the caravan seal and uncover the outpost.',
+    })
+    // Checked in order: the two moves first, then the attack (as the old branches were).
+    const standOff = g.wait('scenario-border-tavern-stand-off', {
+      'fall-back': { label: zh ? '退到庭院' : 'Fall back to the yard', value: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: courtyardStructureId } },
+      raid: { label: zh ? '奇袭黑岩前哨' : 'Rush the Blackrock outpost', value: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: blackrockOutpostStructureId } },
+      fight: { label: zh ? '原地迎战' : 'Fight here', value: { eventType: 'command-issued', commandType: 'attack', actorId: knight.id, targetId: stranger.id } },
+    }, {
+      title: zh ? '原地迎战' : 'Fight here',
+      description: zh ? '直接迎战使者与哨兵，或先退到庭院拉开距离，也可抢先奇袭黑岩前哨切断增援。' : 'Attack directly, fall back to the yard for room, or rush the Blackrock outpost to cut off reinforcements.',
+    })
+    const defend = g.wait(defendStageId, {
+      retreat: { label: zh ? '停战撤退' : 'Truce & Retreat', value: { eventType: 'defeated', targetId: knight.id } },
+      win: { eventType: 'defeated', targetId: stranger.id },
+    }, {
+      title: zh ? '守住灰鸦酒馆' : 'Defend the Gray Raven Tavern',
+      description: zh
+        ? '击败黑岩使者。若此前邀请艾琳入队，她会以弓箭支援，玛拉则负责救治；胜利后采石场密门会有动静。'
+        : 'Defeat the Blackrock Envoy. Eileen provides ranged support if recruited, and Mara heals. Victory opens the way to the quarry survivor.',
+    })
+    const rescue = g.wait('scenario-border-tavern-rescue', { talk: talkTo(knight.id, survivor.id) }, {
+      title: zh ? '解救采石场幸存者' : 'Rescue the Quarry Survivor',
+      description: zh
+        ? '前往旧采石场密门与现身的商队护卫加雷斯交谈，了解黑岩堡垒的真相。'
+        : 'Talk with Gareth outside the quarry door to learn what Blackrock did with the caravan.',
+    })
+
+    g.chain(g.start(), investigate)
+    g.chain(
+      g.port(investigate, 'talk'),
+      g.say('investigate-say', [
+        {
+          id: 'investigate-roland', speakerId: knight.id, durationSeconds: 3.8,
+          text: zh ? '艾琳，把你在北路找到的东西再说一遍。' : 'Eileen, tell me again what you found on the northern road.',
+        },
+        {
+          id: 'investigate-eileen', speakerId: archer.id, durationSeconds: 5.2,
+          text: zh ? '断箭上有黑岩纹章，还有旧采石场独有的灰白石粉。那个使者的靴边也沾着同样的粉末。' : 'The broken arrow bears the Blackrock crest and pale dust unique to the old quarry. The envoy has the same dust on his boots.',
+        },
+        {
+          id: 'investigate-roland-answer', speakerId: knight.id, durationSeconds: 3.8,
+          text: zh ? '先去密门看看。有证据在手，再回来问他。' : 'Let’s check the hidden entrance first. We can confront him once we have proof.',
+        },
+      ], { title: zh ? '询问北路斥候' : 'Question the Northern Scout' }),
+      g.acts('investigate-act', [
+        {
+          type: 'grant-clue',
+          entityId: knight.id,
+          clue: {
+            id: 'gray-raven-broken-arrow',
+            text: zh ? '断箭带有黑岩军用切口和旧采石场独有的灰白石粉；使者靴边也有同样石粉。' : 'The arrow has a Blackrock military cut and pale old-quarry dust; the envoy carries the same dust on his boots.',
+            kind: 'fact',
+            confidence: 0.94,
+            tags: zh ? ['断箭', '黑岩纹章', '旧采石场', '石粉', '黑岩使者'] : ['broken arrow', 'Blackrock', 'old quarry', 'dust', 'envoy'],
+          },
+        },
+        {
+          type: 'add-story',
+          title: zh ? '第 2 章 · 断箭上的新伤' : 'Chapter 2 · Fresh Marks on the Broken Arrow',
+          body: zh
+            ? '艾琳摊开断箭：黑岩纹章旁还有新鲜的灰白石粉，只可能来自酒馆东侧的旧采石场。循着石粉，众人在乱石间找到了伪装的密门。'
+            : 'Eileen lays out the broken arrow. Fresh pale dust clings beside the Blackrock crest. Following it, the group finds a disguised door among the quarry rubble.',
+          characterIds: [knight.id, archer.id, stranger.id],
+        },
+        { type: 'set-visibility', target: { kind: 'structure', id: quarryEntranceStructureId }, visible: true },
+      ]),
+      searchQuarry,
+    )
+    g.chain(g.port(searchQuarry, 'arrive'), g.acts('search-quarry-act', [
+        {
+          type: 'grant-clue',
+          entityId: knight.id,
+          clue: {
+            id: 'gray-raven-cargo-seal',
+            text: zh ? '密门外找到商队的破损货封。货封缠着与使者腰间相同的黑岩封绳。' : 'A broken caravan seal at the hidden entrance is tied with the same Blackrock cord the envoy wears.',
+            kind: 'fact',
+            confidence: 1,
+            tags: zh ? ['货封', '旧采石场', '黑岩使者'] : ['cargo seal', 'quarry', 'envoy'],
+          },
+        },
+        {
+          type: 'add-story',
+          title: zh ? '证据 · 商队货封' : 'Evidence · The caravan seal',
+          body: zh ? '罗兰在密门外捡到一枚断裂的商队货封。系货封的黑岩封绳，和使者腰间露出的那截一模一样。' : 'Roland finds a broken caravan seal outside the hidden entrance. The Blackrock cord matches the one hanging from the envoy’s belt.',
+          characterIds: [knight.id],
+        },
+      ]), confront)
+    g.chain(
+      g.port(confront, 'talk'),
+      g.say('confront-say', [
+        {
+          id: 'confront-roland', speakerId: knight.id, durationSeconds: 5,
+          text: zh ? '这枚货封是在密门外找到的，上面缠着你们的封绳。商队在哪儿？' : 'This seal was outside the hidden door. It’s tied with your cord. Where is the caravan?',
+        },
+        {
+          id: 'confront-envoy-denial', speakerId: stranger.id, durationSeconds: 4.5,
+          text: zh ? '一枚货封能说明什么？也许是他们自己扔下的。' : 'What does one seal prove? Maybe they dropped it themselves.',
+        },
+        {
+          id: 'confront-eileen', speakerId: archer.id, durationSeconds: 5.2,
+          text: zh ? '箭尾的切口是黑岩军用制式。你骗不了我们。' : 'The cut on the shaft is Blackrock military issue. You cannot deceive us.',
+        },
+        {
+          id: 'confront-envoy-threat', speakerId: stranger.id, durationSeconds: 5,
+          text: zh ? '既然你们已经知道，那就都别想活着离开。' : 'Since you already know, none of you will leave here alive.',
+        },
+      ], { title: zh ? '对质黑岩使者' : 'Confront the Blackrock Envoy' }),
+      g.acts('confront-act', [
+        {
+          type: 'add-story',
+          title: zh ? '第 3 章 · 酒杯落地' : 'Chapter 3 · The Fallen Cup',
+          body: zh
+            ? '黑岩使者摔碎酒杯，拔剑承认商队被扣作诱饵。林线里的黑岩前哨亮起暗红信号，一名黑岩哨兵持枪现身。玛拉指向庭院，而艾琳低声提醒：也可以抢先奇袭前哨。'
+            : 'The envoy shatters his cup, draws steel, and admits the caravan was taken as bait. A red signal flares at the outpost and a Blackrock sentry steps out. Mara points to the open yard, while Eileen whispers they could rush the outpost first.',
+          characterIds: [innkeeper.id, knight.id, archer.id, stranger.id, sentry.id],
+        },
+        { type: 'set-visibility', target: { kind: 'structure', id: blackrockOutpostStructureId }, visible: true },
+        { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: true },
+      ]),
+      standOff,
+    )
+    // As before, the chosen tactic is recorded as the storyline outcome until the story ends.
+    g.chain(g.port(standOff, 'fall-back'), g.outcome('fall-back-chosen', 'gray-raven-fall-back', { lock: false, endStoryline: false }), g.acts('fall-back-act', [
+        {
+          type: 'add-story',
+          title: zh ? '庭院 · 拉开距离' : 'The yard · Room to move',
+          body: zh ? '罗兰退到庭院，黑岩使者与哨兵分路追来。桌边的空地让双方拉开了距离。' : 'Roland falls back to the yard as the envoy and sentry give chase. The open ground gives room to maneuver.',
+          characterIds: [knight.id, stranger.id, sentry.id],
+        },
+        ...startFight,
+      ]), defend)
+    g.chain(
+      g.port(standOff, 'raid'),
+      g.say('raid-say', [
+        {
+          id: 'raid-outpost-roland',
+          speakerId: knight.id,
+          durationSeconds: 3.6,
+          text: zh ? '信号灯灭了！你的增援不会再过来了。' : 'The signal lamp is out—your reinforcements are done.',
+        },
+        {
+          id: 'raid-outpost-sentry',
+          speakerId: sentry.id,
+          durationSeconds: 3.4,
+          text: zh ? '前哨暴露了……先撤回北坡报信！' : 'The outpost is compromised—fall back to the ridge!',
+        },
+      ], { title: zh ? '奇袭黑岩前哨' : 'Rush the Blackrock outpost' }),
+      g.acts('raid-act', [
+        { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
+        { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
+        { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: false, delaySeconds: 1.2 },
+        {
+          type: 'add-story',
+          title: zh ? '林线 · 切断增援' : 'Tree line · Cutting off support',
+          body: zh ? '罗兰抢在哨兵列阵前扑灭了前哨的信号灯。黑岩哨兵仓促撤入林中，只剩黑岩使者孤身提剑迎战。' : 'Roland snuffs the outpost signal lamp before the sentry can form up. The sentry retreats into the pines, leaving the envoy to fight alone.',
+          characterIds: [knight.id, stranger.id, sentry.id],
+        },
+        ...startEnvoyOnlyFight,
+      ]),
+      g.outcome('raid-chosen', 'gray-raven-raid-outpost', { lock: false, endStoryline: false }),
+      defend,
+    )
+    g.chain(g.port(standOff, 'fight'), g.acts('fight-act', startFight), defend)
+    g.chain(
+      g.port(defend, 'retreat'),
+      g.acts('retreat-act', [
+        { type: 'set-faction', entityId: stranger.id, factionId: 'neutral' },
+        { type: 'issue-command', entityId: stranger.id, command: { type: 'wander' } },
+        { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
+        { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
+        {
+          type: 'add-story',
+          title: zh ? '败局 · 灰鸦暂熄' : 'Defeat · The Gray Raven Dims',
+          body: zh
+            ? '罗兰倒下后，玛拉举起白布换来短暂停战。黑岩使者带着哨兵撤入林线，酒馆保住了性命，却失去了追查商队的最佳时机。'
+            : 'When Roland falls, Mara raises a white cloth and wins a brief truce. The wounded envoy and sentry retreat; the tavern survives, but the best chance to find the caravan is lost.',
+          characterIds: [knight.id, archer.id, stranger.id, sentry.id],
+        },
+        {
+          type: 'set-visibility',
+          target: { kind: 'entity', id: stranger.id },
+          visible: false,
+          delaySeconds: 2.5,
+        },
+        {
+          type: 'set-visibility',
+          target: { kind: 'entity', id: sentry.id },
+          visible: false,
+        },
+      ]),
+      g.outcome('gray-raven-retreat', 'gray-raven-retreat', { title: zh ? '停战撤退' : 'Truce & Retreat', lock: false }),
+    )
+    g.chain(g.port(defend, 'win'), g.acts('defend-act', [
+        { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
+        { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
+        { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: false },
+        { type: 'set-visibility', target: { kind: 'entity', id: survivor.id }, visible: true },
+        {
+          type: 'add-story',
+          title: zh ? '第 4 章 · 黎明前的灰鸦' : 'Chapter 4 · The Gray Raven Before Dawn',
+          body: zh
+            ? '黑岩使者倒下后，残余哨兵四散而逃。此时旧采石场密门缓缓推开，一名浑身石粉的商队护卫扶着门框走了出来。'
+            : 'As the envoy falls, the remaining sentry flees into the pines. Moments later the hidden quarry door scrapes open, and a dust-covered caravan guard stumbles into the yard.',
+          characterIds: [innkeeper.id, knight.id, archer.id, stranger.id, survivor.id],
+        },
+      ]), rescue)
+    g.chain(
+      g.port(rescue, 'talk'),
+      g.say('rescue-say', [
+        {
+          id: 'rescue-gareth',
+          speakerId: survivor.id,
+          durationSeconds: 5,
+          text: zh ? '总算等到外面安静下来了……我是商队护卫加雷斯。黑岩的人把货车拆走，留我在这里当诱饵。' : 'It finally went quiet out here… I’m Gareth of the caravan guard. Blackrock hauled the wagons north and left me as bait.',
+        },
+        {
+          id: 'rescue-roland',
+          speakerId: knight.id,
+          durationSeconds: 4.4,
+          text: zh ? '你安全了，先回酒馆让玛拉处理伤口。他们把商队其余人带去了哪里？' : 'You’re safe now—Mara can tend your wounds. Where did they take the rest of the caravan?',
+        },
+        {
+          id: 'rescue-gareth-ledger',
+          speakerId: survivor.id,
+          durationSeconds: 5.2,
+          text: zh ? '我偷偷抄下了他们的转运账页，全都指向北峡谷的黑岩堡垒。如果你们要追，算我一根长枪。' : 'I copied their transfer ledger—everything leads to Blackrock Keep in the north pass. If you’re going after them, my pike is yours.',
+        },
+      ], { title: zh ? '解救采石场幸存者' : 'Rescue the Quarry Survivor' }),
+      g.acts('rescue-act', [
+        {
+          type: 'grant-clue',
+          entityId: knight.id,
+          clue: {
+            id: 'gray-raven-blackrock-ledger',
+            text: zh ? '加雷斯抄下的转运账页显示，商队幸存者与货物正被押往北峡谷的黑岩堡垒。' : 'Gareth’s copied transfer ledger shows the remaining caravan crew and cargo were moved to Blackrock Keep in the north pass.',
+            kind: 'fact',
+            confidence: 1,
+            tags: zh ? ['转运账页', '黑岩堡垒', '北峡谷', '加雷斯'] : ['ledger', 'Blackrock Keep', 'north pass', 'Gareth'],
+          },
+        },
+        { type: 'set-faction', entityId: survivor.id, factionId: 'blue' },
+        {
+          type: 'join-party',
+          entityId: survivor.id,
+          leaderId: knight.id,
+          partyName: zh ? '灰鸦调查队' : 'Gray Raven Investigators',
+        },
+        {
+          type: 'add-story',
+          title: zh ? '第 5 章 · 黎明与残存的账簿' : 'Chapter 5 · Dawn and the Salvaged Ledger',
+          body: zh
+            ? '加雷斯脱险并加入灰鸦调查队。远处终于响起北境巡逻队的号角，酒馆保存下来的断箭、货封与转运账页，正式指明了下一站——黑岩堡垒。'
+            : 'Gareth joins the Gray Raven Investigators as the northern patrol horn sounds at last. Together, the broken arrow, cargo seal, and salvaged ledger point cleanly toward the next chapter: Blackrock Keep.',
+          characterIds: [innkeeper.id, knight.id, archer.id, survivor.id],
+        },
+      ]),
+      g.outcome('gray-raven-completed', 'completed', { lock: false }),
+    )
+    return g.build()
+  }
+
+  const eileenCompanionGraph = () => {
+    const g = scenarioGraph()
+    const recruit = g.wait('scenario-border-tavern-recruit-eileen', {
+      talk: talkTo(knight.id, archer.id, {
+        conditions: {
+          mode: 'all',
+          conditions: [
+            { type: 'clue', entityId: knight.id, clueId: 'gray-raven-broken-arrow' },
+            { type: 'entity-alive', entityId: knight.id, alive: true },
+            { type: 'entity-alive', entityId: archer.id, alive: true },
+          ],
+        },
+      }),
+    }, {
+      title: zh ? '邀请艾琳同行' : 'Invite Eileen to Join',
+      description: zh
+        ? '一起查明断箭上的线索后，再邀请艾琳同行。'
+        : 'Invite Eileen after investigating the broken arrow together.',
+    })
+    g.chain(g.start(), recruit)
+    g.chain(
+      g.port(recruit, 'talk'),
+      g.say('recruit-eileen-say', [
+        {
+          id: 'recruit-eileen-roland',
+          speakerId: knight.id,
+          durationSeconds: 4.8,
+          text: zh
+            ? '北路不会太平。你愿意和我一起查下去吗？不是作为向导，是作为能把后背交给彼此的同伴。'
+            : 'The northern road will not be quiet. Will you investigate it with me—not as a guide, but as a companion I can trust at my back?',
+        },
+        {
+          id: 'recruit-eileen-reason',
+          speakerId: archer.id,
+          durationSeconds: 5.2,
+          text: zh
+            ? '失踪商队里有教我认路的人。我本来就没打算袖手旁观，只是不想把命交给一个还不信任的人。'
+            : 'Someone in that caravan taught me these roads. I never meant to stand aside; I simply would not trust my life to a stranger.',
+        },
+        {
+          id: 'recruit-eileen-promise',
+          speakerId: knight.id,
+          durationSeconds: 3.8,
+          text: zh
+            ? '那就一起把他们带回来。我走在前面，你替我看住身后。'
+            : 'Then we bring them home together. I will take the front; you watch my back.',
+        },
+        {
+          id: 'recruit-eileen-accept',
+          speakerId: archer.id,
+          durationSeconds: 3.6,
+          text: zh ? '说定了。从现在起，我的箭和你走同一条路。' : 'Agreed. From now on, my arrows travel the same road as you.',
+        },
+      ], { title: zh ? '邀请艾琳同行' : 'Invite Eileen to Join' }),
+      g.acts('recruit-eileen-act', [
+        { type: 'set-faction', entityId: archer.id, factionId: 'blue' },
+        {
+          type: 'join-party',
+          entityId: archer.id,
+          leaderId: knight.id,
+          partyName: zh ? '灰鸦调查队' : 'Gray Raven Investigators',
+        },
+        { type: 'issue-command', entityId: archer.id, command: { type: 'stop' } },
+        {
+          type: 'add-story',
+          title: zh ? '同伴 · 北路的约定' : 'Companion · A Promise on the Northern Road',
+          body: zh
+            ? '共同核对断箭的线索后，艾琳确认罗兰愿意倾听，也不会把同伴当作棋子。她系紧箭囊，正式加入调查；若战斗爆发，她会从后方以弓箭掩护罗兰。'
+            : 'After investigating the broken arrow together, Eileen sees that Roland listens and does not treat companions as pieces on a board. She tightens her quiver and joins the investigation, ready to cover Roland with her bow.',
+          characterIds: [knight.id, archer.id],
+        },
+      ]),
+    )
+    return g.build()
+  }
+
+  const maraLedgerGraph = () => {
+    const g = scenarioGraph()
+    const ask = g.wait('scenario-border-tavern-ask-mara', {
+      talk: talkTo(knight.id, innkeeper.id, {
+        conditions: {
+          mode: 'all',
+          conditions: [
+            { type: 'clue', entityId: knight.id, clueId: 'gray-raven-broken-arrow' },
+            { type: 'entity-alive', entityId: knight.id, alive: true },
+            { type: 'entity-alive', entityId: innkeeper.id, alive: true },
+          ],
+        },
+      }),
+    }, {
+      title: zh ? '向玛拉打听使者来历' : 'Ask Mara About the Envoy',
+      description: zh
+        ? '获得断箭线索后与玛拉交谈，听听她这几天在柜台后的观察。'
+        : 'Talk with Mara after getting the broken-arrow clue to hear what she noticed from behind the bar.',
+    })
+    g.chain(g.start(), ask)
+    g.chain(
+      g.port(ask, 'talk'),
+      g.say('ask-mara-say', [
+        {
+          id: 'mara-ledger-roland',
+          speakerId: knight.id,
+          durationSeconds: 4.2,
+          text: zh ? '玛拉，门外那个自称使者的人，这两天在酒馆里还露过什么马脚吗？' : 'Mara, did that self-styled envoy let anything slip during his stay here?',
+        },
+        {
+          id: 'mara-ledger-reply',
+          speakerId: innkeeper.id,
+          durationSeconds: 5.2,
+          text: zh ? '他付房钱用的是刚铸好的黑岩银币，而且傍晚总往屋后林线张望，像是在等那边藏着的人接应。' : 'He paid in freshly minted Blackrock silver and kept glancing toward the pines behind the inn, as if waiting for someone hidden there.',
+        },
+        {
+          id: 'mara-ledger-heal',
+          speakerId: innkeeper.id,
+          durationSeconds: 4.2,
+          text: zh ? '如果真打起来，别硬扛。我把伤药备在手边，随时替你们兜底。' : 'If steel is drawn, don’t be reckless. I have bandages ready and will keep you standing.',
+        },
+      ], { title: zh ? '向玛拉打听使者来历' : 'Ask Mara About the Envoy' }),
+      g.acts('ask-mara-act', [
+        {
+          type: 'grant-clue',
+          entityId: knight.id,
+          clue: {
+            id: 'gray-raven-mara-ledger',
+            text: zh ? '玛拉的宿客记录证实，使者用黑岩新铸银币结账，并多次望向酒馆后方林线的隐藏前哨。' : 'Mara’s guestbook confirms the envoy paid in freshly minted Blackrock silver and watched the concealed outpost behind the inn.',
+            kind: 'rumor',
+            confidence: 0.9,
+            tags: zh ? ['宿客记录', '黑岩银币', '后方林线', '玛拉'] : ['guestbook', 'Blackrock silver', 'pine line', 'Mara'],
+          },
+        },
+        {
+          type: 'add-story',
+          title: zh ? '支线 · 玛拉的宿客名录' : 'Side Story · Mara’s Guestbook',
+          body: zh
+            ? '玛拉翻开柜台下的旧账本：陌生使者付的是黑岩新铸银币，还数次望向屋后林线。这条提醒让罗兰提前防备了林线里的暗哨。'
+            : 'Mara opens the guestbook behind the counter: the stranger paid in fresh Blackrock silver and kept watching the rear tree line, warning Roland of an ambush in the pines.',
+          characterIds: [innkeeper.id, knight.id],
+        },
+      ]),
+    )
+    return g.build()
+  }
+
   return {
     id: 'scenario-border-tavern',
     title: plan.title,
@@ -304,287 +729,8 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
       processedEventIds: [],
       priority: 100,
       mutexGroup: 'gray-raven-story',
-      authoringVersion: 8,
-      stages: [
-        {
-          id: 'scenario-border-tavern-investigate',
-          title: zh ? '询问北路斥候' : 'Question the Northern Scout',
-          description: zh
-            ? '让罗兰与艾琳交谈。对话结束后，断箭指向的旧采石场密门会显现。'
-            : 'Have Roland talk with Eileen. When the dialogue ends, the hidden quarry door indicated by the arrow will be revealed.',
-          status: 'active',
-          trigger: { eventType: 'interaction', actorId: knight.id, targetId: archer.id },
-          dialogue: [
-            {
-              id: 'investigate-roland', speakerId: knight.id, durationSeconds: 3.8,
-              text: zh ? '艾琳，把你在北路找到的东西再说一遍。' : 'Eileen, tell me again what you found on the northern road.',
-            },
-            {
-              id: 'investigate-eileen', speakerId: archer.id, durationSeconds: 5.2,
-              text: zh ? '断箭上有黑岩纹章，还有旧采石场独有的灰白石粉。那个使者的靴边也沾着同样的粉末。' : 'The broken arrow bears the Blackrock crest and pale dust unique to the old quarry. The envoy has the same dust on his boots.',
-            },
-            {
-              id: 'investigate-roland-answer', speakerId: knight.id, durationSeconds: 3.8,
-              text: zh ? '先去密门看看。有证据在手，再回来问他。' : 'Let’s check the hidden entrance first. We can confront him once we have proof.',
-            },
-          ],
-          actions: [
-            {
-              type: 'grant-clue',
-              entityId: knight.id,
-              clue: {
-                id: 'gray-raven-broken-arrow',
-                text: zh ? '断箭带有黑岩军用切口和旧采石场独有的灰白石粉；使者靴边也有同样石粉。' : 'The arrow has a Blackrock military cut and pale old-quarry dust; the envoy carries the same dust on his boots.',
-                kind: 'fact',
-                confidence: 0.94,
-                tags: zh ? ['断箭', '黑岩纹章', '旧采石场', '石粉', '黑岩使者'] : ['broken arrow', 'Blackrock', 'old quarry', 'dust', 'envoy'],
-              },
-            },
-            {
-              type: 'add-story',
-              title: zh ? '第 2 章 · 断箭上的新伤' : 'Chapter 2 · Fresh Marks on the Broken Arrow',
-              body: zh
-                ? '艾琳摊开断箭：黑岩纹章旁还有新鲜的灰白石粉，只可能来自酒馆东侧的旧采石场。循着石粉，众人在乱石间找到了伪装的密门。'
-                : 'Eileen lays out the broken arrow. Fresh pale dust clings beside the Blackrock crest. Following it, the group finds a disguised door among the quarry rubble.',
-              characterIds: [knight.id, archer.id, stranger.id],
-            },
-            { type: 'set-visibility', target: { kind: 'structure', id: quarryEntranceStructureId }, visible: true },
-          ],
-        },
-        {
-          id: 'scenario-border-tavern-search-quarry',
-          title: zh ? '前往采石场查证' : 'Search the quarry entrance',
-          description: zh ? '沿庭院外的小路去密门，查看商队留下的痕迹。' : 'Take the path beyond the yard and look for traces of the caravan.',
-          status: 'locked',
-          trigger: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: quarryEntranceStructureId },
-          actions: [
-            {
-              type: 'grant-clue',
-              entityId: knight.id,
-              clue: {
-                id: 'gray-raven-cargo-seal',
-                text: zh ? '密门外找到商队的破损货封。货封缠着与使者腰间相同的黑岩封绳。' : 'A broken caravan seal at the hidden entrance is tied with the same Blackrock cord the envoy wears.',
-                kind: 'fact',
-                confidence: 1,
-                tags: zh ? ['货封', '旧采石场', '黑岩使者'] : ['cargo seal', 'quarry', 'envoy'],
-              },
-            },
-            {
-              type: 'add-story',
-              title: zh ? '证据 · 商队货封' : 'Evidence · The caravan seal',
-              body: zh ? '罗兰在密门外捡到一枚断裂的商队货封。系货封的黑岩封绳，和使者腰间露出的那截一模一样。' : 'Roland finds a broken caravan seal outside the hidden entrance. The Blackrock cord matches the one hanging from the envoy’s belt.',
-              characterIds: [knight.id],
-            },
-          ],
-        },
-        {
-          id: 'scenario-border-tavern-confront',
-          title: zh ? '对质黑岩使者' : 'Confront the Blackrock Envoy',
-          description: zh
-            ? '拿商队货封与使者对质，查清前哨的位置。'
-            : 'Confront the envoy with the caravan seal and uncover the outpost.',
-          status: 'locked',
-          trigger: { eventType: 'interaction', actorId: knight.id, targetId: stranger.id },
-          dialogue: [
-            {
-              id: 'confront-roland', speakerId: knight.id, durationSeconds: 5,
-              text: zh ? '这枚货封是在密门外找到的，上面缠着你们的封绳。商队在哪儿？' : 'This seal was outside the hidden door. It’s tied with your cord. Where is the caravan?',
-            },
-            {
-              id: 'confront-envoy-denial', speakerId: stranger.id, durationSeconds: 4.5,
-              text: zh ? '一枚货封能说明什么？也许是他们自己扔下的。' : 'What does one seal prove? Maybe they dropped it themselves.',
-            },
-            {
-              id: 'confront-eileen', speakerId: archer.id, durationSeconds: 5.2,
-              text: zh ? '箭尾的切口是黑岩军用制式。你骗不了我们。' : 'The cut on the shaft is Blackrock military issue. You cannot deceive us.',
-            },
-            {
-              id: 'confront-envoy-threat', speakerId: stranger.id, durationSeconds: 5,
-              text: zh ? '既然你们已经知道，那就都别想活着离开。' : 'Since you already know, none of you will leave here alive.',
-            },
-          ],
-          actions: [
-            {
-              type: 'add-story',
-              title: zh ? '第 3 章 · 酒杯落地' : 'Chapter 3 · The Fallen Cup',
-              body: zh
-                ? '黑岩使者摔碎酒杯，拔剑承认商队被扣作诱饵。林线里的黑岩前哨亮起暗红信号，一名黑岩哨兵持枪现身。玛拉指向庭院，而艾琳低声提醒：也可以抢先奇袭前哨。'
-                : 'The envoy shatters his cup, draws steel, and admits the caravan was taken as bait. A red signal flares at the outpost and a Blackrock sentry steps out. Mara points to the open yard, while Eileen whispers they could rush the outpost first.',
-              characterIds: [innkeeper.id, knight.id, archer.id, stranger.id, sentry.id],
-            },
-            { type: 'set-visibility', target: { kind: 'structure', id: blackrockOutpostStructureId }, visible: true },
-            { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: true },
-          ],
-        },
-        {
-          id: 'scenario-border-tavern-stand-off',
-          title: zh ? '原地迎战' : 'Fight here',
-          description: zh ? '直接迎战使者与哨兵，或先退到庭院拉开距离，也可抢先奇袭黑岩前哨切断增援。' : 'Attack directly, fall back to the yard for room, or rush the Blackrock outpost to cut off reinforcements.',
-          status: 'locked',
-          trigger: { eventType: 'command-issued', commandType: 'attack', actorId: knight.id, targetId: stranger.id },
-          actions: startFight,
-          branches: [
-            {
-              id: 'gray-raven-fall-back',
-              title: zh ? '退到庭院' : 'Fall back to the yard',
-              nextStageId: defendStageId,
-              trigger: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: courtyardStructureId },
-              actions: [
-                {
-                  type: 'add-story',
-                  title: zh ? '庭院 · 拉开距离' : 'The yard · Room to move',
-                  body: zh ? '罗兰退到庭院，黑岩使者与哨兵分路追来。桌边的空地让双方拉开了距离。' : 'Roland falls back to the yard as the envoy and sentry give chase. The open ground gives room to maneuver.',
-                  characterIds: [knight.id, stranger.id, sentry.id],
-                },
-                ...startFight,
-              ],
-            },
-            {
-              id: 'gray-raven-raid-outpost',
-              title: zh ? '奇袭黑岩前哨' : 'Rush the Blackrock outpost',
-              nextStageId: defendStageId,
-              trigger: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: blackrockOutpostStructureId },
-              dialogue: [
-                {
-                  id: 'raid-outpost-roland',
-                  speakerId: knight.id,
-                  durationSeconds: 3.6,
-                  text: zh ? '信号灯灭了！你的增援不会再过来了。' : 'The signal lamp is out—your reinforcements are done.',
-                },
-                {
-                  id: 'raid-outpost-sentry',
-                  speakerId: sentry.id,
-                  durationSeconds: 3.4,
-                  text: zh ? '前哨暴露了……先撤回北坡报信！' : 'The outpost is compromised—fall back to the ridge!',
-                },
-              ],
-              actions: [
-                { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
-                { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
-                { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: false, delaySeconds: 1.2 },
-                {
-                  type: 'add-story',
-                  title: zh ? '林线 · 切断增援' : 'Tree line · Cutting off support',
-                  body: zh ? '罗兰抢在哨兵列阵前扑灭了前哨的信号灯。黑岩哨兵仓促撤入林中，只剩黑岩使者孤身提剑迎战。' : 'Roland snuffs the outpost signal lamp before the sentry can form up. The sentry retreats into the pines, leaving the envoy to fight alone.',
-                  characterIds: [knight.id, stranger.id, sentry.id],
-                },
-                ...startEnvoyOnlyFight,
-              ],
-            },
-          ],
-        },
-        {
-          id: defendStageId,
-          title: zh ? '守住灰鸦酒馆' : 'Defend the Gray Raven Tavern',
-          description: zh
-            ? '击败黑岩使者。若此前邀请艾琳入队，她会以弓箭支援，玛拉则负责救治；胜利后采石场密门会有动静。'
-            : 'Defeat the Blackrock Envoy. Eileen provides ranged support if recruited, and Mara heals. Victory opens the way to the quarry survivor.',
-          status: 'locked',
-          trigger: { eventType: 'defeated', targetId: stranger.id },
-          branches: [{
-            id: 'gray-raven-retreat',
-            title: zh ? '停战撤退' : 'Truce & Retreat',
-            trigger: { eventType: 'defeated', targetId: knight.id },
-            actions: [
-              { type: 'set-faction', entityId: stranger.id, factionId: 'neutral' },
-              { type: 'issue-command', entityId: stranger.id, command: { type: 'wander' } },
-              { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
-              { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
-              {
-                type: 'add-story',
-                title: zh ? '败局 · 灰鸦暂熄' : 'Defeat · The Gray Raven Dims',
-                body: zh
-                  ? '罗兰倒下后，玛拉举起白布换来短暂停战。黑岩使者带着哨兵撤入林线，酒馆保住了性命，却失去了追查商队的最佳时机。'
-                  : 'When Roland falls, Mara raises a white cloth and wins a brief truce. The wounded envoy and sentry retreat; the tavern survives, but the best chance to find the caravan is lost.',
-                characterIds: [knight.id, archer.id, stranger.id, sentry.id],
-              },
-              {
-                type: 'set-visibility',
-                target: { kind: 'entity', id: stranger.id },
-                visible: false,
-                delaySeconds: 2.5,
-              },
-              {
-                type: 'set-visibility',
-                target: { kind: 'entity', id: sentry.id },
-                visible: false,
-              },
-            ],
-          }],
-          actions: [
-            { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
-            { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
-            { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: false },
-            { type: 'set-visibility', target: { kind: 'entity', id: survivor.id }, visible: true },
-            {
-              type: 'add-story',
-              title: zh ? '第 4 章 · 黎明前的灰鸦' : 'Chapter 4 · The Gray Raven Before Dawn',
-              body: zh
-                ? '黑岩使者倒下后，残余哨兵四散而逃。此时旧采石场密门缓缓推开，一名浑身石粉的商队护卫扶着门框走了出来。'
-                : 'As the envoy falls, the remaining sentry flees into the pines. Moments later the hidden quarry door scrapes open, and a dust-covered caravan guard stumbles into the yard.',
-              characterIds: [innkeeper.id, knight.id, archer.id, stranger.id, survivor.id],
-            },
-          ],
-        },
-        {
-          id: 'scenario-border-tavern-rescue',
-          title: zh ? '解救采石场幸存者' : 'Rescue the Quarry Survivor',
-          description: zh
-            ? '前往旧采石场密门与现身的商队护卫加雷斯交谈，了解黑岩堡垒的真相。'
-            : 'Talk with Gareth outside the quarry door to learn what Blackrock did with the caravan.',
-          status: 'locked',
-          trigger: { eventType: 'interaction', actorId: knight.id, targetId: survivor.id },
-          dialogue: [
-            {
-              id: 'rescue-gareth',
-              speakerId: survivor.id,
-              durationSeconds: 5,
-              text: zh ? '总算等到外面安静下来了……我是商队护卫加雷斯。黑岩的人把货车拆走，留我在这里当诱饵。' : 'It finally went quiet out here… I’m Gareth of the caravan guard. Blackrock hauled the wagons north and left me as bait.',
-            },
-            {
-              id: 'rescue-roland',
-              speakerId: knight.id,
-              durationSeconds: 4.4,
-              text: zh ? '你安全了，先回酒馆让玛拉处理伤口。他们把商队其余人带去了哪里？' : 'You’re safe now—Mara can tend your wounds. Where did they take the rest of the caravan?',
-            },
-            {
-              id: 'rescue-gareth-ledger',
-              speakerId: survivor.id,
-              durationSeconds: 5.2,
-              text: zh ? '我偷偷抄下了他们的转运账页，全都指向北峡谷的黑岩堡垒。如果你们要追，算我一根长枪。' : 'I copied their transfer ledger—everything leads to Blackrock Keep in the north pass. If you’re going after them, my pike is yours.',
-            },
-          ],
-          actions: [
-            {
-              type: 'grant-clue',
-              entityId: knight.id,
-              clue: {
-                id: 'gray-raven-blackrock-ledger',
-                text: zh ? '加雷斯抄下的转运账页显示，商队幸存者与货物正被押往北峡谷的黑岩堡垒。' : 'Gareth’s copied transfer ledger shows the remaining caravan crew and cargo were moved to Blackrock Keep in the north pass.',
-                kind: 'fact',
-                confidence: 1,
-                tags: zh ? ['转运账页', '黑岩堡垒', '北峡谷', '加雷斯'] : ['ledger', 'Blackrock Keep', 'north pass', 'Gareth'],
-              },
-            },
-            { type: 'set-faction', entityId: survivor.id, factionId: 'blue' },
-            {
-              type: 'join-party',
-              entityId: survivor.id,
-              leaderId: knight.id,
-              partyName: zh ? '灰鸦调查队' : 'Gray Raven Investigators',
-            },
-            {
-              type: 'add-story',
-              title: zh ? '第 5 章 · 黎明与残存的账簿' : 'Chapter 5 · Dawn and the Salvaged Ledger',
-              body: zh
-                ? '加雷斯脱险并加入灰鸦调查队。远处终于响起北境巡逻队的号角，酒馆保存下来的断箭、货封与转运账页，正式指明了下一站——黑岩堡垒。'
-                : 'Gareth joins the Gray Raven Investigators as the northern patrol horn sounds at last. Together, the broken arrow, cargo seal, and salvaged ledger point cleanly toward the next chapter: Blackrock Keep.',
-              characterIds: [innkeeper.id, knight.id, archer.id, survivor.id],
-            },
-          ],
-          nextStageId: null,
-        },
-      ],
+      authoringVersion: 9,
+      graph: grayRavenMainGraph(),
     },
     additionalScenarios: [{
       id: 'scenario-border-tavern-eileen-companion-runtime',
@@ -597,79 +743,8 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
       processedEventIds: [],
       priority: 60,
       mutexGroup: 'gray-raven-story',
-      authoringVersion: 4,
-      stages: [{
-        id: 'scenario-border-tavern-recruit-eileen',
-        title: zh ? '邀请艾琳同行' : 'Invite Eileen to Join',
-        description: zh
-          ? '一起查明断箭上的线索后，再邀请艾琳同行。'
-          : 'Invite Eileen after investigating the broken arrow together.',
-        status: 'active',
-        trigger: {
-          eventType: 'interaction',
-          actorId: knight.id,
-          targetId: archer.id,
-          conditions: {
-            mode: 'all',
-            conditions: [
-              { type: 'clue', entityId: knight.id, clueId: 'gray-raven-broken-arrow' },
-              { type: 'entity-alive', entityId: knight.id, alive: true },
-              { type: 'entity-alive', entityId: archer.id, alive: true },
-            ],
-          },
-        },
-        dialogue: [
-          {
-            id: 'recruit-eileen-roland',
-            speakerId: knight.id,
-            durationSeconds: 4.8,
-            text: zh
-              ? '北路不会太平。你愿意和我一起查下去吗？不是作为向导，是作为能把后背交给彼此的同伴。'
-              : 'The northern road will not be quiet. Will you investigate it with me—not as a guide, but as a companion I can trust at my back?',
-          },
-          {
-            id: 'recruit-eileen-reason',
-            speakerId: archer.id,
-            durationSeconds: 5.2,
-            text: zh
-              ? '失踪商队里有教我认路的人。我本来就没打算袖手旁观，只是不想把命交给一个还不信任的人。'
-              : 'Someone in that caravan taught me these roads. I never meant to stand aside; I simply would not trust my life to a stranger.',
-          },
-          {
-            id: 'recruit-eileen-promise',
-            speakerId: knight.id,
-            durationSeconds: 3.8,
-            text: zh
-              ? '那就一起把他们带回来。我走在前面，你替我看住身后。'
-              : 'Then we bring them home together. I will take the front; you watch my back.',
-          },
-          {
-            id: 'recruit-eileen-accept',
-            speakerId: archer.id,
-            durationSeconds: 3.6,
-            text: zh ? '说定了。从现在起，我的箭和你走同一条路。' : 'Agreed. From now on, my arrows travel the same road as you.',
-          },
-        ],
-        actions: [
-          { type: 'set-faction', entityId: archer.id, factionId: 'blue' },
-          {
-            type: 'join-party',
-            entityId: archer.id,
-            leaderId: knight.id,
-            partyName: zh ? '灰鸦调查队' : 'Gray Raven Investigators',
-          },
-          { type: 'issue-command', entityId: archer.id, command: { type: 'stop' } },
-          {
-            type: 'add-story',
-            title: zh ? '同伴 · 北路的约定' : 'Companion · A Promise on the Northern Road',
-            body: zh
-              ? '共同核对断箭的线索后，艾琳确认罗兰愿意倾听，也不会把同伴当作棋子。她系紧箭囊，正式加入调查；若战斗爆发，她会从后方以弓箭掩护罗兰。'
-              : 'After investigating the broken arrow together, Eileen sees that Roland listens and does not treat companions as pieces on a board. She tightens her quiver and joins the investigation, ready to cover Roland with her bow.',
-            characterIds: [knight.id, archer.id],
-          },
-        ],
-        nextStageId: null,
-      }],
+      authoringVersion: 5,
+      graph: eileenCompanionGraph(),
     },
     {
       id: 'scenario-border-tavern-mara-ledger-runtime',
@@ -682,70 +757,8 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
       processedEventIds: [],
       priority: 50,
       mutexGroup: 'gray-raven-story',
-      authoringVersion: 1,
-      stages: [{
-        id: 'scenario-border-tavern-ask-mara',
-        title: zh ? '向玛拉打听使者来历' : 'Ask Mara About the Envoy',
-        description: zh
-          ? '获得断箭线索后与玛拉交谈，听听她这几天在柜台后的观察。'
-          : 'Talk with Mara after getting the broken-arrow clue to hear what she noticed from behind the bar.',
-        status: 'active',
-        trigger: {
-          eventType: 'interaction',
-          actorId: knight.id,
-          targetId: innkeeper.id,
-          conditions: {
-            mode: 'all',
-            conditions: [
-              { type: 'clue', entityId: knight.id, clueId: 'gray-raven-broken-arrow' },
-              { type: 'entity-alive', entityId: knight.id, alive: true },
-              { type: 'entity-alive', entityId: innkeeper.id, alive: true },
-            ],
-          },
-        },
-        dialogue: [
-          {
-            id: 'mara-ledger-roland',
-            speakerId: knight.id,
-            durationSeconds: 4.2,
-            text: zh ? '玛拉，门外那个自称使者的人，这两天在酒馆里还露过什么马脚吗？' : 'Mara, did that self-styled envoy let anything slip during his stay here?',
-          },
-          {
-            id: 'mara-ledger-reply',
-            speakerId: innkeeper.id,
-            durationSeconds: 5.2,
-            text: zh ? '他付房钱用的是刚铸好的黑岩银币，而且傍晚总往屋后林线张望，像是在等那边藏着的人接应。' : 'He paid in freshly minted Blackrock silver and kept glancing toward the pines behind the inn, as if waiting for someone hidden there.',
-          },
-          {
-            id: 'mara-ledger-heal',
-            speakerId: innkeeper.id,
-            durationSeconds: 4.2,
-            text: zh ? '如果真打起来，别硬扛。我把伤药备在手边，随时替你们兜底。' : 'If steel is drawn, don’t be reckless. I have bandages ready and will keep you standing.',
-          },
-        ],
-        actions: [
-          {
-            type: 'grant-clue',
-            entityId: knight.id,
-            clue: {
-              id: 'gray-raven-mara-ledger',
-              text: zh ? '玛拉的宿客记录证实，使者用黑岩新铸银币结账，并多次望向酒馆后方林线的隐藏前哨。' : 'Mara’s guestbook confirms the envoy paid in freshly minted Blackrock silver and watched the concealed outpost behind the inn.',
-              kind: 'rumor',
-              confidence: 0.9,
-              tags: zh ? ['宿客记录', '黑岩银币', '后方林线', '玛拉'] : ['guestbook', 'Blackrock silver', 'pine line', 'Mara'],
-            },
-          },
-          {
-            type: 'add-story',
-            title: zh ? '支线 · 玛拉的宿客名录' : 'Side Story · Mara’s Guestbook',
-            body: zh
-              ? '玛拉翻开柜台下的旧账本：陌生使者付的是黑岩新铸银币，还数次望向屋后林线。这条提醒让罗兰提前防备了林线里的暗哨。'
-              : 'Mara opens the guestbook behind the counter: the stranger paid in fresh Blackrock silver and kept watching the rear tree line, warning Roland of an ambush in the pines.',
-            characterIds: [innkeeper.id, knight.id],
-          },
-        ],
-        nextStageId: null,
-      }],
+      authoringVersion: 2,
+      graph: maraLedgerGraph(),
     }],
   }
 }

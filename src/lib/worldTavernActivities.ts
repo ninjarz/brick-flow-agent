@@ -1,6 +1,7 @@
 import { addWorldStory } from './worldNarrative'
 import type { WorldEntity, WorldState, WorldStory, WorldStoryBlock } from '../types/world'
 import { createWorldHiddenTargetIndex } from './worldVisibility'
+import { getWorldScenarioObjectives } from './worldScenarioObjectives'
 
 export type TavernActivityKind = 'toast' | 'dice' | 'rumor'
 
@@ -109,7 +110,7 @@ export const playTavernActivity = (
     speechById.set(host.id, zh ? `我掷出了 ${hostRoll} 点！` : `I rolled ${hostRoll}!`)
     if (guest && guestRoll !== undefined) speechById.set(guest.id, zh ? `${guestRoll} 点，看来酒钱有着落了。` : `${guestRoll}. Drinks might be covered after all.`)
   } else {
-    const activeStage = world.scenarios.flatMap((scenario) => scenario.stages).find((stage) => stage.status === 'active')
+    const activeStage = getWorldScenarioObjectives(world)[0]
     const rumor = activeStage
       ? zh ? `有人说，“${activeStage.title}”并不像表面那么简单。` : `Someone says “${activeStage.title}” is not as simple as it looks.`
       : zh ? '有人在旧路边看见了陌生的灯火，但天亮后没有留下脚印。' : 'Someone saw strange lights by the old road, yet dawn revealed no footprints.'

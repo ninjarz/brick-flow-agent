@@ -1,12 +1,19 @@
 import { isWorldCoordinate } from './worldCoordinates'
-import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldEntityGoal, WorldDirectorEntry, WorldDirectorEvent, WorldDirectorCheckpoint, WorldScenarioAction, WorldScenarioStage, WorldState, WorldTargetRef } from '../types/world'
+import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldEntityGoal, WorldDirectorEntry, WorldDirectorEvent, WorldDirectorCheckpoint, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { createWorldEntityGoal, normalizeWorldCharacterSpark, normalizeWorldEntityGoals } from './worldCharacter'
 import { normalizeWorldClue } from './worldClues'
 import { resolveOverlappingWorldEntities } from './worldEntityCollision'
 
 import { createWorldEntity } from './worldEntityCore'
-import { upgradeGrayRavenScenarioStages, upgradeGrayRavenCompanionStages, createGrayRavenEileenCompanionScenario } from './worldScenarioMigrations'
+import { parseStoredScenarioGraph, parseStoredScenarioGraphState, type ScenarioGraphParsers } from './worldScenarioGraphStorage'
+import { graphReferencedEntityIds } from './worldScenarioGraph'
+import {
+  parseStoredScenarioAreas,
+  parseStoredScenarioExtensionAction,
+  parseStoredScenarioExtensionCondition,
+  scenarioActionEntityIds,
+} from './worldScenarioExtensions'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -23,9 +30,9 @@ const parseTargetRef = (value: unknown): WorldTargetRef | undefined => {
 
 const parseStoredScenarioConditions = (
   value: unknown,
-): NonNullable<WorldScenarioStage['trigger']['conditions']> | undefined => {
+): WorldScenarioConditionGroup | undefined => {
   if (!isRecord(value) || (value.mode !== 'all' && value.mode !== 'any') || !Array.isArray(value.conditions)) return undefined
-  const conditions = value.conditions.flatMap((condition): NonNullable<WorldScenarioStage['trigger']['conditions']>['conditions'] => {
+  const conditions = value.conditions.flatMap((condition): WorldScenarioConditionGroup['conditions'] => {
     if (!isRecord(condition) || typeof condition.type !== 'string') return []
     if (condition.type === 'affinity' && typeof condition.actorId === 'string' && typeof condition.targetId === 'string' &&
       (condition.comparison === 'gte' || condition.comparison === 'lte') && isFiniteNumber(condition.value)) {
@@ -70,7 +77,8 @@ const parseStoredScenarioConditions = (
     if (condition.type === 'entity-alive' && typeof condition.entityId === 'string' && typeof condition.alive === 'boolean') {
       return [{ type: 'entity-alive', entityId: condition.entityId, alive: condition.alive }]
     }
-    return []
+    const extension = parseStoredScenarioExtensionCondition(condition)
+    return extension ? [extension] : []
   }).slice(0, 20)
   if (conditions.length === 0) return undefined
   return {
@@ -211,7 +219,14 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
       ...(isRecord(value.combat) && isFiniteNumber(value.combat.damageIndicatorExpiresAtSeconds)
         ? { damageIndicatorExpiresAtSeconds: Math.max(0, value.combat.damageIndicatorExpiresAtSeconds) }
         : {}),
+      ...(isRecord(value.combat) && isFiniteNumber(value.combat.downedUntilSeconds) && health > 0
+        ? { downedUntilSeconds: Math.max(0, value.combat.downedUntilSeconds) }
+        : {}),
     },
+    ...(value.essential === true ? { essential: true } : {}),
+    ...(Array.isArray(value.areaIds)
+      ? { areaIds: value.areaIds.filter((id): id is string => typeof id === 'string').slice(0, 32) }
+      : {}),
     autonomy: {
       ...entity.autonomy,
       nextDecisionAtSeconds: isRecord(value.autonomy) && isFiniteNumber(value.autonomy.nextDecisionAtSeconds)
@@ -236,7 +251,32 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
 
 const eventTypes = new Set<WorldState['events'][number]['type']>([
   'attack', 'damage', 'miss', 'defeated', 'heal', 'revive', 'brick-hit', 'structure-hit', 'interaction', 'object-interaction', 'command-issued', 'command-complete',
+  'area-enter', 'area-exit', 'health-threshold', 'stage-timer', 'downed',
 ])
+
+const parseStoredTrigger = (value: Record<string, unknown>, allowAlternatives = true): WorldScenarioTrigger => ({
+  eventType: value.eventType as WorldState['events'][number]['type'],
+  ...(typeof value.actorId === 'string' ? { actorId: value.actorId } : {}),
+  ...(typeof value.targetId === 'string' ? { targetId: value.targetId } : {}),
+  ...(typeof value.commandType === 'string' ? { commandType: value.commandType as WorldEntityCommand['type'] } : {}),
+  ...(isFiniteNumber(value.minimumAffinity)
+    ? { minimumAffinity: Math.max(-100, Math.min(100, value.minimumAffinity)) }
+    : {}),
+  ...(parseStoredScenarioConditions(value.conditions)
+    ? { conditions: parseStoredScenarioConditions(value.conditions) }
+    : {}),
+  ...(isFiniteNumber(value.threshold) && value.threshold > 0 && value.threshold <= 1 ? { threshold: value.threshold } : {}),
+  ...(isFiniteNumber(value.delaySeconds) && value.delaySeconds >= 0 ? { delaySeconds: Math.min(3_600, value.delaySeconds) } : {}),
+  ...(allowAlternatives && Array.isArray(value.alternatives)
+    ? {
+        alternatives: value.alternatives.flatMap((alternative) => (
+          isRecord(alternative) && eventTypes.has(alternative.eventType as WorldState['events'][number]['type'])
+            ? [parseStoredTrigger(alternative, false)]
+            : []
+        )).slice(0, 8),
+      }
+    : {}),
+})
 
 const parseStoredEvents = (value: unknown): WorldState['events'] => !Array.isArray(value) ? [] : value.slice(-500).flatMap((event): WorldState['events'] => {
   if (!isRecord(event) || typeof event.id !== 'string' || !event.id.trim() || !isFiniteNumber(event.timeSeconds) ||
@@ -249,6 +289,7 @@ const parseStoredEvents = (value: unknown): WorldState['events'] => !Array.isArr
     if (typeof event[key] === 'string') parsed[key] = event[key].slice(0, key === 'dialogueText' ? 2000 : 180)
   }
   if (isFiniteNumber(event.amount)) parsed.amount = event.amount
+  if (isFiniteNumber(event.threshold)) parsed.threshold = event.threshold
   if (typeof event.commandType === 'string' && ['stop', 'wander', 'move', 'attack', 'revive', 'guard', 'follow', 'interact', 'patrol'].includes(event.commandType)) parsed.commandType = event.commandType as WorldEntityCommand['type']
   if (isController(event.commandSource)) parsed.commandSource = event.commandSource
   if (typeof event.objectAction === 'string' && ['open', 'close', 'toggle', 'power-on', 'power-off', 'inspect'].includes(event.objectAction)) parsed.objectAction = event.objectAction as NonNullable<typeof parsed.objectAction>
@@ -476,6 +517,91 @@ const parseStoredDirectorTurns = (value: unknown, planId: string): WorldState['n
   }).slice(-100) : []
 )
 
+const parseStoredScenarioAction = (action: unknown): WorldScenarioAction[] => {
+  if (!isRecord(action) || typeof action.type !== 'string') return []
+  if (action.type === 'set-faction' && typeof action.entityId === 'string' && typeof action.factionId === 'string') {
+    return [{ type: 'set-faction' as const, entityId: action.entityId, factionId: action.factionId, ...parseStoredScenarioActionTiming(action) }]
+  }
+  if (action.type === 'join-party' && typeof action.entityId === 'string' && typeof action.leaderId === 'string') {
+    return [{
+      type: 'join-party' as const,
+      entityId: action.entityId,
+      leaderId: action.leaderId,
+      ...(typeof action.partyName === 'string' && action.partyName.trim()
+        ? { partyName: action.partyName.trim().slice(0, 120) }
+        : {}),
+      ...(action.status === 'reserve' ? { status: 'reserve' as const } : {}),
+      ...parseStoredScenarioActionTiming(action),
+    }]
+  }
+  if (action.type === 'leave-party' && typeof action.entityId === 'string') {
+    return [{ type: 'leave-party' as const, entityId: action.entityId, ...parseStoredScenarioActionTiming(action) }]
+  }
+  if (action.type === 'grant-clue' && typeof action.entityId === 'string' && isRecord(action.clue)
+    && typeof action.clue.id === 'string' && typeof action.clue.text === 'string'
+    && ['fact', 'rumor', 'secret'].includes(String(action.clue.kind))
+    && isFiniteNumber(action.clue.confidence) && Array.isArray(action.clue.tags)) {
+    return [{
+      type: 'grant-clue' as const,
+      entityId: action.entityId,
+      clue: {
+        id: action.clue.id.trim().slice(0, 160),
+        text: action.clue.text.trim().slice(0, 500),
+        kind: action.clue.kind as 'fact' | 'rumor' | 'secret',
+        confidence: Math.max(0.05, Math.min(1, action.clue.confidence)),
+        tags: action.clue.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 12),
+      },
+      ...parseStoredScenarioActionTiming(action),
+    }]
+  }
+  if (action.type === 'issue-command' && typeof action.entityId === 'string') {
+    const command = parseStoredCommand(action.command)
+    return command ? [{ type: 'issue-command' as const, entityId: action.entityId, command, ...parseStoredScenarioActionTiming(action) }] : []
+  }
+  if (action.type === 'set-visibility' && typeof action.visible === 'boolean') {
+    const target = parseTargetRef(action.target)
+    return target && target.kind !== 'waypoint' ? [{ type: 'set-visibility' as const, target, visible: action.visible, ...parseStoredScenarioActionTiming(action) }] : []
+  }
+  if (action.type === 'world-object' && typeof action.brickId === 'string' && ['open', 'close', 'toggle', 'power-on', 'power-off', 'inspect'].includes(String(action.action))) {
+    return [{ type: 'world-object' as const, brickId: action.brickId, action: action.action as 'open' | 'close' | 'toggle' | 'power-on' | 'power-off' | 'inspect', ...(typeof action.actorId === 'string' ? { actorId: action.actorId } : {}), ...parseStoredScenarioActionTiming(action) }]
+  }
+  if (action.type === 'add-story' && typeof action.title === 'string' && typeof action.body === 'string') {
+    return [{
+      type: 'add-story' as const,
+      title: action.title,
+      body: action.body,
+      characterIds: Array.isArray(action.characterIds)
+        ? action.characterIds.filter((id): id is string => typeof id === 'string')
+        : undefined,
+      ...parseStoredScenarioActionTiming(action),
+    }]
+  }
+  const extension = parseStoredScenarioExtensionAction(action)
+  return extension ? [{ ...extension, ...parseStoredScenarioActionTiming(action) }] : []
+}
+
+const parseStoredDialogueLines = (value: unknown): WorldScenarioDialogueLine[] | undefined => Array.isArray(value)
+  ? value.flatMap((line) => {
+      if (!isRecord(line) || typeof line.id !== 'string' || typeof line.speakerId !== 'string' ||
+        typeof line.text !== 'string' || !line.text.trim() || !isFiniteNumber(line.durationSeconds)) return []
+      return [{ id: line.id.slice(0, 180), speakerId: line.speakerId.slice(0, 180), text: line.text.slice(0, 500), durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)) }]
+    })
+  : undefined
+
+const parseStoredAiConfig = (value: unknown, entityIds: Set<string>): WorldScenarioAiConfig | undefined => (
+  isRecord(value) && (value.mode === 'dialogue' || value.mode === 'choice') && typeof value.instruction === 'string'
+    ? {
+        mode: value.mode,
+        instruction: value.instruction.trim().slice(0, 2_000),
+        ...(Array.isArray(value.speakerIds)
+          ? { speakerIds: value.speakerIds.filter((id): id is string => typeof id === 'string' && entityIds.has(id)).slice(0, 20) }
+          : {}),
+        ...(isFiniteNumber(value.maxDialogueLines) ? { maxDialogueLines: Math.max(1, Math.min(6, Math.floor(value.maxDialogueLines))) } : {}),
+        ...(typeof value.fallbackBranchId === 'string' ? { fallbackBranchId: value.fallbackBranchId.slice(0, 180) } : {}),
+      }
+    : undefined
+)
+
 export const parseStoredWorldState = (value: unknown, planId: string) => {
   if (!isRecord(value) || value.planId !== planId || !Array.isArray(value.entities)) return undefined
   const entities = value.entities.map(parseStoredEntity)
@@ -521,337 +647,29 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
   )).slice(-100) : []
   const narrative = isRecord(value.narrative) ? value.narrative : {}
 
-  let scenarios: WorldState['scenarios'] = Array.isArray(value.scenarios)
+  const graphParsers: ScenarioGraphParsers = {
+    isTrigger: (trigger): trigger is Record<string, unknown> => isRecord(trigger) && eventTypes.has(trigger.eventType as WorldState['events'][number]['type']),
+    trigger: (trigger) => parseStoredTrigger(trigger),
+    conditions: parseStoredScenarioConditions,
+    action: (action) => {
+      const [parsed] = parseStoredScenarioAction(action)
+      return parsed ? [parsed] : []
+    },
+    lines: parseStoredDialogueLines,
+    ai: (ai) => parseStoredAiConfig(ai, entityIds),
+  }
+  const scenarios: WorldState['scenarios'] = Array.isArray(value.scenarios)
     ? value.scenarios.flatMap((scenario) => {
         if (!isRecord(scenario) || typeof scenario.id !== 'string' || typeof scenario.assetId !== 'string' ||
-          typeof scenario.title !== 'string' || typeof scenario.description !== 'string' || !Array.isArray(scenario.stages)) return []
-        const stages = scenario.stages.flatMap((stage) => {
-          if (!isRecord(stage) || typeof stage.id !== 'string' || typeof stage.title !== 'string' ||
-            typeof stage.description !== 'string' || !['locked', 'active', 'completed'].includes(String(stage.status)) ||
-            !isRecord(stage.trigger) || !eventTypes.has(stage.trigger.eventType as WorldState['events'][number]['type'])) return []
-          const actions = Array.isArray(stage.actions) ? stage.actions.flatMap((action): WorldScenarioAction[] => {
-            if (!isRecord(action) || typeof action.type !== 'string') return []
-            if (action.type === 'set-faction' && typeof action.entityId === 'string' && typeof action.factionId === 'string') {
-              return [{ type: 'set-faction' as const, entityId: action.entityId, factionId: action.factionId, ...parseStoredScenarioActionTiming(action) }]
-            }
-            if (action.type === 'join-party' && typeof action.entityId === 'string' && typeof action.leaderId === 'string') {
-              return [{
-                type: 'join-party' as const,
-                entityId: action.entityId,
-                leaderId: action.leaderId,
-                ...(typeof action.partyName === 'string' && action.partyName.trim()
-                  ? { partyName: action.partyName.trim().slice(0, 120) }
-                  : {}),
-                ...(action.status === 'reserve' ? { status: 'reserve' as const } : {}),
-                ...parseStoredScenarioActionTiming(action),
-              }]
-            }
-            if (action.type === 'leave-party' && typeof action.entityId === 'string') {
-              return [{ type: 'leave-party' as const, entityId: action.entityId, ...parseStoredScenarioActionTiming(action) }]
-            }
-            if (action.type === 'grant-clue' && typeof action.entityId === 'string' && isRecord(action.clue)
-              && typeof action.clue.id === 'string' && typeof action.clue.text === 'string'
-              && ['fact', 'rumor', 'secret'].includes(String(action.clue.kind))
-              && isFiniteNumber(action.clue.confidence) && Array.isArray(action.clue.tags)) {
-              return [{
-                type: 'grant-clue' as const,
-                entityId: action.entityId,
-                clue: {
-                  id: action.clue.id.trim().slice(0, 160),
-                  text: action.clue.text.trim().slice(0, 500),
-                  kind: action.clue.kind as 'fact' | 'rumor' | 'secret',
-                  confidence: Math.max(0.05, Math.min(1, action.clue.confidence)),
-                  tags: action.clue.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 12),
-                },
-                ...parseStoredScenarioActionTiming(action),
-              }]
-            }
-            if (action.type === 'issue-command' && typeof action.entityId === 'string') {
-              const command = parseStoredCommand(action.command)
-              return command ? [{ type: 'issue-command' as const, entityId: action.entityId, command, ...parseStoredScenarioActionTiming(action) }] : []
-            }
-            if (action.type === 'set-visibility' && typeof action.visible === 'boolean') {
-              const target = parseTargetRef(action.target)
-              return target && target.kind !== 'waypoint' ? [{ type: 'set-visibility' as const, target, visible: action.visible, ...parseStoredScenarioActionTiming(action) }] : []
-            }
-            if (action.type === 'world-object' && typeof action.brickId === 'string' && ['open', 'close', 'toggle', 'power-on', 'power-off', 'inspect'].includes(String(action.action))) {
-              return [{ type: 'world-object' as const, brickId: action.brickId, action: action.action as 'open' | 'close' | 'toggle' | 'power-on' | 'power-off' | 'inspect', ...(typeof action.actorId === 'string' ? { actorId: action.actorId } : {}), ...parseStoredScenarioActionTiming(action) }]
-            }
-            if (action.type === 'add-story' && typeof action.title === 'string' && typeof action.body === 'string') {
-              return [{
-                type: 'add-story' as const,
-                title: action.title,
-                body: action.body,
-                characterIds: Array.isArray(action.characterIds)
-                  ? action.characterIds.filter((id): id is string => typeof id === 'string')
-                  : undefined,
-                ...parseStoredScenarioActionTiming(action),
-              }]
-            }
-            return []
-          }) : undefined
-          const dialogue = Array.isArray(stage.dialogue) ? stage.dialogue.flatMap((line) => {
-            if (!isRecord(line) || typeof line.id !== 'string' || typeof line.speakerId !== 'string' ||
-              typeof line.text !== 'string' || !line.text.trim() || !isFiniteNumber(line.durationSeconds)) return []
-            return [{
-              id: line.id,
-              speakerId: line.speakerId,
-              text: line.text.slice(0, 500),
-              durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)),
-            }]
-          }) : undefined
-          const branches = Array.isArray(stage.branches) ? stage.branches.flatMap((branch) => {
-            if (!isRecord(branch) || typeof branch.id !== 'string' || typeof branch.title !== 'string' ||
-              !isRecord(branch.trigger) || !eventTypes.has(branch.trigger.eventType as WorldState['events'][number]['type'])) return []
-            const branchActions = Array.isArray(branch.actions) ? branch.actions.flatMap((action): WorldScenarioAction[] => {
-              if (!isRecord(action) || typeof action.type !== 'string') return []
-              if (action.type === 'set-faction' && typeof action.entityId === 'string' && typeof action.factionId === 'string') return [{ type: 'set-faction', entityId: action.entityId, factionId: action.factionId, ...parseStoredScenarioActionTiming(action) }]
-              if (action.type === 'join-party' && typeof action.entityId === 'string' && typeof action.leaderId === 'string') return [{
-                type: 'join-party',
-                entityId: action.entityId,
-                leaderId: action.leaderId,
-                ...(typeof action.partyName === 'string' && action.partyName.trim()
-                  ? { partyName: action.partyName.trim().slice(0, 120) }
-                  : {}),
-                ...(action.status === 'reserve' ? { status: 'reserve' as const } : {}),
-                ...parseStoredScenarioActionTiming(action),
-              }]
-              if (action.type === 'leave-party' && typeof action.entityId === 'string') return [{
-                type: 'leave-party',
-                entityId: action.entityId,
-                ...parseStoredScenarioActionTiming(action),
-              }]
-              if (action.type === 'grant-clue' && typeof action.entityId === 'string' && isRecord(action.clue)
-                && typeof action.clue.id === 'string' && typeof action.clue.text === 'string'
-                && ['fact', 'rumor', 'secret'].includes(String(action.clue.kind))
-                && isFiniteNumber(action.clue.confidence) && Array.isArray(action.clue.tags)) return [{
-                  type: 'grant-clue',
-                  entityId: action.entityId,
-                  clue: {
-                    id: action.clue.id.trim().slice(0, 160),
-                    text: action.clue.text.trim().slice(0, 500),
-                    kind: action.clue.kind as 'fact' | 'rumor' | 'secret',
-                    confidence: Math.max(0.05, Math.min(1, action.clue.confidence)),
-                    tags: action.clue.tags.filter((tag): tag is string => typeof tag === 'string').slice(0, 12),
-                  },
-                  ...parseStoredScenarioActionTiming(action),
-                }]
-              if (action.type === 'issue-command' && typeof action.entityId === 'string') {
-                const command = parseStoredCommand(action.command)
-                return command ? [{ type: 'issue-command', entityId: action.entityId, command, ...parseStoredScenarioActionTiming(action) }] : []
-              }
-              if (action.type === 'set-visibility' && typeof action.visible === 'boolean') {
-                const target = parseTargetRef(action.target)
-                return target && target.kind !== 'waypoint' ? [{ type: 'set-visibility', target, visible: action.visible, ...parseStoredScenarioActionTiming(action) }] : []
-              }
-              if (action.type === 'world-object' && typeof action.brickId === 'string' && ['open', 'close', 'toggle', 'power-on', 'power-off', 'inspect'].includes(String(action.action))) {
-                return [{ type: 'world-object' as const, brickId: action.brickId, action: action.action as 'open' | 'close' | 'toggle' | 'power-on' | 'power-off' | 'inspect', ...(typeof action.actorId === 'string' ? { actorId: action.actorId } : {}), ...parseStoredScenarioActionTiming(action) }]
-              }
-              if (action.type === 'add-story' && typeof action.title === 'string' && typeof action.body === 'string') return [{
-                type: 'add-story', title: action.title, body: action.body,
-                characterIds: Array.isArray(action.characterIds) ? action.characterIds.filter((id): id is string => typeof id === 'string') : undefined,
-                ...parseStoredScenarioActionTiming(action),
-              }]
-              return []
-            }) : undefined
-            const branchDialogue = Array.isArray(branch.dialogue) ? branch.dialogue.flatMap((line) => {
-              if (!isRecord(line) || typeof line.id !== 'string' || typeof line.speakerId !== 'string' ||
-                typeof line.text !== 'string' || !line.text.trim() || !isFiniteNumber(line.durationSeconds)) return []
-              return [{ id: line.id, speakerId: line.speakerId, text: line.text.slice(0, 500), durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)) }]
-            }) : undefined
-            return [{
-              id: branch.id,
-              title: branch.title,
-              ...(typeof branch.aiGuidance === 'string' && branch.aiGuidance.trim()
-                ? { aiGuidance: branch.aiGuidance.trim().slice(0, 1_000) }
-                : {}),
-              trigger: {
-                eventType: branch.trigger.eventType as WorldState['events'][number]['type'],
-                ...(typeof branch.trigger.actorId === 'string' ? { actorId: branch.trigger.actorId } : {}),
-                ...(typeof branch.trigger.targetId === 'string' ? { targetId: branch.trigger.targetId } : {}),
-                ...(typeof branch.trigger.commandType === 'string' ? { commandType: branch.trigger.commandType as WorldEntityCommand['type'] } : {}),
-                ...(isFiniteNumber(branch.trigger.minimumAffinity)
-                  ? { minimumAffinity: Math.max(-100, Math.min(100, branch.trigger.minimumAffinity)) }
-                  : {}),
-                ...(parseStoredScenarioConditions(branch.trigger.conditions)
-                  ? { conditions: parseStoredScenarioConditions(branch.trigger.conditions) }
-                  : {}),
-              },
-              ...(typeof branch.nextStageId === 'string' ? { nextStageId: branch.nextStageId } : {}),
-              ...(branchDialogue?.length ? { dialogue: branchDialogue } : {}),
-              ...(branchActions ? { actions: branchActions } : {}),
-            }]
-          }) : undefined
-          const ai = isRecord(stage.ai)
-            && (stage.ai.mode === 'dialogue' || stage.ai.mode === 'choice')
-            && typeof stage.ai.instruction === 'string'
-            ? {
-                mode: stage.ai.mode as 'dialogue' | 'choice',
-                instruction: stage.ai.instruction.trim().slice(0, 2_000),
-                ...(Array.isArray(stage.ai.speakerIds)
-                  ? {
-                      speakerIds: stage.ai.speakerIds
-                        .filter((id): id is string => typeof id === 'string' && entityIds.has(id))
-                        .slice(0, 20),
-                    }
-                  : {}),
-                ...(isFiniteNumber(stage.ai.maxDialogueLines)
-                  ? { maxDialogueLines: Math.max(1, Math.min(6, Math.floor(stage.ai.maxDialogueLines))) }
-                  : {}),
-                ...(typeof stage.ai.fallbackBranchId === 'string'
-                  ? { fallbackBranchId: stage.ai.fallbackBranchId.slice(0, 180) }
-                  : {}),
-              }
-            : undefined
-          return [{
-            id: stage.id,
-            title: stage.title,
-            description: stage.description,
-            status: stage.status as 'locked' | 'active' | 'completed',
-            trigger: {
-              eventType: stage.trigger.eventType as WorldState['events'][number]['type'],
-              ...(typeof stage.trigger.actorId === 'string' ? { actorId: stage.trigger.actorId } : {}),
-              ...(typeof stage.trigger.targetId === 'string' ? { targetId: stage.trigger.targetId } : {}),
-              ...(typeof stage.trigger.commandType === 'string' ? { commandType: stage.trigger.commandType as WorldEntityCommand['type'] } : {}),
-              ...(isFiniteNumber(stage.trigger.minimumAffinity)
-                ? { minimumAffinity: Math.max(-100, Math.min(100, stage.trigger.minimumAffinity)) }
-                : {}),
-              ...(parseStoredScenarioConditions(stage.trigger.conditions)
-                ? { conditions: parseStoredScenarioConditions(stage.trigger.conditions) }
-                : {}),
-            },
-            ...(ai ? { ai } : {}),
-            ...(dialogue?.length ? { dialogue } : {}),
-            ...(actions ? { actions } : {}),
-            ...(stage.nextStageId === null
-              ? { nextStageId: null }
-              : typeof stage.nextStageId === 'string' ? { nextStageId: stage.nextStageId } : {}),
-            ...(branches?.length ? { branches } : {}),
-            ...(isRecord(stage.position) && isFiniteNumber(stage.position.x) && isFiniteNumber(stage.position.y)
-              ? { position: { x: Math.round(stage.position.x), y: Math.round(stage.position.y) } }
-              : {}),
-            ...(isFiniteNumber(stage.completedAtSeconds) ? { completedAtSeconds: Math.max(0, stage.completedAtSeconds) } : {}),
-          }]
-        })
-        if (stages.length === 0) return []
+          typeof scenario.title !== 'string' || typeof scenario.description !== 'string') return []
+        const graph = parseStoredScenarioGraph(scenario.graph, graphParsers)
+        if (!graph) return []
+        const graphState = parseStoredScenarioGraphState(scenario.graphState, graph, graphParsers)
         const authoringVersion = isFiniteNumber(scenario.authoringVersion) ? Math.max(0, Math.floor(scenario.authoringVersion)) : 0
-        const upgradedStages = scenario.assetId === 'scenario-border-tavern'
-          ? upgradeGrayRavenScenarioStages(stages, scenario.title, authoringVersion)
-          : scenario.assetId === 'scenario-border-tavern-eileen-companion'
-            ? upgradeGrayRavenCompanionStages(stages, String(scenario.title), authoringVersion)
-            : stages
-        const activeDialogue = isRecord(scenario.activeDialogue) &&
-          typeof scenario.activeDialogue.stageId === 'string' &&
-          typeof scenario.activeDialogue.eventId === 'string' &&
-          isFiniteNumber(scenario.activeDialogue.lineIndex) &&
-          isFiniteNumber(scenario.activeDialogue.lineEndsAtSeconds)
-          ? {
-              stageId: scenario.activeDialogue.stageId,
-              eventId: scenario.activeDialogue.eventId,
-              ...(typeof scenario.activeDialogue.branchId === 'string' ? { branchId: scenario.activeDialogue.branchId } : {}),
-              ...(Array.isArray(scenario.activeDialogue.generatedDialogue)
-                ? {
-                    generatedDialogue: scenario.activeDialogue.generatedDialogue.flatMap((line) => {
-                      if (!isRecord(line) || typeof line.id !== 'string' || typeof line.speakerId !== 'string' ||
-                        typeof line.text !== 'string' || !line.text.trim() || !isFiniteNumber(line.durationSeconds)) return []
-                      return [{
-                        id: line.id.slice(0, 180),
-                        speakerId: line.speakerId.slice(0, 180),
-                        text: line.text.trim().slice(0, 500),
-                        durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)),
-                      }]
-                    }).slice(0, 6),
-                  }
-                : {}),
-              ...(scenario.activeDialogue.source === 'ai' || scenario.activeDialogue.source === 'authored'
-                ? { source: scenario.activeDialogue.source as 'ai' | 'authored' }
-                : {}),
-              lineIndex: Math.max(0, Math.floor(scenario.activeDialogue.lineIndex)),
-              lineEndsAtSeconds: Math.max(0, scenario.activeDialogue.lineEndsAtSeconds),
-            }
-          : undefined
-        const pendingAi = isRecord(scenario.pendingAi)
-          && typeof scenario.pendingAi.stageId === 'string'
-          && typeof scenario.pendingAi.eventId === 'string'
-          && isFiniteNumber(scenario.pendingAi.requestedAtSeconds)
-          ? {
-              stageId: scenario.pendingAi.stageId.slice(0, 180),
-              eventId: scenario.pendingAi.eventId.slice(0, 180),
-              ...(typeof scenario.pendingAi.branchId === 'string'
-                ? { branchId: scenario.pendingAi.branchId.slice(0, 180) }
-                : {}),
-              requestedAtSeconds: Math.max(0, scenario.pendingAi.requestedAtSeconds),
-            }
-          : undefined
-        const activeTimeline = isRecord(scenario.activeTimeline)
-          && typeof scenario.activeTimeline.stageId === 'string'
-          && typeof scenario.activeTimeline.eventId === 'string'
-          && isFiniteNumber(scenario.activeTimeline.actionIndex)
-          && isFiniteNumber(scenario.activeTimeline.nextActionAtSeconds)
-          ? {
-              stageId: scenario.activeTimeline.stageId.slice(0, 180),
-              eventId: scenario.activeTimeline.eventId.slice(0, 180),
-              ...(typeof scenario.activeTimeline.branchId === 'string'
-                ? { branchId: scenario.activeTimeline.branchId.slice(0, 180) }
-                : {}),
-              ...(Array.isArray(scenario.activeTimeline.generatedDialogue)
-                ? {
-                    generatedDialogue: scenario.activeTimeline.generatedDialogue.flatMap((line) => {
-                      if (!isRecord(line) || typeof line.id !== 'string' || typeof line.speakerId !== 'string' ||
-                        typeof line.text !== 'string' || !line.text.trim() || !isFiniteNumber(line.durationSeconds)) return []
-                      return [{
-                        id: line.id.slice(0, 180),
-                        speakerId: line.speakerId.slice(0, 180),
-                        text: line.text.trim().slice(0, 500),
-                        durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)),
-                      }]
-                    }).slice(0, 6),
-                  }
-                : {}),
-              ...(scenario.activeTimeline.source === 'ai' || scenario.activeTimeline.source === 'authored'
-                ? { source: scenario.activeTimeline.source as 'ai' | 'authored' }
-                : {}),
-              actionIndex: Math.max(0, Math.floor(scenario.activeTimeline.actionIndex)),
-              nextActionAtSeconds: Math.max(0, scenario.activeTimeline.nextActionAtSeconds),
-            }
-          : undefined
-        const queuedTransition = isRecord(scenario.queuedTransition)
-          && typeof scenario.queuedTransition.stageId === 'string'
-          && typeof scenario.queuedTransition.eventId === 'string'
-          && isFiniteNumber(scenario.queuedTransition.queuedAtSeconds)
-          ? {
-              stageId: scenario.queuedTransition.stageId.slice(0, 180),
-              eventId: scenario.queuedTransition.eventId.slice(0, 180),
-              ...(typeof scenario.queuedTransition.branchId === 'string'
-                ? { branchId: scenario.queuedTransition.branchId.slice(0, 180) }
-                : {}),
-              queuedAtSeconds: Math.max(0, scenario.queuedTransition.queuedAtSeconds),
-            }
-          : undefined
-        const inferredCastEntityIds = Array.from(new Set(upgradedStages.flatMap((stage) => [
-          stage.trigger.actorId,
-          stage.trigger.targetId,
-          ...(stage.dialogue ?? []).map((line) => line.speakerId),
-          ...(stage.actions ?? []).flatMap((action) => action.type === 'add-story'
-            ? action.characterIds ?? []
-            : action.type === 'world-object'
-              ? action.actorId ? [action.actorId] : []
-            : action.type === 'set-visibility'
-              ? action.target.kind === 'entity' ? [action.target.id] : []
-              : action.type === 'join-party' ? [action.entityId, action.leaderId] : [action.entityId]),
-          ...(stage.branches ?? []).flatMap((branch) => [
-            branch.trigger.actorId,
-            branch.trigger.targetId,
-            ...(branch.dialogue ?? []).map((line) => line.speakerId),
-            ...(branch.actions ?? []).flatMap((action) => action.type === 'add-story'
-              ? action.characterIds ?? []
-              : action.type === 'world-object'
-                ? action.actorId ? [action.actorId] : []
-              : action.type === 'set-visibility'
-                ? action.target.kind === 'entity' ? [action.target.id] : []
-                : action.type === 'join-party' ? [action.entityId, action.leaderId] : [action.entityId]),
-          ]),
-        ].filter((id): id is string => typeof id === 'string' && id.length > 0 && entityIds.has(id)))))
+        const inferredCastEntityIds = Array.from(new Set([
+          ...graphReferencedEntityIds(graph),
+          ...graph.nodes.flatMap((node) => node.kind === 'action' ? scenarioActionEntityIds(node.action) : []),
+        ].filter((id): id is string => typeof id === 'string' && id.length > 0 && entityIds.has(id))))
         const castEntityIds = Array.isArray(scenario.castEntityIds)
           ? scenario.castEntityIds.filter((id): id is string => typeof id === 'string' && entityIds.has(id))
           : inferredCastEntityIds
@@ -866,7 +684,8 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
             ? { mutexGroup: scenario.mutexGroup.trim().slice(0, 120) }
             : {}),
           ...(castEntityIds.length ? { castEntityIds } : {}),
-          stages: upgradedStages,
+          graph,
+          ...(graphState ? { graphState } : {}),
           ...(Array.isArray(scenario.groups)
             ? {
                 groups: scenario.groups.flatMap((group) => {
@@ -901,96 +720,28 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
               .filter((id): id is string => typeof id === 'string')
               .slice(-500),
           } : {}),
-          ...(pendingAi ? { pendingAi } : {}),
-          ...(activeDialogue ? { activeDialogue } : {}),
-          ...(activeTimeline ? { activeTimeline } : {}),
-          ...(queuedTransition ? { queuedTransition } : {}),
           ...(typeof scenario.outcomeId === 'string' ? { outcomeId: scenario.outcomeId } : {}),
-          ...(scenario.assetId === 'scenario-border-tavern'
-            ? { authoringVersion: Math.max(4, authoringVersion) }
-            : scenario.assetId === 'scenario-border-tavern-eileen-companion'
-              ? { authoringVersion: Math.max(4, authoringVersion) }
-              : authoringVersion ? { authoringVersion } : {}),
+          ...(scenario.outcomeLocked === true ? { outcomeLocked: true } : {}),
+          ...(typeof scenario.campaignId === 'string' && scenario.campaignId.trim()
+            ? { campaignId: scenario.campaignId.trim().slice(0, 160) }
+            : {}),
+          ...(isFiniteNumber(scenario.haltedAtSeconds) ? { haltedAtSeconds: Math.max(0, scenario.haltedAtSeconds) } : {}),
+          ...(typeof scenario.haltReason === 'string' ? { haltReason: scenario.haltReason.slice(0, 180) } : {}),
+          ...(Array.isArray(scenario.disarmedThresholds)
+            ? { disarmedThresholds: scenario.disarmedThresholds.filter((key): key is string => typeof key === 'string').slice(-200) }
+            : {}),
+          ...(Array.isArray(scenario.areas) && parseStoredScenarioAreas(scenario.areas).length
+            ? { areas: parseStoredScenarioAreas(scenario.areas) }
+            : {}),
+          ...(authoringVersion ? { authoringVersion } : {}),
         }]
       }).slice(-20)
     : []
 
-  let migratedGrayRavenEileenId: string | undefined
-  const legacyGrayRaven = scenarios.find((scenario) => (
-    scenario.assetId === 'scenario-border-tavern'
-    && (scenario.authoringVersion ?? 0) < 5
-  ))
-  if (legacyGrayRaven && !scenarios.some((scenario) => scenario.assetId === 'scenario-border-tavern-eileen-companion')) {
-    const investigate = legacyGrayRaven.stages.find((stage) => stage.id.endsWith('investigate'))
-    const rolandId = investigate?.trigger.actorId
-    const eileenId = investigate?.trigger.targetId
-    if (rolandId && eileenId) {
-      migratedGrayRavenEileenId = eileenId
-      scenarios.push(createGrayRavenEileenCompanionScenario(
-        legacyGrayRaven.id,
-        new Set(scenarios.map((scenario) => scenario.id)),
-        rolandId,
-        eileenId,
-        /[\u3400-\u9fff]/.test(legacyGrayRaven.title),
-      ))
-    }
-  }
-  scenarios = scenarios.map((scenario) => scenario.assetId === 'scenario-border-tavern'
-    ? { ...scenario, authoringVersion: Math.max(6, scenario.authoringVersion ?? 0) }
-    : scenario)
-
-  const completedJoinActions = scenarios.flatMap((scenario) => scenario.stages.flatMap((stage) => (
-    stage.status === 'completed'
-      ? (stage.actions ?? []).filter((action): action is Extract<WorldScenarioAction, { type: 'join-party' }> => action.type === 'join-party')
-      : []
-  )))
-  for (const action of completedJoinActions) {
-    if (parties.some((party) => party.members.some((member) => member.entityId === action.entityId))) continue
-    const leader = safeEntities.find((entity) => entity.id === action.leaderId)
-    if (!leader) continue
-    const party = parties.find((candidate) => candidate.members.some((member) => member.entityId === action.leaderId))
-    if (party) {
-      party.members.push({
-        entityId: action.entityId,
-        status: action.status ?? 'active',
-        joinedAtSeconds: value.elapsedSeconds && isFiniteNumber(value.elapsedSeconds) ? value.elapsedSeconds : 0,
-      })
-    } else {
-      parties.push({
-        id: `party-${action.leaderId}`,
-        name: action.partyName?.trim() || `${leader.name}的小队`,
-        leaderId: action.leaderId,
-        members: [
-          { entityId: action.leaderId, status: 'active', joinedAtSeconds: 0 },
-          {
-            entityId: action.entityId,
-            status: action.status ?? 'active',
-            joinedAtSeconds: value.elapsedSeconds && isFiniteNumber(value.elapsedSeconds) ? value.elapsedSeconds : 0,
-          },
-        ],
-      })
-    }
-  }
-
-  const storedHiddenTargets = Array.isArray(value.hiddenTargets) ? value.hiddenTargets.flatMap((target) => {
+  const hiddenTargets = Array.isArray(value.hiddenTargets) ? value.hiddenTargets.flatMap((target) => {
     const parsed = parseTargetRef(target)
     return parsed && parsed.kind !== 'waypoint' ? [parsed] : []
   }).slice(-500) : []
-  const terminalHiddenTargets = scenarios.flatMap((scenario) => {
-    if (!scenario.outcomeId) return []
-    const branch = scenario.stages
-      .flatMap((stage) => stage.branches ?? [])
-      .find((candidate) => candidate.id === scenario.outcomeId)
-    return (branch?.actions ?? []).flatMap((action) => (
-      action.type === 'set-visibility' && !action.visible ? [action.target] : []
-    ))
-  })
-  const hiddenTargets = [...storedHiddenTargets]
-  for (const target of terminalHiddenTargets) {
-    if (!hiddenTargets.some((candidate) => candidate.kind === target.kind && candidate.id === target.id)) {
-      hiddenTargets.push(target)
-    }
-  }
   const hiddenEntityIds = new Set(hiddenTargets.flatMap((target) => target.kind === 'entity' ? [target.id] : []))
   const storylineMemberships = new Map<string, string[]>()
   for (const scenario of scenarios) {
@@ -1003,13 +754,10 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     const restoredWithStoryline = entity.storylineId || memberships.length !== 1
       ? entity
       : { ...entity, storylineId: memberships[0] }
-    const restoredFaction = entity.id === migratedGrayRavenEileenId
-      ? { ...restoredWithStoryline, factionId: 'neutral' }
-      : restoredWithStoryline
     const partyId = parties.find((party) => party.members.some((member) => member.entityId === entity.id))?.id
-    const restored = partyId === restoredFaction.partyId
-      ? restoredFaction
-      : { ...restoredFaction, partyId }
+    const restored = partyId === restoredWithStoryline.partyId
+      ? restoredWithStoryline
+      : { ...restoredWithStoryline, partyId }
     if (!hiddenEntityIds.has(entity.id)) return restored
     return {
       ...restored,
@@ -1043,64 +791,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
       }
     : undefined
   const migratedEvents = [...events]
-  const entityById = new Map(restoredEntities.map((entity) => [entity.id, entity]))
-  for (const scenario of scenarios) {
-    if (scenario.activeDialogue) continue
-    const activeStage = scenario.stages.find((stage) => (
-      stage.status === 'active'
-      && stage.trigger.eventType === 'interaction'
-      && stage.trigger.actorId
-      && stage.trigger.targetId
-    ))
-    if (!activeStage?.trigger.actorId || !activeStage.trigger.targetId) continue
-    const { actorId, targetId } = activeStage.trigger
-    if (migratedEvents.some((event) => event.type === 'interaction' && event.actorId === actorId && event.targetId === targetId)) continue
-    const stageOpenedAtSeconds = Math.max(0, ...scenario.stages
-      .filter((stage) => stage.status === 'completed')
-      .map((stage) => stage.completedAtSeconds ?? 0))
-    const matchingTurn = [...directorTurns].reverse().find((turn) => (
-      turn.origin !== 'autonomous'
-      && turn.status !== 'failed'
-      && turn.createdAtSeconds >= stageOpenedAtSeconds
-      && [...turn.entries].reverse().some((entry) => (
-        entry.type === 'dialogue'
-        && (
-          (entry.speakerId === targetId && (!entry.listenerId || entry.listenerId === actorId))
-          || (entry.speakerId === actorId && entry.listenerId === targetId)
-        )
-      ))
-    ))
-    if (!matchingTurn) continue
-    migratedEvents.push({
-      id: `migrated-director-dialogue-${scenario.id}-${activeStage.id}`,
-      timeSeconds: matchingTurn.createdAtSeconds,
-      type: 'interaction',
-      actorId,
-      actorName: entityById.get(actorId)?.name,
-      targetId,
-      targetName: entityById.get(targetId)?.name,
-      commandType: 'interact',
-      commandSource: 'player',
-    })
-  }
-
   const cluesByEntityId = normalizeStoredClues(narrative.cluesByEntityId)
-  const upgradedCompanion = Array.isArray(value.scenarios) && value.scenarios.some(scenario => isRecord(scenario)
-    && scenario.assetId === 'scenario-border-tavern-eileen-companion'
-    && (!isFiniteNumber(scenario.authoringVersion) || scenario.authoringVersion < 4))
-  // Older saves recorded the investigation outcome before clues were persisted.
-  // Keep that earned knowledge when upgrading the optional recruitment condition.
-  if (legacyGrayRaven || upgradedCompanion) for (const scenario of scenarios) {
-    if (scenario.assetId !== 'scenario-border-tavern') continue
-    const investigation = scenario.stages.find(stage => stage.id.endsWith('investigate') && stage.status === 'completed')
-    const holderId = investigation?.trigger.actorId
-    if (!holderId || !entityById.has(holderId) || cluesByEntityId[holderId]?.some(clue => clue.id === 'gray-raven-broken-arrow')) continue
-    const donor = investigation.trigger.targetId ? cluesByEntityId[investigation.trigger.targetId]?.find(clue => clue.id === 'gray-raven-broken-arrow') : undefined
-    cluesByEntityId[holderId] = [...(cluesByEntityId[holderId] ?? []), {
-      ...(donor ?? { id: 'gray-raven-broken-arrow', text: /[\u3400-\u9fff]/.test(scenario.title) ? '断箭的黑岩纹章与灰白石粉指向旧采石场。' : 'The Blackrock crest and pale dust on the broken arrow point to the old quarry.', kind: 'fact' as const, confidence: .94, tags: [] }),
-      holderId, learnedAtSeconds: investigation.completedAtSeconds ?? 0,
-    }]
-  }
 
   const scenarioAssetId = typeof value.scenarioAssetId === 'string'
     ? value.scenarioAssetId.slice(0, 160)

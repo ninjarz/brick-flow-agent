@@ -12,24 +12,37 @@ describe('world scenario AI', () => {
       title: 'Border mystery',
       description: 'Investigate the caravan.',
       processedEventIds: ['event'],
-      pendingAi: { stageId: 'choice', eventId: 'event', requestedAtSeconds: 1 },
-      stages: [{
-        id: 'choice',
-        title: 'Question the stranger',
-        description: 'Decide whether he cooperates.',
-        status: 'active',
-        trigger: { eventType: 'interaction' },
-        ai: {
-          mode: 'choice',
-          instruction: 'Use established trust to decide.',
-          maxDialogueLines: 2,
-          fallbackBranchId: 'refuse',
-        },
-        branches: [
-          { id: 'help', title: 'He helps', aiGuidance: 'Trust is positive.', trigger: { eventType: 'interaction' } },
-          { id: 'refuse', title: 'He refuses', aiGuidance: 'Trust is low.', trigger: { eventType: 'interaction' } },
+      graph: {
+        nodes: [
+          { id: 'start', kind: 'start' },
+          {
+            id: 'choice',
+            kind: 'dialogue',
+            title: 'Question the stranger',
+            description: 'Decide whether he cooperates.',
+            lines: [],
+            ai: {
+              mode: 'choice',
+              instruction: 'Use established trust to decide.',
+              maxDialogueLines: 2,
+            },
+            choices: [
+              { id: 'help', label: 'He helps', aiGuidance: 'Trust is positive.' },
+              { id: 'refuse', label: 'He refuses', aiGuidance: 'Trust is low.' },
+            ],
+            fallbackChoiceId: 'refuse',
+          },
         ],
-      }],
+        edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'choice' }],
+      },
+      graphState: {
+        tokens: [{ id: 'token-1', nodeId: 'choice', status: 'ai', activatedAtSeconds: 1, triggerEventId: 'event', requestedAtSeconds: 1 }],
+        nodeRunCounts: {},
+        nodeLastFiredAt: {},
+        joinArrivals: {},
+        consumedEventIds: ['event'],
+        nextTokenSeq: 1,
+      },
     }
     const world = {
       ...createEmptyWorldState('prompt'),
@@ -39,13 +52,21 @@ describe('world scenario AI', () => {
         title: 'Quarry alarm',
         description: 'A separate investigation.',
         processedEventIds: [],
-        stages: [{
-          id: 'alarm',
-          title: 'Search the quarry',
-          description: 'Search.',
-          status: 'active' as const,
-          trigger: { eventType: 'interaction' as const },
-        }],
+        graph: {
+          nodes: [
+            { id: 'start', kind: 'start' as const },
+            { id: 'alarm', kind: 'wait' as const, title: 'Search the quarry', description: 'Search.', cases: [{ id: 'c1', trigger: { eventType: 'interaction' as const } }] },
+          ],
+          edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'alarm' }],
+        },
+        graphState: {
+          tokens: [{ id: 'token-1', nodeId: 'alarm', status: 'waiting' as const, activatedAtSeconds: 0 }],
+          nodeRunCounts: {},
+          nodeLastFiredAt: {},
+          joinArrivals: {},
+          consumedEventIds: [],
+          nextTokenSeq: 1,
+        },
       }],
       events: [{ id: 'event', timeSeconds: 1, type: 'interaction' as const, actorId: 'hero' }],
     }
@@ -69,15 +90,28 @@ describe('world scenario AI', () => {
       title: 'Flow',
       description: 'Flow',
       processedEventIds: [],
-      pendingAi: { stageId: 'node', eventId: 'event', requestedAtSeconds: 1 },
-      stages: [{
-        id: 'node',
-        title: 'Node',
-        description: 'Node',
-        status: 'active',
-        trigger: { eventType: 'interaction' },
-        ai: { mode: 'dialogue', instruction: 'Speak.', speakerIds: [visible.id, hidden.id] },
-      }],
+      graph: {
+        nodes: [
+          { id: 'start', kind: 'start' },
+          {
+            id: 'node',
+            kind: 'dialogue',
+            title: 'Node',
+            description: 'Node',
+            lines: [],
+            ai: { mode: 'dialogue', instruction: 'Speak.', speakerIds: [visible.id, hidden.id] },
+          },
+        ],
+        edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'node' }],
+      },
+      graphState: {
+        tokens: [{ id: 'token-1', nodeId: 'node', status: 'ai', activatedAtSeconds: 1, triggerEventId: 'event', requestedAtSeconds: 1 }],
+        nodeRunCounts: {},
+        nodeLastFiredAt: {},
+        joinArrivals: {},
+        consumedEventIds: [],
+        nextTokenSeq: 1,
+      },
     }
     const world = {
       ...createEmptyWorldState('hidden-speaker'),

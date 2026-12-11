@@ -2,6 +2,7 @@ import type { LlmConfig } from '../types/bricks'
 import type { WorldState } from '../types/world'
 import { requestLlmJsonContent } from './llmGenerator'
 import type { TavernActivityKind, TavernActivityResult } from './worldTavernActivities'
+import { getWorldScenarioObjectives } from './worldScenarioObjectives'
 
 type TavernAiLocale = 'zh-CN' | 'en-US'
 
@@ -86,8 +87,7 @@ export const buildTavernAiPrompt = (
         })),
     }]
   })
-  const activeObjective = world.scenarios.flatMap((scenario) => scenario.stages)
-    .find((stage) => stage.status === 'active')
+  const activeObjective = getWorldScenarioObjectives(world)[0]
   const context = {
     activity: activityLabel(activity, locale),
     immutableResult: base.body,

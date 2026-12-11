@@ -7,69 +7,25 @@ import { getWorldScenarioPlaybackLane } from './worldScenarioScheduler'
 export type WorldScenarioRuntimeIssue = {
   scenarioId: string
   code:
-    | 'MULTIPLE_ACTIVE_STAGES'
-    | 'DIALOGUE_STAGE_MISSING'
-    | 'TIMELINE_STAGE_MISSING'
-    | 'TIMELINE_ACTION_MISSING'
-    | 'QUEUED_EVENT_MISSING'
+    | 'TOKEN_NODE_MISSING'
     | 'MULTIPLE_PERFORMANCE_OWNERS'
   detail: string
 }
 
 export const inspectWorldScenarioRuntime = (world: WorldState): WorldScenarioRuntimeIssue[] => {
   const issues = world.scenarios.flatMap((scenario) => {
-    const issues: WorldScenarioRuntimeIssue[] = []
-    const activeStages = scenario.stages.filter((stage) => stage.status === 'active')
-    if (activeStages.length > 1) {
-      issues.push({
-        scenarioId: scenario.id,
-        code: 'MULTIPLE_ACTIVE_STAGES',
-        detail: activeStages.map((stage) => stage.id).join(','),
-      })
-    }
-    const dialogueStage = scenario.activeDialogue
-      ? scenario.stages.find((stage) => stage.id === scenario.activeDialogue?.stageId && stage.status === 'active')
-      : undefined
-    if (scenario.activeDialogue && !dialogueStage) {
-      issues.push({
-        scenarioId: scenario.id,
-        code: 'DIALOGUE_STAGE_MISSING',
-        detail: scenario.activeDialogue.stageId,
-      })
-    }
-    const timelineStage = scenario.activeTimeline
-      ? scenario.stages.find((stage) => stage.id === scenario.activeTimeline?.stageId && stage.status === 'active')
-      : undefined
-    if (scenario.activeTimeline && !timelineStage) {
-      issues.push({
-        scenarioId: scenario.id,
-        code: 'TIMELINE_STAGE_MISSING',
-        detail: scenario.activeTimeline.stageId,
-      })
-    } else if (scenario.activeTimeline && timelineStage) {
-      const branch = scenario.activeTimeline.branchId
-        ? timelineStage.branches?.find((candidate) => candidate.id === scenario.activeTimeline?.branchId)
-        : undefined
-      const actions = branch?.actions ?? timelineStage.actions ?? []
-      if (scenario.activeTimeline.actionIndex >= actions.length) {
-        issues.push({
+    const scenarioIssues: WorldScenarioRuntimeIssue[] = []
+    const nodeIds = new Set(scenario.graph.nodes.map((node) => node.id))
+    for (const token of scenario.graphState?.tokens ?? []) {
+      if (!nodeIds.has(token.nodeId)) {
+        scenarioIssues.push({
           scenarioId: scenario.id,
-          code: 'TIMELINE_ACTION_MISSING',
-          detail: `${timelineStage.id}:${scenario.activeTimeline.actionIndex}/${actions.length}`,
+          code: 'TOKEN_NODE_MISSING',
+          detail: token.nodeId,
         })
       }
     }
-    if (
-      scenario.queuedTransition
-      && !world.events.some((event) => event.id === scenario.queuedTransition?.eventId)
-    ) {
-      issues.push({
-        scenarioId: scenario.id,
-        code: 'QUEUED_EVENT_MISSING',
-        detail: scenario.queuedTransition.eventId,
-      })
-    }
-    return issues
+    return scenarioIssues
   })
   const lane = getWorldScenarioPlaybackLane(world)
   if (lane.owners.length > 1) {
@@ -89,14 +45,17 @@ export type WorldScenarioSimulationResult = {
   issues: WorldScenarioRuntimeIssue[]
 }
 
-const hasActivePerformance = (world: WorldState) => world.scenarios.some((scenario) => (
-  scenario.activeDialogue || scenario.activeTimeline || scenario.pendingAi
-))
+/** Node graph tokens that are still playing (dialogue, a timed action / delay, an AI request, a queue). */
+const graphPerformanceTokens = (world: WorldState) => world.scenarios.flatMap((scenario) => (
+  scenario.enabled === false || scenario.haltedAtSeconds !== undefined ? [] : scenario.graphState?.tokens ?? []
+).filter((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai' || token.status === 'queued' || token.status === 'running'))
+
+const hasActivePerformance = (world: WorldState) => graphPerformanceTokens(world).length > 0
 
 const nextPerformanceTime = (world: WorldState) => Math.min(
-  ...world.scenarios.flatMap((scenario) => [
-    scenario.activeDialogue?.lineEndsAtSeconds,
-    scenario.activeTimeline?.nextActionAtSeconds,
+  ...graphPerformanceTokens(world).flatMap((token) => [
+    token.dialogue?.lineEndsAtSeconds,
+    token.readyAtSeconds,
   ].filter((value): value is number => Number.isFinite(value))),
 )
 

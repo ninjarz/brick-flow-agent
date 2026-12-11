@@ -1,12 +1,21 @@
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { BuildPlan } from '../types/bricks'
-import type { WorldEntity, WorldEntityCommand, WorldRelationship, WorldScenarioAction, WorldScenarioConditionGroup, WorldScenarioStage, WorldState, WorldStoryBlock, WorldTargetRef } from '../types/world'
+import type { WorldEntity, WorldEntityCommand, WorldRelationship, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioGraph, WorldScenarioGraphNode, WorldScenarioRuntime, WorldScenarioTrigger, WorldState, WorldStoryBlock, WorldTargetRef } from '../types/world'
+import { graphNodePorts } from './worldScenarioGraph'
 import type { WorldScenarioAsset, WorldScenarioLoadResult } from '../types/worldScenario'
 import { importAssetPlanIncrementally } from './incrementalAssetImport'
 import { createId } from './planUtils'
 import { createEmptyWorldState, createWorldEntity } from './worldEntity'
 import { findNearestAvailableWorldEntityPoint } from './worldEntityCollision'
 import { isWorldEntityGroundPointBlockedByBricks } from './worldSimulation'
+import {
+  isScenarioExtensionAction,
+  isScenarioExtensionCondition,
+  remapScenarioAreas,
+  remapScenarioExtensionAction,
+  remapScenarioExtensionCondition,
+  type ScenarioImportRefs,
+} from './worldScenarioExtensions'
 
 type IdFactory = (prefix: string) => string
 
@@ -70,8 +79,10 @@ const remapScenarioConditions = (
   brickIdMap: Record<string, string>,
   structureIdMap: Record<string, string>,
   scenarioIdMap: Record<string, string>,
+  offset: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 },
 ): WorldScenarioConditionGroup | undefined => {
   if (!group) return undefined
+  const refs: ScenarioImportRefs = { entity: entityIdMap, brick: brickIdMap, structure: structureIdMap, scenario: scenarioIdMap, offset }
   const conditions = group.conditions.flatMap((condition): WorldScenarioConditionGroup['conditions'] => {
     if (condition.type === 'affinity') {
       const actorId = entityIdMap[condition.actorId]
@@ -91,6 +102,10 @@ const remapScenarioConditions = (
     if (condition.type === 'scenario-outcome') {
       const scenarioId = scenarioIdMap[condition.scenarioId]
       return scenarioId ? [{ ...condition, scenarioId }] : []
+    }
+    if (isScenarioExtensionCondition(condition)) {
+      const remapped = remapScenarioExtensionCondition(condition, refs)
+      return remapped ? [remapped] : []
     }
     const target = remapTarget(condition.target, entityIdMap, brickIdMap, structureIdMap)
     return target && target.kind !== 'waypoint' ? [{ ...condition, target }] : []
@@ -163,6 +178,7 @@ const remapScenarioWorld = (
       ...entity,
       maxHealth: Math.max(1, template.maxHealth),
       health: Math.max(0, Math.min(template.maxHealth, template.health)),
+      ...(template.essential ? { essential: true } : {}),
       ...(importedStorylineId ? { storylineId: importedStorylineId } : {}),
       transform: { ...entity.transform, ...availablePoint },
       commandQueue: template.commandQueue
@@ -247,157 +263,159 @@ const remapScenarioWorld = (
     const remapped = remapTarget(target, entityIdMap, maps.brickIdMap, maps.structureIdMap)
     return remapped && remapped.kind !== 'waypoint' ? [remapped] : []
   })
+  const importRefs: ScenarioImportRefs = {
+    entity: entityIdMap,
+    brick: maps.brickIdMap,
+    structure: maps.structureIdMap,
+    scenario: importedScenarioIdBySourceId,
+    offset: maps.placementOffset,
+  }
+  const remapAction = (action: WorldScenarioAction): WorldScenarioAction[] => {
+      if (action.type === 'set-faction') {
+        const entityId = entityIdMap[action.entityId]
+        return entityId ? [{ ...action, entityId }] : []
+      }
+      if (action.type === 'join-party') {
+        const entityId = entityIdMap[action.entityId]
+        const leaderId = entityIdMap[action.leaderId]
+        return entityId && leaderId ? [{ ...action, entityId, leaderId }] : []
+      }
+      if (action.type === 'leave-party') {
+        const entityId = entityIdMap[action.entityId]
+        return entityId ? [{ ...action, entityId }] : []
+      }
+      if (action.type === 'grant-clue') {
+        const entityId = entityIdMap[action.entityId]
+        return entityId ? [{ ...action, entityId }] : []
+      }
+      if (action.type === 'issue-command') {
+        const entityId = entityIdMap[action.entityId]
+        const command = remapCommand(action.command, entityIdMap, maps.brickIdMap, maps.structureIdMap, maps.placementOffset)
+        return entityId && command ? [{ ...action, entityId, command }] : []
+      }
+      if (action.type === 'set-visibility') {
+        const target = remapTarget(action.target, entityIdMap, maps.brickIdMap, maps.structureIdMap)
+        return target && target.kind !== 'waypoint' ? [{ ...action, target }] : []
+      }
+      if (action.type === 'world-object') {
+        const brickId = maps.brickIdMap[action.brickId]
+        const actorId = action.actorId ? entityIdMap[action.actorId] : undefined
+        return brickId && (!action.actorId || actorId) ? [{ ...action, brickId, ...(actorId ? { actorId } : {}) }] : []
+      }
+      if (isScenarioExtensionAction(action)) {
+        const remapped = remapScenarioExtensionAction(action, importRefs)
+        return remapped ? [remapped] : []
+      }
+      return [{
+        ...action,
+        characterIds: action.characterIds
+          ?.map((id) => entityIdMap[id])
+          .filter((id): id is string => Boolean(id) && importedEntityIdSet.has(id)),
+      }]
+  }
+  const sourceAreaIds = new Set(sourceScenarios.flatMap((scenario) => (scenario.areas ?? []).map((area) => area.id)))
+  /** Undefined when the trigger refers to something that was not imported. */
+  const remapTrigger = (trigger: WorldScenarioTrigger): WorldScenarioTrigger | undefined => {
+    const actorId = trigger.actorId ? entityIdMap[trigger.actorId] : undefined
+    // Areas keep their ids on import (only their shapes move).
+    const areaTarget = (trigger.eventType === 'area-enter' || trigger.eventType === 'area-exit')
+      && trigger.targetId !== undefined && sourceAreaIds.has(trigger.targetId)
+    const targetId = trigger.targetId ? (areaTarget ? trigger.targetId : remapKnownId(trigger.targetId)) : undefined
+    if ((trigger.actorId && !actorId) || (trigger.targetId && !targetId)) return undefined
+    const alternatives = trigger.alternatives?.flatMap((alternative) => {
+      const remapped = remapTrigger(alternative)
+      return remapped ? [remapped] : []
+    })
+    return {
+      ...trigger,
+      ...(actorId ? { actorId } : {}),
+      ...(targetId ? { targetId } : {}),
+      conditions: remapScenarioConditions(
+        trigger.conditions,
+        entityIdMap,
+        maps.brickIdMap,
+        maps.structureIdMap,
+        importedScenarioIdBySourceId,
+        maps.placementOffset,
+      ),
+      ...(trigger.alternatives ? { alternatives } : {}),
+    }
+  }
+  const remapLines = (lines: WorldScenarioDialogueLine[]) => lines.flatMap((line) => {
+    const speakerId = entityIdMap[line.speakerId]
+    return speakerId ? [{ ...line, speakerId }] : []
+  })
+  const remapAi = (ai: WorldScenarioAiConfig | undefined) => ai ? {
+    ...ai,
+    speakerIds: ai.speakerIds?.map((id) => entityIdMap[id]).filter((id): id is string => Boolean(id)),
+  } : undefined
+  /**
+   * G3: node graphs. Node and edge ids are scoped to their storyline and stay the same
+   * (`stage-status` conditions keep pointing at them); references inside the nodes are remapped.
+   * A wait case whose trigger lost its actor / target is removed with its connections; an
+   * action that can no longer run becomes a pass-through delay. Converted graphs are rebuilt.
+   */
+  const remapGraph = (graph: WorldScenarioGraph): WorldScenarioGraph => {
+    const nodes = graph.nodes.map((node): WorldScenarioGraphNode => {
+      switch (node.kind) {
+        case 'wait':
+          return { ...node, cases: node.cases.flatMap((item) => {
+            const trigger = remapTrigger(item.trigger)
+            return trigger ? [{ ...item, trigger }] : []
+          }) }
+        case 'check':
+          return { ...node, cases: node.cases.map((item) => ({
+            ...item,
+            conditions: remapScenarioConditions(item.conditions, entityIdMap, maps.brickIdMap, maps.structureIdMap, importedScenarioIdBySourceId, maps.placementOffset)
+              ?? { mode: 'all', conditions: [] },
+          })) }
+        case 'dialogue': {
+          const ai = remapAi(node.ai)
+          return {
+            ...node,
+            lines: remapLines(node.lines),
+            ...(ai ? { ai } : {}),
+            ...(node.choices ? { choices: node.choices.map((choice) => ({ ...choice, ...(choice.lines ? { lines: remapLines(choice.lines) } : {}) })) } : {}),
+          }
+        }
+        case 'action': {
+          const [action] = remapAction(node.action)
+          return action ? { ...node, action } : { id: node.id, title: node.title, position: node.position, kind: 'delay', seconds: node.action.delaySeconds ?? 0 }
+        }
+        default:
+          return { ...node }
+      }
+    })
+    const portsById = new Map(nodes.map((node) => [node.id, new Set(graphNodePorts(node))]))
+    return {
+      nodes,
+      edges: graph.edges.filter((edge) => portsById.get(edge.from.nodeId)?.has(edge.from.port) && portsById.has(edge.to)).map((edge) => ({ ...edge, from: { ...edge.from } })),
+    }
+  }
+  // R8: a second copy of the same asset must not halt the first one's storylines.
+  const importedCampaignSuffix = importedStorylineId ?? idFactory('campaign')
   const importedScenarios = sourceScenarios.flatMap((sourceScenario) => {
-    const importedScenario = {
+    const importedScenario: WorldScenarioRuntime = {
       ...sourceScenario,
       id: importedScenarioIdBySourceId[sourceScenario.id],
+      areas: sourceScenario.areas ? remapScenarioAreas(sourceScenario.areas, importRefs) : undefined,
+      campaignId: sourceScenario.campaignId ? `${sourceScenario.campaignId}~${importedCampaignSuffix}` : undefined,
+      outcomeId: undefined,
+      outcomeLocked: undefined,
+      haltedAtSeconds: undefined,
+      haltReason: undefined,
+      disarmedThresholds: undefined,
       castEntityIds: (sourceScenario.castEntityIds?.length
         ? sourceScenario.castEntityIds
         : asset.world.entities.map((entity) => entity.id))
         .map((id) => entityIdMap[id])
         .filter((id): id is string => Boolean(id) && importedEntityIdSet.has(id)),
-      stages: sourceScenario.stages.flatMap((stage): WorldScenarioStage[] => {
-      const actorId = stage.trigger.actorId ? entityIdMap[stage.trigger.actorId] : undefined
-      const targetId = stage.trigger.targetId ? remapKnownId(stage.trigger.targetId) : undefined
-      if ((stage.trigger.actorId && !actorId) || (stage.trigger.targetId && !targetId)) return []
-      const actions = (stage.actions ?? []).flatMap((action): WorldScenarioAction[] => {
-        if (action.type === 'set-faction') {
-          const entityId = entityIdMap[action.entityId]
-          return entityId ? [{ ...action, entityId }] : []
-        }
-        if (action.type === 'join-party') {
-          const entityId = entityIdMap[action.entityId]
-          const leaderId = entityIdMap[action.leaderId]
-          return entityId && leaderId ? [{ ...action, entityId, leaderId }] : []
-        }
-        if (action.type === 'leave-party') {
-          const entityId = entityIdMap[action.entityId]
-          return entityId ? [{ ...action, entityId }] : []
-        }
-        if (action.type === 'grant-clue') {
-          const entityId = entityIdMap[action.entityId]
-          return entityId ? [{ ...action, entityId }] : []
-        }
-        if (action.type === 'issue-command') {
-          const entityId = entityIdMap[action.entityId]
-          const command = remapCommand(action.command, entityIdMap, maps.brickIdMap, maps.structureIdMap, maps.placementOffset)
-          return entityId && command ? [{ ...action, entityId, command }] : []
-        }
-        if (action.type === 'set-visibility') {
-          const target = remapTarget(action.target, entityIdMap, maps.brickIdMap, maps.structureIdMap)
-          return target && target.kind !== 'waypoint' ? [{ ...action, target }] : []
-        }
-        if (action.type === 'world-object') {
-          const brickId = maps.brickIdMap[action.brickId]
-          const actorId = action.actorId ? entityIdMap[action.actorId] : undefined
-          return brickId && (!action.actorId || actorId) ? [{ ...action, brickId, ...(actorId ? { actorId } : {}) }] : []
-        }
-        return [{
-          ...action,
-          characterIds: action.characterIds
-            ?.map((id) => entityIdMap[id])
-            .filter((id): id is string => Boolean(id) && importedEntityIdSet.has(id)),
-        }]
-      })
-      const dialogue = (stage.dialogue ?? []).flatMap((line) => {
-        const speakerId = entityIdMap[line.speakerId]
-        return speakerId ? [{ ...line, speakerId }] : []
-      })
-      const branches = (stage.branches ?? []).flatMap((branch) => {
-        const branchActorId = branch.trigger.actorId ? entityIdMap[branch.trigger.actorId] : undefined
-        const branchTargetId = branch.trigger.targetId ? remapKnownId(branch.trigger.targetId) : undefined
-        if ((branch.trigger.actorId && !branchActorId) || (branch.trigger.targetId && !branchTargetId)) return []
-        const branchActions = (branch.actions ?? []).flatMap((action): WorldScenarioAction[] => {
-          if (action.type === 'set-faction') {
-            const entityId = entityIdMap[action.entityId]
-            return entityId ? [{ ...action, entityId }] : []
-          }
-          if (action.type === 'join-party') {
-            const entityId = entityIdMap[action.entityId]
-            const leaderId = entityIdMap[action.leaderId]
-            return entityId && leaderId ? [{ ...action, entityId, leaderId }] : []
-          }
-          if (action.type === 'leave-party') {
-            const entityId = entityIdMap[action.entityId]
-            return entityId ? [{ ...action, entityId }] : []
-          }
-          if (action.type === 'grant-clue') {
-            const entityId = entityIdMap[action.entityId]
-            return entityId ? [{ ...action, entityId }] : []
-          }
-          if (action.type === 'issue-command') {
-            const entityId = entityIdMap[action.entityId]
-            const command = remapCommand(action.command, entityIdMap, maps.brickIdMap, maps.structureIdMap, maps.placementOffset)
-            return entityId && command ? [{ ...action, entityId, command }] : []
-          }
-          if (action.type === 'set-visibility') {
-            const target = remapTarget(action.target, entityIdMap, maps.brickIdMap, maps.structureIdMap)
-            return target && target.kind !== 'waypoint' ? [{ ...action, target }] : []
-          }
-          if (action.type === 'world-object') {
-            const brickId = maps.brickIdMap[action.brickId]
-            const actorId = action.actorId ? entityIdMap[action.actorId] : undefined
-            return brickId && (!action.actorId || actorId) ? [{ ...action, brickId, ...(actorId ? { actorId } : {}) }] : []
-          }
-          return [{
-            ...action,
-            characterIds: action.characterIds?.map((id) => entityIdMap[id]).filter((id): id is string => Boolean(id) && importedEntityIdSet.has(id)),
-          }]
-        })
-        return [{
-          ...branch,
-          trigger: {
-            ...branch.trigger,
-            ...(branchActorId ? { actorId: branchActorId } : {}),
-            ...(branchTargetId ? { targetId: branchTargetId } : {}),
-            conditions: remapScenarioConditions(
-              branch.trigger.conditions,
-              entityIdMap,
-              maps.brickIdMap,
-              maps.structureIdMap,
-              importedScenarioIdBySourceId,
-            ),
-          },
-          dialogue: (branch.dialogue ?? []).flatMap((line) => {
-            const speakerId = entityIdMap[line.speakerId]
-            return speakerId ? [{ ...line, speakerId }] : []
-          }),
-          actions: branchActions,
-        }]
-      })
-      return [{
-        ...stage,
-        trigger: {
-          ...stage.trigger,
-          ...(actorId ? { actorId } : {}),
-          ...(targetId ? { targetId } : {}),
-          conditions: remapScenarioConditions(
-            stage.trigger.conditions,
-            entityIdMap,
-            maps.brickIdMap,
-            maps.structureIdMap,
-            importedScenarioIdBySourceId,
-          ),
-        },
-        ai: stage.ai ? {
-          ...stage.ai,
-          speakerIds: stage.ai.speakerIds
-            ?.map((id) => entityIdMap[id])
-            .filter((id): id is string => Boolean(id)),
-        } : undefined,
-        dialogue,
-        branches,
-        actions,
-      }]
-      }),
+      graph: remapGraph(sourceScenario.graph),
+      graphState: undefined,
       processedEventIds: [],
       claimedEventIds: [],
-      pendingAi: undefined,
-      activeDialogue: undefined,
-      activeTimeline: undefined,
-      queuedTransition: undefined,
     }
-    return importedScenario.stages.length ? [importedScenario] : []
+    return importedScenario.graph.nodes.length ? [importedScenario] : []
   })
 
   return {

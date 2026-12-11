@@ -66,6 +66,10 @@ describe('world simulation runtime', () => {
       id: 'scene-actor',
       controller: 'rule',
     })
+    const dialogue = [
+      { id: 'line-1', speakerId: actor.id, text: '第一句', durationSeconds: 0.05 },
+      { id: 'line-2', speakerId: actor.id, text: '第二句', durationSeconds: 2 },
+    ]
     const scenario: WorldScenarioRuntime = {
       id: 'frozen-scene',
       assetId: 'test',
@@ -73,22 +77,27 @@ describe('world simulation runtime', () => {
       description: 'Frozen scene',
       processedEventIds: [],
       castEntityIds: [actor.id],
-      stages: [{
-        id: 'scene-stage',
-        title: 'Scene stage',
-        description: 'Scene stage',
-        status: 'active',
-        trigger: { eventType: 'interaction', actorId: actor.id, targetId: 'target' },
-        dialogue: [
-          { id: 'line-1', speakerId: actor.id, text: '第一句', durationSeconds: 0.05 },
-          { id: 'line-2', speakerId: actor.id, text: '第二句', durationSeconds: 2 },
+      graph: {
+        nodes: [
+          { id: 'start', kind: 'start' },
+          { id: 'scene-stage', kind: 'dialogue', title: 'Scene stage', description: 'Scene stage', lines: dialogue },
         ],
-      }],
-      activeDialogue: {
-        stageId: 'scene-stage',
-        eventId: 'scene-event',
-        lineIndex: 0,
-        lineEndsAtSeconds: 0.05,
+        edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'scene-stage' }],
+      },
+      graphState: {
+        tokens: [{
+          id: 'token-1',
+          nodeId: 'scene-stage',
+          status: 'dialogue',
+          activatedAtSeconds: 0,
+          triggerEventId: 'scene-event',
+          dialogue: { lineIndex: 0, lineEndsAtSeconds: 0.05 },
+        }],
+        nodeRunCounts: {},
+        nodeLastFiredAt: {},
+        joinArrivals: {},
+        consumedEventIds: [],
+        nextTokenSeq: 1,
       },
     }
     const world = {
@@ -104,7 +113,7 @@ describe('world simulation runtime', () => {
     })
 
     expect(next.elapsedSeconds).toBeCloseTo(0.2, 10)
-    expect(next.scenarios[0].activeDialogue?.lineIndex).toBe(0)
-    expect(next.scenarios[0].activeDialogue?.lineEndsAtSeconds).toBe(0.05)
+    expect(next.scenarios[0].graphState?.tokens[0].dialogue?.lineIndex).toBe(0)
+    expect(next.scenarios[0].graphState?.tokens[0].dialogue?.lineEndsAtSeconds).toBe(0.05)
   })
 })

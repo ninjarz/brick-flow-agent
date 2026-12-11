@@ -114,30 +114,39 @@ describe('buildWorldNarrativeFeed', () => {
       actorId: 'roland',
       targetId: 'eileen',
     }]
+    const lines = [
+      { id: 'line-1', speakerId: 'roland', text: 'Who goes there?', durationSeconds: 2 },
+      { id: 'line-2', speakerId: 'eileen', text: 'A friend.', durationSeconds: 2 },
+      { id: 'line-3', speakerId: 'roland', text: 'Prove it.', durationSeconds: 2 },
+    ]
     world.scenarios = [{
       id: 'scenario',
       assetId: 'asset',
       title: 'A meeting',
       description: '',
       processedEventIds: [],
-      activeDialogue: {
-        stageId: 'meeting',
-        eventId: 'trigger-event',
-        lineIndex: 1,
-        lineEndsAtSeconds: 25,
-      },
-      stages: [{
-        id: 'meeting',
-        title: 'Meet by the road',
-        description: '',
-        status: 'active',
-        trigger: { eventType: 'interaction' },
-        dialogue: [
-          { id: 'line-1', speakerId: 'roland', text: 'Who goes there?', durationSeconds: 2 },
-          { id: 'line-2', speakerId: 'eileen', text: 'A friend.', durationSeconds: 2 },
-          { id: 'line-3', speakerId: 'roland', text: 'Prove it.', durationSeconds: 2 },
+      graph: {
+        nodes: [
+          { id: 'start', kind: 'start' },
+          { id: 'meeting', kind: 'dialogue', title: 'Meet by the road', description: '', lines },
         ],
-      }],
+        edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'meeting' }],
+      },
+      graphState: {
+        tokens: [{
+          id: 'token-1',
+          nodeId: 'meeting',
+          status: 'dialogue',
+          activatedAtSeconds: 12,
+          triggerEventId: 'trigger-event',
+          dialogue: { lineIndex: 1, lineEndsAtSeconds: 25 },
+        }],
+        nodeRunCounts: {},
+        nodeLastFiredAt: {},
+        joinArrivals: {},
+        consumedEventIds: [],
+        nextTokenSeq: 1,
+      },
     }]
 
     const [item] = buildWorldNarrativeFeed(world)
@@ -162,33 +171,43 @@ describe('buildWorldNarrativeFeed', () => {
       eventIds: ['event'],
       source: 'local',
     }]
+    const branchLines = [{ id: 'branch', speakerId: 'roland', text: 'Stand down.', durationSeconds: 2 }]
     world.scenarios = [{
       id: 'scenario',
       assetId: 'asset',
       title: 'Choice',
       description: '',
       processedEventIds: [],
-      activeDialogue: {
-        stageId: 'choice',
-        eventId: 'event',
-        branchId: 'peace',
-        lineIndex: 0,
-        lineEndsAtSeconds: 8,
+      graph: {
+        nodes: [
+          { id: 'start', kind: 'start' },
+          {
+            id: 'choice',
+            kind: 'dialogue',
+            title: 'Choose',
+            description: '',
+            lines: [{ id: 'main', speakerId: 'roland', text: 'Main line', durationSeconds: 2 }],
+            choices: [{ id: 'peace', label: 'Peace', lines: branchLines }],
+          },
+        ],
+        edges: [{ id: 'e1', from: { nodeId: 'start', port: 'out' }, to: 'choice' }],
       },
-      stages: [{
-        id: 'choice',
-        title: 'Choose',
-        description: '',
-        status: 'active',
-        trigger: { eventType: 'interaction' },
-        dialogue: [{ id: 'main', speakerId: 'roland', text: 'Main line', durationSeconds: 2 }],
-        branches: [{
-          id: 'peace',
-          title: 'Peace',
-          trigger: { eventType: 'interaction' },
-          dialogue: [{ id: 'branch', speakerId: 'roland', text: 'Stand down.', durationSeconds: 2 }],
+      graphState: {
+        tokens: [{
+          id: 'token-1',
+          nodeId: 'choice',
+          status: 'dialogue',
+          activatedAtSeconds: 4,
+          triggerEventId: 'event',
+          choiceId: 'peace',
+          dialogue: { lineIndex: 0, lineEndsAtSeconds: 8 },
         }],
-      }],
+        nodeRunCounts: {},
+        nodeLastFiredAt: {},
+        joinArrivals: {},
+        consumedEventIds: [],
+        nextTokenSeq: 1,
+      },
     }]
 
     const feed = buildWorldNarrativeFeed(world)

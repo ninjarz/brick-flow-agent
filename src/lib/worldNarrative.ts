@@ -1,5 +1,8 @@
 import type { WorldEvent, WorldMemory, WorldNarrativeState, WorldRelationship, WorldState, WorldStory } from '../types/world'
 
+// Scenario-only signals (scenario extensions v2); kept in sync with worldScenarioSimulation.
+const scenarioSignalEventTypes = new Set<WorldEvent['type']>(['area-enter', 'area-exit', 'health-threshold', 'stage-timer'])
+
 const maxMemoriesPerEntity = 40
 const maxProcessedEvents = 1_000
 const maxStories = 80
@@ -127,6 +130,8 @@ export const ingestWorldEvents = (
     if (processedIds.has(event.id)) continue
     processedIds.add(event.id)
     nextProcessedIds.push(event.id)
+    // Scenario-only signals (area / threshold / timer) are not character experiences.
+    if (scenarioSignalEventTypes.has(event.type)) continue
     memories = appendMemory(memories, event.actorId, {
       id: `memory-${event.id}-${event.actorId}`,
       eventId: event.id,
