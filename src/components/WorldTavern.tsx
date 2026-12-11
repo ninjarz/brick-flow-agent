@@ -543,10 +543,10 @@ export const WorldTavern = ({
                 <div className="tavern-settings-list">
                   <label className="tavern-setting-row">
                     <div>
-                      <strong>{zh ? '自动弹出剧情对话框' : 'Auto-open story dialogue'}</strong>
+                      <strong>{zh ? '进入游玩时自动弹出剧情对话框' : 'Auto-open story dialogue in play mode'}</strong>
                       <small>{zh
-                        ? '关闭后，刷新页面或切换场景时不会自动弹出底部剧情窗口。'
-                        : 'When off, the bottom story dock will not auto-open on scenario load.'}</small>
+                        ? '开启后，切换到游玩模式时自动弹出剧情对话窗口；编辑模式下不会显示。'
+                        : 'When on, entering play mode automatically opens the story dialogue dock. Hidden in edit mode.'}</small>
                     </div>
                     <input
                       type="checkbox"

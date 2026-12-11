@@ -270,6 +270,10 @@ const ScenarioActionFields = ({ action, onChange, context }: {
           <option value="rule">{zh ? '规则 AI' : 'Rule AI'}</option>
           <option value="ai">{zh ? '大模型 AI' : 'LLM AI'}</option>
         </select>
+        <label title={zh ? '切换主控时将镜头聚焦到该角色' : 'Focus the camera on this character when switching controller'}>
+          <input type="checkbox" checked={action.focusCamera ?? false} onChange={(event) => onChange({ ...action, focusCamera: event.target.checked || undefined })} />
+          {zh ? '聚焦镜头' : 'Focus camera'}
+        </label>
       </>
     case 'set-scenario-state':
       return <>

@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import type { BuildPlan } from '../types/bricks'
 import type { WorldEvent, WorldScenarioAction, WorldScenarioGraph, WorldScenarioRuntime, WorldState } from '../types/world'
+import { makeBrick } from './planUtils'
 import { createEmptyWorldState, createWorldEntity, joinWorldParty } from './worldEntity'
 import { scenarioGraph } from './worldScenarioGraphBuilder'
 import { advanceWorldScenarios, evaluateWorldScenarioConditions } from './worldScenarioRuntime'
 import { getWorldScenarioObjectives } from './worldScenarioObjectives'
+import { applyWorldSimulationWorldPatch, createWorldSimulationWorldPatch } from './worldSimulationWorkerProtocol'
 import { parseStoredWorldState } from './worldStateStorage'
 
 const knightDefinition = worldEntityDefinitionById.get('knight')!
@@ -219,11 +222,15 @@ describe('scenario extensions v2: loops and triggers', () => {
 })
 
 describe('scenario extensions v2: actions', () => {
-  const runActions = (world: WorldState, actions: WorldScenarioAction[]) => advanceWorldScenarios({
+  const runActions = (
+    world: WorldState,
+    actions: WorldScenarioAction[],
+    plan?: Pick<BuildPlan, 'bricks' | 'structures'>,
+  ) => advanceWorldScenarios({
     ...world,
     events: [...world.events, interaction('act', 'act', world.elapsedSeconds)],
     scenarios: [scenario('actions', simpleWait('act', 'act', actions))],
-  })
+  }, plan ? { plan } : {})
 
   it('teleports an entity and its party, optionally suppressing area events (A1, S1)', () => {
     let world = baseWorld()
@@ -244,6 +251,86 @@ describe('scenario extensions v2: actions', () => {
 
     const suppressed = runActions(world, [{ type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:1,0,1' }, suppressAreaEvents: true }])
     expect(suppressed.entities.find((candidate) => candidate.id === 'hero')!.areaIds).toBeUndefined()
+  })
+
+  it('searches outward up to 6 studs for a standable teleport point, ignores hidden doors, and logs on total blockage (A1)', () => {
+    const pillar = makeBrick('brick-2x2', 'gray', 9, 0, -5)
+    const pillarTop = makeBrick('brick-2x2', 'gray', 9, 1.2, -5)
+    const plan = {
+      bricks: [pillar, pillarTop],
+      structures: [{ id: 'gate', name: 'Gate', description: 'Gate', brickIds: [pillar.id, pillarTop.id] }],
+    }
+    const world = baseWorld({
+      entities: [{ ...entity('hero'), transform: { x: 0, y: 0, z: 0, rotationRadians: 0 } }],
+    })
+
+    // Blocked at (10, -4) -> spirals outward to nearest open point within 6 studs
+    const nudged = runActions(world, [
+      { type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:10,0,-4' } },
+    ], plan)
+    const hero = nudged.entities[0]
+    expect(Math.hypot(hero.transform.x - 10, hero.transform.z + 4)).toBeGreaterThan(0)
+    expect(Math.hypot(hero.transform.x - 10, hero.transform.z + 4)).toBeLessThanOrEqual(6)
+
+    // Hidden structure no longer blocks landing directly on (10, -4)
+    const unblocked = runActions({
+      ...world,
+      hiddenTargets: [{ kind: 'structure', id: 'gate' }],
+    }, [
+      { type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:10,0,-4' } },
+    ], plan)
+    expect(unblocked.entities[0].transform).toMatchObject({ x: 10, z: -4 })
+
+    // Solid 16x16 block covering the entire 6-stud search radius around (0, 0)
+    // brick-2x4 footprint is 4 studs along X and 2 studs along Z
+    const solidBricks = []
+    for (let x = -8; x < 8; x += 4) {
+      for (let z = -8; z < 8; z += 2) {
+        solidBricks.push(makeBrick('brick-2x4', 'gray', x, 0, z))
+        solidBricks.push(makeBrick('brick-2x4', 'gray', x, 1.2, z))
+      }
+    }
+    const trappedStart = baseWorld({
+      entities: [{ ...entity('hero'), transform: { x: 14, y: 0, z: 14, rotationRadians: 0 } }],
+    })
+    const failed = runActions(trappedStart, [
+      { type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:0,0,0' } },
+    ], { bricks: solidBricks, structures: [] })
+    expect(failed.entities[0].transform).toMatchObject({ x: 14, z: 14 })
+    expect(failed.narrative.stories.some((story) => story.body.includes('no standable point'))).toBe(true)
+  })
+
+  it('keeps party followers inside narrow dock walls during includeParty teleport (A1)', () => {
+    // Narrow north-south dock: walkable interior X in [2, 5], Z in [-5, 5], with high walls at X in [0, 2) and X in [5, 7)
+    const wallBricks = []
+    for (let z = -6; z < 6; z += 2) {
+      for (const y of [0, 1.2, 2.4, 3.6]) {
+        wallBricks.push(makeBrick('brick-2x2', 'gray', 0, y, z))
+        wallBricks.push(makeBrick('brick-2x2', 'gray', 5, y, z))
+      }
+    }
+    const floor = makeBrick('plate-4x6', 'tan', 2, 0, -3)
+    const plan = { bricks: [floor, ...wallBricks], structures: [] }
+    let world = baseWorld({
+      entities: [
+        entity('hero'),
+        entity('m1'),
+        entity('m2'),
+        entity('m3'),
+        entity('m4'),
+        entity('m5'),
+      ],
+    })
+    for (const id of ['m1', 'm2', 'm3', 'm4', 'm5']) world = joinWorldParty(world, id, 'hero')
+
+    const landed = runActions(world, [
+      { type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:3.5,0,0' }, includeParty: true },
+    ], plan)
+    for (const id of ['hero', 'm1', 'm2', 'm3', 'm4', 'm5']) {
+      const member = landed.entities.find((candidate) => candidate.id === id)!
+      expect(member.transform.x).toBeGreaterThanOrEqual(2)
+      expect(member.transform.x).toBeLessThanOrEqual(5)
+    }
   })
 
   it('adjusts relationships with clamping and mutual writes (A2, C2)', () => {
@@ -294,15 +381,23 @@ describe('scenario extensions v2: actions', () => {
     expect(world.narrative.cluesByEntityId.hero ?? []).toEqual([])
   })
 
-  it('switches the player controller and the party leader (A7)', () => {
+  it('switches the player controller, updates the party leader, and emits a transient camera focus request (A7)', () => {
     let world = baseWorld({
       entities: [{ ...entity('hero'), controller: 'player' }, entity('friend')],
     })
     world = joinWorldParty(world, 'friend', 'hero')
-    const switched = runActions(world, [{ type: 'set-controller', entityId: 'friend', controller: 'player' }])
+    const switched = runActions(world, [{ type: 'set-controller', entityId: 'friend', controller: 'player', focusCamera: true }])
     expect(switched.entities.find((candidate) => candidate.id === 'friend')?.controller).toBe('player')
     expect(switched.entities.find((candidate) => candidate.id === 'hero')?.controller).toBe('rule')
     expect(switched.parties[0].leaderId).toBe('friend')
+    expect(switched.cameraFocusRequest).toMatchObject({ entityId: 'friend' })
+
+    // Propagates across worker diff patches, but is omitted from persisted storage
+    const patch = createWorldSimulationWorldPatch(world, switched)
+    const patched = applyWorldSimulationWorldPatch(world, patch)
+    expect(patched.cameraFocusRequest).toEqual(switched.cameraFocusRequest)
+    const restored = parseStoredWorldState(JSON.parse(JSON.stringify(switched)), switched.planId)!
+    expect('cameraFocusRequest' in restored).toBe(false)
   })
 
   it('skips actions on dead entities without reviving them (S10)', () => {

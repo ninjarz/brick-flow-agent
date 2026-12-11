@@ -36,7 +36,7 @@ export type WorldSimulationWorkerResponse = {
 
 type WorldSimulationWorldPatch = {
   fields: Partial<Omit<WorldState, 'events' | 'narrative'>>
-  removed?: Array<'scenarioAssetId' | 'appliedObjectEventIds'>
+  removed?: Array<'scenarioAssetId' | 'appliedObjectEventIds' | 'cameraFocusRequest'>
   events?: WorldHistoryPatch<WorldState['events'][number]>
   narrative?: WorldNarrativePatch
   entities?: Array<{ index: number; fields: Partial<WorldEntity>; removed?: Array<keyof WorldEntity> }>
@@ -52,7 +52,7 @@ export const createWorldSimulationWorldPatch = (base: WorldState, next: WorldSta
   for (const key of Object.keys(next) as Array<keyof WorldState>) {
     if (key !== 'events' && key !== 'narrative' && !(key === 'entities' && sameRoster)) copyChangedField(key)
   }
-  const removed = (['scenarioAssetId', 'appliedObjectEventIds'] as const).filter(key => key in base && !(key in next))
+  const removed = (['scenarioAssetId', 'appliedObjectEventIds', 'cameraFocusRequest'] as const).filter(key => key in base && !(key in next))
   const patch: WorldSimulationWorldPatch = { fields, ...(removed.length > 0 ? { removed } : {}) }
   if (sameRoster) {
     const changed: NonNullable<WorldSimulationWorldPatch['entities']> = []

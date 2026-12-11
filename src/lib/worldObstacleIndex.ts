@@ -2,7 +2,32 @@ import type { PlacedBrick } from '../types/bricks'
 import { getBrickBounds } from './planUtils'
 import { brickById } from '../data/basicBricks'
 import { getBrickFootprintWorldBounds } from './ldrawBounds'
-import { assertWorldCellRange } from './worldCoordinates'
+import { assertWorldCellRange, worldNavigationPaddingStuds } from './worldCoordinates'
+
+export type WorldGroundBounds = { minX: number; maxX: number; minZ: number; maxZ: number }
+
+const defaultWorldGridExtentStuds = 15
+const groundBoundsCache = new WeakMap<PlacedBrick[], WorldGroundBounds>()
+
+export const getWorldGroundBounds = (bricks: PlacedBrick[]): WorldGroundBounds => {
+  const cached = groundBoundsCache.get(bricks)
+  if (cached) return cached
+  const brickBounds = bricks.map(getBrickBounds).filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
+  const modelMinX = Math.min(0, ...brickBounds.map((bounds) => bounds.minX))
+  const modelMaxX = Math.max(0, ...brickBounds.map((bounds) => bounds.maxX))
+  const modelMinZ = Math.min(0, ...brickBounds.map((bounds) => bounds.minZ))
+  const modelMaxZ = Math.max(0, ...brickBounds.map((bounds) => bounds.maxZ))
+  const rawMinX = Math.min(-defaultWorldGridExtentStuds, modelMinX - worldNavigationPaddingStuds)
+  const rawMaxX = Math.max(defaultWorldGridExtentStuds, modelMaxX + worldNavigationPaddingStuds)
+  const rawMinZ = Math.min(-defaultWorldGridExtentStuds, modelMinZ - worldNavigationPaddingStuds)
+  const rawMaxZ = Math.max(defaultWorldGridExtentStuds, modelMaxZ + worldNavigationPaddingStuds)
+  const size = Math.ceil(Math.max(rawMaxX - rawMinX, rawMaxZ - rawMinZ))
+  const centerX = (rawMinX + rawMaxX) / 2
+  const centerZ = (rawMinZ + rawMaxZ) / 2
+  const bounds = { minX: centerX - size / 2, maxX: centerX + size / 2, minZ: centerZ - size / 2, maxZ: centerZ + size / 2 }
+  groundBoundsCache.set(bricks, bounds)
+  return bounds
+}
 
 export type WorldObstacleBounds = NonNullable<ReturnType<typeof getBrickBounds>> & { brickId?: string }
 

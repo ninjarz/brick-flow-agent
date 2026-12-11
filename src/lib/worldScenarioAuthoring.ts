@@ -27,6 +27,7 @@ export const duplicateWorldScenarioFlow = (
     outcomeLocked: undefined,
     haltedAtSeconds: undefined,
     haltReason: undefined,
+    lanePosition: undefined,
     graphState: undefined,
     authoringVersion: Math.max(7, scenario.authoringVersion ?? 0),
   }

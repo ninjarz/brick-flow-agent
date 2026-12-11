@@ -3,8 +3,10 @@ import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldEvent, WorldScenarioRuntime } from '../types/world'
 import { createEmptyWorldState, createWorldEntity } from './worldEntity'
 import { applyScenarioSimulationPass, getDownedWorldEntityIds, recoverDownedWorldEntities } from './worldScenarioSimulation'
+import { stepWorldSimulation } from './worldSimulation'
 
 const knight = worldEntityDefinitionById.get('knight')!
+const priest = worldEntityDefinitionById.get('priest')!
 const plan = { bricks: [], structures: [] }
 
 const entity = (id: string, overrides: Partial<WorldEntity> = {}): WorldEntity => ({
@@ -105,5 +107,56 @@ describe('downed entities', () => {
     expect(recovered.entities[0].health).toBe(Math.round(max * 0.25))
     expect(recovered.entities[0].combat.downedUntilSeconds).toBeUndefined()
     expect(getDownedWorldEntityIds({ ...world, elapsedSeconds: 10 }).size).toBe(0)
+  })
+
+  it('keeps downed essentials untargetable by enemies and silent on area events, while letting priests revive them early (E1, S6)', () => {
+    const downedAlly = entity('ally', {
+      essential: true,
+      health: 1,
+      transform: { x: 0, y: 0, z: 0, rotationRadians: 0 },
+      combat: { ...entity('ally').combat, downedUntilSeconds: 20 },
+    })
+    const healer: WorldEntity = {
+      ...createWorldEntity(priest, { id: 'healer', factionId: 'blue' }),
+      transform: { x: 2, y: 0, z: 0, rotationRadians: -Math.PI / 2 },
+    }
+    const enemy = entity('foe', {
+      factionId: 'red',
+      transform: { x: -1.5, y: 0, z: 0, rotationRadians: Math.PI / 2 },
+      activeCommand: { type: 'attack', target: { kind: 'entity', id: 'ally' } },
+    })
+    const areaScenario = scenarioWith({
+      graph: { nodes: [{ id: 'start', kind: 'start' }], edges: [] },
+      graphState: { tokens: [], nodeRunCounts: {}, nodeLastFiredAt: {}, joinArrivals: {}, consumedEventIds: [], nextTokenSeq: 0 },
+      areas: [{ id: 'zone', name: 'Zone', shape: { kind: 'circle', x: 0, z: 0, radius: 4 } }],
+    })
+
+    // Step 1: enemy drops its attack on the downed essential ally, and downed ally emits no area-enter event.
+    let world = {
+      ...createEmptyWorldState('downed-revive'),
+      elapsedSeconds: 5,
+      entities: [downedAlly, enemy],
+      scenarios: [areaScenario],
+    }
+    const afterEnemyStep = stepWorldSimulation(world, [], 0.1, [])
+    expect(afterEnemyStep.entities.find((item) => item.id === 'ally')?.health).toBe(1)
+    expect(afterEnemyStep.entities.find((item) => item.id === 'foe')?.activeCommand).toBeUndefined()
+    expect(afterEnemyStep.events.some((event) => event.type === 'damage' && event.targetId === 'ally')).toBe(false)
+    expect(afterEnemyStep.events.some((event) => event.type === 'area-enter' && event.actorId === 'ally')).toBe(false)
+
+    // Step 2: allied priest automatically targets the downed essential ally for revive and stands them up before timer expiry (t < 20).
+    world = {
+      ...createEmptyWorldState('downed-revive-priest'),
+      elapsedSeconds: 5,
+      entities: [downedAlly, healer],
+    }
+    for (let step = 0; step < 30; step += 1) {
+      world = stepWorldSimulation(world, [], 0.1, [])
+    }
+    const revived = world.entities.find((item) => item.id === 'ally')!
+    expect(world.elapsedSeconds).toBeLessThan(20)
+    expect(revived.health).toBeGreaterThan(1)
+    expect(revived.combat.downedUntilSeconds).toBeUndefined()
+    expect(world.events.some((event) => event.type === 'revive' && event.targetId === 'ally')).toBe(true)
   })
 })

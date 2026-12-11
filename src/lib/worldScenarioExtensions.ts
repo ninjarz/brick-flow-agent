@@ -24,9 +24,160 @@ import type {
   WorldTargetRef,
 } from '../types/world'
 import { getBrickBounds } from './planUtils'
+import {
+  createWorldEntityOccupancyIndex,
+  findNearestAvailablePointInIndex,
+  getWorldEntityCollisionRadius,
+  isWorldEntityPositionOccupied,
+  updateWorldEntityOccupancy,
+} from './worldEntityCollision'
+import {
+  createWorldObstacleIndex,
+  forEachWorldObstacleBounds,
+  getWorldGroundBounds,
+  someWorldObstacleBounds,
+  someWorldObstacleBoundsAlongSegment,
+  type WorldGroundBounds,
+  type WorldObstacleIndex,
+} from './worldObstacleIndex'
 import { graphStageProgress } from './worldScenarioGraph'
+import { createWorldVisibilityIndex } from './worldVisibility'
 
 type ScenarioPlan = Pick<BuildPlan, 'bricks' | 'structures'>
+
+const teleportSearchRadiusStuds = 6
+const teleportFloorStepStuds = 0.85
+const teleportWallClearanceStuds = 0.45
+const teleportObstacleIndexCache = new WeakMap<BuildPlan['bricks'], WorldObstacleIndex>()
+
+const getCachedTeleportObstacleIndex = (bricks: BuildPlan['bricks']) => {
+  const cached = teleportObstacleIndexCache.get(bricks)
+  if (cached) return cached
+  const index = createWorldObstacleIndex(bricks)
+  teleportObstacleIndexCache.set(bricks, index)
+  return index
+}
+
+const segmentIntersectsAabb2d = (
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+) => {
+  let near = 0
+  let far = 1
+  const dx = x2 - x1
+  if (Math.abs(dx) < 1e-8) {
+    if (x1 < minX || x1 > maxX) return false
+  } else {
+    const invX = 1 / dx
+    const t1 = (minX - x1) * invX
+    const t2 = (maxX - x1) * invX
+    near = Math.max(near, Math.min(t1, t2))
+    far = Math.min(far, Math.max(t1, t2))
+    if (near > far) return false
+  }
+  const dz = z2 - z1
+  if (Math.abs(dz) < 1e-8) {
+    if (z1 < minZ || z1 > maxZ) return false
+  } else {
+    const invZ = 1 / dz
+    const t1 = (minZ - z1) * invZ
+    const t2 = (maxZ - z1) * invZ
+    near = Math.max(near, Math.min(t1, t2))
+    far = Math.min(far, Math.max(t1, t2))
+    if (near > far) return false
+  }
+  return far >= 0 && near <= 1
+}
+
+const resolveTeleportStandY = (
+  obstacleIndex: WorldObstacleIndex | undefined,
+  point: { x: number; z: number },
+  baseY: number,
+  radius: number,
+) => {
+  if (!obstacleIndex) return baseY
+  const maxFloorY = baseY + teleportFloorStepStuds
+  let standY = baseY
+  forEachWorldObstacleBounds(obstacleIndex, point.x - radius, point.x + radius, point.z - radius, point.z + radius, (item) => {
+    if (
+      item.maxY <= maxFloorY
+      && item.maxY > standY
+      && point.x >= item.minX - 0.001
+      && point.x <= item.maxX + 0.001
+      && point.z >= item.minZ - 0.001
+      && point.z <= item.maxZ + 0.001
+    ) {
+      standY = item.maxY
+    }
+  })
+  return standY
+}
+
+const isTeleportPointBlocked = (
+  entity: WorldEntity,
+  point: { x: number; z: number },
+  baseY: number,
+  obstacleIndex: WorldObstacleIndex | undefined,
+  groundBounds: WorldGroundBounds | undefined,
+) => {
+  const radius = getWorldEntityCollisionRadius(entity)
+  if (groundBounds && (
+    point.x < groundBounds.minX + radius - 1e-6
+    || point.x > groundBounds.maxX - radius + 1e-6
+    || point.z < groundBounds.minZ + radius - 1e-6
+    || point.z > groundBounds.maxZ - radius + 1e-6
+  )) {
+    return true
+  }
+  if (!obstacleIndex) return false
+  const bodyHeight = worldEntityDefinitionById.get(entity.definitionId)?.body.heightStuds ?? 5
+  const standY = resolveTeleportStandY(obstacleIndex, point, baseY, radius)
+  return someWorldObstacleBounds(obstacleIndex, {
+    minX: point.x - radius,
+    maxX: point.x + radius,
+    minZ: point.z - radius,
+    maxZ: point.z + radius,
+  }, (item) => (
+    item.minY < standY + bodyHeight - 0.01
+    && item.maxY > standY + 0.05
+    && point.x > item.minX - radius
+    && point.x < item.maxX + radius
+    && point.z > item.minZ - radius
+    && point.z < item.maxZ + radius
+  ))
+}
+
+const isTeleportSeparatedByWall = (
+  obstacleIndex: WorldObstacleIndex | undefined,
+  from: { x: number; y: number; z: number },
+  to: { x: number; z: number },
+  standY: number,
+  bodyHeight: number,
+) => {
+  if (!obstacleIndex) return false
+  if (Math.hypot(to.x - from.x, to.z - from.z) <= 1e-3) return false
+  const minWallTop = Math.max(from.y, standY) + teleportWallClearanceStuds
+  const maxWallBottom = Math.min(from.y, standY) + bodyHeight - 0.01
+  return someWorldObstacleBoundsAlongSegment(
+    obstacleIndex,
+    from.x,
+    from.z,
+    to.x,
+    to.z,
+    0.05,
+    (item) => (
+      item.minY < maxWallBottom
+      && item.maxY > minWallTop
+      && segmentIntersectsAabb2d(from.x, from.z, to.x, to.z, item.minX, item.maxX, item.minZ, item.maxZ)
+    ),
+  )
+}
 
 // ---------------------------------------------------------------------------
 // Type guards
@@ -458,7 +609,12 @@ export const applyScenarioExtensionAction = (
     if (isEntityHidden(world, entity.id) || isWorldEntityDowned(entity, now)) {
       return appendScenarioLog(world, scenario.id, event, 'Scenario action skipped', `set-controller: ${entity.id} unavailable`)
     }
-    if (entity.controller === action.controller) return world
+    const cameraFocusRequest = action.focusCamera === true
+      ? { id: `${event.id}:${entity.id}:${now}`, entityId: entity.id, requestedAtSeconds: now }
+      : world.cameraFocusRequest
+    if (entity.controller === action.controller) {
+      return action.focusCamera === true ? { ...world, cameraFocusRequest } : world
+    }
     const demoted: WorldEntityControllerKind = 'rule'
     const entities = world.entities.map((candidate) => {
       if (candidate.id === entity.id) return { ...candidate, controller: action.controller }
@@ -470,7 +626,7 @@ export const applyScenarioExtensionAction = (
         ? { ...party, leaderId: entity.id }
         : party)
       : world.parties
-    return { ...world, entities, parties }
+    return { ...world, entities, parties, ...(cameraFocusRequest ? { cameraFocusRequest } : {}) }
   }
   // teleport
   const point = resolveTeleportPoint(world, plan, entity, action.target)
@@ -482,18 +638,84 @@ export const applyScenarioExtensionAction = (
   const followerIds = (party?.members ?? [])
     .map((member) => member.entityId)
     .filter((id) => id !== entity.id)
-  const followerPoint = (index: number) => {
-    const angle = (index / Math.max(1, followerIds.length)) * Math.PI * 2
-    return { x: point.x + Math.cos(angle) * 1.6, y: point.y, z: point.z + Math.sin(angle) * 1.6 }
+  const movingIds = new Set<string>([entity.id, ...followerIds])
+  const visibility = plan && plan.bricks.length > 0
+    ? createWorldVisibilityIndex(world, plan.bricks, plan.structures ?? [])
+    : undefined
+  const visibleBricks = visibility?.visibleBricks ?? []
+  const obstacleIndex = visibleBricks.length > 0 ? getCachedTeleportObstacleIndex(visibleBricks) : undefined
+  const groundBounds = visibleBricks.length > 0 ? getWorldGroundBounds(visibleBricks) : undefined
+  const staticOccupants = world.entities.filter((candidate) => (
+    !movingIds.has(candidate.id) && !isEntityHidden(world, candidate.id)
+  ))
+  const occupancy = createWorldEntityOccupancyIndex(staticOccupants, now)
+
+  const primaryProbe: WorldEntity = { ...entity, transform: { ...entity.transform, y: point.y } }
+  const safePrimaryGround = findNearestAvailablePointInIndex(
+    primaryProbe,
+    { x: point.x, z: point.z },
+    occupancy,
+    (candidate) => isTeleportPointBlocked(primaryProbe, candidate, point.y, obstacleIndex, groundBounds),
+    teleportSearchRadiusStuds,
+  )
+  if (!safePrimaryGround) {
+    return appendScenarioLog(world, scenario.id, event, 'Scenario action skipped', `teleport: ${entity.id} no standable point near ${action.target.kind}:${action.target.id}`)
   }
+  const primaryRadius = getWorldEntityCollisionRadius(primaryProbe)
+  const primaryPoint = {
+    x: safePrimaryGround.x,
+    y: resolveTeleportStandY(obstacleIndex, safePrimaryGround, point.y, primaryRadius),
+    z: safePrimaryGround.z,
+  }
+  const placedPrimary = placeEntity(entity, primaryPoint, action.rotationRadians, suppress)
+  updateWorldEntityOccupancy(occupancy, placedPrimary, now)
+
+  const placedById = new Map<string, WorldEntity>([[entity.id, placedPrimary]])
+  const emptyOccupancy = createWorldEntityOccupancyIndex([])
+  followerIds.forEach((followerId, followerIndex) => {
+    const candidate = world.entities.find((item) => item.id === followerId)
+    if (!candidate || candidate.health <= 0) return
+    const angle = (followerIndex / Math.max(1, followerIds.length)) * Math.PI * 2
+    const ringPoint = { x: primaryPoint.x + Math.cos(angle) * 1.6, z: primaryPoint.z + Math.sin(angle) * 1.6 }
+    const followerProbe: WorldEntity = { ...candidate, transform: { ...candidate.transform, y: primaryPoint.y } }
+    const followerRadius = getWorldEntityCollisionRadius(followerProbe)
+    const followerHeight = worldEntityDefinitionById.get(candidate.definitionId)?.body.heightStuds ?? 5
+    const isFollowerBlocked = (pt: { x: number; z: number }) => {
+      if (isTeleportPointBlocked(followerProbe, pt, primaryPoint.y, obstacleIndex, groundBounds)) return true
+      const standY = resolveTeleportStandY(obstacleIndex, pt, primaryPoint.y, followerRadius)
+      return isTeleportSeparatedByWall(obstacleIndex, primaryPoint, pt, standY, followerHeight)
+    }
+    let safeGround: { x: number; z: number } | undefined
+    if (!isFollowerBlocked(ringPoint) && !isWorldEntityPositionOccupied(occupancy, followerProbe, ringPoint)) {
+      safeGround = ringPoint
+    } else {
+      safeGround = findNearestAvailablePointInIndex(
+        followerProbe,
+        { x: primaryPoint.x, z: primaryPoint.z },
+        occupancy,
+        isFollowerBlocked,
+        teleportSearchRadiusStuds,
+      ) ?? findNearestAvailablePointInIndex(
+        followerProbe,
+        { x: primaryPoint.x, z: primaryPoint.z },
+        emptyOccupancy,
+        isFollowerBlocked,
+        teleportSearchRadiusStuds,
+      ) ?? { x: primaryPoint.x, z: primaryPoint.z }
+    }
+    const followerPoint = {
+      x: safeGround.x,
+      y: resolveTeleportStandY(obstacleIndex, safeGround, primaryPoint.y, followerRadius),
+      z: safeGround.z,
+    }
+    const placedFollower = placeEntity(candidate, followerPoint, action.rotationRadians, suppress)
+    placedById.set(candidate.id, placedFollower)
+    updateWorldEntityOccupancy(occupancy, placedFollower, now)
+  })
+
   return {
     ...world,
-    entities: world.entities.map((candidate) => {
-      if (candidate.id === entity.id) return placeEntity(candidate, point, action.rotationRadians, suppress)
-      const followerIndex = followerIds.indexOf(candidate.id)
-      if (followerIndex < 0 || candidate.health <= 0) return candidate
-      return placeEntity(candidate, followerPoint(followerIndex), action.rotationRadians, suppress)
-    }),
+    entities: world.entities.map((candidate) => placedById.get(candidate.id) ?? candidate),
   }
 }
 

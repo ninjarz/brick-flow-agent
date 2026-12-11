@@ -5,6 +5,7 @@ import { brickById, brickDefinitions, getDefaultBrickColor } from '../data/basic
 import type { FirstPersonCombatHit } from '../components/scene/ThirdPersonCharacterController'
 import type { Locale } from '../lib/i18n'
 import { isSoundMuted, playShieldBlockSound } from '../lib/soundEffects'
+import { isWorldEntityDowned } from '../lib/worldScenarioExtensions'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BrickColor, BuildPlan } from '../types/bricks'
 import type { WorldEntity, WorldEntityCommand, WorldState } from '../types/world'
@@ -211,6 +212,23 @@ export const useFirstPersonSession = ({
     onClearSelections()
   }, [onClearSelections, setWorld, worldRef])
 
+  const switchThirdPersonControlTarget = useCallback((entityId: string) => {
+    const current = worldRef.current
+    const target = current.entities.find(entity => entity.id === entityId && entity.health > 0)
+    if (!target || target.id === controlledWorldEntityId) return
+    const { id, controller, activeCommand, commandQueue } = target
+    suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: current.planId }
+    setWorld(next => next.planId !== current.planId ? next : ({
+      ...next,
+      entities: next.entities.map(entity => (
+        entity.id === target.id && entity.health > 0 ? suspendUnitOrders(entity) : entity
+      )),
+    }))
+    setControlledWorldEntityId(target.id)
+    firstPersonHudStore.setShieldBlocking(false)
+    firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `已切换操控：${target.name}` : `Switched to: ${target.name}`)
+  }, [controlledWorldEntityId, locale, setWorld, worldRef])
+
   const exitThirdPersonControl = useCallback((entityId?: string, finalTransform?: UnitPose) => {
     const targetId = entityId || controlledWorldEntityId
     if (targetId !== controlledWorldEntityId) return
@@ -295,6 +313,7 @@ export const useFirstPersonSession = ({
         const dist = Math.hypot(dx, dz)
         if (!lightningDamage && dist > hit.radius + 0.9) continue
         const isAlly = isSelf || (actor.factionId !== 'neutral' && candidate.factionId === actor.factionId)
+        if (!isAlly && isWorldEntityDowned(candidate, timeSeconds)) continue
         candidates.set(candidate.id, { isAlly })
         if (!lightningDamage && !isAlly && dist < closestDist) {
           closestDist = dist
@@ -315,10 +334,13 @@ export const useFirstPersonSession = ({
           const nextHealth = Math.min(entity.maxHealth, entity.health + healAmount)
           totals.healing += nextHealth - entity.health
           const healed = Math.max(1, Math.round(nextHealth - entity.health))
+          const nextCombat = recordWorldCombatNumber(entity.combat, 'heal', healed, timeSeconds)
           return {
             ...entity,
             health: nextHealth,
-            combat: recordWorldCombatNumber(entity.combat, 'heal', healed, timeSeconds),
+            combat: nextHealth > 1 && nextCombat.downedUntilSeconds !== undefined
+              ? { ...nextCombat, downedUntilSeconds: undefined }
+              : nextCombat,
           }
         }
         const baseDamage = lightningDamage ? (lightningDamage.get(entity.id) ?? 0)
@@ -369,6 +391,7 @@ export const useFirstPersonSession = ({
     sfxMuted,
     setSfxMuted,
     enterThirdPersonControl,
+    switchThirdPersonControlTarget,
     exitThirdPersonControl,
     handleAssignHotbarSlot,
     handleThirdPersonCombatHit,

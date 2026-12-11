@@ -1,4 +1,4 @@
-import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type PendingBattleFocus } from './lib/worldBattleFocus'
+import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type BattleFocusShot, type PendingBattleFocus } from './lib/worldBattleFocus'
 import { countBattleFactions, getWorldBattleResult } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
 import { createCumulativeManualView } from './lib/manualPresentation'
@@ -78,6 +78,7 @@ import { ldrawImportLimits, parseLDrawPlan } from './lib/ldrawPlan'
 import { getEffectiveInventory, loadInventoryOverrides, saveInventoryOverrides } from './lib/userInventory'
 import { importAssetPlanIncrementally } from './lib/incrementalAssetImport'
 import { addWorldScenario, startWorldScenario } from './lib/worldScenarioImport'
+import { isWorldEntityDowned } from './lib/worldScenarioExtensions'
 import { resolveWorldSettings } from './lib/worldSettings'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
 import { graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
@@ -344,11 +345,17 @@ function App() {
   const isPlayMode = workspaceMode === 'play'
   const isImmersivePlayLocked = isPlayMode
   const [isTavernOpen, setIsTavernOpen] = useState(false)
-  const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(() => worldSettings.autoOpenStoryDock)
+  const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(false)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
   const [battleFocus, setBattleFocus] = useState<BattleFocusFrame & { planId: string }>()
+  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot }>()
+  const lastCameraFocusRequestIdRef = useRef('')
   const [hasBattleFocus, setHasBattleFocus] = useState(false)
   const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
+  const stopCameraFocus = useCallback(() => {
+    setBattleFocus(undefined)
+    setScenarioCameraFocus(undefined)
+  }, [])
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
   const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
   const [isTavernDirectorThinking, setIsTavernDirectorThinking] = useState(false)
@@ -424,6 +431,7 @@ function App() {
   const linkedScenarioStarted = useRef(false)
   const clearFirstPersonSelections = useCallback(() => {
     setBattleFocus(undefined)
+    setScenarioCameraFocus(undefined)
     setSelectedWorldEntityId('')
     setSelectedId('')
     setSelectedGroupIds([])
@@ -440,6 +448,7 @@ function App() {
     sfxMuted,
     setSfxMuted,
     enterThirdPersonControl,
+    switchThirdPersonControlTarget,
     exitThirdPersonControl,
     handleAssignHotbarSlot,
     handleThirdPersonCombatHit,
@@ -485,6 +494,7 @@ function App() {
 
   const resetWorldScene = useCallback(() => {
     setBattleFocus(undefined)
+    setScenarioCameraFocus(undefined)
     setControlledWorldEntityId('')
     firstPersonHudStore.reset()
     clearDestructionHistory()
@@ -809,13 +819,49 @@ function App() {
     const interval = window.setInterval(sample, 500)
     return () => window.clearInterval(interval)
   }, [battleFocus, canFollowBattle, followingBattle, plan.id, readBattleFocus, stopBattleFocus])
+  const activeScenarioCameraFocus = !activeControlledWorldEntityId && !placementSession && scenarioCameraFocus?.planId === plan.id
+    ? scenarioCameraFocus.shot
+    : undefined
+  const activeCameraFocus = activeScenarioCameraFocus ?? (followingBattle ? battleFocus.point : undefined)
+  useEffect(() => {
+    const request = world.cameraFocusRequest
+    if (!request || request.id === lastCameraFocusRequestIdRef.current) return
+    lastCameraFocusRequestIdRef.current = request.id
+    if (worldHiddenTargets.hiddenEntityIds.has(request.entityId)) return
+    const target = world.entities.find((entity) => (
+      entity.id === request.entityId
+      && entity.health > 0
+      && !isWorldEntityDowned(entity, worldRef.current.elapsedSeconds)
+    ))
+    if (!target) return
+    if (activeControlledWorldEntityId && target.controller === 'player') {
+      switchThirdPersonControlTarget(target.id)
+      return
+    }
+    setBattleFocus(undefined)
+    setSelectedWorldEntityId(target.id)
+    setScenarioCameraFocus({
+      requestId: request.id,
+      planId: plan.id,
+      shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: 6 },
+    })
+  }, [activeControlledWorldEntityId, plan.id, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
   const worldCommandTargets = useMemo<WorldCommandTargetOption[]>(() => [
-    ...visibleWorldEntities.map((entity) => ({
-      kind: 'entity' as const,
-      id: entity.id,
-      label: `${entity.name} · ${t(`worldEntity.faction.${entity.factionId}`)}${entity.health <= 0 ? ` · ${t('worldEntity.behavior.dead')}` : ''}`,
-      health: entity.health,
-    })),
+    ...visibleWorldEntities.map((entity) => {
+      const downed = isWorldEntityDowned(entity, world.elapsedSeconds)
+      const statusSuffix = entity.health <= 0
+        ? ` · ${t('worldEntity.behavior.dead')}`
+        : downed
+          ? ` · ${locale === 'zh-CN' ? '倒地' : 'Downed'}`
+          : ''
+      return {
+        kind: 'entity' as const,
+        id: entity.id,
+        label: `${entity.name} · ${t(`worldEntity.faction.${entity.factionId}`)}${statusSuffix}`,
+        health: entity.health,
+        downed,
+      }
+    }),
     ...(worldHiddenTargets.hiddenStructureIds.size === 0
       ? plan.structures ?? []
       : (plan.structures ?? []).filter((structure) => !worldHiddenTargets.hiddenStructureIds.has(structure.id))
@@ -824,7 +870,7 @@ function App() {
       id: structure.id,
       label: `${structure.name} · ${t('structure.solidified')}`,
     })),
-  ], [plan.structures, t, visibleWorldEntities, worldHiddenTargets.hiddenStructureIds])
+  ], [locale, plan.structures, t, visibleWorldEntities, world.elapsedSeconds, worldHiddenTargets.hiddenStructureIds])
   const activeSelectedIds = useMemo(() => {
     if (!selectedId) return []
     const liveBrickIds = new Set(plan.bricks.map((brick) => brick.id))
@@ -991,13 +1037,7 @@ function App() {
       world: JSON.parse(JSON.stringify(result.world)) as WorldState,
     }
     setAssetImportFrameVersion((version) => version + 1)
-    const targetSettings = resolveWorldSettings(result.world)
-    if (targetSettings.autoOpenStoryDock && Boolean(linkedScenario.scenario)) {
-      setIsWorldStoryDockOpen(true)
-      setStoryDockOpenRequest(request => request + 1)
-    } else {
-      setIsWorldStoryDockOpen(false)
-    }
+    setIsWorldStoryDockOpen(false)
   }, [clearDestructionHistory, linkedScenario, workspaceSession, workspaceStorage.hydrated])
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
@@ -2437,7 +2477,9 @@ function App() {
       command,
       (target) => target.kind === 'entity'
         ? currentWorld.entities.some((entity) => entity.id === target.id && (
-            command.type === 'revive' ? entity.health <= 0 : entity.health > 0
+            command.type === 'revive'
+              ? (entity.health <= 0 || isWorldEntityDowned(entity, currentWorld.elapsedSeconds))
+              : entity.health > 0
           ) && !currentHidden.hiddenEntityIds.has(target.id))
         : target.kind === 'structure'
           ? (currentPlan.structures ?? []).some((structure) => structure.id === target.id && (
@@ -3533,12 +3575,14 @@ function App() {
     setWorldEntityPlacement(undefined)
     setAssetImportFrameVersion((version) => version + 1)
     setIsAssetLibraryOpen(false)
-    const targetWorldSettings = resolveWorldSettings(result.world)
-    if (mode === 'start' && targetWorldSettings.autoOpenStoryDock && Boolean(scenario.scenario)) {
-      setIsWorldStoryDockOpen(true)
-      setStoryDockOpenRequest(request => request + 1)
-    } else if (mode === 'start') {
-      setIsWorldStoryDockOpen(false)
+    if (mode === 'start') {
+      const targetWorldSettings = resolveWorldSettings(result.world)
+      if (isPlayMode && targetWorldSettings.autoOpenStoryDock && Boolean(scenario.scenario)) {
+        setIsWorldStoryDockOpen(true)
+        setStoryDockOpenRequest(request => request + 1)
+      } else {
+        setIsWorldStoryDockOpen(false)
+      }
     }
     clearGenerationFeedback()
   }
@@ -3723,11 +3767,20 @@ function App() {
     setShowHiddenScenarioObjects(false)
     setWorkspaceMode('play')
     setWorld((current) => ({ ...current, paused: false }))
+    const playSettings = resolveWorldSettings(worldRef.current)
+    if (playSettings.autoOpenStoryDock) {
+      setIsWorldStoryDockOpen(true)
+      setStoryDockOpenRequest((request) => request + 1)
+    } else {
+      setIsWorldStoryDockOpen(false)
+    }
   }, [planRef, promptRef, setPlacementSession, setWorld, workspaceMode, worldRef])
 
   const exitPlayMode = useCallback(() => {
     if (workspaceMode !== 'play') return
+    setIsWorldStoryDockOpen(false)
     setBattleFocus(undefined)
+    setScenarioCameraFocus(undefined)
     setControlledWorldEntityId('')
     firstPersonHudStore.reset()
     setIsContinuousAiDirectorEnabled(false)
@@ -4224,8 +4277,8 @@ function App() {
               buildingLabel={isLoadingDefaultHogwarts || isLoadingAsset ? t('asset.loadingModel') : isGenerating ? generationLabel : isExportingPlan ? (locale === 'zh-CN' ? '正在导出' : 'Exporting') : (locale === 'zh-CN' ? '正在准备手册' : 'Preparing manual')}
               framingBricks={generationPreview?.frameBricks}
               selectedId={generationPreview ? undefined : selectedId}
-              battleFocus={followingBattle ? battleFocus.point : undefined}
-              onBattleFocusInterrupt={stopBattleFocus}
+              battleFocus={activeCameraFocus}
+              onBattleFocusInterrupt={stopCameraFocus}
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}
@@ -4286,7 +4339,7 @@ function App() {
             />
           </Suspense>
           </SceneErrorBoundary>
-          {isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement && (
+          {isPlayMode && isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement && (
             <Suspense fallback={null}>
               <WorldStoryDock
                 openRequest={storyDockOpenRequest}
@@ -4554,6 +4607,7 @@ function App() {
             worldSettings={worldSettings}
             onUpdateWorldSettings={updateWorldSettings}
             onContinueStory={() => {
+              if (!isPlayMode) enterPlayMode()
               setStoryDockOpenRequest(request => request + 1)
               setIsTavernOpen(false)
               setIsWorldStoryDockOpen(true)

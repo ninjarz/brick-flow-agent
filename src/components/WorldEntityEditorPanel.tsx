@@ -7,7 +7,7 @@ import { normalizeWorldCharacterSpark } from '../lib/worldCharacter'
 import { changeWorldEntityController } from '../lib/worldEntity'
 import type { WorldEntity, WorldEntityCommand, WorldTargetRef } from '../types/world'
 
-export type WorldCommandTargetOption = WorldTargetRef & { label: string; health?: number }
+export type WorldCommandTargetOption = WorldTargetRef & { label: string; health?: number; downed?: boolean }
 
 type WorldEntityEditorPanelProps = {
   entity?: WorldEntity
@@ -66,7 +66,7 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', 
   const availableTargets = commandTargets.filter((target) => (
     !(target.kind === 'entity' && target.id === entity.id) &&
     (commandType !== 'follow' || target.kind === 'entity') &&
-    (commandType !== 'revive' || (target.kind === 'entity' && target.health === 0)) &&
+    (commandType !== 'revive' || (target.kind === 'entity' && (target.health === 0 || target.downed === true))) &&
     (commandType === 'revive' || target.kind !== 'entity' || target.health !== 0)
   ))
   const selectedTarget = availableTargets.find((target) => `${target.kind}:${target.id}` === targetKey)

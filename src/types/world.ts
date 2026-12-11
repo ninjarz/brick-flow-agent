@@ -480,6 +480,8 @@ export type WorldScenarioRuntime = {
   haltReason?: string
   /** Per node / target / threshold arming state for `health-threshold` (S4). Keys: `${nodeId}|${targetId}|${threshold}`. */
   disarmedThresholds?: string[]
+  /** Optional 2D swimlane position on the unified story graph canvas; omitted = auto vertical stack. */
+  lanePosition?: { x: number; y: number }
   /** Node graph storyline. */
   graph: WorldScenarioGraph
   graphState?: WorldScenarioGraphState
@@ -621,6 +623,12 @@ export type WorldEntityDefinition = {
   }
 }
 
+export type WorldCameraFocusRequest = {
+  id: string
+  entityId: string
+  requestedAtSeconds: number
+}
+
 export type WorldState = {
   id: string
   planId: string
@@ -638,6 +646,8 @@ export type WorldState = {
   scenarios: WorldScenarioRuntime[]
   hiddenTargets: Array<Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>>
   settings?: WorldSettings
+  /** Transient camera focus request emitted by scenario actions (not persisted). */
+  cameraFocusRequest?: WorldCameraFocusRequest
 }
 
 export type WorldDirectorCheckpoint = Omit<WorldState, 'narrative'> & {

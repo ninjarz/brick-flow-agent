@@ -28,6 +28,7 @@ test-results
 *.sw?
 
 .workbuddy
+.mcp-trash
 
 # Local agent skills and design notes
 .agents/

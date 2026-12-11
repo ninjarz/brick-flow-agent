@@ -5,13 +5,15 @@ import type { BrickStructure, PlacedBrick } from '../types/bricks'
 import { scenarioAuthoredActions, validateWorldScenario, type WorldScenarioValidationIssue } from '../lib/worldScenarioValidation'
 import { WorldScenarioGraphEditor } from './WorldScenarioGraphEditor'
 import { WorldScenarioGraphInspector } from './WorldScenarioGraphInspector'
-import { WorldScenarioStorylineList } from './WorldScenarioStorylineList'
 import {
   authoredScenarioGraph,
   deleteGraphNodes,
   duplicateGraphNode,
+  layoutScenarioGraph,
+  moveGraphNodes,
   replaceGraphNode,
 } from '../lib/worldScenarioGraphAuthoring'
+import { SWIMLANE_ACCENTS } from '../lib/worldScenarioCanvasLayout'
 import type { GraphTextContext } from '../lib/worldScenarioGraphText'
 import { ScenarioAreasEditor, type ScenarioAuthoringContext } from './WorldScenarioAuthoringControls'
 
@@ -38,11 +40,9 @@ type Props = {
   elapsedSeconds?: number
 }
 
-const EMPTY_GRAPH = { nodes: [], edges: [] }
-
 /**
- * Story editor (G5): the node graph editor for the selected storyline, or the list of all
- * storylines. When no storyline exists yet, renders an empty node graph page directly.
+ * Unified story studio: every storyline lives as a draggable, collapsible swimlane
+ * inside one shared node-graph canvas, with cross-storyline dependency visualization.
  */
 export const WorldScenarioEditor = ({
   scenarios,
@@ -67,12 +67,13 @@ export const WorldScenarioEditor = ({
   const [inspectorTab, setInspectorTab] = useState<'node' | 'flow'>('node')
   const [inspectorOpen, setInspectorOpen] = useState(false)
   const [selectedScenarioId, setSelectedScenarioId] = useState(() => (scenarios.find((item) => authoredScenarioGraph(item)) ?? scenarios[0])?.id ?? '')
-  const [listView, setListView] = useState(false)
   const [selectedNodeId, setSelectedNodeId] = useState('')
+  const [focusRequest, setFocusRequest] = useState<{ scenarioId: string; nodeId?: string; seq: number } | undefined>()
   const pendingNewScenarioIds = useRef<Set<string> | null>(null)
-  const scenario = scenarios.find((item) => item.id === selectedScenarioId) ?? scenarios[0]
+  const scenarioIndex = scenarios.findIndex((item) => item.id === selectedScenarioId)
+  const scenario = scenarioIndex >= 0 ? scenarios[scenarioIndex] : scenarios[0]
+  const activeAccent = SWIMLANE_ACCENTS[(scenarioIndex >= 0 ? scenarioIndex : 0) % SWIMLANE_ACCENTS.length]
   const graph = authoredScenarioGraph(scenario)
-  const graphMode = !listView || scenarios.length === 0
   const selectedNode = graph?.nodes.find((node) => node.id === selectedNodeId)
 
   useEffect(() => {
@@ -80,10 +81,13 @@ export const WorldScenarioEditor = ({
       if (selectedScenarioId) setSelectedScenarioId('')
       return
     }
-    if (!scenarios.some((item) => item.id === selectedScenarioId)) setSelectedScenarioId(scenarios[0].id)
+    if (!scenarios.some((item) => item.id === selectedScenarioId)) {
+      setSelectedScenarioId(scenarios[0].id)
+      setSelectedNodeId('')
+    }
   }, [scenarios, selectedScenarioId])
 
-  // Open a storyline right after it was created (it shows up in the next render).
+  // Focus a newly created or duplicated storyline right after it appears.
   useEffect(() => {
     const before = pendingNewScenarioIds.current
     if (!before) return
@@ -92,21 +96,36 @@ export const WorldScenarioEditor = ({
     pendingNewScenarioIds.current = null
     setSelectedScenarioId(created.id)
     setSelectedNodeId('')
-    setListView(!authoredScenarioGraph(created))
+    setFocusRequest((current) => ({ scenarioId: created.id, seq: (current?.seq ?? 0) + 1 }))
   }, [scenarios])
 
   const addScenario = () => {
     pendingNewScenarioIds.current = new Set(scenarios.map((item) => item.id))
     onAddScenario()
   }
+  const duplicateScenario = (scenarioId: string) => {
+    pendingNewScenarioIds.current = new Set(scenarios.map((item) => item.id))
+    onDuplicateScenario(scenarioId)
+  }
+  const patchScenarioById = (scenarioId: string, patch: Partial<WorldScenarioRuntime>) => {
+    const target = scenarios.find((item) => item.id === scenarioId)
+    if (!target) return
+    onUpdateScenario({ ...target, ...patch, authoringVersion: Math.max(4, target.authoringVersion ?? 0) })
+  }
   const patchScenario = (patch: Partial<WorldScenarioRuntime>) => {
     if (!scenario) return
-    onUpdateScenario({ ...scenario, ...patch, authoringVersion: Math.max(4, scenario.authoringVersion ?? 0) })
+    patchScenarioById(scenario.id, patch)
   }
-  const openGraph = (scenarioId: string) => {
-    setSelectedScenarioId(scenarioId)
-    setSelectedNodeId('')
-    setListView(false)
+  const resetAllLanesLayout = () => {
+    for (const item of scenarios) {
+      const laidOut = moveGraphNodes(item.graph, layoutScenarioGraph(item.graph))
+      onUpdateScenario({
+        ...item,
+        graph: laidOut,
+        lanePosition: undefined,
+        authoringVersion: Math.max(4, item.authoringVersion ?? 0),
+      })
+    }
   }
 
   const authoringContext: ScenarioAuthoringContext = useMemo(() => ({
@@ -140,10 +159,10 @@ export const WorldScenarioEditor = ({
       ...scenarios.map((item) => [item.id, item.title] as [string, string]),
       ...scenarios.flatMap((item) => (item.areas ?? []).map((area) => [area.id, area.name] as [string, string])),
       ...structures.map((structure) => [structure.id, structure.name] as [string, string]),
-      ...(graph?.nodes ?? []).flatMap((node) => node.title ? [[node.id, node.title] as [string, string]] : []),
+      ...scenarios.flatMap((item) => item.graph.nodes.flatMap((node) => node.title ? [[node.id, node.title] as [string, string]] : [])),
       ...entities.map((entity) => [entity.id, entity.name] as [string, string]),
     ]),
-  }), [entities, graph, scenarios, structures, zh])
+  }), [entities, scenarios, structures, zh])
 
   const validationIssues = scenario ? (issuesByScenarioId[scenario.id] ?? []) : []
   const validationErrorCount = validationIssues.filter((issue) => issue.severity === 'error').length
@@ -151,74 +170,60 @@ export const WorldScenarioEditor = ({
   return (
     <div className={`scenario-editor scenario-editor-studio${inspectorOpen && scenario ? '' : ' inspector-collapsed'}`}>
       <div className="scenario-studio-canvas">
-        {graphMode ? (
-          <WorldScenarioGraphEditor
-            scenario={scenario}
-            graph={graph ?? EMPTY_GRAPH}
-            scenarios={scenarios}
-            issues={validationIssues}
-            textContext={graphTextContext}
-            entityIds={(scenario?.castEntityIds?.length ? scenario.castEntityIds : entities.map((entity) => entity.id)).filter((id) => entities.some((entity) => entity.id === id))}
-            locale={locale}
-            elapsedSeconds={elapsedSeconds}
-            selectedNodeId={selectedNodeId}
-            inspectorOpen={inspectorOpen}
-            canContinueStory={canContinueStory}
-            onToggleInspector={() => setInspectorOpen((open) => !open)}
-            onContinueStory={onContinueStory}
-            onSelectNode={(nodeId) => {
-              setSelectedNodeId(nodeId)
-              if (nodeId) setInspectorTab('node')
-            }}
-            onOpenNode={(nodeId) => {
-              setSelectedNodeId(nodeId)
+        <WorldScenarioGraphEditor
+          scenarios={scenarios}
+          selectedScenarioId={scenario?.id ?? ''}
+          selectedNodeId={selectedNodeId}
+          issuesByScenarioId={issuesByScenarioId}
+          textContext={graphTextContext}
+          entities={entities}
+          locale={locale}
+          elapsedSeconds={elapsedSeconds}
+          inspectorOpen={inspectorOpen}
+          canContinueStory={canContinueStory}
+          focusRequest={focusRequest}
+          onToggleInspector={() => setInspectorOpen((open) => !open)}
+          onContinueStory={onContinueStory}
+          onSelectNode={(scenarioId, nodeId) => {
+            if (scenarioId) setSelectedScenarioId(scenarioId)
+            setSelectedNodeId(nodeId)
+            if (nodeId) setInspectorTab('node')
+          }}
+          onOpenNode={(scenarioId, nodeId) => {
+            setSelectedScenarioId(scenarioId)
+            setSelectedNodeId(nodeId)
+            setInspectorTab('node')
+            setInspectorOpen(true)
+          }}
+          onSelectScenario={(scenarioId, openSettings) => {
+            setSelectedScenarioId(scenarioId)
+            setSelectedNodeId('')
+            if (openSettings) {
+              setInspectorTab('flow')
+              setInspectorOpen(true)
+            }
+          }}
+          onChangeScenarioGraph={(scenarioId, nextGraph, selectNodeId) => {
+            patchScenarioById(scenarioId, { graph: nextGraph })
+            setSelectedScenarioId(scenarioId)
+            if (selectNodeId === undefined) return
+            setSelectedNodeId(selectNodeId)
+            if (selectNodeId) {
               setInspectorTab('node')
               setInspectorOpen(true)
-            }}
-            onChangeGraph={(nextGraph, selectNodeId) => {
-              if (!scenario) return
-              patchScenario({ graph: nextGraph })
-              if (selectNodeId === undefined) return
-              setSelectedNodeId(selectNodeId)
-              if (selectNodeId) {
-                setInspectorTab('node')
-                setInspectorOpen(true)
-              }
-            }}
-            onUpdateGroups={(groups) => patchScenario({ groups: groups.length ? groups : undefined })}
-            onSelectScenario={(scenarioId) => {
-              setSelectedScenarioId(scenarioId)
-              setSelectedNodeId('')
-            }}
-            onShowAllLines={() => setListView(true)}
-            onAddScenario={addScenario}
-            onRename={(title) => patchScenario({ title })}
-            onToggleEnabled={() => { if (scenario) onToggleScenarioEnabled(scenario.id) }}
-            onRestart={() => { if (scenario) onRestartScenario(scenario.id) }}
-            onPlaytestNode={scenario && onPlaytestStage ? (nodeId) => onPlaytestStage(scenario, nodeId) : undefined}
-          />
-        ) : (
-          <WorldScenarioStorylineList
-            scenarios={scenarios}
-            issuesByScenarioId={issuesByScenarioId}
-            selectedScenarioId={scenario?.id ?? ''}
-            locale={locale}
-            inspectorOpen={inspectorOpen}
-            canContinueStory={canContinueStory}
-            onToggleInspector={() => setInspectorOpen((open) => !open)}
-            onContinueStory={onContinueStory}
-            onSelect={(scenarioId) => {
-              setSelectedScenarioId(scenarioId)
-              setInspectorTab('flow')
-            }}
-            onOpenGraph={openGraph}
-            onAddScenario={addScenario}
-            onToggleEnabled={onToggleScenarioEnabled}
-            onRestart={onRestartScenario}
-            onDuplicate={onDuplicateScenario}
-            onDelete={onDeleteScenario}
-          />
-        )}
+            }
+          }}
+          onUpdateScenarioGroups={(scenarioId, groups) => patchScenarioById(scenarioId, { groups: groups.length ? groups : undefined })}
+          onMoveScenarioLane={(scenarioId, lanePosition) => patchScenarioById(scenarioId, { lanePosition })}
+          onResetAllLanesLayout={resetAllLanesLayout}
+          onAddScenario={addScenario}
+          onRenameScenario={(scenarioId, title) => patchScenarioById(scenarioId, { title })}
+          onToggleScenarioEnabled={onToggleScenarioEnabled}
+          onRestartScenario={onRestartScenario}
+          onDuplicateScenario={duplicateScenario}
+          onDeleteScenario={onDeleteScenario}
+          onPlaytestNode={onPlaytestStage}
+        />
       </div>
       {scenario && inspectorOpen && (
       <aside className="scenario-studio-inspector" aria-label={zh ? '节点与剧情线检查器' : 'Node and storyline inspector'}>
@@ -238,6 +243,11 @@ export const WorldScenarioEditor = ({
             <PanelRightClose size={16} />
           </button>
         </header>
+        <div className={`scenario-inspector-lane-bar accent-${activeAccent}`}>
+          <i aria-hidden="true" />
+          <strong title={scenario.title}>{scenario.title}</strong>
+          {scenario.campaignId && <span>{scenario.campaignId}</span>}
+        </div>
         <div className="scenario-inspector-body">
             {inspectorTab === 'flow' ? (
               <>
@@ -262,12 +272,12 @@ export const WorldScenarioEditor = ({
                         <li className={issue.severity} key={`${issue.code}-${issue.stageIndex ?? 'scenario'}-${issue.branchIndex ?? ''}-${issue.referenceId ?? ''}-${issueIndex}`}>
                           {issue.nodeId
                             ? <a
-                                href={`#scenario-graph-node-${issue.nodeId}`}
+                                href={`#scenario-graph-node-${scenario.id}-${issue.nodeId}`}
                                 onClick={(event) => {
                                   event.preventDefault()
-                                  setListView(false)
                                   setSelectedNodeId(issue.nodeId!)
                                   setInspectorTab('node')
+                                  setFocusRequest((current) => ({ scenarioId: scenario.id, nodeId: issue.nodeId, seq: (current?.seq ?? 0) + 1 }))
                                 }}
                               >
                                 {formatValidationIssue(issue, scenario, zh)}
@@ -294,7 +304,7 @@ export const WorldScenarioEditor = ({
               </>
             ) : graph && selectedNode ? (
                 <WorldScenarioGraphInspector
-                  key={selectedNode.id}
+                  key={`${scenario.id}:${selectedNode.id}`}
                   scenario={scenario}
                   node={selectedNode}
                   context={authoringContext}
@@ -317,8 +327,8 @@ export const WorldScenarioEditor = ({
                 />
               ) : (
                 <p className="scenario-graph-hint scenario-graph-empty-inspector">{zh
-                  ? '点击画布上的节点来编辑它。从左侧面板添加节点；从节点右侧的圆点拖线，拖到另一个节点上连接，拖到空白处会问你接什么节点。'
-                  : 'Click a node to edit it. Add nodes from the palette; drag from a port dot onto a node to connect, or onto empty space to create one.'}</p>
+                  ? '点击任意泳道中的节点即可编辑。左侧可直接拖入节点到目标泳道，也可拖动泳道标题栏自由调整泳道位置。'
+                  : 'Click any node in any swimlane to edit it. Drag nodes from the left rail into any lane, or drag a lane header to reposition it freely.'}</p>
               )}
         </div>
       </aside>

@@ -53,25 +53,38 @@ export const getWorldEntityCollisionRadius = (entity: WorldEntity) => (
   getBodyMetrics(entity.definitionId).radius
 )
 
-export const createWorldEntityOccupancyIndex = (entities: WorldEntity[]): WorldEntityOccupancyIndex => {
+const isEntityDownedAt = (entity: WorldEntity, nowSeconds?: number) => (
+  nowSeconds !== undefined
+  && Boolean(entity.essential)
+  && (entity.combat.downedUntilSeconds ?? Number.NEGATIVE_INFINITY) > nowSeconds
+)
+
+export const createWorldEntityOccupancyIndex = (
+  entities: WorldEntity[],
+  nowSeconds?: number,
+): WorldEntityOccupancyIndex => {
   const index: WorldEntityOccupancyIndex = {
     entitiesById: new Map(),
     entriesById: new Map(),
     entriesByCell: new Map(),
     allEntries: [],
   }
-  for (let i = 0; i < entities.length; i += 1) updateWorldEntityOccupancy(index, entities[i])
+  for (let i = 0; i < entities.length; i += 1) updateWorldEntityOccupancy(index, entities[i], nowSeconds)
   return index
 }
 
-export const updateWorldEntityOccupancy = (index: WorldEntityOccupancyIndex, entity: WorldEntity) => {
+export const updateWorldEntityOccupancy = (
+  index: WorldEntityOccupancyIndex,
+  entity: WorldEntity,
+  nowSeconds?: number,
+) => {
   const metrics = getBodyMetrics(entity.definitionId)
   const radius = metrics.radius
   const x = entity.transform.x
   const y = entity.transform.y
   const z = entity.transform.z
   const head = y + metrics.height
-  const alive = entity.health > 0
+  const alive = entity.health > 0 && !isEntityDownedAt(entity, nowSeconds)
   assertWorldCellRange(x - radius, x + radius, occupancyCellSizeStuds)
   assertWorldCellRange(z - radius, z + radius, occupancyCellSizeStuds)
   const minCellX = Math.floor((x - radius) / occupancyCellSizeStuds)
@@ -275,7 +288,7 @@ const placementRingPoints = (center: WorldEntityGroundPoint, radiusSteps: number
   ))
 }
 
-const findNearestAvailablePointInIndex = (
+export const findNearestAvailablePointInIndex = (
   entity: WorldEntity,
   preferredPoint: WorldEntityGroundPoint,
   index: WorldEntityOccupancyIndex,
@@ -297,21 +310,28 @@ export const findNearestAvailableWorldEntityPoint = (
   entity: WorldEntity,
   preferredPoint: WorldEntityGroundPoint,
   otherEntities: WorldEntity[],
-  options: { isBlocked?: (point: WorldEntityGroundPoint) => boolean } = {},
+  options: { isBlocked?: (point: WorldEntityGroundPoint) => boolean; searchRadiusStuds?: number } = {},
 ) => findNearestAvailablePointInIndex(
   entity,
   preferredPoint,
   createWorldEntityOccupancyIndex(otherEntities),
   options.isBlocked,
+  options.searchRadiusStuds,
 )
 
 export const resolveOverlappingWorldEntities = (
   entities: WorldEntity[],
   isBlockedByTerrain?: (entity: WorldEntity, point: WorldEntityGroundPoint) => boolean,
+  nowSeconds?: number,
 ) => {
   const resolved: WorldEntity[] = []
   const occupancy = createWorldEntityOccupancyIndex([])
   for (const entity of entities) {
+    if (isEntityDownedAt(entity, nowSeconds)) {
+      resolved.push(entity)
+      updateWorldEntityOccupancy(occupancy, entity, nowSeconds)
+      continue
+    }
     const availablePoint = isBlockedByTerrain
       // In a running match, separation is a local nudge and must stay on
       // navigable ground. Saved workspace recovery uses the broader search.
@@ -324,7 +344,7 @@ export const resolveOverlappingWorldEntities = (
       && availablePoint.z === entity.transform.z
     )) {
       resolved.push(entity)
-      updateWorldEntityOccupancy(occupancy, entity)
+      updateWorldEntityOccupancy(occupancy, entity, nowSeconds)
       continue
     }
     const previousHome = entity.autonomy.home ?? entity.transform
@@ -342,7 +362,7 @@ export const resolveOverlappingWorldEntities = (
       },
     } satisfies WorldEntity
     resolved.push(repositioned)
-    updateWorldEntityOccupancy(occupancy, repositioned)
+    updateWorldEntityOccupancy(occupancy, repositioned, nowSeconds)
   }
   return resolved
 }

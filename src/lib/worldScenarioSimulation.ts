@@ -160,12 +160,12 @@ export const applyScenarioSimulationPass = (
     })
   }
 
-  // T1: area membership of living, visible actors (hidden and downed entities are not in `entities`).
+  // T1: area membership of living, visible actors (hidden and downed entities do not raise area events, S5/S6).
   const areas = scenarios.flatMap((scenario) => scenario.areas ?? [])
   if (areas.length === 0) return
   for (let index = 0; index < entities.length; index += 1) {
     const entity = entities[index]
-    if (entity.kind !== 'actor' || entity.health <= 0) continue
+    if (entity.kind !== 'actor' || entity.health <= 0 || isWorldEntityDowned(entity, timeSeconds)) continue
     const currentIds = areas.filter((area) => areaContains(area, plan, entity.transform)).map((area) => area.id)
     const previousIds = entity.areaIds
     if (previousIds === undefined) {

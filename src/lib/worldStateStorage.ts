@@ -733,6 +733,14 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
           ...(Array.isArray(scenario.areas) && parseStoredScenarioAreas(scenario.areas).length
             ? { areas: parseStoredScenarioAreas(scenario.areas) }
             : {}),
+          ...(isRecord(scenario.lanePosition) && isFiniteNumber(scenario.lanePosition.x) && isFiniteNumber(scenario.lanePosition.y)
+            ? {
+                lanePosition: {
+                  x: Math.max(0, Math.min(100_000, Math.round(scenario.lanePosition.x))),
+                  y: Math.max(0, Math.min(100_000, Math.round(scenario.lanePosition.y))),
+                },
+              }
+            : {}),
           ...(authoringVersion ? { authoringVersion } : {}),
         }]
       }).slice(-20)

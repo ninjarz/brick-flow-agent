@@ -307,17 +307,42 @@ describe('node graph authoring (G4)', () => {
     const state = step(step(world({ ...flow, graph }, ['roland', 'envoy']), 0), 1, { id: 'talk', timeSeconds: 1, type: 'interaction', actorId: 'roland', targetId: 'envoy' })
     const running = state.scenarios[0]
     const html = renderToStaticMarkup(createElement(WorldScenarioGraphEditor, {
-      scenario: running, graph: running.graph!, scenarios: [running, guardians], issues: validateWorldScenario(running, context({ structureIds: ['outpost'] })),
-      textContext: { zh, names: new Map([['roland', '罗兰'], ['envoy', '黑岩使者']]) }, entityIds: ['roland', 'envoy'], locale: 'zh-CN', elapsedSeconds: 2,
-      selectedNodeId: running.graph!.nodes[1].id, inspectorOpen: true, canContinueStory: true,
-      onToggleInspector: () => undefined, onContinueStory: () => undefined, onSelectNode: () => undefined, onOpenNode: () => undefined,
-      onChangeGraph: () => undefined, onUpdateGroups: () => undefined, onSelectScenario: () => undefined, onShowAllLines: () => undefined,
-      onAddScenario: () => undefined, onRename: () => undefined, onToggleEnabled: () => undefined, onRestart: () => undefined, onPlaytestNode: () => undefined,
+      scenarios: [running, guardians],
+      selectedScenarioId: running.id,
+      selectedNodeId: running.graph!.nodes[1].id,
+      issuesByScenarioId: {
+        [running.id]: validateWorldScenario(running, context({ structureIds: ['outpost'] })),
+        [guardians.id]: validateWorldScenario(guardians, context()),
+      },
+      textContext: { zh, names: new Map([['roland', '罗兰'], ['envoy', '黑岩使者']]) },
+      entities,
+      locale: 'zh-CN',
+      elapsedSeconds: 2,
+      inspectorOpen: true,
+      canContinueStory: true,
+      onToggleInspector: () => undefined,
+      onContinueStory: () => undefined,
+      onSelectNode: () => undefined,
+      onOpenNode: () => undefined,
+      onSelectScenario: () => undefined,
+      onChangeScenarioGraph: () => undefined,
+      onUpdateScenarioGroups: () => undefined,
+      onMoveScenarioLane: () => undefined,
+      onResetAllLanesLayout: () => undefined,
+      onAddScenario: () => undefined,
+      onRenameScenario: () => undefined,
+      onToggleScenarioEnabled: () => undefined,
+      onRestartScenario: () => undefined,
+      onDuplicateScenario: () => undefined,
+      onDeleteScenario: () => undefined,
+      onPlaytestNode: () => undefined,
     }))
     for (const item of graph.nodes) expect(html).toContain(`data-node-id="${item.id}"`)
+    for (const item of guardians.graph!.nodes) expect(html).toContain(`data-node-id="${item.id}"`)
     expect(html).toContain('has-token')
     expect(html).toContain('罗兰 ↔ 黑岩使者 交谈')
     expect(html).toContain('节点面板')
+    expect(html).toContain('scenario-swimlane')
 
     const authoring = { entities, structures: [], bricks: [], areas: flow.areas ?? [], scenarios: [running], zh }
     for (const item of graph.nodes) {

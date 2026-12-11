@@ -1,6 +1,38 @@
-import { BookOpen, Copy, FolderPlus, GitBranch, LayoutGrid, Maximize2, Minus, PanelRightClose, PanelRightOpen, Pause, Play, Plus, RotateCcw, Rows3, Trash2, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Crosshair,
+  FolderPlus,
+  GitBranch,
+  GripVertical,
+  Layers,
+  LayoutGrid,
+  Link2,
+  Maximize2,
+  Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Settings2,
+  Trash2,
+  X,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import type { WorldScenarioGraph, WorldScenarioGraphNode, WorldScenarioGroup, WorldScenarioGroupColor, WorldScenarioRuntime } from '../types/world'
+import type {
+  WorldEntity,
+  WorldScenarioGraph,
+  WorldScenarioGraphEdge,
+  WorldScenarioGraphNode,
+  WorldScenarioGroup,
+  WorldScenarioGroupColor,
+  WorldScenarioRuntime,
+} from '../types/world'
 import type { WorldScenarioValidationIssue } from '../lib/worldScenarioValidation'
 import {
   addGraphNode,
@@ -16,52 +48,67 @@ import {
   graphNodeRowHeight,
   layoutScenarioGraph,
   moveGraphNodes,
-  resolveGraphPositions,
   suggestGraphPort,
+  type GraphNodeGeometry,
   type GraphNodeKind,
   type GraphPortRef,
 } from '../lib/worldScenarioGraphAuthoring'
+import {
+  computeScenarioSwimlanes,
+  countCrossLinksByNode,
+  extractCrossScenarioLinks,
+  filterCrossScenarioLinks,
+  findSwimlaneAtPoint,
+  toLaneLocalPoint,
+  type CanvasPoint,
+  type ComputedSwimlane,
+  type CrossLinksDisplayMode,
+} from '../lib/worldScenarioCanvasLayout'
 import { graphNodeRowTexts, graphTokenStatusText, type GraphTextContext } from '../lib/worldScenarioGraphText'
 
 type Props = {
-  scenario?: WorldScenarioRuntime
-  graph: WorldScenarioGraph
   scenarios: WorldScenarioRuntime[]
-  issues: WorldScenarioValidationIssue[]
+  selectedScenarioId: string
+  selectedNodeId: string
+  issuesByScenarioId: Record<string, WorldScenarioValidationIssue[]>
   textContext: GraphTextContext
-  entityIds: string[]
+  entities: WorldEntity[]
   locale: 'zh-CN' | 'en-US'
   elapsedSeconds?: number
-  selectedNodeId: string
   inspectorOpen: boolean
   canContinueStory: boolean
+  focusRequest?: { scenarioId: string; nodeId?: string; seq: number }
   onToggleInspector: () => void
   onContinueStory: () => void
-  onSelectNode: (nodeId: string) => void
-  /** A click (not a drag) on a node: open it in the inspector. */
-  onOpenNode: (nodeId: string) => void
-  onChangeGraph: (graph: WorldScenarioGraph, selectNodeId?: string) => void
-  onUpdateGroups: (groups: WorldScenarioGroup[]) => void
-  onSelectScenario: (scenarioId: string) => void
-  onShowAllLines: () => void
+  onSelectNode: (scenarioId: string, nodeId: string) => void
+  onOpenNode: (scenarioId: string, nodeId: string) => void
+  onSelectScenario: (scenarioId: string, openSettings?: boolean) => void
+  onChangeScenarioGraph: (scenarioId: string, graph: WorldScenarioGraph, selectNodeId?: string) => void
+  onUpdateScenarioGroups: (scenarioId: string, groups: WorldScenarioGroup[]) => void
+  onMoveScenarioLane: (scenarioId: string, lanePosition: CanvasPoint | undefined) => void
+  onResetAllLanesLayout: () => void
   onAddScenario: () => void
-  onRename: (title: string) => void
-  onToggleEnabled: () => void
-  onRestart: () => void
-  onPlaytestNode?: (nodeId: string) => void
+  onRenameScenario: (scenarioId: string, title: string) => void
+  onToggleScenarioEnabled: (scenarioId: string) => void
+  onRestartScenario: (scenarioId: string) => void
+  onDuplicateScenario: (scenarioId: string) => void
+  onDeleteScenario: (scenarioId: string) => void
+  onPlaytestNode?: (scenario: WorldScenarioRuntime, nodeId: string) => void
 }
 
 const GRID = 10
 const snap = (value: number) => Math.round(value / GRID) * GRID
 const GROUP_COLORS: readonly WorldScenarioGroupColor[] = ['amber', 'blue', 'green', 'purple']
+const OVERVIEW_ZOOM_THRESHOLD = 0.62
 
-type Point = { x: number; y: number }
-
-/** Bezier from an output port to an input; edges that go back are drawn as an arc below both nodes. */
-const edgePath = (from: Point, to: Point, bottom: number) => {
+/** Horizontal bezier for intra-storyline flow; loop-back edges arc cleanly below both nodes. */
+const edgePath = (from: CanvasPoint, to: CanvasPoint, bottom: number) => {
   if (to.x > from.x + 24) {
     const control = Math.max(40, (to.x - from.x) * 0.45)
-    return { d: `M ${from.x} ${from.y} C ${from.x + control} ${from.y}, ${to.x - control} ${to.y}, ${to.x} ${to.y}`, mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 } }
+    return {
+      d: `M ${from.x} ${from.y} C ${from.x + control} ${from.y}, ${to.x - control} ${to.y}, ${to.x} ${to.y}`,
+      mid: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+    }
   }
   const midX = (from.x + to.x) / 2
   return {
@@ -70,98 +117,286 @@ const edgePath = (from: Point, to: Point, bottom: number) => {
   }
 }
 
+/** Vertical S-curve for cross-storyline dependency links so they never collide visually with horizontal flow edges. */
+const crossLinkPath = (
+  src: { x: number; y: number; width: number; height: number },
+  dst: { x: number; y: number; width: number; height: number },
+  curveIndex: number,
+) => {
+  const srcCenterY = src.y + src.height / 2
+  const dstCenterY = dst.y + dst.height / 2
+  const jitter = ((curveIndex % 5) - 2) * 14
+  const goingDown = dstCenterY >= srcCenterY
+  const start = {
+    x: src.x + src.width / 2 + jitter,
+    y: goingDown ? src.y + src.height : src.y,
+  }
+  const end = {
+    x: dst.x + dst.width / 2 - jitter * 0.5,
+    y: goingDown ? dst.y : dst.y + dst.height,
+  }
+  const bend = Math.max(48, Math.min(180, Math.abs(end.y - start.y) * 0.46 + 24))
+  const c1y = goingDown ? start.y + bend : start.y - bend
+  const c2y = goingDown ? end.y - bend : end.y + bend
+  return {
+    d: `M ${start.x} ${start.y} C ${start.x} ${c1y}, ${end.x} ${c2y}, ${end.x} ${end.y}`,
+    mid: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+  }
+}
+
 const altPorts = new Set(['timeout', 'else'])
 
+const storylineStatusInfo = (scenario: WorldScenarioRuntime, zh: boolean) => {
+  if (scenario.haltedAtSeconds !== undefined) return { label: zh ? '已终止' : 'Halted', tone: 'halted' as const }
+  if (scenario.enabled === false) {
+    return {
+      label: scenario.graphState ? (zh ? '已暂停' : 'Paused') : (zh ? '未启用' : 'Draft'),
+      tone: 'paused' as const,
+    }
+  }
+  if (scenario.graphState?.ended) return { label: zh ? '已完成' : 'Completed', tone: 'done' as const }
+  return { label: zh ? '进行中' : 'Running', tone: 'running' as const }
+}
+
+const storylineLocationSummary = (scenario: WorldScenarioRuntime, zh: boolean) => {
+  const tokens = scenario.graphState?.tokens ?? []
+  if (tokens.length > 0) {
+    const names = [...new Set(tokens.map((token) => scenario.graph.nodes.find((node) => node.id === token.nodeId)?.title || token.nodeId))]
+    return zh ? `当前：${names.join('、')}` : `Now: ${names.join(', ')}`
+  }
+  if (scenario.graphState?.ended) return zh ? '已走完' : 'Finished'
+  return zh ? '尚未开始' : 'Not started'
+}
+
 export const WorldScenarioGraphEditor = ({
-  scenario, graph, scenarios, issues, textContext, entityIds, locale, elapsedSeconds, selectedNodeId, inspectorOpen, canContinueStory,
-  onToggleInspector, onContinueStory, onSelectNode, onOpenNode, onChangeGraph, onUpdateGroups, onSelectScenario, onShowAllLines,
-  onAddScenario, onRename, onToggleEnabled, onRestart, onPlaytestNode,
+  scenarios,
+  selectedScenarioId,
+  selectedNodeId,
+  issuesByScenarioId,
+  textContext,
+  entities,
+  locale,
+  elapsedSeconds,
+  inspectorOpen,
+  canContinueStory,
+  focusRequest,
+  onToggleInspector,
+  onContinueStory,
+  onSelectNode,
+  onOpenNode,
+  onSelectScenario,
+  onChangeScenarioGraph,
+  onUpdateScenarioGroups,
+  onMoveScenarioLane,
+  onResetAllLanesLayout,
+  onAddScenario,
+  onRenameScenario,
+  onToggleScenarioEnabled,
+  onRestartScenario,
+  onDuplicateScenario,
+  onDeleteScenario,
+  onPlaytestNode,
 }: Props) => {
   const zh = locale === 'zh-CN'
-  const [zoom, setZoom] = useState(0.9)
-  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
-  const [draftPositions, setDraftPositions] = useState<Record<string, Point> | null>(null)
-  const [draftGroups, setDraftGroups] = useState<WorldScenarioGroup[] | null>(null)
-  const [connecting, setConnecting] = useState<{ from: GraphPortRef; start: Point; current: Point; hoverId?: string } | null>(null)
-  const [createMenu, setCreateMenu] = useState<{ at: Point; from?: GraphPortRef } | null>(null)
+  const [zoom, setZoom] = useState(0.85)
+  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
+  const [crossLinksMode, setCrossLinksMode] = useState<CrossLinksDisplayMode>('focus')
+  const [hoveredTarget, setHoveredTarget] = useState<{ scenarioId: string; nodeId?: string } | null>(null)
+  const [selectedEdge, setSelectedEdge] = useState<{ scenarioId: string; edgeId: string } | null>(null)
+  const [draftLanePositions, setDraftLanePositions] = useState<Record<string, CanvasPoint> | null>(null)
+  const [draftNodePositions, setDraftNodePositions] = useState<{ scenarioId: string; positions: Record<string, CanvasPoint> } | null>(null)
+  const [draftGroups, setDraftGroups] = useState<{ scenarioId: string; groups: WorldScenarioGroup[] } | null>(null)
+  const [connecting, setConnecting] = useState<{
+    scenarioId: string
+    from: GraphPortRef
+    start: CanvasPoint
+    current: CanvasPoint
+    hover?: { scenarioId: string; nodeId: string }
+    crossRefused?: boolean
+  } | null>(null)
+  const [createMenu, setCreateMenu] = useState<{ scenarioId: string; localAt: CanvasPoint; globalAt: CanvasPoint; from?: GraphPortRef } | null>(null)
   const [paletteGhost, setPaletteGhost] = useState<{ kind: GraphNodeKind; clientX: number; clientY: number } | null>(null)
-  const [editingTitle, setEditingTitle] = useState<string | null>(null)
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null)
-  const [editingGroupTitle, setEditingGroupTitle] = useState('')
-  const [confirmRestart, setConfirmRestart] = useState(false)
+  const [editingTitle, setEditingTitle] = useState<{ scenarioId: string; value: string } | null>(null)
+  const [editingGroup, setEditingGroup] = useState<{ scenarioId: string; groupId: string; value: string } | null>(null)
+  const [confirmRestartId, setConfirmRestartId] = useState<string | null>(null)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [isPanning, setIsPanning] = useState(false)
   const viewportRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
 
-  const defaults = useMemo(() => ({ zh, entityIds }), [entityIds, zh])
-  const storedPositions = useMemo(() => resolveGraphPositions(graph), [graph])
-  const positions = useMemo(() => ({ ...storedPositions, ...(draftPositions ?? {}) }), [draftPositions, storedPositions])
-  const groups = useMemo(() => draftGroups ?? scenario?.groups ?? [], [draftGroups, scenario?.groups])
-  const nodeById = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph])
-  const geometry = useMemo(() => new Map(graph.nodes.map((node) => [node.id, graphNodeGeometry(node)])), [graph])
-  const hasStart = graph.nodes.some((node) => node.kind === 'start')
+  const isOverview = zoom < OVERVIEW_ZOOM_THRESHOLD
+  const activeScenario = scenarios.find((item) => item.id === selectedScenarioId) ?? scenarios[0]
+  const activeScenarioHasStart = Boolean(activeScenario?.graph.nodes.some((node) => node.kind === 'start'))
+  const allScenariosHaveStart = scenarios.length > 0 && scenarios.every((item) => item.graph.nodes.some((node) => node.kind === 'start'))
 
-  const issuesByNode = useMemo(() => {
+  const defaultsFor = useCallback((scenario: WorldScenarioRuntime) => {
+    const validIds = (scenario.castEntityIds?.length ? scenario.castEntityIds : entities.map((entity) => entity.id))
+      .filter((id) => entities.some((entity) => entity.id === id))
+    return { zh, entityIds: validIds }
+  }, [entities, zh])
+
+  const layout = useMemo(() => computeScenarioSwimlanes(scenarios, {
+    collapsedIds,
+    draftLanePositions,
+    draftNodePositions,
+    draftGroups,
+    extraPoint: connecting?.current,
+  }), [collapsedIds, connecting, draftGroups, draftLanePositions, draftNodePositions, scenarios])
+
+  const geometryByKey = useMemo(() => {
+    const map = new Map<string, GraphNodeGeometry>()
+    for (const scenario of scenarios) {
+      for (const node of scenario.graph.nodes) {
+        map.set(`${scenario.id}::${node.id}`, graphNodeGeometry(node))
+      }
+    }
+    return map
+  }, [scenarios])
+
+  const nodeByKey = useMemo(() => {
+    const map = new Map<string, WorldScenarioGraphNode>()
+    for (const scenario of scenarios) {
+      for (const node of scenario.graph.nodes) {
+        map.set(`${scenario.id}::${node.id}`, node)
+      }
+    }
+    return map
+  }, [scenarios])
+
+  const issuesByNodeKey = useMemo(() => {
     const map = new Map<string, WorldScenarioValidationIssue[]>()
-    for (const issue of issues) if (issue.nodeId) map.set(issue.nodeId, [...(map.get(issue.nodeId) ?? []), issue])
+    for (const scenario of scenarios) {
+      for (const issue of issuesByScenarioId[scenario.id] ?? []) {
+        if (!issue.nodeId) continue
+        const key = `${scenario.id}::${issue.nodeId}`
+        map.set(key, [...(map.get(key) ?? []), issue])
+      }
+    }
     return map
-  }, [issues])
-  const tokensByNode = useMemo(() => {
+  }, [issuesByScenarioId, scenarios])
+
+  const tokensByNodeKey = useMemo(() => {
     const map = new Map<string, NonNullable<WorldScenarioRuntime['graphState']>['tokens']>()
-    for (const token of scenario?.graphState?.tokens ?? []) map.set(token.nodeId, [...(map.get(token.nodeId) ?? []), token])
+    for (const scenario of scenarios) {
+      for (const token of scenario.graphState?.tokens ?? []) {
+        const key = `${scenario.id}::${token.nodeId}`
+        map.set(key, [...(map.get(key) ?? []), token])
+      }
+    }
     return map
-  }, [scenario?.graphState])
-  const runCounts = scenario?.graphState?.nodeRunCounts ?? {}
+  }, [scenarios])
 
-  const bounds = useMemo(() => {
-    let width = 960
-    let height = 520
-    for (const node of graph.nodes) {
-      const position = positions[node.id]
-      const size = geometry.get(node.id)!
-      width = Math.max(width, position.x + size.width + 240)
-      height = Math.max(height, position.y + size.height + 200)
-    }
-    for (const group of groups) {
-      width = Math.max(width, group.x + group.width + 80)
-      height = Math.max(height, group.y + group.height + 80)
-    }
-    if (connecting) {
-      width = Math.max(width, connecting.current.x + 160)
-      height = Math.max(height, connecting.current.y + 160)
-    }
-    return { width: Math.ceil(width), height: Math.ceil(height) }
-  }, [connecting, geometry, graph.nodes, groups, positions])
+  const allCrossLinks = useMemo(() => extractCrossScenarioLinks(scenarios, zh), [scenarios, zh])
+  const crossLinkCountByNodeKey = useMemo(() => countCrossLinksByNode(allCrossLinks), [allCrossLinks])
+  const activeCrossFocus = useMemo(() => {
+    if (hoveredTarget) return hoveredTarget
+    if (selectedScenarioId && selectedNodeId) return { scenarioId: selectedScenarioId, nodeId: selectedNodeId }
+    if (selectedScenarioId) return { scenarioId: selectedScenarioId }
+    return {}
+  }, [hoveredTarget, selectedNodeId, selectedScenarioId])
+  const visibleCrossLinks = useMemo(
+    () => filterCrossScenarioLinks(allCrossLinks, crossLinksMode, activeCrossFocus),
+    [activeCrossFocus, allCrossLinks, crossLinksMode],
+  )
 
-  const portPoint = useCallback((nodeId: string, port: string): Point | undefined => {
-    const node = nodeById.get(nodeId)
-    const position = positions[nodeId]
-    if (!node || !position) return undefined
-    const size = geometry.get(nodeId)!
+  const portPoint = useCallback((lane: ComputedSwimlane, nodeId: string, port: string): CanvasPoint | undefined => {
+    const position = lane.globalPositions[nodeId]
+    const size = geometryByKey.get(`${lane.scenario.id}::${nodeId}`)
+    if (!position || !size) return undefined
     const row = size.rows.find((candidate) => candidate.port === port)
     return { x: position.x + size.width, y: position.y + (row?.y ?? size.height / 2) }
-  }, [geometry, nodeById, positions])
+  }, [geometryByKey])
 
-  const inputPoint = useCallback((nodeId: string): Point | undefined => {
-    const position = positions[nodeId]
-    return position ? { x: position.x, y: position.y + geometry.get(nodeId)!.inputY } : undefined
-  }, [geometry, positions])
+  const inputPoint = useCallback((lane: ComputedSwimlane, nodeId: string): CanvasPoint | undefined => {
+    const position = lane.globalPositions[nodeId]
+    const size = geometryByKey.get(`${lane.scenario.id}::${nodeId}`)
+    return position && size ? { x: position.x, y: position.y + size.inputY } : undefined
+  }, [geometryByKey])
 
-  const edges = useMemo(() => graph.edges.flatMap((edge, index) => {
-    const from = portPoint(edge.from.nodeId, edge.from.port)
-    const to = inputPoint(edge.to)
-    if (!from || !to) return []
-    const sourceBottom = positions[edge.from.nodeId].y + geometry.get(edge.from.nodeId)!.height
-    const targetBottom = positions[edge.to].y + geometry.get(edge.to)!.height
-    const path = edgePath(from, to, Math.max(sourceBottom, targetBottom) + 28 + (index % 4) * 8)
-    const source = nodeById.get(edge.from.nodeId)!
-    return [{ edge, ...path, className: `from-${source.kind}${altPorts.has(edge.from.port) ? ' alt' : ''}${to.x <= from.x + 24 ? ' back' : ''}` }]
-  }), [geometry, graph.edges, inputPoint, nodeById, portPoint, positions])
+  const renderedEdges = useMemo(() => {
+    const out: Array<{
+      scenarioId: string
+      edge: WorldScenarioGraphEdge
+      d: string
+      mid: CanvasPoint
+      className: string
+      fromLabel: string
+      toLabel: string
+    }> = []
+    for (const lane of layout.lanes) {
+      if (lane.collapsed) continue
+      const { scenario } = lane
+      scenario.graph.edges.forEach((edge, index) => {
+        const from = portPoint(lane, edge.from.nodeId, edge.from.port)
+        const to = inputPoint(lane, edge.to)
+        const source = nodeByKey.get(`${scenario.id}::${edge.from.nodeId}`)
+        const sourceSize = geometryByKey.get(`${scenario.id}::${edge.from.nodeId}`)
+        const targetSize = geometryByKey.get(`${scenario.id}::${edge.to}`)
+        if (!from || !to || !source || !sourceSize || !targetSize) return
+        const sourceBottom = lane.globalPositions[edge.from.nodeId].y + sourceSize.height
+        const targetBottom = lane.globalPositions[edge.to].y + targetSize.height
+        const path = edgePath(from, to, Math.max(sourceBottom, targetBottom) + 28 + (index % 4) * 8)
+        const target = nodeByKey.get(`${scenario.id}::${edge.to}`)
+        out.push({
+          scenarioId: scenario.id,
+          edge,
+          ...path,
+          className: `from-${source.kind}${altPorts.has(edge.from.port) ? ' alt' : ''}${to.x <= from.x + 24 ? ' back' : ''}`,
+          fromLabel: source.title || edge.from.nodeId,
+          toLabel: target?.title || edge.to,
+        })
+      })
+    }
+    return out
+  }, [geometryByKey, inputPoint, layout.lanes, nodeByKey, portPoint])
 
-  const clientToCanvas = useCallback((clientX: number, clientY: number): Point => {
+  const renderedCrossLinks = useMemo(() => {
+    const resolveRect = (scenarioId: string, nodeId?: string) => {
+      const lane = layout.laneById.get(scenarioId)
+      if (!lane) return undefined
+      if (!lane.collapsed && nodeId) {
+        const pos = lane.globalPositions[nodeId]
+        const size = geometryByKey.get(`${scenarioId}::${nodeId}`)
+        if (pos && size) return { x: pos.x, y: pos.y, width: size.width, height: size.height }
+      }
+      return { x: lane.x + 28, y: lane.y + 4, width: Math.min(280, lane.width - 56), height: lane.height - 8 }
+    }
+    return visibleCrossLinks.flatMap((link, index) => {
+      const src = resolveRect(link.fromScenarioId, link.fromNodeId)
+      const dst = resolveRect(link.toScenarioId, link.toNodeId)
+      if (!src || !dst) return []
+      return [{ link, ...crossLinkPath(src, dst, index) }]
+    })
+  }, [geometryByKey, layout.laneById, visibleCrossLinks])
+
+  const clientToCanvas = useCallback((clientX: number, clientY: number): CanvasPoint => {
     const rect = canvasRef.current?.getBoundingClientRect()
     if (!rect) return { x: 40, y: 40 }
     return { x: (clientX - rect.left) / zoom, y: (clientY - rect.top) / zoom }
   }, [zoom])
+
+  const scrollToLaneOrNode = useCallback((scenarioId: string, nodeId?: string) => {
+    const viewport = viewportRef.current
+    const lane = layout.laneById.get(scenarioId)
+    if (!viewport || !lane) return
+    const nodePos = nodeId && !lane.collapsed ? lane.globalPositions[nodeId] : undefined
+    const targetX = nodePos ? Math.max(0, (nodePos.x - 120) * zoom) : Math.max(0, (lane.x - 20) * zoom)
+    const targetY = nodePos ? Math.max(0, (nodePos.y - 120) * zoom) : Math.max(0, (lane.y - 16) * zoom)
+    viewport.scrollTo({ left: targetX, top: targetY, behavior: 'smooth' })
+  }, [layout.laneById, zoom])
+
+  useEffect(() => {
+    if (!focusRequest) return
+    setCollapsedIds((current) => {
+      if (!current.has(focusRequest.scenarioId)) return current
+      const next = new Set(current)
+      next.delete(focusRequest.scenarioId)
+      return next
+    })
+    const timer = window.setTimeout(() => scrollToLaneOrNode(focusRequest.scenarioId, focusRequest.nodeId), 30)
+    return () => window.clearTimeout(timer)
+  }, [focusRequest, scrollToLaneOrNode])
 
   useEffect(() => {
     const viewport = viewportRef.current
@@ -169,21 +404,40 @@ export const WorldScenarioGraphEditor = ({
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return
       event.preventDefault()
-      setZoom((current) => Math.max(0.4, Math.min(1.6, Number((current - Math.sign(event.deltaY) * 0.08).toFixed(2)))))
+      setZoom((current) => Math.max(0.35, Math.min(1.6, Number((current - Math.sign(event.deltaY) * 0.08).toFixed(2)))))
     }
     viewport.addEventListener('wheel', onWheel, { passive: false })
     return () => viewport.removeEventListener('wheel', onWheel)
   }, [])
 
-  const hitTestNode = (point: Point, excludeStart = true) => graph.nodes.find((node) => {
-    if (excludeStart && node.kind === 'start') return false
-    const position = positions[node.id]
-    const size = geometry.get(node.id)!
-    return point.x >= position.x - 14 && point.x <= position.x + size.width + 6 && point.y >= position.y - 6 && point.y <= position.y + size.height + 6
-  })
+  const hitTestAnyNode = (point: CanvasPoint, excludeStart = true): { scenarioId: string; node: WorldScenarioGraphNode } | undefined => {
+    for (let index = layout.lanes.length - 1; index >= 0; index -= 1) {
+      const lane = layout.lanes[index]
+      if (lane.collapsed) continue
+      for (const node of lane.scenario.graph.nodes) {
+        if (excludeStart && node.kind === 'start') continue
+        const position = lane.globalPositions[node.id]
+        const size = geometryByKey.get(`${lane.scenario.id}::${node.id}`)
+        if (!position || !size) continue
+        if (
+          point.x >= position.x - 14
+          && point.x <= position.x + size.width + 6
+          && point.y >= position.y - 6
+          && point.y <= position.y + size.height + 6
+        ) {
+          return { scenarioId: lane.scenario.id, node }
+        }
+      }
+    }
+    return undefined
+  }
 
   /** Pointer drag helper: calls `move` while dragging and `end(moved)` once. */
-  const track = (event: ReactPointerEvent, move: (moveEvent: PointerEvent, moved: boolean) => void, end: (upEvent: PointerEvent, moved: boolean) => void) => {
+  const track = (
+    event: ReactPointerEvent,
+    move: (moveEvent: PointerEvent, moved: boolean) => void,
+    end: (upEvent: PointerEvent, moved: boolean) => void,
+  ) => {
     const startX = event.clientX
     const startY = event.clientY
     let moved = false
@@ -203,83 +457,126 @@ export const WorldScenarioGraphEditor = ({
     window.addEventListener('pointercancel', onUp)
   }
 
-  const startNodeDrag = (nodeId: string) => (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest('button, input, .scenario-graph-port')) return
+  const startLaneDrag = (lane: ComputedSwimlane) => (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || (event.target as HTMLElement).closest('button, input, select')) return
     event.stopPropagation()
-    setSelectedEdgeId(null)
+    setSelectedEdge(null)
     setCreateMenu(null)
-    onSelectNode(nodeId)
-    const origin = storedPositions[nodeId]
+    const origin = { x: lane.x, y: lane.y }
     let latest = origin
     track(event, (moveEvent) => {
       latest = {
         x: Math.max(8, snap(origin.x + (moveEvent.clientX - event.clientX) / zoom)),
         y: Math.max(8, snap(origin.y + (moveEvent.clientY - event.clientY) / zoom)),
       }
-      setDraftPositions({ [nodeId]: latest })
+      setDraftLanePositions({ [lane.scenario.id]: latest })
     }, (_up, moved) => {
-      setDraftPositions(null)
-      if (moved) onChangeGraph(moveGraphNodes(graph, { [nodeId]: latest }))
-      else onOpenNode(nodeId)
-    })
-  }
-
-  const startConnect = (from: GraphPortRef) => (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return
-    event.preventDefault()
-    event.stopPropagation()
-    setSelectedEdgeId(null)
-    setCreateMenu(null)
-    const start = portPoint(from.nodeId, from.port)
-    if (!start) return
-    let hoverId: string | undefined
-    let current = start
-    setConnecting({ from, start, current })
-    track(event, (moveEvent) => {
-      current = clientToCanvas(moveEvent.clientX, moveEvent.clientY)
-      hoverId = hitTestNode(current)?.id
-      setConnecting({ from, start, current, hoverId })
-    }, (_up, moved) => {
-      setConnecting(null)
-      if (!moved) return
-      if (hoverId) {
-        if (canConnectGraph(graph, from, hoverId)) onChangeGraph(connectGraph(graph, from, hoverId))
-      } else if (Math.hypot(current.x - start.x, current.y - start.y) > 36) {
-        // Dropped on empty canvas: ask which node to create there.
-        setCreateMenu({ at: current, from })
+      setDraftLanePositions(null)
+      if (moved) {
+        onSelectScenario(lane.scenario.id)
+        onMoveScenarioLane(lane.scenario.id, latest)
+      } else {
+        onSelectScenario(lane.scenario.id)
       }
     })
   }
 
-  const createNodeAt = (kind: GraphNodeKind, at: Point, from?: GraphPortRef) => {
-    if (!scenario) {
+  const startNodeDrag = (lane: ComputedSwimlane, nodeId: string) => (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || (event.target as HTMLElement).closest('button, input, .scenario-graph-port')) return
+    event.stopPropagation()
+    setSelectedEdge(null)
+    setCreateMenu(null)
+    onSelectNode(lane.scenario.id, nodeId)
+    const origin = lane.localPositions[nodeId] ?? { x: 40, y: 40 }
+    let latest = origin
+    track(event, (moveEvent) => {
+      latest = {
+        x: Math.max(8, snap(origin.x + (moveEvent.clientX - event.clientX) / zoom)),
+        y: Math.max(8, snap(origin.y + (moveEvent.clientY - event.clientY) / zoom)),
+      }
+      setDraftNodePositions({ scenarioId: lane.scenario.id, positions: { [nodeId]: latest } })
+    }, (_up, moved) => {
+      setDraftNodePositions(null)
+      if (moved) onChangeScenarioGraph(lane.scenario.id, moveGraphNodes(lane.scenario.graph, { [nodeId]: latest }))
+      else onOpenNode(lane.scenario.id, nodeId)
+    })
+  }
+
+  const startConnect = (lane: ComputedSwimlane, from: GraphPortRef) => (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    setSelectedEdge(null)
+    setCreateMenu(null)
+    const start = portPoint(lane, from.nodeId, from.port)
+    if (!start) return
+    let hover: { scenarioId: string; nodeId: string } | undefined
+    let crossRefused = false
+    let current = start
+    setConnecting({ scenarioId: lane.scenario.id, from, start, current })
+    track(event, (moveEvent) => {
+      current = clientToCanvas(moveEvent.clientX, moveEvent.clientY)
+      const hit = hitTestAnyNode(current)
+      hover = hit ? { scenarioId: hit.scenarioId, nodeId: hit.node.id } : undefined
+      crossRefused = Boolean(hit && hit.scenarioId !== lane.scenario.id)
+      setConnecting({ scenarioId: lane.scenario.id, from, start, current, hover, crossRefused })
+    }, (_up, moved) => {
+      setConnecting(null)
+      if (!moved) return
+      if (hover) {
+        if (hover.scenarioId === lane.scenario.id && canConnectGraph(lane.scenario.graph, from, hover.nodeId)) {
+          onChangeScenarioGraph(lane.scenario.id, connectGraph(lane.scenario.graph, from, hover.nodeId))
+        }
+      } else if (Math.hypot(current.x - start.x, current.y - start.y) > 36) {
+        setCreateMenu({
+          scenarioId: lane.scenario.id,
+          localAt: toLaneLocalPoint(lane, current),
+          globalAt: current,
+          from,
+        })
+      }
+    })
+  }
+
+  const createNodeInLane = (scenarioId: string, kind: GraphNodeKind, localAt: CanvasPoint, from?: GraphPortRef) => {
+    const target = scenarios.find((item) => item.id === scenarioId)
+    if (!target) {
       setCreateMenu(null)
       onAddScenario()
       return
     }
-    const probe = createGraphNode(kind, graph, defaults)
-    const position = { x: Math.max(8, snap(at.x)), y: Math.max(8, snap(at.y - graphNodeGeometry(probe).inputY)) }
-    const node = createGraphNode(kind, graph, defaults, position)
+    const defaults = defaultsFor(target)
+    const probe = createGraphNode(kind, target.graph, defaults)
+    const position = { x: Math.max(8, snap(localAt.x)), y: Math.max(8, snap(localAt.y - graphNodeGeometry(probe).inputY)) }
+    const node = createGraphNode(kind, target.graph, defaults, position)
     setCreateMenu(null)
-    onChangeGraph(addGraphNode(graph, node, from), node.id)
+    setCollapsedIds((current) => {
+      if (!current.has(scenarioId)) return current
+      const next = new Set(current)
+      next.delete(scenarioId)
+      return next
+    })
+    onChangeScenarioGraph(scenarioId, addGraphNode(target.graph, node, from), node.id)
   }
 
-  /** Palette click: hang the new node off the selected node's first free port. */
   const addFromPalette = (kind: GraphNodeKind) => {
-    const from = kind === 'start' ? undefined : suggestGraphPort(graph, selectedNodeId)
-    const anchor = from ? positions[from.nodeId] : undefined
-    let at: Point
-    if (anchor && from) {
-      const size = geometry.get(from.nodeId)!
-      const siblings = graph.edges.filter((edge) => edge.from.nodeId === from.nodeId).length
-      at = { x: anchor.x + size.width + 70, y: anchor.y + size.inputY + siblings * 90 }
-    } else {
-      const viewport = viewportRef.current
-      at = viewport
-        ? { x: (viewport.scrollLeft + viewport.clientWidth / 2) / zoom - 100, y: (viewport.scrollTop + viewport.clientHeight / 2) / zoom }
-        : { x: 80, y: 80 }
+    if (!activeScenario) {
+      onAddScenario()
+      return
     }
-    createNodeAt(kind, at, from)
+    if (kind === 'start' && activeScenarioHasStart) return
+    const lane = layout.laneById.get(activeScenario.id)
+    const from = kind === 'start' ? undefined : suggestGraphPort(activeScenario.graph, selectedNodeId)
+    const anchor = from && lane ? lane.localPositions[from.nodeId] : undefined
+    let localAt: CanvasPoint
+    if (anchor && from) {
+      const size = geometryByKey.get(`${activeScenario.id}::${from.nodeId}`)!
+      const siblings = activeScenario.graph.edges.filter((edge) => edge.from.nodeId === from.nodeId).length
+      localAt = { x: anchor.x + size.width + 70, y: anchor.y + size.inputY + siblings * 90 }
+    } else {
+      localAt = { x: 40, y: 40 }
+    }
+    createNodeInLane(activeScenario.id, kind, localAt, from)
   }
 
   const startPaletteDrag = (kind: GraphNodeKind) => (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -293,79 +590,121 @@ export const WorldScenarioGraphEditor = ({
       }
       const rect = viewportRef.current?.getBoundingClientRect()
       if (!rect || upEvent.clientX < rect.left || upEvent.clientX > rect.right || upEvent.clientY < rect.top || upEvent.clientY > rect.bottom) return
-      createNodeAt(kind, clientToCanvas(upEvent.clientX, upEvent.clientY))
+      const canvasPoint = clientToCanvas(upEvent.clientX, upEvent.clientY)
+      const targetLane = findSwimlaneAtPoint(layout.lanes, canvasPoint) ?? (activeScenario ? layout.laneById.get(activeScenario.id) : undefined)
+      if (!targetLane) {
+        onAddScenario()
+        return
+      }
+      if (kind === 'start' && targetLane.scenario.graph.nodes.some((node) => node.kind === 'start')) return
+      createNodeInLane(targetLane.scenario.id, kind, toLaneLocalPoint(targetLane, canvasPoint))
     })
   }
 
   const startPan = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (event.target as HTMLElement).closest('.scenario-graph-node, .scenario-flow-group, .scenario-graph-edge-pill, .scenario-graph-create-menu, button, input')) return
-    setSelectedEdgeId(null)
+    if (
+      event.button !== 0
+      || (event.target as HTMLElement).closest(
+        '.scenario-graph-node, .scenario-flow-group, .scenario-swimlane-header, .scenario-graph-edge-pill, .scenario-graph-create-menu, .scenario-floating-controls, .scenario-selection-pill, button, input, select',
+      )
+    ) {
+      return
+    }
+    setSelectedEdge(null)
     setCreateMenu(null)
     const viewport = viewportRef.current
     if (!viewport) return
     const left = viewport.scrollLeft
     const top = viewport.scrollTop
+    const clickedLane = findSwimlaneAtPoint(layout.lanes, clientToCanvas(event.clientX, event.clientY))
     track(event, (moveEvent) => {
+      setIsPanning(true)
       viewport.scrollLeft = left - (moveEvent.clientX - event.clientX)
       viewport.scrollTop = top - (moveEvent.clientY - event.clientY)
     }, (_up, moved) => {
-      if (!moved) onSelectNode('')
+      setIsPanning(false)
+      if (!moved) {
+        if (clickedLane) onSelectScenario(clickedLane.scenario.id)
+        else onSelectNode('', '')
+      }
     })
   }
 
-  const nodesInGroup = (group: WorldScenarioGroup) => graph.nodes.filter((node) => {
-    const position = positions[node.id]
-    const size = geometry.get(node.id)!
+  const nodesInGroup = (lane: ComputedSwimlane, group: WorldScenarioGroup) => lane.scenario.graph.nodes.filter((node) => {
+    const position = lane.localPositions[node.id]
+    const size = geometryByKey.get(`${lane.scenario.id}::${node.id}`)
+    if (!position || !size) return false
     const cx = position.x + size.width / 2
     const cy = position.y + size.inputY
     return cx >= group.x && cx <= group.x + group.width && cy >= group.y && cy <= group.y + group.height
   }).map((node) => node.id)
 
-  const startGroupDrag = (group: WorldScenarioGroup) => (event: ReactPointerEvent<HTMLDivElement>) => {
+  const startGroupDrag = (lane: ComputedSwimlane, group: WorldScenarioGroup) => (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || (event.target as HTMLElement).closest('button, input')) return
     event.stopPropagation()
-    const members = nodesInGroup(group)
+    const members = nodesInGroup(lane, group)
+    const baseGroups = lane.groups
     let dx = 0
     let dy = 0
     track(event, (moveEvent) => {
-      dx = snap((moveEvent.clientX - event.clientX) / zoom)
-      dy = snap((moveEvent.clientY - event.clientY) / zoom)
-      dx = Math.max(dx, 8 - group.x)
-      dy = Math.max(dy, 8 - group.y)
-      setDraftGroups(groups.map((item) => item.id === group.id ? { ...item, x: group.x + dx, y: group.y + dy } : item))
-      setDraftPositions(Object.fromEntries(members.map((id) => [id, { x: storedPositions[id].x + dx, y: storedPositions[id].y + dy }])))
+      dx = Math.max(snap((moveEvent.clientX - event.clientX) / zoom), 8 - group.x)
+      dy = Math.max(snap((moveEvent.clientY - event.clientY) / zoom), 8 - group.y)
+      setDraftGroups({
+        scenarioId: lane.scenario.id,
+        groups: baseGroups.map((item) => item.id === group.id ? { ...item, x: group.x + dx, y: group.y + dy } : item),
+      })
+      if (members.length) {
+        setDraftNodePositions({
+          scenarioId: lane.scenario.id,
+          positions: Object.fromEntries(members.map((id) => [id, { x: lane.localPositions[id].x + dx, y: lane.localPositions[id].y + dy }])),
+        })
+      }
     }, (_up, moved) => {
       setDraftGroups(null)
-      setDraftPositions(null)
+      setDraftNodePositions(null)
       if (!moved) return
-      onUpdateGroups(groups.map((item) => item.id === group.id ? { ...item, x: group.x + dx, y: group.y + dy } : item))
-      if (members.length) onChangeGraph(moveGraphNodes(graph, Object.fromEntries(members.map((id) => [id, { x: storedPositions[id].x + dx, y: storedPositions[id].y + dy }]))))
+      onUpdateScenarioGroups(
+        lane.scenario.id,
+        baseGroups.map((item) => item.id === group.id ? { ...item, x: group.x + dx, y: group.y + dy } : item),
+      )
+      if (members.length) {
+        onChangeScenarioGraph(
+          lane.scenario.id,
+          moveGraphNodes(
+            lane.scenario.graph,
+            Object.fromEntries(members.map((id) => [id, { x: lane.localPositions[id].x + dx, y: lane.localPositions[id].y + dy }])),
+          ),
+        )
+      }
     })
   }
 
-  const startGroupResize = (group: WorldScenarioGroup) => (event: ReactPointerEvent<HTMLDivElement>) => {
+  const startGroupResize = (lane: ComputedSwimlane, group: WorldScenarioGroup) => (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
     event.stopPropagation()
-    let next = groups
+    const baseGroups = lane.groups
+    let next = baseGroups
     track(event, (moveEvent) => {
-      next = groups.map((item) => item.id === group.id ? {
+      next = baseGroups.map((item) => item.id === group.id ? {
         ...item,
         width: Math.max(240, snap(group.width + (moveEvent.clientX - event.clientX) / zoom)),
         height: Math.max(140, snap(group.height + (moveEvent.clientY - event.clientY) / zoom)),
       } : item)
-      setDraftGroups(next)
+      setDraftGroups({ scenarioId: lane.scenario.id, groups: next })
     }, (_up, moved) => {
       setDraftGroups(null)
-      if (moved) onUpdateGroups(next)
+      if (moved) onUpdateScenarioGroups(lane.scenario.id, next)
     })
   }
 
-  const addGroup = () => {
-    const anchor = positions[selectedNodeId] ?? { x: 40, y: 40 }
-    onUpdateGroups([...groups, {
+  const addGroupToLane = (scenarioId: string) => {
+    const lane = layout.laneById.get(scenarioId)
+    if (!lane) return
+    const anchor = (selectedScenarioId === scenarioId && lane.localPositions[selectedNodeId]) || { x: 40, y: 40 }
+    onUpdateScenarioGroups(scenarioId, [...lane.groups, {
       id: `group-${Date.now()}`,
-      title: zh ? `章节 ${groups.length + 1}` : `Chapter ${groups.length + 1}`,
-      color: GROUP_COLORS[groups.length % GROUP_COLORS.length],
+      title: zh ? `章节 ${lane.groups.length + 1}` : `Chapter ${lane.groups.length + 1}`,
+      color: GROUP_COLORS[lane.groups.length % GROUP_COLORS.length],
       x: Math.max(8, snap(anchor.x - 20)),
       y: Math.max(8, snap(anchor.y - 36)),
       width: 520,
@@ -373,230 +712,676 @@ export const WorldScenarioGraphEditor = ({
     }])
   }
 
+  const toggleLaneCollapsed = (scenarioId: string) => {
+    setCollapsedIds((current) => {
+      const next = new Set(current)
+      if (next.has(scenarioId)) next.delete(scenarioId)
+      else next.add(scenarioId)
+      return next
+    })
+  }
+
+  const expandedLaneCount = scenarios.filter((item) => !collapsedIds.has(item.id)).length
+  const toggleSoloOrExpandAll = () => {
+    if (scenarios.length <= 1) return
+    if (expandedLaneCount > 1 && activeScenario) {
+      setCollapsedIds(new Set(scenarios.filter((item) => item.id !== activeScenario.id).map((item) => item.id)))
+    } else {
+      setCollapsedIds(new Set())
+    }
+  }
+
   const deleteSelection = () => {
-    if (selectedEdgeId) {
-      onChangeGraph(disconnectGraphEdge(graph, selectedEdgeId))
-      setSelectedEdgeId(null)
-    } else if (selectedNodeId && nodeById.has(selectedNodeId)) {
-      onChangeGraph(deleteGraphNodes(graph, [selectedNodeId]), '')
+    if (selectedEdge) {
+      const target = scenarios.find((item) => item.id === selectedEdge.scenarioId)
+      if (target) onChangeScenarioGraph(target.id, disconnectGraphEdge(target.graph, selectedEdge.edgeId))
+      setSelectedEdge(null)
+    } else if (activeScenario && selectedNodeId && activeScenario.graph.nodes.some((node) => node.id === selectedNodeId)) {
+      onChangeScenarioGraph(activeScenario.id, deleteGraphNodes(activeScenario.graph, [selectedNodeId]), '')
     }
   }
 
   const duplicateSelection = () => {
-    if (!selectedNodeId) return
-    const result = duplicateGraphNode(graph, selectedNodeId)
-    if (result.nodeId) onChangeGraph(result.graph, result.nodeId)
+    if (!activeScenario || !selectedNodeId) return
+    const result = duplicateGraphNode(activeScenario.graph, selectedNodeId)
+    if (result.nodeId) onChangeScenarioGraph(activeScenario.id, result.graph, result.nodeId)
   }
 
-  const status = !scenario
-    ? ''
-    : scenario.haltedAtSeconds !== undefined
-      ? (zh ? '已终止' : 'Halted')
-      : scenario.enabled === false
-        ? (scenario.graphState ? (zh ? '已暂停' : 'Paused') : (zh ? '未启用' : 'Draft'))
-        : scenario.graphState?.ended ? (zh ? '已完成' : 'Completed') : (zh ? '进行中' : 'Running')
-  const errorCount = issues.filter((issue) => issue.severity === 'error').length
-  const warningCount = issues.length - errorCount
-  const selectedEdge = selectedEdgeId ? edges.find((item) => item.edge.id === selectedEdgeId) : undefined
+  const fitCanvas = () => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+    const fitW = (viewport.clientWidth - 28) / layout.bounds.width
+    const fitH = (viewport.clientHeight - 28) / layout.bounds.height
+    setZoom(Math.max(0.35, Math.min(1, Number(Math.min(fitW, fitH).toFixed(2)))))
+    viewport.scrollTo({ left: 0, top: 0, behavior: 'smooth' })
+  }
+
+  const totalNodes = scenarios.reduce((sum, item) => sum + item.graph.nodes.length, 0)
+  const totalErrors = scenarios.reduce((sum, item) => sum + (issuesByScenarioId[item.id] ?? []).filter((issue) => issue.severity === 'error').length, 0)
+  const totalWarnings = scenarios.reduce((sum, item) => sum + (issuesByScenarioId[item.id] ?? []).filter((issue) => issue.severity === 'warning').length, 0)
+  const hasAnyCustomLane = scenarios.some((item) => Boolean(item.lanePosition))
+
+  const selectedEdgeView = selectedEdge
+    ? renderedEdges.find((item) => item.scenarioId === selectedEdge.scenarioId && item.edge.id === selectedEdge.edgeId)
+    : undefined
+  const selectedNodeObj = activeScenario && selectedNodeId
+    ? activeScenario.graph.nodes.find((node) => node.id === selectedNodeId)
+    : undefined
+
+  // Group outline items by campaignId if any storyline defines one.
+  const outlineSections = useMemo(() => {
+    const hasCampaign = scenarios.some((item) => Boolean(item.campaignId))
+    if (!hasCampaign) return [{ key: 'all', title: '', lanes: layout.lanes }]
+    const groups = new Map<string, ComputedSwimlane[]>()
+    for (const lane of layout.lanes) {
+      const key = lane.scenario.campaignId || '__standalone__'
+      groups.set(key, [...(groups.get(key) ?? []), lane])
+    }
+    return [...groups.entries()].map(([key, lanes]) => ({
+      key,
+      title: key === '__standalone__' ? (zh ? '独立剧情线' : 'Standalone') : key,
+      lanes,
+    }))
+  }, [layout.lanes, scenarios, zh])
 
   return (
-    <section className="scenario-flow-map scenario-flow-editor scenario-graph-editor" aria-label={zh ? '剧情节点图' : 'Storyline node graph'}>
-      <header className="scenario-flow-studio-header">
+    <section
+      className={`scenario-flow-map scenario-flow-editor scenario-graph-editor scenario-unified-studio${sidebarOpen ? '' : ' sidebar-collapsed'}`}
+      aria-label={zh ? '剧情节点图' : 'Storyline node graph'}
+    >
+      <header className="scenario-flow-studio-header scenario-unified-header">
         <div className="scenario-flow-topbar">
           <div className="scenario-flow-heading scenario-graph-heading">
-            {scenario ? (
-              <>
-                <button type="button" className="scenario-graph-back" title={zh ? '查看所有剧情线' : 'All storylines'} onClick={onShowAllLines}><Rows3 size={14} />{zh ? '全部剧情线' : 'All lines'}</button>
-                <select aria-label={zh ? '切换剧情线' : 'Switch storyline'} value={scenario.id} onChange={(event) => onSelectScenario(event.target.value)}>
-                  {scenarios.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
-                </select>
-                {editingTitle !== null ? (
-                  <input className="scenario-flow-inline-input" autoFocus value={editingTitle}
-                    onChange={(event) => setEditingTitle(event.target.value)}
-                    onBlur={() => { if (editingTitle.trim()) onRename(editingTitle.trim()); setEditingTitle(null) }}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter') { if (editingTitle.trim()) onRename(editingTitle.trim()); setEditingTitle(null) }
-                      if (event.key === 'Escape') setEditingTitle(null)
-                    }} />
-                ) : (
-                  <strong title={zh ? '双击改名' : 'Double-click to rename'} onDoubleClick={() => setEditingTitle(scenario.title)}><GitBranch size={15} />{scenario.title}</strong>
-                )}
-                <span className={`scenario-flow-count-badge status-${scenario.graphState?.ended ? 'done' : scenario.enabled === false ? 'paused' : 'running'}`}>{status}</span>
-                <span className="scenario-flow-count-badge">{zh ? `${graph.nodes.length} 个节点` : `${graph.nodes.length} nodes`}</span>
-                {issues.length > 0 && (
-                  <span className={`scenario-flow-count-badge ${errorCount ? 'error' : 'warning'}`}>
-                    {errorCount ? (zh ? `${errorCount} 个错误` : `${errorCount} errors`) : ''}{errorCount && warningCount ? ' · ' : ''}{warningCount ? (zh ? `${warningCount} 个提醒` : `${warningCount} warnings`) : ''}
-                  </span>
-                )}
-                {scenario.outcomeId && <span className="scenario-flow-lane-outcome">{scenario.outcomeLocked ? '🔒 ' : ''}{zh ? '结局' : 'Outcome'} · {scenario.outcomeId}</span>}
-              </>
-            ) : (
-              <>
-                <strong><GitBranch size={15} />{zh ? '剧情流程图' : 'Storyline Graph'}</strong>
-                <span className="scenario-flow-count-badge">{zh ? '0 个节点' : '0 nodes'}</span>
-              </>
+            <button
+              type="button"
+              className="scenario-rail-toggle"
+              title={sidebarOpen ? (zh ? '收起左侧大纲与组件栏' : 'Collapse sidebar') : (zh ? '展开左侧大纲与组件栏' : 'Expand sidebar')}
+              onClick={() => setSidebarOpen((open) => !open)}
+            >
+              {sidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+            </button>
+            <strong><GitBranch size={15} />{zh ? '剧情总图' : 'Story Graph'}</strong>
+            <span className="scenario-flow-count-badge">{zh ? `${scenarios.length} 条线 · ${totalNodes} 节点` : `${scenarios.length} lines · ${totalNodes} nodes`}</span>
+            {(totalErrors > 0 || totalWarnings > 0) && (
+              <span className={`scenario-flow-count-badge ${totalErrors ? 'error' : 'warning'}`}>
+                {totalErrors ? (zh ? `${totalErrors} 个错误` : `${totalErrors} errors`) : ''}
+                {totalErrors && totalWarnings ? ' · ' : ''}
+                {totalWarnings ? (zh ? `${totalWarnings} 个提醒` : `${totalWarnings} warnings`) : ''}
+              </span>
             )}
           </div>
+
           <div className="scenario-flow-primary-actions">
-            <button type="button" onClick={onAddScenario}><Plus size={13} />{zh ? '新建剧情线' : 'New line'}</button>
-            {scenario && (
-              <>
-                <button type="button" onClick={onToggleEnabled}>
-                  {scenario.enabled === false ? <Play size={13} /> : <Pause size={13} />}
-                  {scenario.enabled === false ? (zh ? '启用' : 'Enable') : (zh ? '暂停' : 'Pause')}
-                </button>
-                <button type="button" title={confirmRestart ? (zh ? '再次点击确认：进度清零' : 'Click again to reset progress') : (zh ? '从头开始' : 'Restart')}
-                  onClick={() => {
-                    if (!confirmRestart && scenario.graphState && !scenario.graphState.ended) { setConfirmRestart(true); return }
-                    setConfirmRestart(false)
-                    onRestart()
-                  }}>
-                  <RotateCcw size={13} />{confirmRestart ? (zh ? '确认重开' : 'Confirm') : (zh ? '重开' : 'Restart')}
-                </button>
-              </>
+            {scenarios.length > 1 && (
+              <div className="scenario-xlink-segment" role="group" aria-label={zh ? '跨线依赖显示' : 'Cross-line links'}>
+                <span className="scenario-xlink-label" title={zh ? `共检测到 ${allCrossLinks.length} 条跨剧情线依赖` : `${allCrossLinks.length} cross-storyline dependencies`}>
+                  <Link2 size={12} />{zh ? '跨线' : 'Links'}{allCrossLinks.length > 0 ? ` (${allCrossLinks.length})` : ''}
+                </span>
+                {(['off', 'focus', 'all'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={crossLinksMode === mode ? 'active' : ''}
+                    onClick={() => setCrossLinksMode(mode)}
+                  >
+                    {mode === 'off' ? (zh ? '关' : 'Off') : mode === 'focus' ? (zh ? '聚焦' : 'Focus') : (zh ? '全部' : 'All')}
+                  </button>
+                ))}
+              </div>
             )}
+            <button
+              type="button"
+              disabled={scenarios.length === 0}
+              title={hasAnyCustomLane
+                ? (zh ? '整理所有节点并将自由拖拽的泳道重新纵向对齐' : 'Auto-layout every storyline and stack all swimlanes vertically')
+                : (zh ? '自动整理所有剧情线布局' : 'Auto-layout all storylines')}
+              onClick={onResetAllLanesLayout}
+            >
+              <LayoutGrid size={13} />{zh ? '全部整理' : 'Tidy all'}
+            </button>
+            <button type="button" onClick={onAddScenario}><Plus size={13} />{zh ? '新建剧情线' : 'New line'}</button>
             <button type="button" className="scenario-flow-cta" disabled={!canContinueStory} onClick={onContinueStory}><Play size={13} />{zh ? '进入剧情对话' : 'Dialogue'}</button>
-            {scenario && (
+            {activeScenario && (
               <button type="button" className={`scenario-inspector-toggle${inspectorOpen ? ' active' : ''}`} onClick={onToggleInspector}>
                 {inspectorOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}{zh ? '属性' : 'Inspector'}
               </button>
             )}
           </div>
         </div>
-        <div className="scenario-flow-subbar">
-          <div className="scenario-flow-tool-group" role="group" aria-label={zh ? '画布视图' : 'Canvas view'}>
-            <button type="button" title={zh ? '缩小' : 'Zoom out'} disabled={zoom <= 0.4} onClick={() => setZoom((value) => Math.max(0.4, Number((value - 0.1).toFixed(2))))}><Minus size={13} /></button>
-            <button type="button" className="scenario-flow-zoom" onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
-            <button type="button" title={zh ? '放大' : 'Zoom in'} disabled={zoom >= 1.6} onClick={() => setZoom((value) => Math.min(1.6, Number((value + 0.1).toFixed(2))))}><Plus size={13} /></button>
-            <button type="button" onClick={() => {
-              const width = viewportRef.current?.clientWidth ?? 800
-              setZoom(Math.max(0.4, Math.min(1, Number(((width - 24) / bounds.width).toFixed(2)))))
-            }}><Maximize2 size={13} />{zh ? '适配' : 'Fit'}</button>
-            <span className="scenario-flow-divider" aria-hidden="true" />
-            <button type="button" disabled={!scenario || graph.nodes.length === 0} title={zh ? '从左到右分层整理；连回去的线画成弧线' : 'Layered layout, left to right'} onClick={() => onChangeGraph(moveGraphNodes(graph, layoutScenarioGraph(graph)))}><LayoutGrid size={13} />{zh ? '自动整理' : 'Auto layout'}</button>
-            <button type="button" disabled={!scenario} onClick={addGroup}><FolderPlus size={13} />{zh ? '分组' : 'Group'}</button>
-          </div>
-          <div className="scenario-flow-tool-group" role="group" aria-label={zh ? '选中节点操作' : 'Selected node'}>
-            {onPlaytestNode && <button type="button" disabled={!nodeById.has(selectedNodeId)} onClick={() => onPlaytestNode(selectedNodeId)}><Play size={13} />{zh ? '从此试演' : 'Playtest'}</button>}
-            <button type="button" disabled={!nodeById.has(selectedNodeId)} onClick={duplicateSelection}><Copy size={13} />{zh ? '复制' : 'Duplicate'}</button>
-            <button type="button" className="danger" disabled={!nodeById.has(selectedNodeId) && !selectedEdgeId} onClick={deleteSelection}><Trash2 size={13} />{selectedEdgeId ? (zh ? '断开连线' : 'Disconnect') : (zh ? '删除' : 'Delete')}</button>
-          </div>
-        </div>
       </header>
 
-      <div className="scenario-graph-body">
-        <nav className="scenario-graph-palette" aria-label={zh ? '节点面板' : 'Node palette'}>
-          <small>{zh ? '点击：接在选中节点后；拖到画布：放在那里' : 'Click: add after the selected node · drag onto the canvas'}</small>
-          {graphNodeKinds.map((kind) => (
-            <button type="button" key={kind} className={`scenario-graph-palette-item kind-${kind}`} disabled={kind === 'start' && hasStart} onPointerDown={startPaletteDrag(kind)}>
-              <i aria-hidden="true" />{graphNodeKindLabel(kind, zh)}
-            </button>
-          ))}
-        </nav>
-
-        <div
-          ref={viewportRef}
-          className="scenario-flow-viewport scenario-graph-viewport"
-          tabIndex={0}
-          onPointerDown={startPan}
-          onDoubleClick={(event) => {
-            if ((event.target as HTMLElement).closest('.scenario-graph-node, .scenario-flow-group, .scenario-graph-create-menu')) return
-            setCreateMenu({ at: clientToCanvas(event.clientX, event.clientY) })
-          }}
-          onKeyDown={(event) => {
-            if ((event.target as HTMLElement).closest('input, textarea, select')) return
-            if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelection() }
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelection() }
-            if (event.key === 'Escape') { setCreateMenu(null); setSelectedEdgeId(null) }
-          }}
-        >
-          {scenario && graph.nodes.length === 0 ? (
-            <div className="scenario-flow-empty">
-              <BookOpen size={28} />
-              <strong>{zh ? '这条剧情线还没有节点' : 'This storyline has no nodes'}</strong>
-              <p>{zh ? '从左侧面板先放一个「开始」节点。' : 'Start with a Start node from the palette.'}</p>
-            </div>
-          ) : null}
-          <div ref={canvasRef} className="scenario-flow-canvas scenario-graph-canvas" style={{ width: bounds.width, height: bounds.height, zoom }}>
-            {groups.map((group) => (
-              <div key={group.id} className={`scenario-flow-group color-${group.color}`} style={{ left: group.x, top: group.y, width: group.width, height: group.height }}>
-                <div className="scenario-flow-group-header" onPointerDown={startGroupDrag(group)}>
-                  {editingGroupId === group.id ? (
-                    <input className="scenario-flow-inline-input" autoFocus value={editingGroupTitle}
-                      onChange={(event) => setEditingGroupTitle(event.target.value)}
-                      onBlur={() => { if (editingGroupTitle.trim()) onUpdateGroups(groups.map((item) => item.id === group.id ? { ...item, title: editingGroupTitle.trim() } : item)); setEditingGroupId(null) }}
-                      onKeyDown={(event) => { if (event.key === 'Enter') (event.target as HTMLInputElement).blur(); if (event.key === 'Escape') setEditingGroupId(null) }} />
-                  ) : (
-                    <strong onDoubleClick={(event) => { event.stopPropagation(); setEditingGroupId(group.id); setEditingGroupTitle(group.title) }}>{group.title}</strong>
-                  )}
-                  <div className="scenario-flow-group-tools">
-                    <button type="button" className={`scenario-flow-color-dot color-${group.color}`} title={zh ? '切换颜色' : 'Cycle color'}
-                      onClick={() => onUpdateGroups(groups.map((item) => item.id === group.id ? { ...item, color: GROUP_COLORS[(GROUP_COLORS.indexOf(item.color) + 1) % GROUP_COLORS.length] } : item))} />
-                    <button type="button" title={zh ? '删除分组框' : 'Delete group'} onClick={() => onUpdateGroups(groups.filter((item) => item.id !== group.id))}><X size={12} /></button>
+      <div className="scenario-graph-body scenario-unified-body">
+        {sidebarOpen && (
+          <aside className="scenario-unified-rail" aria-label={zh ? '剧情线大纲与节点面板' : 'Storyline outline and node palette'}>
+            <section className="scenario-outline-section">
+              <header>
+                <span>{zh ? `剧情线 (${scenarios.length})` : `Storylines (${scenarios.length})`}</span>
+                {scenarios.length > 1 && (
+                  <button type="button" className="scenario-outline-solo" onClick={toggleSoloOrExpandAll}>
+                    {expandedLaneCount > 1 ? (zh ? '仅看当前' : 'Solo') : (zh ? '全部展开' : 'Expand all')}
+                  </button>
+                )}
+              </header>
+              <div className="scenario-outline-list">
+                {scenarios.length === 0 && (
+                  <p className="scenario-outline-empty">{zh ? '还没有剧情线' : 'No storylines yet'}</p>
+                )}
+                {outlineSections.map((section) => (
+                  <div key={section.key} className="scenario-outline-group">
+                    {section.title && <small className="scenario-outline-group-title">{section.title}</small>}
+                    {section.lanes.map((lane) => {
+                      const item = lane.scenario
+                      const issues = issuesByScenarioId[item.id] ?? []
+                      const errors = issues.filter((issue) => issue.severity === 'error').length
+                      const runningTokens = item.graphState?.tokens.length ?? 0
+                      const selected = item.id === activeScenario?.id
+                      return (
+                        <div
+                          key={item.id}
+                          className={`scenario-outline-item accent-${lane.accent}${selected ? ' selected' : ''}${item.enabled === false ? ' paused' : ''}${lane.collapsed ? ' collapsed' : ''}`}
+                          onMouseEnter={() => setHoveredTarget({ scenarioId: item.id })}
+                          onMouseLeave={() => setHoveredTarget(null)}
+                        >
+                          <button
+                            type="button"
+                            className="scenario-outline-chevron"
+                            title={lane.collapsed ? (zh ? '展开泳道' : 'Expand swimlane') : (zh ? '折叠泳道' : 'Collapse swimlane')}
+                            onClick={() => toggleLaneCollapsed(item.id)}
+                          >
+                            {lane.collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="scenario-outline-main"
+                            onClick={() => {
+                              setCollapsedIds((current) => {
+                                if (!current.has(item.id)) return current
+                                const next = new Set(current)
+                                next.delete(item.id)
+                                return next
+                              })
+                              onSelectScenario(item.id)
+                              window.setTimeout(() => scrollToLaneOrNode(item.id), 20)
+                            }}
+                          >
+                            <i className="scenario-outline-dot" aria-hidden="true" />
+                            <span className="scenario-outline-name" title={item.title}>{item.title}</span>
+                            {runningTokens > 0 && <b className="scenario-outline-token-dot" title={zh ? '正在等待/执行' : 'Active token'} />}
+                            {errors > 0 && <b className="scenario-outline-error-dot" title={zh ? `${errors} 个错误` : `${errors} errors`}>{errors}</b>}
+                            <em className="scenario-outline-count">{item.graph.nodes.length}</em>
+                          </button>
+                        </div>
+                      )
+                    })}
                   </div>
-                </div>
-                <div className="scenario-flow-group-resize" aria-hidden="true" onPointerDown={startGroupResize(group)} />
+                ))}
               </div>
-            ))}
+            </section>
 
-            <svg width={bounds.width} height={bounds.height} aria-hidden="true">
-              <defs>
-                <marker id="scenario-graph-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" /></marker>
-              </defs>
-              {edges.map(({ edge, d, className }) => (
-                <g key={edge.id} className={`scenario-graph-edge ${className}${edge.id === selectedEdgeId ? ' selected' : ''}`}>
-                  <path className="hit" d={d} onPointerDown={(event) => {
-                    event.stopPropagation()
-                    setSelectedEdgeId(edge.id === selectedEdgeId ? null : edge.id)
-                    setCreateMenu(null)
-                  }} />
-                  <path className="line" d={d} markerEnd="url(#scenario-graph-arrow)" />
-                </g>
-              ))}
-              {connecting && (
-                <path className="scenario-graph-connecting" d={edgePath(connecting.start, connecting.current, Math.max(connecting.start.y, connecting.current.y) + 40).d} />
-              )}
-            </svg>
-
-            {selectedEdge && (
-              <div className="scenario-graph-edge-pill" style={{ left: selectedEdge.mid.x, top: selectedEdge.mid.y }}>
-                <span>{nodeById.get(selectedEdge.edge.from.nodeId)?.title || selectedEdge.edge.from.nodeId} → {nodeById.get(selectedEdge.edge.to)?.title || selectedEdge.edge.to}</span>
-                <button type="button" title={zh ? '断开此连线' : 'Disconnect'} onClick={() => { onChangeGraph(disconnectGraphEdge(graph, selectedEdge.edge.id)); setSelectedEdgeId(null) }}><X size={11} /></button>
-              </div>
-            )}
-
-            {graph.nodes.map((node) => <GraphNodeCard
-              key={node.id}
-              node={node}
-              position={positions[node.id]}
-              texts={graphNodeRowTexts(node, textContext)}
-              zh={zh}
-              selected={node.id === selectedNodeId}
-              dropTarget={connecting?.hoverId === node.id}
-              canDrop={connecting ? canConnectGraph(graph, connecting.from, node.id) : false}
-              issues={issuesByNode.get(node.id) ?? []}
-              tokens={tokensByNode.get(node.id) ?? []}
-              runCount={runCounts[node.id] ?? 0}
-              elapsedSeconds={elapsedSeconds}
-              connectedPorts={new Set(graph.edges.filter((edge) => edge.from.nodeId === node.id).map((edge) => edge.from.port))}
-              onPointerDown={startNodeDrag(node.id)}
-              onStartConnect={(port) => startConnect({ nodeId: node.id, port })}
-            />)}
-
-            {createMenu && (
-              <div className="scenario-graph-create-menu" style={{ left: createMenu.at.x, top: createMenu.at.y }} onPointerDown={(event) => event.stopPropagation()}>
-                <strong>{createMenu.from ? (zh ? '接什么节点？' : 'Connect to…') : (zh ? '新建节点' : 'New node')}</strong>
-                {graphNodeKinds.filter((kind) => kind !== 'start' || (!createMenu.from && !hasStart)).map((kind) => (
-                  <button type="button" key={kind} className={`kind-${kind}`} onClick={() => createNodeAt(kind, createMenu.at, createMenu.from)}>
+            <section className="scenario-palette-section" aria-label={zh ? '节点面板' : 'Node palette'}>
+              <header>
+                <span>{zh ? '添加节点' : 'Add node'}</span>
+                <small>{zh ? '点击接入 · 拖入任意泳道' : 'Click or drag to any lane'}</small>
+              </header>
+              <div className="scenario-palette-grid">
+                {graphNodeKinds.map((kind) => (
+                  <button
+                    type="button"
+                    key={kind}
+                    className={`scenario-graph-palette-item kind-${kind}`}
+                    disabled={kind === 'start' && allScenariosHaveStart}
+                    title={kind === 'start' && activeScenarioHasStart
+                      ? (allScenariosHaveStart
+                        ? (zh ? '所有剧情线都已有开始节点' : 'Every storyline already has a Start node')
+                        : (zh ? '当前剧情线已有开始节点（可拖到其他缺开始节点的泳道）' : 'Active storyline already has a Start node (drag onto another lane without one)'))
+                      : (zh ? '点击接在选中节点后，或拖到画布任意泳道' : 'Click to attach, or drag onto any swimlane')}
+                    onPointerDown={startPaletteDrag(kind)}
+                  >
                     <i aria-hidden="true" />{graphNodeKindLabel(kind, zh)}
                   </button>
                 ))}
-                <button type="button" className="cancel" onClick={() => setCreateMenu(null)}>{zh ? '取消' : 'Cancel'}</button>
               </div>
-            )}
+            </section>
+          </aside>
+        )}
+
+        <div className="scenario-unified-stage">
+          <div
+            ref={viewportRef}
+            className={`scenario-flow-viewport scenario-graph-viewport${isPanning ? ' is-panning' : ''}${isOverview ? ' is-overview' : ''}`}
+            tabIndex={0}
+            onPointerDown={startPan}
+            onDoubleClick={(event) => {
+              if ((event.target as HTMLElement).closest('.scenario-graph-node, .scenario-flow-group, .scenario-swimlane-header, .scenario-graph-create-menu, button, input')) return
+              if (scenarios.length === 0) {
+                onAddScenario()
+                return
+              }
+              const globalAt = clientToCanvas(event.clientX, event.clientY)
+              const targetLane = findSwimlaneAtPoint(layout.lanes, globalAt) ?? (activeScenario ? layout.laneById.get(activeScenario.id) : undefined)
+              if (!targetLane || targetLane.collapsed) return
+              setCreateMenu({ scenarioId: targetLane.scenario.id, localAt: toLaneLocalPoint(targetLane, globalAt), globalAt })
+            }}
+            onKeyDown={(event) => {
+              if ((event.target as HTMLElement).closest('input, textarea, select')) return
+              if (event.key === 'Delete' || event.key === 'Backspace') { event.preventDefault(); deleteSelection() }
+              if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); duplicateSelection() }
+              if (event.key === 'Escape') { setCreateMenu(null); setSelectedEdge(null); setConfirmDeleteId(null); setConfirmRestartId(null) }
+            }}
+          >
+            <div ref={canvasRef} className="scenario-flow-canvas scenario-graph-canvas" style={{ width: layout.bounds.width, height: layout.bounds.height, zoom }}>
+                {layout.lanes.map((lane) => {
+                  const item = lane.scenario
+                  const selected = item.id === activeScenario?.id
+                  const status = storylineStatusInfo(item, zh)
+                  const laneIssues = issuesByScenarioId[item.id] ?? []
+                  const laneErrors = laneIssues.filter((issue) => issue.severity === 'error').length
+                  const laneWarnings = laneIssues.length - laneErrors
+                  const isEditingThisTitle = editingTitle?.scenarioId === item.id
+                  const confirmingRestart = confirmRestartId === item.id
+                  const confirmingDelete = confirmDeleteId === item.id
+                  const locationText = storylineLocationSummary(item, zh)
+
+                  return (
+                    <section
+                      key={item.id}
+                      className={`scenario-swimlane accent-${lane.accent}${selected ? ' selected' : ''}${item.enabled === false ? ' paused' : ''}${lane.collapsed ? ' collapsed' : ''}${lane.hasCustomPosition ? ' custom-pos' : ''}`}
+                      style={{ left: lane.x, top: lane.y, width: lane.width, height: lane.height }}
+                      aria-label={item.title}
+                      onMouseEnter={() => setHoveredTarget((current) => current?.nodeId ? current : { scenarioId: item.id })}
+                      onMouseLeave={() => setHoveredTarget((current) => current?.scenarioId === item.id && !current.nodeId ? null : current)}
+                    >
+                      <header className="scenario-swimlane-header" onPointerDown={startLaneDrag(lane)}>
+                        <div className="scenario-swimlane-header-sticky">
+                          <span className="scenario-swimlane-grip" title={zh ? '拖动标题栏可自由移动泳道位置' : 'Drag header to reposition swimlane freely'}>
+                            <GripVertical size={13} />
+                          </span>
+                          <button
+                            type="button"
+                            className="scenario-swimlane-collapse"
+                            title={lane.collapsed ? (zh ? '展开泳道' : 'Expand swimlane') : (zh ? '折叠泳道' : 'Collapse swimlane')}
+                            onClick={() => toggleLaneCollapsed(item.id)}
+                          >
+                            {lane.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                          </button>
+
+                          {isEditingThisTitle ? (
+                            <input
+                              className="scenario-flow-inline-input"
+                              autoFocus
+                              value={editingTitle.value}
+                              onChange={(event) => setEditingTitle({ scenarioId: item.id, value: event.target.value })}
+                              onBlur={() => {
+                                if (editingTitle.value.trim()) onRenameScenario(item.id, editingTitle.value.trim())
+                                setEditingTitle(null)
+                              }}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  if (editingTitle.value.trim()) onRenameScenario(item.id, editingTitle.value.trim())
+                                  setEditingTitle(null)
+                                }
+                                if (event.key === 'Escape') setEditingTitle(null)
+                              }}
+                            />
+                          ) : (
+                            <strong
+                              className="scenario-swimlane-title"
+                              title={zh ? '双击改名 · 拖动移动泳道' : 'Double-click to rename · drag to move'}
+                              onDoubleClick={(event) => {
+                                event.stopPropagation()
+                                setEditingTitle({ scenarioId: item.id, value: item.title })
+                              }}
+                            >
+                              {item.title}
+                            </strong>
+                          )}
+
+                          <span className={`scenario-flow-count-badge status-${status.tone}`}>{status.label}</span>
+                          <span className="scenario-swimlane-meta">{zh ? `${item.graph.nodes.length} 节点` : `${item.graph.nodes.length}`}</span>
+                          {laneIssues.length > 0 && (
+                            <span className={`scenario-flow-count-badge ${laneErrors ? 'error' : 'warning'}`}>
+                              {laneErrors ? (zh ? `${laneErrors} 错` : `${laneErrors}E`) : ''}
+                              {laneErrors && laneWarnings ? '·' : ''}
+                              {laneWarnings ? (zh ? `${laneWarnings} 警` : `${laneWarnings}W`) : ''}
+                            </span>
+                          )}
+                          {item.outcomeId && (
+                            <span className="scenario-flow-lane-outcome">
+                              {item.outcomeLocked ? '🔒 ' : ''}{item.outcomeId}
+                            </span>
+                          )}
+                          {lane.collapsed && <small className="scenario-swimlane-where">{locationText}</small>}
+
+                          <div className="scenario-swimlane-actions" onPointerDown={(event) => event.stopPropagation()}>
+                            {lane.hasCustomPosition && (
+                              <button
+                                type="button"
+                                className="scenario-swimlane-snap"
+                                title={zh ? '恢复默认纵向堆叠位置' : 'Snap back into vertical stack'}
+                                onClick={() => onMoveScenarioLane(item.id, undefined)}
+                              >
+                                <Layers size={12} />{zh ? '归位' : 'Stack'}
+                              </button>
+                            )}
+                            {!lane.collapsed && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={item.graph.nodes.length === 0}
+                                  title={zh ? '自动整理本条剧情线节点' : 'Auto-layout this storyline'}
+                                  onClick={() => onChangeScenarioGraph(item.id, moveGraphNodes(item.graph, layoutScenarioGraph(item.graph)))}
+                                >
+                                  <LayoutGrid size={12} />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={zh ? '在此泳道添加章节分组框' : 'Add chapter group'}
+                                  onClick={() => addGroupToLane(item.id)}
+                                >
+                                  <FolderPlus size={12} />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              title={item.enabled === false ? (zh ? '启用剧情线' : 'Enable storyline') : (zh ? '暂停剧情线' : 'Pause storyline')}
+                              onClick={() => onToggleScenarioEnabled(item.id)}
+                            >
+                              {item.enabled === false ? <Play size={12} /> : <Pause size={12} />}
+                            </button>
+                            <button
+                              type="button"
+                              className={confirmingRestart ? 'confirming' : ''}
+                              title={confirmingRestart ? (zh ? '再次点击确认重开（进度清零）' : 'Click again to reset progress') : (zh ? '从头重开' : 'Restart')}
+                              onClick={() => {
+                                if (!confirmingRestart && item.graphState && !item.graphState.ended) {
+                                  setConfirmRestartId(item.id)
+                                  setConfirmDeleteId(null)
+                                  return
+                                }
+                                setConfirmRestartId(null)
+                                onRestartScenario(item.id)
+                              }}
+                            >
+                              <RotateCcw size={12} />{confirmingRestart ? (zh ? '确认' : 'OK') : null}
+                            </button>
+                            <button
+                              type="button"
+                              title={zh ? '复制剧情线' : 'Duplicate storyline'}
+                              onClick={() => onDuplicateScenario(item.id)}
+                            >
+                              <Copy size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              title={zh ? '剧情线设置（名称、区域、战役组、校验）' : 'Storyline settings'}
+                              onClick={() => onSelectScenario(item.id, true)}
+                            >
+                              <Settings2 size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`danger${confirmingDelete ? ' confirming' : ''}`}
+                              title={confirmingDelete ? (zh ? '再次点击确认删除' : 'Click again to delete') : (zh ? '删除剧情线' : 'Delete storyline')}
+                              onClick={() => {
+                                if (!confirmingDelete) {
+                                  setConfirmDeleteId(item.id)
+                                  setConfirmRestartId(null)
+                                  return
+                                }
+                                setConfirmDeleteId(null)
+                                onDeleteScenario(item.id)
+                              }}
+                            >
+                              <Trash2 size={12} />{confirmingDelete ? (zh ? '确认删' : 'Sure?') : null}
+                            </button>
+                          </div>
+                        </div>
+                      </header>
+
+                      {!lane.collapsed && item.graph.nodes.length === 0 && (
+                        <div className="scenario-swimlane-empty">
+                          {zh ? '从左侧拖入「开始」节点，或双击此处添加节点' : 'Drag a Start node here, or double-click to add a node'}
+                        </div>
+                      )}
+                    </section>
+                  )
+                })}
+
+                {layout.lanes.map((lane) => lane.collapsed ? null : lane.groups.map((group) => {
+                  const isEditingThisGroup = editingGroup?.scenarioId === lane.scenario.id && editingGroup.groupId === group.id
+                  return (
+                    <div
+                      key={`${lane.scenario.id}:${group.id}`}
+                      className={`scenario-flow-group color-${group.color}`}
+                      style={{
+                        left: lane.bodyOriginX + group.x,
+                        top: lane.bodyOriginY + group.y,
+                        width: group.width,
+                        height: group.height,
+                      }}
+                    >
+                      <div className="scenario-flow-group-header" onPointerDown={startGroupDrag(lane, group)}>
+                        {isEditingThisGroup ? (
+                          <input
+                            className="scenario-flow-inline-input"
+                            autoFocus
+                            value={editingGroup.value}
+                            onChange={(event) => setEditingGroup({ scenarioId: lane.scenario.id, groupId: group.id, value: event.target.value })}
+                            onBlur={() => {
+                              if (editingGroup.value.trim()) {
+                                onUpdateScenarioGroups(
+                                  lane.scenario.id,
+                                  lane.groups.map((item) => item.id === group.id ? { ...item, title: editingGroup.value.trim() } : item),
+                                )
+                              }
+                              setEditingGroup(null)
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+                              if (event.key === 'Escape') setEditingGroup(null)
+                            }}
+                          />
+                        ) : (
+                          <strong
+                            onDoubleClick={(event) => {
+                              event.stopPropagation()
+                              setEditingGroup({ scenarioId: lane.scenario.id, groupId: group.id, value: group.title })
+                            }}
+                          >
+                            {group.title}
+                          </strong>
+                        )}
+                        <div className="scenario-flow-group-tools">
+                          <button
+                            type="button"
+                            className={`scenario-flow-color-dot color-${group.color}`}
+                            title={zh ? '切换颜色' : 'Cycle color'}
+                            onClick={() => onUpdateScenarioGroups(
+                              lane.scenario.id,
+                              lane.groups.map((item) => item.id === group.id ? { ...item, color: GROUP_COLORS[(GROUP_COLORS.indexOf(item.color) + 1) % GROUP_COLORS.length] } : item),
+                            )}
+                          />
+                          <button
+                            type="button"
+                            title={zh ? '删除分组框' : 'Delete group'}
+                            onClick={() => onUpdateScenarioGroups(lane.scenario.id, lane.groups.filter((item) => item.id !== group.id))}
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="scenario-flow-group-resize" aria-hidden="true" onPointerDown={startGroupResize(lane, group)} />
+                    </div>
+                  )
+                }))}
+
+                <svg width={layout.bounds.width} height={layout.bounds.height} aria-hidden="true">
+                  <defs>
+                    <marker id="scenario-graph-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" /></marker>
+                    <marker id="scenario-xlink-arrow-clue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#d97706" /></marker>
+                    <marker id="scenario-xlink-arrow-stage" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#0284c7" /></marker>
+                    <marker id="scenario-xlink-arrow-outcome" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#9333ea" /></marker>
+                    <marker id="scenario-xlink-arrow-control" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#dc2626" /></marker>
+                  </defs>
+
+                  {renderedEdges.map(({ scenarioId, edge, d, className }) => {
+                    const isSelected = selectedEdge?.scenarioId === scenarioId && selectedEdge.edgeId === edge.id
+                    return (
+                      <g key={`${scenarioId}:${edge.id}`} className={`scenario-graph-edge ${className}${isSelected ? ' selected' : ''}`}>
+                        <path
+                          className="hit"
+                          d={d}
+                          onPointerDown={(event) => {
+                            event.stopPropagation()
+                            onSelectScenario(scenarioId)
+                            setSelectedEdge(isSelected ? null : { scenarioId, edgeId: edge.id })
+                            setCreateMenu(null)
+                          }}
+                        />
+                        <path className="line" d={d} markerEnd="url(#scenario-graph-arrow)" />
+                      </g>
+                    )
+                  })}
+
+                  {renderedCrossLinks.map(({ link, d }) => (
+                    <g key={link.id} className={`scenario-xlink kind-${link.kind}`}>
+                      <path className="line" d={d} markerEnd={`url(#scenario-xlink-arrow-${link.kind})`} />
+                    </g>
+                  ))}
+
+                  {connecting && (
+                    <path
+                      className={`scenario-graph-connecting${connecting.crossRefused ? ' refused' : ''}`}
+                      d={edgePath(connecting.start, connecting.current, Math.max(connecting.start.y, connecting.current.y) + 40).d}
+                    />
+                  )}
+                </svg>
+
+                {!isOverview && renderedCrossLinks.map(({ link, mid }) => (
+                  <span
+                    key={`${link.id}-pill`}
+                    className={`scenario-xlink-pill kind-${link.kind}`}
+                    style={{ left: mid.x, top: mid.y }}
+                  >
+                    {link.label}
+                  </span>
+                ))}
+
+                {connecting?.crossRefused && (
+                  <div className="scenario-xlink-refuse-toast" style={{ left: connecting.current.x + 14, top: connecting.current.y - 18 }}>
+                    {zh ? '不能直接跨剧情线连线；请使用线索或节点进度条件联动' : 'Cannot wire across storylines directly — link via clues or stage-status conditions'}
+                  </div>
+                )}
+
+                {selectedEdgeView && (
+                  <div className="scenario-graph-edge-pill" style={{ left: selectedEdgeView.mid.x, top: selectedEdgeView.mid.y }}>
+                    <span>{selectedEdgeView.fromLabel} → {selectedEdgeView.toLabel}</span>
+                    <button
+                      type="button"
+                      title={zh ? '断开此连线' : 'Disconnect'}
+                      onClick={() => {
+                        const target = scenarios.find((item) => item.id === selectedEdgeView.scenarioId)
+                        if (target) onChangeScenarioGraph(target.id, disconnectGraphEdge(target.graph, selectedEdgeView.edge.id))
+                        setSelectedEdge(null)
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                )}
+
+                {layout.lanes.map((lane) => {
+                  if (lane.collapsed) return null
+                  const item = lane.scenario
+                  const runCounts = item.graphState?.nodeRunCounts ?? {}
+                  return item.graph.nodes.map((node) => {
+                    const key = `${item.id}::${node.id}`
+                    const isDropTarget = connecting?.hover?.scenarioId === item.id && connecting.hover.nodeId === node.id
+                    const canDrop = connecting
+                      ? connecting.scenarioId === item.id && canConnectGraph(item.graph, connecting.from, node.id)
+                      : false
+                    return (
+                      <GraphNodeCard
+                        key={key}
+                        scenarioId={item.id}
+                        node={node}
+                        position={lane.globalPositions[node.id]}
+                        texts={graphNodeRowTexts(node, textContext)}
+                        zh={zh}
+                        overview={isOverview}
+                        selected={item.id === activeScenario?.id && node.id === selectedNodeId}
+                        dropTarget={isDropTarget}
+                        canDrop={canDrop}
+                        issues={issuesByNodeKey.get(key) ?? []}
+                        tokens={tokensByNodeKey.get(key) ?? []}
+                        runCount={runCounts[node.id] ?? 0}
+                        crossLinkCount={crossLinkCountByNodeKey.get(key) ?? 0}
+                        elapsedSeconds={elapsedSeconds}
+                        connectedPorts={new Set(item.graph.edges.filter((edge) => edge.from.nodeId === node.id).map((edge) => edge.from.port))}
+                        onPointerDown={startNodeDrag(lane, node.id)}
+                        onStartConnect={(port) => startConnect(lane, { nodeId: node.id, port })}
+                        onHover={(entering) => setHoveredTarget(entering ? { scenarioId: item.id, nodeId: node.id } : null)}
+                      />
+                    )
+                  })
+                })}
+
+                {createMenu && (() => {
+                  const target = scenarios.find((item) => item.id === createMenu.scenarioId)
+                  const laneHasStart = Boolean(target?.graph.nodes.some((node) => node.kind === 'start'))
+                  return (
+                    <div className="scenario-graph-create-menu" style={{ left: createMenu.globalAt.x, top: createMenu.globalAt.y }} onPointerDown={(event) => event.stopPropagation()}>
+                      <strong>{createMenu.from ? (zh ? '接什么节点？' : 'Connect to…') : (zh ? `新建节点 · ${target?.title ?? ''}` : `New node · ${target?.title ?? ''}`)}</strong>
+                      {graphNodeKinds.filter((kind) => kind !== 'start' || (!createMenu.from && !laneHasStart)).map((kind) => (
+                        <button type="button" key={kind} className={`kind-${kind}`} onClick={() => createNodeInLane(createMenu.scenarioId, kind, createMenu.localAt, createMenu.from)}>
+                          <i aria-hidden="true" />{graphNodeKindLabel(kind, zh)}
+                        </button>
+                      ))}
+                      <button type="button" className="cancel" onClick={() => setCreateMenu(null)}>{zh ? '取消' : 'Cancel'}</button>
+                    </div>
+                  )
+                })()}
+            </div>
           </div>
+
+          {scenarios.length > 0 && (
+            <div className="scenario-floating-controls" role="group" aria-label={zh ? '画布视图控制' : 'Canvas view controls'}>
+              <button type="button" title={zh ? '缩小' : 'Zoom out'} disabled={zoom <= 0.35} onClick={() => setZoom((value) => Math.max(0.35, Number((value - 0.1).toFixed(2))))}><Minus size={13} /></button>
+              <button type="button" className="scenario-flow-zoom" title={zh ? '重置为 100%' : 'Reset to 100%'} onClick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+              <button type="button" title={zh ? '放大' : 'Zoom in'} disabled={zoom >= 1.6} onClick={() => setZoom((value) => Math.min(1.6, Number((value + 0.1).toFixed(2))))}><Plus size={13} /></button>
+              <span className="scenario-flow-divider" aria-hidden="true" />
+              <button type="button" title={zh ? '适配整个画布' : 'Fit all swimlanes'} onClick={fitCanvas}><Maximize2 size={13} />{zh ? '适配' : 'Fit'}</button>
+              {activeScenario && (
+                <button type="button" title={zh ? '定位到当前选中的泳道' : 'Focus active swimlane'} onClick={() => scrollToLaneOrNode(activeScenario.id, selectedNodeId || undefined)}>
+                  <Crosshair size={13} />{zh ? '定位' : 'Focus'}
+                </button>
+              )}
+              {isOverview && <span className="scenario-overview-chip">{zh ? '概览态' : 'Overview'}</span>}
+            </div>
+          )}
+
+          {(selectedNodeObj || selectedEdgeView) && (
+            <div className="scenario-selection-pill" role="group" aria-label={zh ? '当前选中操作' : 'Selection actions'}>
+              <span className="scenario-selection-name">
+                {selectedNodeObj
+                  ? (selectedNodeObj.title || graphNodeKindLabel(selectedNodeObj.kind, zh))
+                  : `${selectedEdgeView?.fromLabel} → ${selectedEdgeView?.toLabel}`}
+              </span>
+              {selectedNodeObj && activeScenario && onPlaytestNode && (
+                <button type="button" onClick={() => onPlaytestNode(activeScenario, selectedNodeObj.id)}><Play size={12} />{zh ? '从此试演' : 'Playtest'}</button>
+              )}
+              {selectedNodeObj && (
+                <button type="button" onClick={duplicateSelection}><Copy size={12} />{zh ? '复制' : 'Duplicate'}</button>
+              )}
+              <button type="button" className="danger" onClick={deleteSelection}>
+                <Trash2 size={12} />{selectedEdgeView ? (zh ? '断开连线' : 'Disconnect') : (zh ? '删除' : 'Delete')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
       {paletteGhost && (
         <div className={`scenario-graph-palette-ghost kind-${paletteGhost.kind}`} style={{ left: paletteGhost.clientX + 8, top: paletteGhost.clientY + 8 }}>
           {graphNodeKindLabel(paletteGhost.kind, zh)}
@@ -607,28 +1392,50 @@ export const WorldScenarioGraphEditor = ({
 }
 
 const GraphNodeCard = ({
-  node, position, texts, zh, selected, dropTarget, canDrop, issues, tokens, runCount, elapsedSeconds, connectedPorts, onPointerDown, onStartConnect,
+  scenarioId,
+  node,
+  position,
+  texts,
+  zh,
+  overview,
+  selected,
+  dropTarget,
+  canDrop,
+  issues,
+  tokens,
+  runCount,
+  crossLinkCount,
+  elapsedSeconds,
+  connectedPorts,
+  onPointerDown,
+  onStartConnect,
+  onHover,
 }: {
+  scenarioId: string
   node: WorldScenarioGraphNode
-  position: Point
+  position: CanvasPoint
   texts: string[]
   zh: boolean
+  overview: boolean
   selected: boolean
   dropTarget: boolean
   canDrop: boolean
   issues: WorldScenarioValidationIssue[]
   tokens: NonNullable<WorldScenarioRuntime['graphState']>['tokens']
   runCount: number
+  crossLinkCount: number
   elapsedSeconds?: number
   connectedPorts: Set<string>
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   onStartConnect: (port: string) => (event: ReactPointerEvent<HTMLButtonElement>) => void
+  onHover: (entering: boolean) => void
 }) => {
   const size = graphNodeGeometry(node)
   const hasError = issues.some((issue) => issue.severity === 'error')
   const classes = [
     'scenario-graph-node',
     `kind-${node.kind}`,
+    overview ? 'overview' : '',
     selected ? 'selected' : '',
     tokens.length ? 'has-token' : '',
     dropTarget ? (canDrop ? 'drop-target' : 'drop-refused') : '',
@@ -637,15 +1444,21 @@ const GraphNodeCard = ({
   return (
     <div
       className={classes}
-      id={`scenario-graph-node-${node.id}`}
+      id={`scenario-graph-node-${scenarioId}-${node.id}`}
+      data-scenario-id={scenarioId}
       data-node-id={node.id}
       style={{ left: position.x, top: position.y, width: size.width, height: size.height }}
       onPointerDown={onPointerDown}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
     >
       {node.kind !== 'start' && <span className={`scenario-graph-input${dropTarget && canDrop ? ' active' : ''}`} style={{ top: size.inputY }} />}
       <header>
         <b>{graphNodeKindLabel(node.kind, zh)}</b>
         <strong title={node.title ?? node.id}>{node.title ?? ''}</strong>
+        {crossLinkCount > 0 && (
+          <em className="xlink" title={zh ? `${crossLinkCount} 条跨剧情线依赖` : `${crossLinkCount} cross-storyline link(s)`}>↗{crossLinkCount}</em>
+        )}
         {runCount > 0 && <em title={zh ? '通过次数' : 'Times passed'}>×{runCount}</em>}
         {issues.length > 0 && <em className={hasError ? 'error' : 'warning'} title={issues.map((issue) => issue.code).join(', ')}>!{issues.length}</em>}
       </header>
@@ -654,21 +1467,31 @@ const GraphNodeCard = ({
           {graphTokenStatusText(tokens[0], zh, elapsedSeconds)}{tokens.length > 1 ? ` ×${tokens.length}` : ''}
         </span>
       )}
-      {size.rows.map((row, index) => (
-        <div key={row.port ?? `row-${index}`} className={`scenario-graph-row${row.port ? ' has-port' : ''}${row.port && altPorts.has(row.port) ? ' alt' : ''}`}
-          style={{ top: row.y - graphNodeRowHeight / 2, height: graphNodeRowHeight }} title={texts[index]}>
-          <span>{texts[index]}</span>
-          {row.port && (
-            <button
-              type="button"
-              className={`scenario-graph-port${altPorts.has(row.port) ? ' alt' : ''}${connectedPorts.has(row.port) ? ' connected' : ''}`}
-              aria-label={zh ? `从「${texts[index]}」拖出连线` : `Drag a connection from "${texts[index]}"`}
-              title={zh ? '拖到节点上连接，拖到空白处新建' : 'Drag onto a node to connect, onto empty space to create'}
-              onPointerDown={onStartConnect(row.port)}
-            />
-          )}
+      {overview ? (
+        <div className="scenario-graph-overview-body" title={texts.join(' · ')}>
+          <strong>{node.title || texts[0] || graphNodeKindLabel(node.kind, zh)}</strong>
         </div>
-      ))}
+      ) : (
+        size.rows.map((row, index) => (
+          <div
+            key={row.port ?? `row-${index}`}
+            className={`scenario-graph-row${row.port ? ' has-port' : ''}${row.port && altPorts.has(row.port) ? ' alt' : ''}`}
+            style={{ top: row.y - graphNodeRowHeight / 2, height: graphNodeRowHeight }}
+            title={texts[index]}
+          >
+            <span>{texts[index]}</span>
+            {row.port && (
+              <button
+                type="button"
+                className={`scenario-graph-port${altPorts.has(row.port) ? ' alt' : ''}${connectedPorts.has(row.port) ? ' connected' : ''}`}
+                aria-label={zh ? `从「${texts[index]}」拖出连线` : `Drag a connection from "${texts[index]}"`}
+                title={zh ? '拖到节点上连接，拖到空白处新建' : 'Drag onto a node to connect, onto empty space to create'}
+                onPointerDown={onStartConnect(row.port)}
+              />
+            )}
+          </div>
+        ))
+      )}
     </div>
   )
 }
