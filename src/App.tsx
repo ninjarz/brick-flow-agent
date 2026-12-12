@@ -2489,7 +2489,12 @@ function App() {
             ? currentPlan.bricks.some((brick) => brick.id === target.id && (
                 !currentHidden.hiddenBrickIds.has(brick.id)
               ))
-            : false,
+            : target.kind === 'waypoint' && target.id.startsWith('point:')
+              ? (() => {
+                  const coords = target.id.slice('point:'.length).split(',').map(Number)
+                  return coords.length === 3 && coords.every(Number.isFinite)
+                })()
+              : false,
       'replace',
     )
     if (!result.ok) return false
@@ -4367,7 +4372,38 @@ function App() {
                 onStoryAction={(actionId) => {
                   const action = getWorldStoryActions(worldRef.current, planRef.current.structures).find(candidate => candidate.id === actionId)
                   if (!action || action.running || !issuePlayerWorldCommand(action.actorId, action.command)) return false
-                  setWorld(current => ({ ...current, paused: false }))
+                  if (action.companionCommands?.length) {
+                    setWorld((current) => {
+                      const currentPlan = planRef.current
+                      const currentHidden = createWorldHiddenTargetIndex(current.hiddenTargets, currentPlan.structures ?? [])
+                      let next = current
+                      for (const companion of action.companionCommands ?? []) {
+                        if (currentHidden.hiddenEntityIds.has(companion.entityId)) continue
+                        const issued = issueWorldEntityCommand(
+                          next,
+                          companion.entityId,
+                          companion.command,
+                          (target) => target.kind === 'entity'
+                            ? next.entities.some((entity) => entity.id === target.id && entity.health > 0 && !currentHidden.hiddenEntityIds.has(target.id))
+                            : target.kind === 'structure'
+                              ? (currentPlan.structures ?? []).some((structure) => structure.id === target.id && !currentHidden.hiddenStructureIds.has(structure.id))
+                              : target.kind === 'brick'
+                                ? currentPlan.bricks.some((brick) => brick.id === target.id && !currentHidden.hiddenBrickIds.has(brick.id))
+                                : target.kind === 'waypoint' && target.id.startsWith('point:')
+                                  ? (() => {
+                                      const coords = target.id.slice('point:'.length).split(',').map(Number)
+                                      return coords.length === 3 && coords.every(Number.isFinite)
+                                    })()
+                                  : false,
+                          'replace',
+                        )
+                        if (issued.ok) next = issued.world
+                      }
+                      return { ...next, paused: false }
+                    })
+                  } else {
+                    setWorld(current => ({ ...current, paused: false }))
+                  }
                   return true
                 }}
                 onAdvanceDialogue={(scenarioId) => setWorld(current => advanceWorldScenarioDialogue(current, scenarioId, { enableAi: llmConfigComplete, plan: planRef.current }))}

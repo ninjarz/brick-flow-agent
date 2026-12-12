@@ -6,10 +6,14 @@ export const useWorldSettings = (
   world: WorldState,
   editWorld: (updater: (current: WorldState) => WorldState) => void,
 ) => {
-  const scopeKey = getWorldSettingsScopeKey(world)
   const worldSettings = useMemo<WorldSettings>(
-    () => resolveWorldSettings({ planId: scopeKey, settings: world.settings }),
-    [scopeKey, world.settings],
+    () => resolveWorldSettings({
+      planId: world.planId,
+      scenarioAssetId: world.scenarioAssetId,
+      scenarios: world.scenarios,
+      settings: world.settings,
+    }),
+    [world.planId, world.scenarioAssetId, world.scenarios, world.settings],
   )
 
   const updateWorldSettings = useCallback((patch: Partial<WorldSettings>) => {

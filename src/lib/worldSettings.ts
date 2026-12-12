@@ -20,16 +20,27 @@ export const getWorldSettingsScopeKey = (world: { scenarioAssetId?: string; scen
   world.scenarioAssetId ?? world.scenarios?.[0]?.assetId ?? world.planId
 )
 
-export const loadWorldSettings = (scopeKey?: string): WorldSettings => {
-  if (!scopeKey) return defaultWorldSettings
+const hasStoryScenarios = (world: { scenarios?: Array<{ assetId?: string }> }) => (
+  (world.scenarios?.length ?? 0) > 0
+)
+
+export const loadWorldSettings = (
+  scopeKey?: string,
+  fallbackAutoOpenStoryDock = defaultWorldSettings.autoOpenStoryDock,
+): WorldSettings => {
+  const defaults: WorldSettings = {
+    ...defaultWorldSettings,
+    autoOpenStoryDock: fallbackAutoOpenStoryDock,
+  }
+  if (!scopeKey) return defaults
   const map = readSettingsMap()
   const entry = map[scopeKey]
-  if (!entry || typeof entry !== 'object') return defaultWorldSettings
+  if (!entry || typeof entry !== 'object') return defaults
   return {
-    autoOpenStoryDock: typeof entry.autoOpenStoryDock === 'boolean' ? entry.autoOpenStoryDock : defaultWorldSettings.autoOpenStoryDock,
-    gravityCollapseEnabled: typeof entry.gravityCollapseEnabled === 'boolean' ? entry.gravityCollapseEnabled : defaultWorldSettings.gravityCollapseEnabled,
-    showSpeechBubbles: typeof entry.showSpeechBubbles === 'boolean' ? entry.showSpeechBubbles : defaultWorldSettings.showSpeechBubbles,
-    showNameplates: typeof entry.showNameplates === 'boolean' ? entry.showNameplates : defaultWorldSettings.showNameplates,
+    autoOpenStoryDock: typeof entry.autoOpenStoryDock === 'boolean' ? entry.autoOpenStoryDock : defaults.autoOpenStoryDock,
+    gravityCollapseEnabled: typeof entry.gravityCollapseEnabled === 'boolean' ? entry.gravityCollapseEnabled : defaults.gravityCollapseEnabled,
+    showSpeechBubbles: typeof entry.showSpeechBubbles === 'boolean' ? entry.showSpeechBubbles : defaults.showSpeechBubbles,
+    showNameplates: typeof entry.showNameplates === 'boolean' ? entry.showNameplates : defaults.showNameplates,
   }
 }
 
@@ -40,7 +51,8 @@ export const resolveWorldSettings = (world: {
   settings?: WorldSettings
 }): WorldSettings => {
   const scopeKey = getWorldSettingsScopeKey(world)
-  const stored = loadWorldSettings(scopeKey)
+  const defaultAutoOpen = hasStoryScenarios(world)
+  const stored = loadWorldSettings(scopeKey, defaultAutoOpen)
   return {
     ...defaultWorldSettings,
     ...stored,

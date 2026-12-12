@@ -1,5 +1,5 @@
 import { orderWorldScenariosForEvaluation } from '../lib/worldScenarioScheduler'
-import { getWorldStoryActions } from '../lib/worldStoryActions'
+import { getWorldStoryActions, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
 import { graphActiveDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
 import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, TrendingUp, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
@@ -428,6 +428,9 @@ export const WorldStoryDock = ({
   const pendingScenario = world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'ai' || token.status === 'delay'),
   ))
+  const pendingTimer = storyActions.length === 0 && !dialogueScenario && !pendingScenario
+    ? getWorldStoryPendingTimer(world)
+    : undefined
   const dialogueIndex = dialogueEntry?.active?.lineIndex ?? 0
   const [actionError, setActionError] = useState('')
   const feedVersion = feed.reduce((total, item) => total + item.blocks.length, 0)
@@ -1112,10 +1115,13 @@ export const WorldStoryDock = ({
             </div>
             {onRestartStory && <button type="button" disabled={isDirectorThinking || isScenarioPlaying} onClick={onRestartStory}><RefreshCw size={12} />{locale === 'zh-CN' ? '重新挑战' : 'Play again'}</button>}
           </section>}
-          {(storyActions.length > 0 || dialogueScenario || pendingScenario) && <section className="world-story-actions" aria-label={locale === 'zh-CN' ? '当前可做' : 'Available actions'}>
+          {(storyActions.length > 0 || dialogueScenario || pendingScenario || pendingTimer) && <section className="world-story-actions" aria-label={locale === 'zh-CN' ? '当前可做' : 'Available actions'}>
             {pendingScenario && <span role="status">{graphPendingAi(pendingScenario)
               ? (locale === 'zh-CN' ? '正在构思回应…' : 'Preparing a response…')
               : (locale === 'zh-CN' ? '剧情行动执行中…' : 'Story actions are playing…')}</span>}
+            {pendingTimer && <span role="status">{locale === 'zh-CN'
+              ? `${pendingTimer.label}（约 ${pendingTimer.remainingSeconds} 秒后触发）…`
+              : `${pendingTimer.label} (in ~${pendingTimer.remainingSeconds}s)…`}</span>}
             {dialogueScenario && <>
               <span>{locale === 'zh-CN' ? `对话 ${dialogueIndex + 1}/${dialogueLines.length}` : `Dialogue ${dialogueIndex + 1}/${dialogueLines.length}`}</span>
               <button type="button" onClick={() => { shouldAutoScrollRef.current = true; onAdvanceDialogue(dialogueScenario.id) }}>
@@ -1130,7 +1136,7 @@ export const WorldStoryDock = ({
               }}>{!action.running ? action.label : action.command.type === 'move'
                 ? (locale === 'zh-CN' ? `${action.actorName}正前往${action.targetName}…` : `${action.actorName} is heading to ${action.targetName}…`)
                 : (locale === 'zh-CN' ? `${action.actorName}正在行动…` : `${action.actorName} is acting…`)}</button>)}
-            {world.paused && storyActions.some(action => action.running) && <button type="button" onClick={onResumeWorld}>{locale === 'zh-CN' ? '继续行动' : 'Resume action'}</button>}
+            {world.paused && (storyActions.some(action => action.running) || Boolean(pendingScenario) || Boolean(pendingTimer)) && <button type="button" onClick={onResumeWorld}>{locale === 'zh-CN' ? '继续行动' : 'Resume action'}</button>}
             {actionError && <span role="status">{actionError}</span>}
           </section>}
           <div className="world-story-composer">
