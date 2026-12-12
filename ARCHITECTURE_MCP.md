@@ -69,6 +69,8 @@ MCP 进程不监听网络，不读取当前项目，也不能改动画布；本�
 - **目前是选用已做好的重建方案，再用已有模块扩建空地。** MCP 不支持输入任意逐砖程序、改剧情图、替换任意现有房间，也不会直接写文件或覆盖编辑器。
 - 浏览器私有预览支持选场景和导入，但本地 stdio MCP 由本机工具启动。返回的完整场景较大；Agent 先看预览，确认方案后再导出。
 
+扩建版动线报告包括特洛伊残城门至桨船甲板、摩云洞议事厅，以及火焰山火墙未熄/已熄两种状态。报告检查的是建筑、地面和机关在指定状态下能否通行，不等于每条剧情分支或每种 NPC 行为都已试玩。要体验本轮修好的西游完整路线，请选扩建版；经典版保留了原有布局和剧情行为。
+
 ### 例：在伊塔卡王宫附近加一座青瓦凉亭
 
 先用 `inspect_scene_architecture` 找到王宫的结构 ID，再调用 `suggest_scene_sites`：
@@ -112,7 +114,9 @@ MCP 进程不监听网络，不读取当前项目，也不能改动画布；本�
 | 场景 | 地标 | 查询参数 |
 | --- | --- | --- |
 | 西游记 | 照月井 | `?scenario=scenario-journey-west-flaming-mountain&landmark=struct-xy-moonwell` |
+| 西游记 | 摩云洞 | `?scenario=scenario-journey-west-flaming-mountain&landmark=struct-moyun-cave` |
 | 西游记 | 火焰山口 | `?scenario=scenario-journey-west-flaming-mountain&landmark=struct-flaming-mountain-north` |
+| 奥德赛 | 特洛伊海岸 | `?scenario=scenario-odyssey-nostos&landmark=struct-troy-shore` |
 | 奥德赛 | 喀耳刻岛 | `?scenario=scenario-odyssey-nostos&landmark=struct-aeaea` |
 
 看完可从「地标导览」返回全景，或按「开始试演」走剧情。零件细节还在加载时，预览会先显示简模；「退出并还原」不更改原工程。
