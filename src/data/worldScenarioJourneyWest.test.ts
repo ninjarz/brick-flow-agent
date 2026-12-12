@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { brickById } from './basicBricks'
+import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
@@ -120,7 +121,20 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     const blockingIssues = getBlockingBuildPlanIssues(validateBuildPlan(plan))
     expect(blockingIssues).toEqual([])
     expect(plan.bricks.length).toBeGreaterThanOrEqual(1200)
-    expect(plan.bricks.length).toBeLessThanOrEqual(4000)
+    expect(plan.bricks.length).toBeLessThanOrEqual(8000)
+
+    // Ancient Temple & Banana-Leaf Cave are fully roofed and wired for top-down roof cutaway
+    const temple = plan.structures!.find((item) => item.id === 'struct-ancient-temple')!
+    const bananaCave = plan.structures!.find((item) => item.id === 'struct-banana-cave')!
+    expect(temple.roofBrickIds?.length ?? 0).toBeGreaterThan(80)
+    expect(bananaCave.roofBrickIds?.length ?? 0).toBeGreaterThan(60)
+
+    // Verify top-down auto-cutaway hides Temple roof when Wukong spawns inside, and restores full roof in 3rd person
+    const started = startWorldScenario(createJourneyWestScenario('zh-CN'))!
+    const wukong = started.world.entities.find((e) => e.autonomy.decisionKey === JOURNEY_WEST_ENTITY_IDS.wukong)!
+    const hiddenTopDown = getAutoHiddenRoofBrickIds(started.plan.structures, started.plan.bricks, started.world)
+    expect(hiddenTopDown.length).toBe(temple.roofBrickIds!.length)
+    expect(getAutoHiddenRoofBrickIds(started.plan.structures, started.plan.bricks, started.world, wukong.id)).toEqual([])
   })
 
   it('is 100% deterministic across repeated builds and provides localized zh-CN / en-US structures and 14 areas', () => {

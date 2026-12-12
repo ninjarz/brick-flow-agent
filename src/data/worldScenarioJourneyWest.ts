@@ -7,6 +7,13 @@
  * and exact bounding boxes matching Section 3.2.
  */
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
+import {
+  ARCH_BRICK_H,
+  ARCH_PLATE_H,
+  ArchitectureBuilder,
+  buildChineseGableRoof,
+  buildVaultedCaveRoof,
+} from '../lib/brickArchitecture'
 import type { Locale } from '../lib/i18n'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
@@ -43,10 +50,10 @@ const BRICK_H = 1.2
 const PLATE_H = 0.4
 
 export const JOURNEY_WEST_MAP_BOUNDS = {
-  minX: -54,
-  maxX: 54,
-  minZ: -38,
-  maxZ: 38,
+  minX: -64,
+  maxX: 68,
+  minZ: -52,
+  maxZ: 50,
 } as const
 
 export type JourneyWestStructureId =
@@ -80,9 +87,9 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
     id: 'struct-ancient-temple',
     nameZh: '白虎岭下古寺',
     nameEn: 'Ancient Temple Below White Bone Ridge',
-    descriptionZh: '重檐大雄宝殿与宏伟山门牌楼构成的古刹，供奉金身佛像，南门正对白虎岭山道。',
-    descriptionEn: 'A grand double-eaved mountain temple with a towering gatehouse where the pilgrims depart south.',
-    bounds: { minX: 32, maxX: 52, minZ: -36, maxZ: -18 },
+    descriptionZh: '36×34 超大尺度全封顶重檐歇山顶大雄宝殿，配飞檐翘角、红柱长廊、高窗采光、悬吊灯笼与步阶佛台。',
+    descriptionEn: 'A grand 36×34 double-eaved Chinese Main Hall with upturned golden eaves, vermilion colonnades, clerestory windows, hanging lanterns, and stepped Buddha sanctuary.',
+    bounds: { minX: 28, maxX: 64, minZ: -52, maxZ: -18 },
   },
   {
     id: 'struct-baihu-ridge',
@@ -121,9 +128,9 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
     id: 'struct-banana-cave',
     nameZh: '翠云山芭蕉洞',
     nameEn: 'Cuiyun Mountain Banana-Leaf Cave',
-    descriptionZh: '铁扇公主修行的巍峨石洞，高墙岩峰合围，北墙唯一洞口由芭蕉洞门封锁。',
-    descriptionEn: 'Princess Iron Fan’s towering enclosed cavern whose sole northern entrance is sealed by the Banana-Leaf Gate.',
-    bounds: { minX: 2, maxX: 22, minZ: 19, maxZ: 37 },
+    descriptionZh: '28×30 超大尺度全封顶翠云山双峰穹顶石窟，洞顶钟乳倒悬、绿意山脊层叠、阶梯高台居南，北口由芭蕉洞门封锁。',
+    descriptionEn: 'Princess Iron Fan’s 28×30 twin-peaked vaulted cavern with hanging stalactites, lush green mountain ridges, stone colonnades, and a stepped throne dais.',
+    bounds: { minX: 0, maxX: 28, minZ: 19, maxZ: 49 },
   },
   {
     id: 'struct-moyun-cave',
@@ -139,7 +146,7 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
     nameEn: 'Flaming Mountain (North Ridge)',
     descriptionZh: '纵贯北境边界的阶梯巍峨赤岩火山脉，高逾十四格，无任何缝隙可绕行。',
     descriptionEn: 'A towering terraced burning mountain range running unbroken to the northern map boundary.',
-    bounds: { minX: -14, maxX: -2, minZ: -38, maxZ: -6 },
+    bounds: { minX: -14, maxX: -2, minZ: -52, maxZ: -6 },
   },
   {
     id: 'struct-flaming-mountain-south',
@@ -147,7 +154,7 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
     nameEn: 'Flaming Mountain (South Ridge)',
     descriptionZh: '纵贯南境边界的阶梯巍峨赤岩火山脉，与北段合夹火焰山中央山口。',
     descriptionEn: 'A towering terraced burning mountain range running unbroken to the southern map boundary.',
-    bounds: { minX: -14, maxX: -2, minZ: 6, maxZ: 38 },
+    bounds: { minX: -14, maxX: -2, minZ: 6, maxZ: 50 },
   },
   {
     id: 'struct-fire-wall',
@@ -439,115 +446,141 @@ const addFullTree = (
 // ---------------------------------------------------------------------------
 // 13 grand, zero-floating structure builders
 
-/** ① 白虎岭下古寺: X[32,52] Z[-36,-18] (20x18), double-eaved Main Hall (14.0H) & grand South Gatehouse (12.4H). */
-const buildAncientTemple = () => {
-  const s = createBrickSink('temple')
-  // Full studded courtyard floor X[34,50] Z[-34,-20] (16x14) + south threshold X[40,44] Z[-20,-18]
-  s.plateStripX(34, 50, -34, -20, 0, 'tan')
-  s.place('plate-2x4', 'tan', 40, 0, -20, 0)
+/**
+ * ① 白虎岭下古寺（大雄宝殿）: X[28,64] Z[-52,-18] (36x34, 1,224 sq studs!), double-eaved palace roof (重檐歇山顶).
+ * Features a long red-carpeted central nave, 8 vermilion colonnade columns, high golden clerestory windows,
+ * grand 4-step stone stairway up to the elevated northern Buddha sanctuary, and 6 suspended interior lanterns.
+ */
+const buildAncientTemple = (): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
+  const b = new ArchitectureBuilder('temple')
+  // Expansive interior floor X[30,62] Z[-50,-20] with red ceremonial central aisle X[42,50] + south gateway X[39,45] Z[-20,-18]
+  b.plateFloor(30, 62, -50, -20, 0, (x) => (x >= 42 && x < 50 ? 'red' : 'tan'))
+  b.plateFloor(39, 45, -20, -18, 0, 'tan')
 
-  const templeWall2 = (_pos: number, layer: number, len: 2 | 4): { id: string; color: BrickColor } => ({
-    id: len === 4 ? 'brick-2x4' : 'brick-2x2',
-    color: layer === 0 ? 'gray' : layer === 5 ? 'red' : 'tan',
+  // Grand raised northern Buddha sanctuary platform X[36,56] Z[-50,-42] (y = 0.4 -> 2.0, 4 plates high)
+  for (let layer = 1; layer <= 4; layer += 1) {
+    b.plateFloor(36, 56, -50, -42, normalizeYStud(layer * ARCH_PLATE_H), layer === 4 ? 'tan' : 'gray')
+  }
+  // Walkable 4-step ceremonial staircase approaching the sanctuary Z[-42,-38] (0.4 rise per step)
+  b.stairs({
+    x0: 40,
+    z0: -42,
+    width: 12,
+    steps: 4,
+    climbDirection: '-z',
+    y0: ARCH_PLATE_H,
+    color: 'tan',
+    stepTrimColor: 'yellow',
   })
 
-  // Thick 2-stud perimeter walls (6 courses = 7.2 studs tall, 100% grounded)
-  // North Main Hall back wall X[32,52] Z[-36,-34]
-  s.wallX2(32, 52, -36, 0, 6, templeWall2)
-  // West wall X[32,34] Z[-34,-18] & East wall X[50,52] Z[-34,-18]
-  s.wallZ2(32, -34, -18, 0, 6, templeWall2)
-  s.wallZ2(50, -34, -18, 0, 6, templeWall2)
-  // South wall flanks leaving 4-stud main gate at X[40,44] Z[-20,-18]
-  s.wallX2(34, 40, -20, 0, 6, templeWall2)
-  s.wallX2(44, 50, -20, 0, 6, templeWall2)
+  // Tall 2-stud perimeter walls (10 courses = 12.0 studs interior headroom!) with golden clerestory windows
+  const wallCourses = 10
+  const wallTopY = normalizeYStud(wallCourses * ARCH_BRICK_H) // 12.0
+  const wallColor = (_pos: number, layer: number): BrickColor => (
+    layer === 0 ? 'gray' : layer >= 8 ? 'red' : 'tan'
+  )
 
-  // Grand South Gatehouse (X[34,50] Z[-20,-18], y = 7.2..12.4)
-  // Twin 6-stud arches 92950 spanning X[39,45] — both ends rest 1 full stud on the thick south walls!
-  s.place('hogwarts-ldraw-92950', 'lego-19', 39, 7.2, -20, 0)
-  s.place('hogwarts-ldraw-92950', 'lego-19', 39, 7.2, -19, 0)
-  // Solid side roof ledges on south wall tops at y = 7.2
-  s.place('brick-2x4', 'red', 35, 7.2, -20, 0)
-  s.place('brick-2x4', 'red', 45, 7.2, -20, 0)
-  s.place('slope-2x2', 'red', 32, 7.2, -20, 0)
-  s.place('slope-2x2', 'red', 50, 7.2, -20, 0)
-  // Gatehouse upper plate deck bridging X[36,48] Z[-20,-18] at y = 8.4 (locked onto arches & red piers)
-  s.place('plate-2x6', 'tan', 36, 8.4, -20, 0)
-  s.place('plate-2x6', 'tan', 42, 8.4, -20, 0)
-  // Gatehouse tiered red pavilion roof (y = 8.8..12.4)
-  s.place('slope-2x2', 'red', 36, 8.8, -20, 3)
-  s.place('brick-2x4', 'red', 38, 8.8, -20, 0)
-  s.place('brick-2x4', 'red', 42, 8.8, -20, 0)
-  s.place('slope-2x2', 'red', 46, 8.8, -20, 1)
-  s.place('slope-2x2', 'red', 39, 10.0, -20, 3)
-  s.place('cone-2x2', 'yellow', 41, 10.0, -20, 0)
-  s.place('slope-2x2', 'red', 43, 10.0, -20, 1)
-
-  // East & West wall red tile ridge caps (y = 7.2)
-  for (let z = -32; z <= -22; z += 4) {
-    s.place('slope-2x2', 'red', 32, 7.2, z, 3)
-    s.place('slope-2x2', 'red', 50, 7.2, z, 1)
+  // North back wall X[28,64] Z[-52,-50] with 4 high golden clerestory windows
+  b.wallSegment({
+    axis: 'x',
+    fixed: -52,
+    from: 28,
+    to: 64,
+    y0: 0,
+    courses: wallCourses,
+    thickness: 2,
+    color: wallColor,
+    openings: [
+      { from: 32, to: 36, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+      { from: 40, to: 44, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+      { from: 48, to: 52, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+      { from: 56, to: 60, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+    ],
+  })
+  // South front wall X[28,64] Z[-20,-18] with grand 6-stud south gateway X[39,45] (7.2H headroom) + side windows
+  b.wallSegment({
+    axis: 'x',
+    fixed: -20,
+    from: 28,
+    to: 64,
+    y0: 0,
+    courses: wallCourses,
+    thickness: 2,
+    color: wallColor,
+    openings: [
+      { from: 32, to: 36, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+      { from: 39, to: 45, yStart: 0, yEnd: 6 * ARCH_BRICK_H },
+      { from: 49, to: 53, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+      { from: 57, to: 61, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+    ],
+  })
+  // West wall X[28,30] & East wall X[62,64] along Z[-50,-20] with 3 tall clerestory windows each
+  for (const fixedX of [28, 62]) {
+    b.wallSegment({
+      axis: 'z',
+      fixed: fixedX,
+      from: -50,
+      to: -20,
+      y0: 0,
+      courses: wallCourses,
+      thickness: 2,
+      color: wallColor,
+      openings: [
+        { from: -47, to: -43, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+        { from: -37, to: -33, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+        { from: -27, to: -23, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+      ],
+    })
   }
 
-  // Grand North Main Hall (Daxiong Baodian, X[32,52] Z[-36,-32], height 14.0)
-  // Interior front hall piers supporting the 4-stud-deep hall roof deck (leaving altar X[39,45] wide open!)
-  s.wallX2(34, 38, -34, PLATE_H, 5, std2('red'))
-  s.wallX2(46, 50, -34, PLATE_H, 5, std2('red'))
-  s.place('plate-2x4', 'red', 34, 6.4, -34, 0)
-  s.place('plate-2x4', 'red', 46, 6.4, -34, 0)
-  s.place('plate-2x4', 'red', 34, 6.8, -34, 0)
-  s.place('plate-2x4', 'red', 46, 6.8, -34, 0)
-  // Center front hall columns flanking the Buddha altar (X=38..40 & X=44..46, Z[-34,-32])
-  s.pillar('hogwarts-ldraw-6143', 'lego-70', 38, -34, PLATE_H, 5)
-  s.pillar('hogwarts-ldraw-6143', 'lego-70', 44, -34, PLATE_H, 5)
-  s.place('plate-2x2', 'tan', 38, 6.4, -34, 0)
-  s.place('plate-2x2', 'tan', 44, 6.4, -34, 0)
-  s.place('plate-2x2', 'tan', 38, 6.8, -34, 0)
-  s.place('plate-2x2', 'tan', 44, 6.8, -34, 0)
-  // Solid 20x4 Main Hall first-tier roof deck at y = 7.2 (every plate rests directly on north wall & front piers/columns!)
-  s.place('plate-4x6', 'tan', 32, 7.2, -36, 0)
-  s.place('plate-2x8', 'tan', 38, 7.2, -36, 0)
-  s.place('plate-2x8', 'tan', 38, 7.2, -34, 0)
-  s.place('plate-4x6', 'tan', 46, 7.2, -36, 0)
+  // Eight towering interior vermilion colonnade pillars flanking the grand nave (clear of all 5 pilgrim spawns!)
+  // 9 courses (y = 0.4..11.2) + 2 plate capitals (11.2..12.0) locking flush into the ceiling deck at y = 12.0
+  for (const [px, pz] of [
+    [34, -46], [34, -38], [34, -30], [34, -23],
+    [56, -46], [56, -38], [56, -30], [56, -23],
+  ] as const) {
+    b.pillar({ x: px, z: pz, y0: ARCH_PLATE_H, courses: 9, color: 'red', baseColor: 'gray', capitalColor: 'yellow' })
+    b.place('plate-2x2', 'yellow', px, 11.2, pz, 0, { tag: 'pillar' })
+    b.place('plate-2x2', 'red', px, 11.6, pz, 0, { tag: 'pillar' })
+  }
 
-  // Second-tier Main Hall upper sanctuary (X[36,48] Z[-36,-32], y = 7.6..11.2)
-  s.place('slope-2x2', 'red', 32, 7.6, -36, 3)
-  s.place('slope-2x2', 'red', 32, 7.6, -34, 3)
-  s.place('slope-2x2', 'red', 34, 7.6, -36, 3)
-  s.place('slope-2x2', 'red', 34, 7.6, -34, 3)
-  s.place('slope-2x2', 'red', 48, 7.6, -36, 1)
-  s.place('slope-2x2', 'red', 48, 7.6, -34, 1)
-  s.place('slope-2x2', 'red', 50, 7.6, -36, 1)
-  s.place('slope-2x2', 'red', 50, 7.6, -34, 1)
-  s.wallX2(36, 48, -36, 7.6, 3, (_pos, layer, len) => ({ id: len === 4 ? 'brick-2x4' : 'brick-2x2', color: layer === 1 ? 'tan' : 'red' }))
-  s.wallX2(36, 48, -34, 7.6, 3, (_pos, layer, len) => ({ id: len === 4 ? 'brick-2x4' : 'brick-2x2', color: layer === 1 ? 'tan' : 'red' }))
-  // Upper hall roof cap deck (y = 11.2..11.6) + centered 4x4 pagoda spire 4742 (14.0H, 100% seated!)
-  s.place('plate-4x6', 'red', 36, 11.2, -36, 0)
-  s.place('plate-4x6', 'red', 42, 11.2, -36, 0)
-  s.place('slope-2x2', 'red', 36, 11.6, -36, 3)
-  s.place('slope-2x2', 'red', 36, 11.6, -34, 3)
-  s.place('slope-2x2', 'red', 38, 11.6, -36, 3)
-  s.place('slope-2x2', 'red', 38, 11.6, -34, 3)
-  s.place('hogwarts-ldraw-4742', 'lego-72', 40, 11.6, -36, 0)
-  s.place('slope-2x2', 'red', 44, 11.6, -36, 1)
-  s.place('slope-2x2', 'red', 44, 11.6, -34, 1)
-  s.place('slope-2x2', 'red', 46, 11.6, -36, 1)
-  s.place('slope-2x2', 'red', 46, 11.6, -34, 1)
+  // Golden Buddha altar & incense braziers on the raised northern sanctuary (y = 2.0)
+  b.place('plate-2x6', 'yellow', 43, 2.0, -48, 0, { tag: 'interior' })
+  b.place('hogwarts-ldraw-90398', 'lego-297', 46, 2.4, -48, 0, { tag: 'interior' })
+  b.place('hogwarts-ldraw-2343', 'lego-297', 43, 2.4, -48, 0, { tag: 'interior' })
+  b.place('hogwarts-ldraw-2343', 'lego-297', 48, 2.4, -48, 0, { tag: 'interior' })
+  b.place('round-1x1-plate', 'orange', 45, 2.4, -47, 0, { tag: 'interior' })
+  b.place('round-1x1-plate', 'yellow', 46, 2.4, -47, 0, { tag: 'interior' })
+  // Flanking indoor floor incense urns along the nave
+  b.place('brick-2x2', 'gray', 38, ARCH_PLATE_H, -34, 0, { tag: 'interior' })
+  b.place('round-1x1-plate', 'orange', 38, 1.6, -34, 0, { tag: 'interior' })
+  b.place('brick-2x2', 'gray', 52, ARCH_PLATE_H, -34, 0, { tag: 'interior' })
+  b.place('round-1x1-plate', 'orange', 52, 1.6, -34, 0, { tag: 'interior' })
 
-  // Four grand interior courtyard pillars (far from all 5 pilgrim spawns!)
-  s.pillar('hogwarts-ldraw-6143', 'lego-70', 35, -30, PLATE_H, 4)
-  s.pillar('hogwarts-ldraw-6143', 'lego-70', 47, -30, PLATE_H, 4)
-  s.pillar('hogwarts-ldraw-6143', 'lego-70', 35, -23, PLATE_H, 4)
-  s.pillar('hogwarts-ldraw-6143', 'lego-70', 47, -23, PLATE_H, 4)
+  // Grand double-eaved Chinese palace roof (重檐歇山顶) converging cleanly to a sharp golden ridge + 6 hanging lanterns
+  buildChineseGableRoof(b, {
+    x0: 28,
+    x1: 64,
+    z0: -52,
+    z1: -18,
+    yBase: wallTopY,
+    ridgeAxis: 'x',
+    roofColor: 'red',
+    trimColor: 'yellow',
+    gableColor: 'tan',
+    beamColor: 'brown',
+    doubleEave: true,
+    lanternPositions: [
+      { x: 40, z: -36, dropCourses: 2 },
+      { x: 51, z: -36, dropCourses: 2 },
+      { x: 40, z: -29, dropCourses: 2 },
+      { x: 51, z: -29, dropCourses: 2 },
+      { x: 40, z: -23, dropCourses: 2 },
+      { x: 51, z: -23, dropCourses: 2 },
+    ],
+  })
 
-  // Main Hall Buddha altar on integer studs (X[40,44] Z[-34,-32], y = 0.4..0.8)
-  s.place('plate-2x4', 'tan', 40, PLATE_H, -34, 0)
-  s.place('hogwarts-ldraw-90398', 'lego-297', 42, 0.8, -34, 0)
-  s.place('hogwarts-ldraw-2343', 'lego-297', 40, 0.8, -34, 0)
-  s.place('hogwarts-ldraw-2343', 'lego-297', 43, 0.8, -34, 0)
-  s.place('round-1x1-plate', 'orange', 41, 0.8, -33, 0)
-  s.place('round-1x1-plate', 'yellow', 42, 0.8, -33, 0)
-
-  return s.bricks
+  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }
 
 /** ② 白虎岭山道: X[28,52] Z[-12,12] (24x24). Four towering 14.4-stud mountain peaks framing a 6-stud crossroad pass. */
@@ -771,50 +804,129 @@ const buildEarthGodTemple = () => {
   return s.bricks
 }
 
-/** ⑥ 翠云山芭蕉洞: X[2,22] Z[19,37] (20x18), towering 12.0H enclosed cavern; sole north mouth X[10,14] sealed by gate. */
-const buildBananaCave = () => {
-  const s = createBrickSink('banana')
-  // Full dark stone interior floor X[4,20] Z[21,35] (16x14, studded plates!)
-  s.place('plate-6x12', 'black', 4, 0, 21, 0)
-  s.place('plate-2x6', 'gray', 16, 0, 21, 1)
-  s.place('plate-2x6', 'gray', 18, 0, 21, 1)
-  s.place('plate-6x12', 'black', 4, 0, 27, 0)
-  s.place('plate-2x6', 'gray', 16, 0, 27, 1)
-  s.place('plate-2x6', 'gray', 18, 0, 27, 1)
-  s.plateStripX(4, 20, 33, 35, 0, 'black')
+/**
+ * ⑥ 翠云山芭蕉洞: X[0,28] Z[19,49] (28x30, 840 sq studs!), twin-peaked green-and-gray sculpted mountain cavern.
+ * Sole north mouth X[10,14] sealed by struct-banana-gate; interior features 6 towering stone pillars,
+ * emerald light fissures, a grand 4-step stairway to Princess Iron Fan's southern throne dais, and 10 stalactites.
+ */
+const buildBananaCave = (): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
+  const b = new ArchitectureBuilder('banana')
+  // Full dark stone cavern floor X[2,26] Z[21,47] + north entrance threshold X[10,14] Z[19,21]
+  b.plateFloor(2, 26, 21, 47, 0, (x, z) => (x >= 10 && x < 18 && z < 38 ? 'gray' : 'black'))
+  b.plateFloor(10, 14, 19, 21, 0, 'gray')
 
-  // Solid 2-stud-thick cavern walls (7 courses = 8.4 studs)
-  s.wallZ2(2, 19, 37, 0, 7, std2('gray'))
-  s.wallZ2(20, 19, 37, 0, 7, std2('gray'))
-  s.wallX2(4, 20, 35, 0, 7, std2('gray'))
-  // North wall flanks leaving sole 4-stud entrance at X[10,14] Z[19,21]
-  s.wallX2(4, 10, 19, 0, 7, std2('gray'))
-  s.wallX2(14, 20, 19, 0, 7, std2('gray'))
-
-  // Twin 6-stud arches 92950 spanning X[9,15] at y = 8.4 — 100% supported on north walls!
-  s.place('hogwarts-ldraw-92950', 'lego-19', 9, 8.4, 19, 0)
-  s.place('hogwarts-ldraw-92950', 'lego-19', 9, 8.4, 20, 0)
-  s.place('brick-2x4', 'gray', 10, 9.6, 19, 0)
-
-  // Towering crags & green banana-leaf slopes crowning the 2-stud walls (height 12.0!)
-  for (const x of [4, 16]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 19, 0)
-  for (const x of [4, 10, 16]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 35, 0)
-  for (const z of [23, 29]) {
-    s.place('hogwarts-ldraw-3678b', 'lego-72', 2, 8.4, z, 0)
-    s.place('hogwarts-ldraw-3678b', 'lego-72', 20, 8.4, z, 0)
+  // Raised southern throne sanctuary dais X[6,22] Z[40,47] (y = 0.4 -> 2.0, 4 plates high, clear of Iron Fan at 12,27)
+  for (let layer = 1; layer <= 4; layer += 1) {
+    b.plateFloor(6, 22, 40, 47, normalizeYStud(layer * ARCH_PLATE_H), layer === 4 ? 'tan' : 'gray')
   }
-  s.place('slope-2x2', 'green', 2, 8.4, 19, 3)
-  s.place('slope-2x2', 'green', 20, 8.4, 19, 1)
+  b.stairs({
+    x0: 8,
+    z0: 36,
+    width: 12,
+    steps: 4,
+    climbDirection: '+z',
+    y0: ARCH_PLATE_H,
+    color: 'gray',
+    stepTrimColor: 'tan',
+  })
 
-  // Interior hall dais & corner braziers (clear of (12,26) & xy-iron-fan (12,27))
-  s.place('plate-2x6', 'tan', 9, PLATE_H, 33, 0)
-  s.place('hogwarts-ldraw-2343', 'lego-297', 11, 0.8, 33, 0)
-  s.pillar('hogwarts-ldraw-3062b', 'lego-19', 5, 22, PLATE_H, 4)
-  s.place('round-1x1-plate', 'orange', 5, 5.2, 22, 0)
-  s.pillar('hogwarts-ldraw-3062b', 'lego-19', 18, 22, PLATE_H, 4)
-  s.place('round-1x1-plate', 'orange', 18, 5.2, 22, 0)
+  // Tall 2-stud-thick cavern walls (9 courses = 10.8 studs tall)
+  const wallCourses = 9
+  const wallTopY = normalizeYStud(wallCourses * ARCH_BRICK_H) // 10.8
+  const rockColor = (_pos: number, layer: number): BrickColor => (
+    layer % 2 === 0 ? 'gray' : 'black'
+  )
 
-  return s.bricks
+  // North wall X[0,28] Z[19,21] leaving sole 4-stud entrance X[10,14] (7.2H headroom, sealed by struct-banana-gate)
+  b.wallSegment({
+    axis: 'x',
+    fixed: 19,
+    from: 0,
+    to: 28,
+    y0: 0,
+    courses: wallCourses,
+    thickness: 2,
+    color: rockColor,
+    openings: [
+      { from: 10, to: 14, yStart: 0, yEnd: 6 * ARCH_BRICK_H },
+    ],
+  })
+  // South wall X[0,28] Z[47,49] with high emerald cavern light fissures
+  b.wallSegment({
+    axis: 'x',
+    fixed: 47,
+    from: 0,
+    to: 28,
+    y0: 0,
+    courses: wallCourses,
+    thickness: 2,
+    color: rockColor,
+    openings: [
+      { from: 6, to: 10, yStart: 4 * ARCH_BRICK_H, yEnd: 7 * ARCH_BRICK_H, glazeColor: 'trans-green' },
+      { from: 18, to: 22, yStart: 4 * ARCH_BRICK_H, yEnd: 7 * ARCH_BRICK_H, glazeColor: 'trans-green' },
+    ],
+  })
+  // West wall X[0,2] & East wall X[26,28] along Z[21,47] with twin emerald crystal slits each
+  for (const fixedX of [0, 26]) {
+    b.wallSegment({
+      axis: 'z',
+      fixed: fixedX,
+      from: 21,
+      to: 47,
+      y0: 0,
+      courses: wallCourses,
+      thickness: 2,
+      color: rockColor,
+      openings: [
+        { from: 25, to: 29, yStart: 4 * ARCH_BRICK_H, yEnd: 7 * ARCH_BRICK_H, glazeColor: 'trans-green' },
+        { from: 37, to: 41, yStart: 4 * ARCH_BRICK_H, yEnd: 7 * ARCH_BRICK_H, glazeColor: 'trans-green' },
+      ],
+    })
+  }
+
+  // Six towering interior stone columns (8 courses y = 0.4..10.0 + 2 plate caps 10.0..10.8) supporting the mountain vault
+  for (const [px, pz] of [
+    [5, 24], [21, 24],
+    [5, 32], [21, 32],
+    [5, 42], [21, 42],
+  ] as const) {
+    const startY = pz >= 40 ? 2.0 : ARCH_PLATE_H
+    const courses = pz >= 40 ? 7 : 8
+    const capY = normalizeYStud(startY + courses * ARCH_BRICK_H)
+    b.pillar({ x: px, z: pz, y0: startY, courses, color: 'gray', baseColor: 'black', capitalColor: 'green' })
+    for (let cy = capY; cy < wallTopY - 1e-4; cy = normalizeYStud(cy + ARCH_PLATE_H)) {
+      b.place('plate-2x2', 'gray', px, cy, pz, 0, { tag: 'pillar', onConflict: 'skip' })
+    }
+  }
+
+  // Interior sanctuary treasure chalice & glowing braziers on the southern dais (y = 2.0)
+  b.place('hogwarts-ldraw-2343', 'lego-297', 13, 2.0, 44, 0, { tag: 'interior' })
+  b.place('round-1x1-plate', 'orange', 10, 2.0, 44, 0, { tag: 'interior' })
+  b.place('round-1x1-plate', 'orange', 17, 2.0, 44, 0, { tag: 'interior' })
+
+  // Sculpted twin-peaked green-and-gray Cuiyun Mountain massif (NO flat box!) + 10 hanging stalactites
+  buildVaultedCaveRoof(b, {
+    x0: 0,
+    x1: 28,
+    z0: 19,
+    z1: 49,
+    yBase: wallTopY,
+    rockColor: 'gray',
+    accentColor: 'black',
+    foliageColor: 'green',
+    stalactites: [
+      { x: 8, z: 24, lengthCourses: 2 },
+      { x: 18, z: 24, lengthCourses: 2 },
+      { x: 8, z: 30, lengthCourses: 1 },
+      { x: 18, z: 30, lengthCourses: 1 },
+      { x: 8, z: 36, lengthCourses: 2 },
+      { x: 18, z: 36, lengthCourses: 2 },
+      { x: 10, z: 43, lengthCourses: 2 },
+      { x: 17, z: 43, lengthCourses: 2 },
+    ],
+  })
+
+  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }
 
 /** ⑦ 积雷山摩云洞: X[12,26] Z[-21,-9] (14x12), 10.8H rock cavern + tall timber gatehouse open X[18,22] (7.2 headroom). */
@@ -860,13 +972,21 @@ const buildFlamingMountainRidge = (key: string, z0: number, z1: number) => {
   // Core 4-stud-wide staggered red/orange volcanic spine X[-10,-6]
   s.wallZ2(-10, z0, z1, 0, 6, flame2)
   s.wallZ2(-8, z0, z1, 0, 6, (z, layer, len) => flame2(z + 1, layer + 1, len))
-  // West & East cliff flanks using 6082 (4x10x7.2) + end bastions
-  for (let offset = 0; offset < 30; offset += 10) {
+  // West & East cliff flanks using 6082 (4x10x7.2) + end bastions sealing all the way to z1
+  const spanLen = z1 - z0
+  let covered = 0
+  for (let offset = 0; offset + 10 <= spanLen; offset += 10) {
     s.place('hogwarts-ldraw-6082', 'lego-28', -14, 0, z0 + offset, 1)
     s.place('hogwarts-ldraw-6082', 'lego-28', -6, 0, z0 + offset, 1)
+    covered = offset + 10
   }
-  s.wallX2(-14, -10, z0 + 30, 0, 6, flame2)
-  s.wallX2(-6, -2, z0 + 30, 0, 6, flame2)
+  if (z0 + covered < z1) {
+    const tailZ = z0 + covered
+    s.wallZ2(-14, tailZ, z1, 0, 6, flame2)
+    s.wallZ2(-12, tailZ, z1, 0, 6, flame2)
+    s.wallZ2(-6, tailZ, z1, 0, 6, flame2)
+    s.wallZ2(-4, tailZ, z1, 0, 6, flame2)
+  }
 
   // Tier 2 (y = 7.2..10.8): Core spine rises 3 more layers (X[-10,-6]) flanked cleanly by 6082 rock panels!
   s.wallZ2(-10, z0 + 2, z1 - 2, 7.2, 3, (z, layer, len) => flame2(z, layer + 2, len))
@@ -876,10 +996,12 @@ const buildFlamingMountainRidge = (key: string, z0: number, z1: number) => {
   for (let z = z0 + 2; z + 2 <= z1 - 2; z += 4) {
     s.place('brick-2x2', z % 8 === 0 ? 'red' : 'orange', -9, 10.8, z, 0)
     s.place('cone-2x2', z % 8 === 0 ? 'orange' : 'yellow', -9, 12.0, z, 0)
-    s.place('round-1x1-plate', 'yellow', -10, 10.8, z + 2, 0)
-    s.place('round-1x1-plate', 'red', -7, 10.8, z + 2, 0)
-    if (z + 4 <= z1 - 2) {
-      s.place('round-1x1-plate', 'orange', -8, 10.8, z + 2, 0)
+    if (z + 2 < z1 - 2) {
+      s.place('round-1x1-plate', 'yellow', -10, 10.8, z + 2, 0)
+      s.place('round-1x1-plate', 'red', -7, 10.8, z + 2, 0)
+      if (z + 4 <= z1 - 2) {
+        s.place('round-1x1-plate', 'orange', -8, 10.8, z + 2, 0)
+      }
     }
   }
 
@@ -1084,7 +1206,7 @@ const buildRoadsAndLandmarks = () => {
 export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
   const zh = locale === 'zh-CN'
 
-  const builders: Record<JourneyWestStructureId, () => PlacedBrick[]> = {
+  const builders: Record<JourneyWestStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds?: string[] }> = {
     'struct-ancient-temple': buildAncientTemple,
     'struct-baihu-ridge': buildBaihuRidge,
     'struct-bowl-cave': buildBowlCave,
@@ -1092,8 +1214,8 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => 
     'struct-earth-god-temple': buildEarthGodTemple,
     'struct-banana-cave': buildBananaCave,
     'struct-moyun-cave': buildMoyunCave,
-    'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', -38, -6),
-    'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, 38),
+    'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', -52, -6),
+    'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, 50),
     'struct-fire-wall': buildFireWall,
     'struct-xumi-mountain': buildXumiMountain,
     'struct-west-road': buildWestRoad,
@@ -1105,7 +1227,9 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => 
   const steps: BuildStep[] = []
 
   for (const spec of JOURNEY_WEST_STRUCTURE_SPECS) {
-    const pieceList = builders[spec.id]()
+    const built = builders[spec.id]()
+    const pieceList = Array.isArray(built) ? built : built.bricks
+    const roofBrickIds = Array.isArray(built) ? undefined : built.roofBrickIds
     const brickIds = pieceList.map((brick) => brick.id)
     allBricks.push(...pieceList)
     structures.push({
@@ -1113,6 +1237,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => 
       name: zh ? spec.nameZh : spec.nameEn,
       description: zh ? spec.descriptionZh : spec.descriptionEn,
       brickIds,
+      ...(roofBrickIds && roofBrickIds.length > 0 ? { roofBrickIds } : {}),
     })
     steps.push({
       id: `step-${spec.id}`,
