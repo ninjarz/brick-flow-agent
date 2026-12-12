@@ -151,7 +151,12 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
     controller: isController(value.controller) && value.controller !== 'ai' ? value.controller : 'rule',
     transform: value.transform,
   })
-  const health = isFiniteNumber(value.health) ? Math.max(0, Math.min(definition.combat.maxHealth, value.health)) : definition.combat.maxHealth
+  // Story bosses can override their unit template. Preserve that denominator
+  // for health-threshold triggers, using the same ceiling as set-health.
+  const maxHealth = isFiniteNumber(value.maxHealth) && value.maxHealth >= 1 && value.maxHealth <= 100_000
+    ? value.maxHealth
+    : definition.combat.maxHealth
+  const health = isFiniteNumber(value.health) ? Math.max(0, Math.min(maxHealth, value.health)) : maxHealth
   const behaviorStates: WorldEntity['behaviorState'][] = ['idle', 'moving', 'following', 'guarding', 'attacking', 'reviving', 'blocked', 'dead']
   const behaviorState = health <= 0
     ? 'dead'
@@ -190,6 +195,7 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
     ...entity,
     ...(typeof value.storylineId === 'string' && value.storylineId.trim() ? { storylineId: value.storylineId.slice(0, 160) } : {}),
     ...(isFiniteNumber(value.visualScale) && value.visualScale >= 0.5 && value.visualScale <= 2.5 ? { visualScale: value.visualScale } : {}),
+    maxHealth,
     health,
     commandQueue,
     ...(activeCommand ? { activeCommand } : {}),

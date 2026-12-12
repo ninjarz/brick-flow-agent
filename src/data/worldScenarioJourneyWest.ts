@@ -79,6 +79,16 @@ export const JOURNEY_WEST_EXPANDED_ROUTE = [
   { id: 'baihu-ridge', x: 40, z: 0, nameZh: '白虎岭山道', nameEn: 'White Bone Ridge' },
 ] as const
 
+export const JOURNEY_WEST_MOONWELL_ROUTE = [
+  { id: 'baihu-ridge', x: 40, z: 0, nameZh: '白虎岭山道', nameEn: 'White Bone Ridge' },
+  { id: 'moon-hall', x: 40, z: 24, nameZh: '波月前厅', nameEn: 'Moon-Wave Hall' },
+  { id: 'west-cell-turn', x: 38, z: 24, nameZh: '西廊口', nameEn: 'West aisle' },
+  { id: 'west-arch', x: 38, z: 42, nameZh: '照月井西岸', nameEn: 'West edge of the well' },
+  { id: 'east-arch', x: 48, z: 42, nameZh: '青灯东门', nameEn: 'Blue lantern gate' },
+  { id: 'east-cell-turn', x: 48, z: 24, nameZh: '东廊口', nameEn: 'East aisle' },
+  { id: 'moon-return', x: 40, z: 24, nameZh: '回到前厅', nameEn: 'Back to the hall' },
+] as const
+
 export type JourneyWestStructureId =
   | 'struct-ancient-temple'
   | 'struct-baihu-ridge'
@@ -98,6 +108,7 @@ export type JourneyWestStructureId =
   | 'struct-xy-tea-pavilion'
   | 'struct-xy-mountain-gate'
   | 'struct-xy-peach-trail'
+  | 'struct-xy-moonwell'
 
 export type JourneyWestStructureSpec = {
   id: JourneyWestStructureId
@@ -266,6 +277,12 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
     descriptionEn: 'Two trails loop through the peach grove, crossing the brook toward White Bone Ridge.',
     bounds: { minX: 52, maxX: 116, minZ: -10, maxZ: 20 },
   },
+  {
+    id: 'struct-xy-moonwell', nameZh: '照月井', nameEn: 'Moonwell Gallery',
+    descriptionZh: '青灯夹着两道石拱，井水映出星宿的真名。东侧暗道绕开正门守卫，沿溪回到桃林。',
+    descriptionEn: 'Twin arches lead to a pool that reflects a star’s true name. The eastern path skirts the guards and follows the brook to the orchard.',
+    bounds: { minX: 30, maxX: 52, minZ: 36, maxZ: 50 },
+  },
 ]
 
 export const JOURNEY_WEST_WAYPOINTS = {
@@ -284,9 +301,9 @@ export const JOURNEY_WEST_WAYPOINTS = {
   westRoadCenter: { x: -34, y: 0, z: 0 },
 } as const
 
-export const buildJourneyWestAreas = (locale: Locale = 'zh-CN'): WorldScenarioArea[] => {
+export const buildJourneyWestAreas = (locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded'): WorldScenarioArea[] => {
   const zh = locale === 'zh-CN'
-  return [
+  const areas: WorldScenarioArea[] = [
     { id: 'xy-area-temple', name: zh ? '古寺' : 'Ancient Temple', shape: { kind: 'structure', structureId: 'struct-ancient-temple' } },
     { id: 'xy-area-baihu-ridge', name: zh ? '白虎岭' : 'White Bone Ridge', shape: { kind: 'structure', structureId: 'struct-baihu-ridge' } },
     { id: 'xy-area-peach-grove', name: zh ? '南山桃林' : 'South Peach Grove', shape: { kind: 'circle', x: 44, z: -14, radius: 3 } },
@@ -302,6 +319,10 @@ export const buildJourneyWestAreas = (locale: Locale = 'zh-CN'): WorldScenarioAr
     { id: 'xy-area-xumi', name: zh ? '小须弥山' : 'Little Mount Meru', shape: { kind: 'structure', structureId: 'struct-xumi-mountain' } },
     { id: 'xy-area-west-road', name: zh ? '西去大道' : 'Great Road West', shape: { kind: 'structure', structureId: 'struct-west-road' } },
   ]
+  if (edition === 'expanded') {
+    areas.push({ id: 'xy-area-moonwell', name: zh ? '照月井' : 'Moonwell Gallery', shape: { kind: 'structure', structureId: 'struct-xy-moonwell' } })
+  }
+  return areas
 }
 
 // ---------------------------------------------------------------------------
@@ -821,22 +842,57 @@ const addMoonCaveFront = (s: BrickSink) => {
   s.place('slope-2x4', 'tan', 48, 8.4, 18)
 }
 
+// A single windowed panel can be remapped on import and withdrawn in play
+// without destroying either the surrounding lintel or the cell floor.
+export const JOURNEY_WEST_CELL_DOOR = { kind: 'brick', id: 'xy-bowl-cell-door' } as const
+
+const addBowlCell = (s: BrickSink) => {
+  // Two passages, one on each side of the cell, return to the same arena.
+  s.wallX2(32, 36, 34, 0, 7, std2('gray'))
+  s.wallX2(40, 46, 34, 0, 7, std2('gray'))
+  for (const x of [36, 46]) {
+    s.place('plate-2x4', 'gray', x, 0, 34)
+    for (const z of [34, 35]) s.place('hogwarts-ldraw-92950', 'lego-19', x - 1, 8.4, z)
+    s.place('plate-2x6', 'gray', x - 1, 9.6, 34)
+    s.place('brick-2x2', 'trans-cyan', x + 1, 10, 34)
+    s.place('slope-2x2', 'gray', x + 1, 11.2, 34)
+  }
+  // Barred windows let the player see the captive from either passage.
+  for (const x of [40, 45]) {
+    s.wallZ1(x, 26, 32, PLATE_H, 1, std1('gray'))
+    for (const z of [26, 28, 30, 31]) s.pillar('brick-1x1', 'brown', x, z, 1.6, 4)
+    s.place('plate-1x4', 'brown', x, 6.4, 27, 1)
+  }
+  s.wallX1(41, 45, 31, PLATE_H, 5, std1('brown'))
+  for (const z of [26, 31]) s.place('hogwarts-ldraw-92950', 'lego-19', 40, 6.4, z)
+  s.place('hogwarts-ldraw-60808', 'lego-19', 41, PLATE_H, 26).id = JOURNEY_WEST_CELL_DOOR.id
+}
+
 /** ③ 碗子山波月洞: X[30,52] Z[18,36] (22x18), bridged north arch & clear prison cell. */
 const buildBowlCave = (expanded: boolean) => {
   const s = createBrickSink('bowl')
-  // Full dark cave floor X[32,50] Z[20,34] (18x14, studded plates!)
-  s.place('plate-6x12', 'black', 32, 0, 20, 0)
-  s.place('plate-4x6', 'black', 44, 0, 20, 0)
-  s.place('plate-2x6', 'gray', 44, 0, 24, 0)
-  s.place('plate-6x12', 'black', 32, 0, 26, 0)
-  s.place('plate-4x6', 'black', 44, 0, 26, 0)
-  s.place('plate-2x6', 'gray', 44, 0, 30, 0)
-  s.plateStripX(32, 50, 32, 34, 0, 'black')
+  if (expanded) {
+    // Both pale tracks lead to the blue lamps at the rear of the cell.
+    s.plateStripZ(32, 36, 20, 34, 0, 'black')
+    s.plateStripX(36, 50, 20, 26, 0, 'gray')
+    s.plateStripZ(36, 40, 26, 34, 0, 'gray')
+    s.plateStripZ(40, 46, 26, 34, 0, 'black')
+    s.plateStripZ(46, 50, 26, 34, 0, 'gray')
+  } else {
+    s.place('plate-6x12', 'black', 32, 0, 20, 0)
+    s.place('plate-4x6', 'black', 44, 0, 20, 0)
+    s.place('plate-2x6', 'gray', 44, 0, 24, 0)
+    s.place('plate-6x12', 'black', 32, 0, 26, 0)
+    s.place('plate-4x6', 'black', 44, 0, 26, 0)
+    s.place('plate-2x6', 'gray', 44, 0, 30, 0)
+    s.plateStripX(32, 50, 32, 34, 0, 'black')
+  }
 
   // Solid 2-stud-thick perimeter cavern walls (7 courses = 8.4 studs tall!)
   s.wallZ2(30, 18, 36, 0, 7, std2('gray'))
   s.wallZ2(50, 18, 36, 0, 7, std2('gray'))
-  s.wallX2(32, 50, 34, 0, 7, std2('gray'))
+  if (expanded) addBowlCell(s)
+  else s.wallX2(32, 50, 34, 0, 7, std2('gray'))
   // North wall flanks leaving 4-stud entrance at X[38,42] Z[18,20]
   if (expanded) addMoonCaveFront(s)
   else {
@@ -851,7 +907,7 @@ const buildBowlCave = (expanded: boolean) => {
 
   // High cavern peaks & steep rock crags seated 100% on 2-stud walls (y = 8.4..12.0)
   if (!expanded) for (const x of [32, 44]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 18, 0)
-  for (const x of [34, 40, 46]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 34, 0)
+  for (const x of expanded ? [41] : [34, 40, 46]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 34, 0)
   for (const z of [20, 30]) {
     s.place('hogwarts-ldraw-3678b', 'lego-72', 30, 8.4, z, 0)
     s.place('hogwarts-ldraw-3678b', 'lego-72', 50, 8.4, z, 0)
@@ -867,6 +923,46 @@ const buildBowlCave = (expanded: boolean) => {
   s.place('round-1x1-plate', 'orange', 48, 4.0, 22, 0)
   s.place('dish-3x3', 'black', 33, PLATE_H, 30, 0)
 
+  return s.bricks
+}
+
+/** A skylit well behind the cell. The dry landing at (41,43) is also the
+ * structure's move target. An east arch offers a way past the guarded hall. */
+const buildMoonwell = () => {
+  const s = createBrickSink('moonwell')
+  s.plateStripX(32, 50, 36, 40, 0, 'gray')
+  s.plateStripX(32, 52, 40, 44, 0, 'tan')
+  s.plateStripX(32, 36, 44, 48, 0, 'gray')
+  s.plateStripX(36, 46, 44, 48, 0, 'blue')
+  s.plateStripX(46, 50, 44, 48, 0, 'gray')
+  s.wallZ2(30, 36, 50, 0, 6, std2('gray'))
+  s.wallZ2(50, 36, 40, 0, 6, std2('gray'))
+  s.wallZ2(50, 44, 50, 0, 6, std2('gray'))
+  for (const x of [50, 51]) s.place('hogwarts-ldraw-92950', 'lego-19', x, 7.2, 39, 1)
+  s.place('plate-2x6', 'gray', 50, 8.4, 39, 1)
+  s.wallX2(32, 50, 48, 0, 5, std2('gray'))
+  for (const x of [32, 46]) {
+    s.wallX2(x, x + 4, 48, 6, 3, std2('gray'))
+    s.place('slope-2x4', 'gray', x, 9.6, 48, 2)
+    s.wallX2(x, x + 4, 46, PLATE_H, 3, std2('gray'))
+    s.place('slope-2x4', 'gray', x, 4, 46)
+  }
+
+  // A stone moon with a blue core, reflected in short, offset streaks.
+  for (const [i, width] of [4, 8, 10, 10, 8, 4].entries()) {
+    const left = 41 - width / 2
+    const y = 6 + i * BRICK_H
+    s.wallX2(left, 41 + width / 2, 48, y, 1, (x, layer, length) => ({
+      ...std2('white')(x, layer, length), color: i >= 2 && i <= 3 && x === 40 ? 'trans-cyan' : 'white',
+    }))
+  }
+  for (const [x, z] of [[38, 44], [40, 45], [39, 46]]) s.place('plate-1x4', 'cyan', x, PLATE_H, z)
+  for (const x of [33, 44]) {
+    s.place('brick-2x2', 'gray', x, PLATE_H, 37)
+    s.pillar('brick-2x2', 'brown', x, 37, 1.6, 2)
+    s.place('brick-2x2', 'trans-cyan', x, 4, 37)
+    s.place('slope-2x2', 'gray', x, 5.2, 37)
+  }
   return s.bricks
 }
 
@@ -1552,7 +1648,14 @@ const buildTempleGardens = () => {
   // ruler-straight strip of blue. The orchard footpath bends back to the cave.
   s.plateStripX(42, 52, 12, 18, 0, 'green')
   s.plateStripX(44, 52, 14, 16, PLATE_H, 'gray')
-  s.plateStripX(52, 64, 20, 24, 0, 'green')
+  s.plateStripX(52, 56, 20, 40, 0, 'green')
+  s.plateStripX(60, 64, 20, 24, 0, 'green')
+  s.plateStripZ(56, 60, 20, 40, 0, 'tan')
+  s.plateStripX(52, 60, 40, 44, 0, 'tan')
+  s.plateStripX(52, 60, 44, 48, 0, 'green')
+  addFullTree(s, 52, 26, PLATE_H, { trunkLayers: 5 })
+  addStoneLantern(s, 54, 36)
+  addStoneLantern(s, 54, 45)
   s.plateStripX(64, 72, 20, 24, 0, 'blue')
   s.plateStripX(72, 80, 20, 24, 0, 'green')
   s.plateStripX(60, 76, 24, 28, 0, 'blue')
@@ -1596,6 +1699,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
     'struct-xy-tea-pavilion': () => pilgrimModule({ id: 'xy-tea', intent: 'pavilion', scale: 'standard', palette: 'jade', x: 104, z: -43, rotation: 1 }),
     'struct-xy-mountain-gate': () => pilgrimModule({ id: 'xy-gate', intent: 'gate', scale: 'grand', palette: 'vermilion', x: 70, z: -20, rotation: 0 }),
     'struct-xy-peach-trail': buildPeachTrail,
+    'struct-xy-moonwell': buildMoonwell,
   }
 
   const allBricks: PlacedBrick[] = []
@@ -2634,6 +2738,8 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
   // -------------------------------------------------------------------------
   const buildBowlCaveGraph = () => {
     const g = scenarioGraph()
+    const expanded = edition === 'expanded'
+    const unlockCell = expanded ? [hide(JOURNEY_WEST_CELL_DOOR)] : []
     const s21 = g.wait('xy-s2-1', {
       ambush: {
         label: zh ? '黑松林遇妖' : 'Ambush in Black Pine Forest',
@@ -2666,9 +2772,22 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
           ],
         }),
       },
+      ...(expanded ? {
+        moonwell: {
+          label: zh ? '绕到后洞照月井' : 'Slip around to the Moonwell',
+          value: enters(E.bajie, 'xy-area-moonwell', {
+            conditions: { mode: 'all', conditions: [
+              { type: 'visibility', target: JOURNEY_WEST_CELL_DOOR, visible: true },
+              { type: 'in-area', entityId: E.tang, areaId: 'xy-area-bowl-cell' },
+            ] },
+          }),
+        },
+      } : {}),
     }, {
-      title: zh ? '八戒败阵·小白龙' : 'Bajie’s Retreat & White Dragon',
-      description: zh ? '闯入波月洞营救唐僧；若不敌黄袍怪，退回与白龙马商议请回大师兄。' : 'Storm Moon-Wave Cave to rescue Master, or consult the White Horse to recall Wukong.',
+      title: expanded ? (zh ? '波月洞·三条救师路' : 'Three Ways to Rescue Master') : (zh ? '八戒败阵·小白龙' : 'Bajie’s Retreat & White Dragon'),
+      description: expanded
+        ? (zh ? '正门可战黄袍怪，退回可请大师兄。若不想惊动守卫，从桃林沿溪南行，循青灯进后洞。' : 'Face Yellow Robe or ask the White Horse for help. To slip past the guards, follow the brook south from the orchard to the blue lamps.')
+        : (zh ? '闯入波月洞营救唐僧；若不敌黄袍怪，退回与白龙马商议请回大师兄。' : 'Storm Moon-Wave Cave to rescue Master, or consult the White Horse to recall Wukong.'),
     })
     const s23 = g.wait('xy-s2-3', {
       rescue: { label: zh ? '重创黄袍怪救出师父' : 'Drive off Yellow Robe', value: yellowRobeLow },
@@ -2697,30 +2816,74 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         setFaction(E.yellowRobe, 'red'),
         show({ kind: 'entity', id: E.bowlImp1 }),
         show({ kind: 'entity', id: E.bowlImp2 }),
+        ...(expanded ? [show(JOURNEY_WEST_CELL_DOOR)] : []),
       ]),
       s22,
     )
 
-    // v1.3 direct rescue path from s2-2 (if player beats Yellow Robe without retreating first)
+    // A spoken summons and a direct victory both return Master to Bajie.
+    // Preserve the original release node IDs for in-progress saves.
+    const stop = g.acts('xy-s2-2-direct-stop', [
+      setFaction(E.yellowRobe, 'neutral'),
+      { type: 'issue-command', entityId: E.yellowRobe, command: { type: 'stop' } },
+    ])
+    const recall = g.say('xy-s2-2-direct-say', [
+      [E.yellowRobe, zh ? '不好，天庭星官来召！奎木狼且回天复命！' : 'Heaven’s summons! The Star of Wood Wolf must return above!'],
+    ])
+    const delay = g.delay('xy-s2-2-direct-delay', 3)
+    const release = g.acts('xy-s2-2-direct-free', [
+      hide({ kind: 'entity', id: E.yellowRobe }),
+      hide({ kind: 'entity', id: E.bowlImp1 }),
+      hide({ kind: 'entity', id: E.bowlImp2 }),
+      setFaction(E.tang, 'blue'),
+      { type: 'join-party', entityId: E.tang, leaderId: E.bajie, partyName, status: 'active' },
+      ...unlockCell,
+    ])
     g.chain(
       g.port(s22, 'direct'),
-      g.acts('xy-s2-2-direct-stop', [
-        setFaction(E.yellowRobe, 'neutral'),
-        { type: 'issue-command', entityId: E.yellowRobe, command: { type: 'stop' } },
-      ]),
-      g.say('xy-s2-2-direct-say', [
-        [E.yellowRobe, zh ? '不好，天庭星官来召！奎木狼且回天复命！' : 'Heaven’s summons! The Star of Wood Wolf must return above!'],
-      ]),
-      g.delay('xy-s2-2-direct-delay', 3),
-      g.acts('xy-s2-2-direct-free', [
-        hide({ kind: 'entity', id: E.yellowRobe }),
-        hide({ kind: 'entity', id: E.bowlImp1 }),
-        hide({ kind: 'entity', id: E.bowlImp2 }),
-        setFaction(E.tang, 'blue'),
-        { type: 'join-party', entityId: E.tang, leaderId: E.bajie, partyName, status: 'active' },
-      ]),
+      stop, recall, delay,
+      release,
       g.outcome('xy-s2-2-direct-end', 'xy-bowl-without-monkey', { lock: true }),
     )
+
+    if (expanded) {
+      const summon = g.wait('xy-s2-2-summon', {
+        name: {
+          label: zh ? '唤出奎木狼真名' : 'Call the Star Wolf by name',
+          value: talkTo(E.bajie, E.yellowRobe, {
+            conditions: { mode: 'all', conditions: [hasClue(E.tang, 'xy-clue-moonwell')] },
+          }),
+        },
+      }, {
+        title: zh ? '井里少了一颗星' : 'A Missing Star',
+        description: zh ? '借天庭点卯的钟声，对井边的黄袍怪喊出星名。' : 'Echo the heavenly roll call and call Yellow Robe by his celestial name.',
+      })
+      g.chain(
+        g.port(s22, 'moonwell'),
+        g.acts('xy-s2-2-moonlight', [
+          setFaction(E.yellowRobe, 'neutral'),
+          { type: 'issue-command', entityId: E.yellowRobe, command: { type: 'stop' } },
+          teleportPoint(E.yellowRobe, 44, 42),
+          hide({ kind: 'entity', id: E.bowlImp1 }),
+          hide({ kind: 'entity', id: E.bowlImp2 }),
+        ]),
+        g.say('xy-s2-2-reflection', [
+          [E.bajie, zh ? '怪了，井里照出二十七颗星。空的那一格，怎么站着头黄毛狼？' : 'Twenty-seven stars in the water. Why is a yellow wolf standing where the last one should be?'],
+          [E.yellowRobe, zh ? '天庭点卯的钟声……十几年了，这口井怎还在替我听着？' : 'The bell for Heaven’s roll call… All these years, has the well been listening for me?'],
+          [E.bajie, zh ? '俺老猪从前也在天上当差。西方七宿打头的，可不正是奎木狼！' : 'I served up there too. First of the seven western stars: the Star Wolf!'],
+        ]),
+        g.act('xy-s2-2-read-star', grantTangClue('xy-clue-moonwell', '照月井中独缺奎宿。唤出奎木狼真名便能催他归位。', 'The Star Wolf is missing from the well. Call his name to summon him back to Heaven.', ['照月井', '奎木狼'])),
+        summon,
+      )
+      g.chain(
+        g.port(summon, 'name'),
+        g.say('xy-s2-2-roll-call', [
+          [E.bajie, zh ? '奎木狼，点到你的名了！' : 'Star Wolf, they’re calling your name!'],
+          [E.yellowRobe, zh ? '臣在！……唉，竟应了。开门，放那长老走吧。' : 'Present! …Ah. I answered. Open the cell and let the monk go.'],
+        ]),
+        release[0],
+      )
+    }
 
     // Standard retreat path -> White Horse transforms into dragon -> grants seek-monkey clue -> s2-3
     const s22RetreatEnd = g.chain(
@@ -2770,6 +2933,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         hide({ kind: 'entity', id: E.bowlImp1 }),
         hide({ kind: 'entity', id: E.bowlImp2 }),
         setFaction(E.tang, 'blue'),
+        ...unlockCell,
       ]),
       s23Check,
     )
@@ -3176,7 +3340,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       priority: 100,
       campaignId: JOURNEY_WEST_CAMPAIGN_ID,
       castEntityIds: allCast,
-      areas: buildJourneyWestAreas(locale),
+      areas: buildJourneyWestAreas(locale, edition),
       processedEventIds: [],
       claimedEventIds: [],
       authoringVersion: 9,
@@ -3296,6 +3460,7 @@ export const createJourneyWestScenario = (locale: Locale = 'zh-CN', edition: Jou
     randomSeed: 59610,
     entities,
     hiddenTargets: [
+      ...(edition === 'expanded' ? [JOURNEY_WEST_CELL_DOOR] : []),
       { kind: 'entity', id: E.maiden },
       { kind: 'entity', id: E.oldwoman },
       { kind: 'entity', id: E.boneDemon },
@@ -3344,8 +3509,8 @@ export const createJourneyWestScenario = (locale: Locale = 'zh-CN', edition: Jou
     category: zh ? '剧情场景' : 'Story Scene',
     description: edition === 'expanded'
       ? (zh
-          ? '出古寺南门直抵白虎岭，或从东门漫游莲池、藏经阁、临水茶亭与桃林双桥。18 处地标与机关、20 名角色、6 条剧情线与 4 个结局。'
-          : 'Take the south door to White Bone Ridge or explore the lotus pools, Sutra Hall, tea pavilion and twin orchard bridges. 18 landmarks and gates, 20 characters, 6 storylines and 4 endings.')
+          ? '出古寺南门直抵白虎岭，或从东门逛莲池，沿桃林溪畔探访照月井。19 处地标与机关、20 名角色、6 条剧情线与 4 个结局。'
+          : 'Take the south door to White Bone Ridge or explore the lotus pools and follow the orchard brook to the Moonwell. 19 landmarks and gates, 20 characters, 6 storylines and 4 endings.')
       : (zh
           ? '大型史诗剧情场景：含 13 处乐高地标与机关、20 名具名角色、6 条战役联动节点图剧情线与 4 个战役结局，完整演绎三打白骨精、波月洞救师、义激美猴王与三借芭蕉扇。'
           : 'Flagship epic story world with 13 LEGO landmarks and gates, 20 named characters, 6 linked node-graph storylines, and 4 campaign endings spanning White Bone Ridge and Flaming Mountain.'),

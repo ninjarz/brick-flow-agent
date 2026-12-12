@@ -1,5 +1,5 @@
-import { createJourneyWestScenario, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
-import { createOdysseyScenario, ODYSSEY_ITHACA_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
+import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
+import { createOdysseyScenario, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { parseSemanticSpec, semanticSpecSchema } from './semanticArchitecture'
@@ -156,12 +156,20 @@ type AuthoredRoute = {
   expected: 'open' | 'locked'
   checkpoints: readonly SceneCheckpoint[]
   hideStructures?: readonly string[]
+  hideBricks?: readonly string[]
+  showBricks?: readonly string[]
   showStructures?: readonly string[]
   blockedBy?: string
+  blockedByBrick?: string
 }
 const bananaPassage = [
   { id: 'banana-front', x: 12, z: 13, nameZh: '芭蕉洞外' },
   { id: 'banana-interior', x: 12, z: 26, nameZh: '芭蕉洞内' },
+] as const
+
+const moonwellCellPassage = [
+  { id: 'bowl-cell-approach', x: 43, z: 24, nameZh: '牢门外' },
+  { id: 'bowl-cell-interior', x: 43, z: 29, nameZh: '牢门内' },
 ] as const
 
 function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] {
@@ -172,15 +180,32 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
   )
   if (edition === 'expanded') {
     if (scene === 'odyssey') routes.push(
+      {
+        id: 'cyclops-sealed', title: '独眼巨人岛（巨石封住洞口）', expected: 'locked',
+        checkpoints: ODYSSEY_CYCLOPS_ROUTE, blockedBy: 'struct-cyclops-boulder',
+      },
+      {
+        id: 'cyclops-escape', title: '独眼巨人岛（巨石已移开）', expected: 'open',
+        checkpoints: ODYSSEY_CYCLOPS_ROUTE, hideStructures: ['struct-cyclops-boulder'],
+      },
       { id: 'ithaca-estate', title: '伊塔卡港城主线', expected: 'open', checkpoints: ODYSSEY_ITHACA_ROUTE },
       {
         id: 'ithaca-contest', title: '伊塔卡港城主线（十二把斧已摆出）', expected: 'open',
         checkpoints: ODYSSEY_ITHACA_ROUTE, showStructures: ['struct-axe-line'],
       },
     )
-    else routes.push({
-      id: 'journey-temple-district', title: '古寺至白虎岭', expected: 'open', checkpoints: JOURNEY_WEST_EXPANDED_ROUTE,
-    })
+    else routes.push(
+      { id: 'journey-temple-district', title: '古寺至白虎岭', expected: 'open', checkpoints: JOURNEY_WEST_EXPANDED_ROUTE },
+      { id: 'moonwell-gallery', title: '波月洞与照月井', expected: 'open', checkpoints: JOURNEY_WEST_MOONWELL_ROUTE },
+      {
+        id: 'bowl-cell-locked', title: '波月洞牢门（上锁）', expected: 'locked', checkpoints: moonwellCellPassage,
+        showBricks: [JOURNEY_WEST_CELL_DOOR.id], blockedByBrick: JOURNEY_WEST_CELL_DOOR.id,
+      },
+      {
+        id: 'bowl-cell-open', title: '波月洞牢门（解锁）', expected: 'open', checkpoints: moonwellCellPassage,
+        hideBricks: [JOURNEY_WEST_CELL_DOOR.id],
+      },
+    )
   }
   return routes
 }
@@ -188,21 +213,24 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
 function checkRoutes(asset: WorldScenarioAsset, scene: SceneId, edition: SceneEdition) {
   const routesByVisibility = new Map<string, ReturnType<typeof createSceneRouteValidator>>()
   const initiallyHidden = asset.world.hiddenTargets.filter(target => target.kind === 'structure').map(target => target.id)
-  return authoredRoutes(scene, edition).map(({ id, title, expected, checkpoints, hideStructures = [], showStructures = [], blockedBy }) => {
+  const initiallyHiddenBricks = asset.world.hiddenTargets.filter(target => target.kind === 'brick').map(target => target.id)
+  return authoredRoutes(scene, edition).map(({ id, title, expected, checkpoints, hideStructures = [], hideBricks = [], showBricks = [], showStructures = [], blockedBy, blockedByBrick }) => {
     const invisible = [...new Set([...initiallyHidden.filter(id => !showStructures.includes(id)), ...hideStructures])].sort()
-    const key = invisible.join('|')
+    const invisibleBricks = [...new Set([...initiallyHiddenBricks.filter(id => !showBricks.includes(id)), ...hideBricks])].sort()
+    const key = JSON.stringify([invisible, invisibleBricks])
     let validator = routesByVisibility.get(key)
     if (!validator) {
-      const remove = new Set((asset.plan.structures ?? []).filter(s => invisible.includes(s.id)).flatMap(s => s.brickIds))
+      const remove = new Set([...invisibleBricks, ...(asset.plan.structures ?? []).filter(s => invisible.includes(s.id)).flatMap(s => s.brickIds)])
       const visible = asset.plan.bricks.filter(brick => !remove.has(brick.id))
       validator = createSceneRouteValidator(visible)
       routesByVisibility.set(key, validator)
     }
     const result = validator(checkpoints)
     const stoppedBy = result.failure?.brickId
-    const expectedBlock = !blockedBy || asset.plan.structures?.some(
-      structure => structure.id === blockedBy && stoppedBy !== undefined && structure.brickIds.includes(stoppedBy),
-    )
+    const expectedBlock = blockedByBrick ? stoppedBy === blockedByBrick
+      : !blockedBy || asset.plan.structures?.some(
+        structure => structure.id === blockedBy && stoppedBy !== undefined && structure.brickIds.includes(stoppedBy),
+      )
     const passes = expected === 'open' ? result.valid
       : Boolean(!result.valid && result.failure?.reason === 'blocked' && expectedBlock)
     return { id, title, expected, passes, ...result }

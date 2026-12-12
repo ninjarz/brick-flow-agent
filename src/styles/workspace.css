@@ -434,3 +434,9 @@ button.status-pill:hover {
   border-radius: 8px;
   box-shadow: 0 3px 10px #33415512;
 }
+@media (max-width: 700px) {
+  .viewer:has(.scene-landmark-picker) .scene-loading-progress[data-refining] {
+    min-width: 0;
+    max-width: calc(50% - 18px);
+  }
+}

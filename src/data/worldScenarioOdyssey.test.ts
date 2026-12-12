@@ -614,21 +614,22 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     const start = advanceStory(world, plan, 0)
     const cave = advanceStory(start, plan, tickOf(start), ev('sail', tickOf(start), 'interaction', E.odysseus, E.eurylochus))
     const opened = advanceStory(cave, plan, tickOf(cave), ev('escape', tickOf(cave), 'interaction', E.odysseus, E.polyphemus))
-    const giant = opened.entities.find(entity => entity.id === E.polyphemus)!
+    const giant = (state: WorldState) => state.entities.find(entity => entity.id === E.polyphemus)!
     const island = plan.structures!.find(s => s.id === 'struct-cyclops-island')!
     expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, cave)).toEqual(island.roofBrickIds)
     const roof = new Set(island.roofBrickIds)
     expect(createBuildGraph(plan.bricks.filter(brick => roof.has(brick.id))).components).toHaveLength(1)
-    // Replay the real movement order through visibility and NPC navigation.
+    // Keep the full cast: the crew occupies the direct line to the door.
     // Leave 3 seconds with the stone in place, then remove only the mechanism.
-    let replay: WorldState = { ...opened, paused: false, hiddenTargets: cave.hiddenTargets, entities: [giant] }
+    let replay: WorldState = { ...opened, paused: false, hiddenTargets: cave.hiddenTargets }
     for (let t = 0; t < 30; t++) replay = stepWorldSimulation(replay, plan.bricks, .1, plan.structures)
-    expect(replay.entities[0].transform.x).toBeGreaterThan(-15)
+    expect(giant(replay).transform.x).toBeGreaterThan(-15)
     replay = { ...replay, hiddenTargets: opened.hiddenTargets }
-    for (let t = 0; t < 150 && replay.entities[0].activeCommand; t++) {
+    // The ship departs 25 seconds after the stone is removed.
+    for (let t = 0; t < 250 && giant(replay).activeCommand; t++) {
       replay = stepWorldSimulation(replay, plan.bricks, .1, plan.structures)
     }
-    expect(replay.entities[0].transform).toMatchObject(ODYSSEY_WAYPOINTS.cyclopsShore)
+    expect(giant(replay).transform).toMatchObject(ODYSSEY_WAYPOINTS.cyclopsShore)
     expect(replay.events).toContainEqual(expect.objectContaining({
       actorId: E.polyphemus, type: 'command-complete', commandType: 'move',
     }))

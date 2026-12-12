@@ -17,9 +17,11 @@ import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './worldScenarios'
 import {
   JOURNEY_WEST_CAMPAIGN_ID,
+  JOURNEY_WEST_CELL_DOOR,
   JOURNEY_WEST_ENTITY_IDS,
   JOURNEY_WEST_EXPANDED_ROUTE,
   JOURNEY_WEST_MAP_BOUNDS,
+  JOURNEY_WEST_MOONWELL_ROUTE,
   JOURNEY_WEST_STRUCTURE_SPECS,
   JOURNEY_WEST_WAYPOINTS,
   buildJourneyWestAreas,
@@ -143,18 +145,19 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     expect(getAutoHiddenRoofBrickIds(started.plan.structures, started.plan.bricks, started.world, wukong.id)).toEqual([])
   })
 
-  it('is 100% deterministic across repeated builds and provides localized zh-CN / en-US structures and 14 areas', () => {
+  it('is deterministic and provides localized structures and areas for both editions', () => {
     const second = buildJourneyWestMapPlan('zh-CN')
     expect(second).toEqual(plan)
 
     const enPlan = buildJourneyWestMapPlan('en-US')
-    expect(enPlan.structures).toHaveLength(18)
+    expect(enPlan.structures).toHaveLength(19)
     expect(enPlan.structures![0].name).not.toBe(plan.structures![0].name)
 
     const areasZh = buildJourneyWestAreas('zh-CN')
     const areasEn = buildJourneyWestAreas('en-US')
-    expect(areasZh).toHaveLength(14)
-    expect(areasEn).toHaveLength(14)
+    expect(areasZh).toHaveLength(15)
+    expect(areasEn).toHaveLength(15)
+    expect(buildJourneyWestAreas('zh-CN', 'classic')).toHaveLength(14)
   })
 
   it('keeps every brick inside the expanded map bounds and above ground', () => {
@@ -200,6 +203,11 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     const expanded = createJourneyWestScenario('zh-CN')
     expect(classic.plan.bricks).toHaveLength(4688)
     expect(classic.plan.structures).toHaveLength(13)
+    expect(classic.world.hiddenTargets).toHaveLength(10)
+    const classicNodes = classic.additionalScenarios!.flatMap(s => s.graph.nodes)
+    const classicWait = classicNodes.find(n => n.id === 'xy-s2-2')
+    expect(classicWait?.kind === 'wait' && classicWait.cases.map(c => c.id)).toEqual(['direct', 'retreat'])
+    expect(classicNodes.some(n => n.id === 'xy-s2-2-summon')).toBe(false)
     expect(expanded.plan.structures?.slice(0, 13).map(s => s.id)).toEqual(classic.plan.structures?.map(s => s.id))
     expect(expanded.world.entities.map(e => [e.id, e.transform])).toEqual(classic.world.entities.map(e => [e.id, e.transform]))
     expect(expanded.plan.bricks.length).toBeGreaterThan(classic.plan.bricks.length + 1500)
@@ -279,6 +287,20 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     }
   })
 
+  it('links the guarded hall and the orchard detour to the well even with the cell locked', () => {
+    const walk = createSceneRouteValidator(plan.bricks)
+    const orchard = [{ id: 'brook', x: 58, z: 15 }, { id: 'bend', x: 58, z: 42 }, { id: 'well', x: 41, z: 42 }]
+    for (const route of [JOURNEY_WEST_MOONWELL_ROUTE, orchard]) {
+      for (const points of [route, [...route].reverse()]) {
+        expect(walk(points)).toMatchObject({ valid: true, maxStepStuds: 0 })
+      }
+    }
+    const doorway = [{ id: 'front', x: 43, z: 24 }, { id: 'cell', x: 43, z: 29 }]
+    expect(walk(doorway).failure?.brickId).toBe(JOURNEY_WEST_CELL_DOOR.id)
+    const open = createSceneRouteValidator(plan.bricks.filter(b => b.id !== JOURNEY_WEST_CELL_DOOR.id))
+    expect(open(doorway, { width: 4 })).toMatchObject({ valid: true, maxStepStuds: 0, minHeadroomStuds: 6 })
+  })
+
   it('has zero 3D bounding-box overlap between any two placed bricks across the entire map', () => {
     const boxes = plan.bricks.map((brick) => ({ id: brick.id, brickId: brick.brickId, b: getBrickBounds(brick)! }))
     for (let i = 0; i < boxes.length; i += 1) {
@@ -308,7 +330,9 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     const spawn = JOURNEY_WEST_WAYPOINTS.templeSpawn
     // With Fire Wall and Banana Gate visible: West Road & Banana Cave Inner are blocked
     expect(canWalkWithinMap(plan.bricks, spawn, JOURNEY_WEST_WAYPOINTS.earthGodCenter)).toBe(true)
-    expect(canWalkWithinMap(plan.bricks, spawn, JOURNEY_WEST_WAYPOINTS.bowlCaveCell)).toBe(true)
+    expect(canWalkWithinMap(plan.bricks, spawn, JOURNEY_WEST_WAYPOINTS.bowlCaveCell)).toBe(false)
+    const unlocked = plan.bricks.filter(b => b.id !== JOURNEY_WEST_CELL_DOOR.id)
+    expect(canWalkWithinMap(unlocked, spawn, JOURNEY_WEST_WAYPOINTS.bowlCaveCell)).toBe(true)
     expect(canWalkWithinMap(plan.bricks, spawn, JOURNEY_WEST_WAYPOINTS.moyunCenter)).toBe(true)
     expect(canWalkWithinMap(plan.bricks, spawn, JOURNEY_WEST_WAYPOINTS.westRoadCenter)).toBe(false)
     expect(canWalkWithinMap(plan.bricks, spawn, JOURNEY_WEST_WAYPOINTS.bananaCaveInner)).toBe(false)
@@ -405,14 +429,16 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     expect(loaded).toBeDefined()
     expect(loaded!.world.entities).toHaveLength(20)
     expect(loaded!.world.scenarios).toHaveLength(6)
-    expect(loaded!.world.hiddenTargets).toHaveLength(10)
-    expect(loaded!.plan.structures).toHaveLength(18)
+    expect(loaded!.world.hiddenTargets.filter(t => t.kind === 'entity')).toHaveLength(10)
+    expect(loaded!.world.hiddenTargets.filter(t => t.kind === 'brick')).toHaveLength(1)
+    expect(loaded!.plan.structures).toHaveLength(19)
   })
 
   it('spawns all 20 characters on standable points with exact essential/hidden/relationship seeds', () => {
     const { asset, world } = makePlayableWorld()
     expect(world.entities).toHaveLength(20)
-    expect(world.hiddenTargets).toHaveLength(10)
+    expect(world.hiddenTargets.filter(t => t.kind === 'entity')).toHaveLength(10)
+    expect(world.hiddenTargets).toContainEqual(JOURNEY_WEST_CELL_DOOR)
 
     for (const entity of world.entities) {
       expect(

@@ -5,7 +5,7 @@ import { boundsOf, placeModule } from './semanticArchitecture/placeInScene'
 import { validateWorldScenario } from './worldScenarioValidation'
 
 describe('story scene authoring', () => {
-  it.each(['odyssey', 'journey-west'])('%s keeps whole story graphs in both building editions', scene => {
+  it.each(['odyssey', 'journey-west'])('%s keeps existing story nodes, locations and valid graph references', scene => {
     const reference = inspectSceneArchitecture({ scene })
     const classic = compileSceneArchitecture({ scene, edition: 'classic' })
     const expanded = compileSceneArchitecture({ scene })
@@ -14,7 +14,21 @@ describe('story scene authoring', () => {
         id: s?.id, edges: s?.graph.edges, areas: s?.areas,
         nodes: s?.graph.nodes.map(node => ({ ...node, description: undefined })),
       }))
-    expect(story(expanded.scene)).toEqual(story(classic.scene))
+    const before = story(classic.scene)
+    const after = story(expanded.scene)
+    expect(after.map(s => s.id)).toEqual(before.map(s => s.id))
+    if (scene === 'odyssey') expect(after).toEqual(before)
+    else {
+      for (const [i, classicStory] of before.entries()) {
+        const expandedStory = after[i]
+        expect(expandedStory.areas).toEqual(expect.arrayContaining(classicStory.areas ?? []))
+        // A new rescue branch may extend a decision and insert an action
+        // at the cell; old entry, dialogue and outcome anchors must survive.
+        for (const node of classicStory.nodes ?? []) {
+          expect(expandedStory.nodes).toContainEqual(expect.objectContaining({ id: node.id, kind: node.kind }))
+        }
+      }
+    }
     expect(expanded.report.brickCount).toBeGreaterThan(classic.report.brickCount)
     expect(reference.expanded.brickCount).toBe(expanded.report.brickCount)
     for (const { plan, world, scenario, additionalScenarios } of [classic.scene, expanded.scene]) {

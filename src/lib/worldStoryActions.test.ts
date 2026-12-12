@@ -408,13 +408,33 @@ describe('player-facing story actions', () => {
     expect(byKey(w, 'xy-bajie').controller).toBe('player')
     expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙', '黑松林遇妖'])
 
-    // Step into Black Pine Forest -> Yellow Robe kidnaps Master -> Bowl Cave offers direct fight OR retreat
+    // The door starts open for exploration and locks only after the abduction.
+    const door = w.hiddenTargets.find(t => t.kind === 'brick')!
+    expect(started.plan.bricks.some(b => b.id === door.id)).toBe(true)
     w = clickAction(w, '黑松林遇妖')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['力克黄袍怪直救师父', '八戒败阵·小白龙劝请大圣'])
+    expect(w.hiddenTargets).not.toContainEqual(door)
+    expect(actionsOf(w).map(a => a.label)).toEqual(['力克黄袍怪直救师父', '八戒败阵·小白龙劝请大圣', '绕到后洞照月井'])
+
+    // The peaceful route is actionable only after arriving at the well. A
+    // save between reading the reflection and speaking preserves the clue.
+    {
+      const atWell = clickAction(w, '绕到后洞照月井')
+      expect(atWell.hiddenTargets).not.toContainEqual(door)
+      const restored = parseStoredWorldState(atWell, atWell.planId)!
+      expect(findLine(restored, 'xy-s2-1')?.graphState?.tokens.some(t => t.nodeId === 'xy-s2-2-summon')).toBe(true)
+      expect(restored.narrative.cluesByEntityId[byKey(restored, 'xy-tang').id]).toContainEqual(expect.objectContaining({ id: 'xy-clue-moonwell' }))
+      expect(actionsOf(restored).map(a => a.label)).toEqual(['唤出奎木狼真名'])
+      const freed = clickAction(restored, '唤出奎木狼真名')
+      expect(freed.hiddenTargets).toContainEqual(door)
+      expect(byKey(freed, 'xy-yellow-robe').health).toBe(byKey(w, 'xy-yellow-robe').health)
+      expect(findLine(freed, 'xy-s2-1')?.outcomeId).toBe('xy-bowl-without-monkey')
+      expect(actionsOf(freed).map(a => a.label)).toEqual(['抵达土地庙'])
+    }
 
     // Branch A: Direct rescue without Wukong -> xy-bowl-without-monkey -> Earth-God Shrine -> xy-ending-scattered!
     {
       let directW = clickAction(w, '力克黄袍怪直救师父')
+      expect(directW.hiddenTargets).toContainEqual(door)
       expect(findLine(directW, 'xy-s2-1')?.outcomeId).toBe('xy-bowl-without-monkey')
       expect(actionsOf(directW).map(a => a.label)).toEqual(['抵达土地庙'])
       directW = clickAction(directW, '抵达土地庙')
@@ -437,6 +457,7 @@ describe('player-facing story actions', () => {
     expect(actionsOf(w).map(a => a.label)).toEqual(['重创黄袍怪救出师父'])
 
     w = clickAction(w, '重创黄袍怪救出师父')
+    expect(w.hiddenTargets).toContainEqual(door)
     expect(findLine(w, 'xy-s2-1')?.outcomeId).toBe('xy-bowl-with-monkey')
     expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙', '师徒和好'])
 
