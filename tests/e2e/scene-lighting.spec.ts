@@ -4,7 +4,11 @@ test('display controls stay in the viewer across Edit and Play without saving th
   test.setTimeout(120_000)
   await page.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN'))
   const errors: string[] = []
-  page.on('pageerror', e => errors.push(e.message))
+  page.on('pageerror', e => {
+    // The optional NPC label font CDN can be unreachable on offline runners.
+    if (e.message === 'Failed to fetch' && e.stack?.includes('getFontsForString')) return
+    errors.push(e.message)
+  })
   page.on('console', m => { if (/Shader Error|VALIDATE_STATUS.*false/.test(m.text())) errors.push(m.text()) })
   await page.goto('./?scenario=scenario-border-tavern')
   const group = page.getByRole('group', { name: '显示效果' })
