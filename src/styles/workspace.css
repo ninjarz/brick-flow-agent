@@ -439,4 +439,20 @@ button.status-pill:hover {
     min-width: 0;
     max-width: calc(50% - 18px);
   }
+
+  /* Detailed bricks keep streaming during play. Keep their status away from
+     the story controls and the movement HUD at the bottom of the viewer. */
+  .viewer:is(:has(.world-story-dock), :has(.third-person-hud-stack)) .scene-loading-progress[data-refining] {
+    inset: 58px auto auto 12px;
+    min-width: 0;
+    width: min(180px, calc(100% - 24px));
+    padding: 4px 8px;
+    border-radius: 8px;
+  }
+  .viewer:is(:has(.world-story-dock), :has(.third-person-hud-stack)) .scene-loading-progress[data-refining] .scene-loading-progress-track {
+    margin-top: 4px;
+  }
+  .viewer:is(:has(.world-story-dock), :has(.third-person-hud-stack)):has(.scene-loading-progress[data-refining]) :is(.xray-legend, .voxel-legend) {
+    top: 108px;
+  }
 }

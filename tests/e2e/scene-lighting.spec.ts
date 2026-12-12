@@ -38,3 +38,45 @@ test('display controls stay in the viewer across Edit and Play without saving th
   await expect(canvas).toHaveAttribute('data-lighting', 'studio', { timeout: 30_000 })
   expect(errors).toEqual([])
 })
+
+test('streaming detail does not cover the story, display effects or X-ray legend on a narrow viewer', async ({ page }) => {
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN'))
+  let releaseDetails!: () => void
+  const waitForDetails = new Promise<void>(resolve => { releaseDetails = resolve })
+  await page.route(/brick-flow-visuals\/chunk-.*\.bin\.gz|ldrawGeneratedVisualChunks\//, async route => {
+    await waitForDetails
+    await route.abort()
+  })
+  try {
+    await page.goto('./?scenario=scenario-journey-west-flaming-mountain')
+    const effects = page.getByRole('group', { name: '显示效果' })
+    const progress = page.locator('[role="progressbar"][data-refining]')
+    const story = page.locator('.world-story-dock')
+    const overlaps = async (other: typeof progress) => {
+      const [a, b] = await Promise.all([progress.boundingBox(), other.boundingBox()])
+      if (!a || !b) throw new Error('Expected two visible viewer overlays')
+      return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    }
+    await expect(progress).toBeVisible({ timeout: 30_000 })
+    expect(await overlaps(page.getByRole('combobox', { name: '地标导览' }))).toBe(false)
+    await page.getByRole('button', { name: '开始试演', exact: true }).click()
+    await expect(story).toBeVisible()
+    expect(await overlaps(story)).toBe(false)
+    expect(await overlaps(effects)).toBe(false)
+    const light = effects.getByRole('button', { name: '光影', exact: true })
+    await light.click()
+    await expect(light).toHaveAttribute('aria-pressed', 'true')
+    const mode = effects.locator('.scene-view-mode')
+    await mode.click()
+    await mode.click()
+    const legend = page.locator('.xray-legend')
+    await expect(legend).toBeVisible()
+    expect(await overlaps(legend)).toBe(false)
+    releaseDetails()
+    await expect(progress).toBeHidden({ timeout: 20_000 })
+  } finally {
+    releaseDetails()
+  }
+})
