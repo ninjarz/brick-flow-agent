@@ -22,6 +22,7 @@ const fragmentShader = `
   #ifdef SUNLIT
   uniform sampler2D uShade;
   uniform bool uProjected;
+  uniform bool uStage;
   #endif
   float gridLine(vec2 coordinate, float spacing) {
     vec2 scaled = coordinate / spacing;
@@ -33,9 +34,6 @@ const fragmentShader = `
     float distanceFromCenter = length(vWorldGridPosition - uCenter);
     float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, distanceFromCenter);
     if (fade <= 0.001) discard;
-    float pixelSize = max(fwidth(vWorldGridPosition.x), fwidth(vWorldGridPosition.y));
-    float minor = gridLine(vWorldGridPosition, 1.0) * (1.0 - smoothstep(0.5, 1.5, pixelSize));
-    float major = gridLine(vWorldGridPosition, 5.0) * (1.0 - smoothstep(2.5, 7.5, pixelSize));
     #ifdef SUNLIT
     vec2 uv = (vWorldGridPosition - uCenter) / (2. * uFadeEnd) + .5;
     float shade = 0.;
@@ -44,6 +42,21 @@ const fragmentShader = `
       shade = (texture2D(uShade, uv+d).a + texture2D(uShade, uv-d).a
         + texture2D(uShade, uv+vec2(d.x,-d.y)).a + texture2D(uShade, uv+vec2(-d.x,d.y)).a) * .25;
     }
+    if (uStage) {
+      // A fixed mineral wash under the model; at grazing angles it merges
+      // softly with the existing sky. Leave the cast shadows on the same plane.
+      vec3 toEye = cameraPosition - vec3(vWorldGridPosition.x, 0., vWorldGridPosition.y);
+      float slope = abs(toEye.y) * inversesqrt(max(.0001, dot(toEye, toEye)));
+      vec3 floorTint = mix(vec3(.69,.78,.76), vec3(.51,.66,.73), smoothstep(-.14,.73,uv.x-uv.y*.44));
+      floorTint = mix(vec3(.82,.85,.83), floorTint, smoothstep(.04,.76,slope));
+      gl_FragColor = vec4(mix(floorTint, vec3(.30,.40,.50), shade*.65), fade*.95);
+      return;
+    }
+    #endif
+    float pixelSize = max(fwidth(vWorldGridPosition.x), fwidth(vWorldGridPosition.y));
+    float minor = gridLine(vWorldGridPosition, 1.0) * (1.0 - smoothstep(0.5, 1.5, pixelSize));
+    float major = gridLine(vWorldGridPosition, 5.0) * (1.0 - smoothstep(2.5, 7.5, pixelSize));
+    #ifdef SUNLIT
     vec3 sand = mix(vec3(.94,.86,.72), vec3(.65,.76,.79), smoothstep(.08,.83,uv.x-uv.y*.44));
     sand = mix(sand, vec3(.34,.43,.56), shade*.65);
     sand *= 1. - minor*.05 - major*.11;
@@ -58,9 +71,10 @@ const fragmentShader = `
 
 /** Two triangles keep background picking available across the visible ground.
  * The world-aligned grid fades only beyond the padded scene bounds. */
-export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, shadowBricks }: {
+export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, stage = false, shadowBricks }: {
   receiveShadow: boolean
   sunlit?: boolean
+  stage?: boolean
   shadowBricks?: PlacedBrick[]
   fade: { centerX: number; centerZ: number; start: number; end: number }
   onBackgroundClick: () => boolean
@@ -72,6 +86,7 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     uFadeStart: { value: 0 },
     uFadeEnd: { value: 1 },
     uProjected: { value: false },
+    uStage: { value: false },
     uShade: { value: null as CanvasTexture | null },
   }), [])
   // One union mask, not thousands of translucent decals. Rebuilt when the
@@ -110,8 +125,9 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     uniforms.uCenter.value.set(fade.centerX, fade.centerZ)
     uniforms.uFadeStart.value = fade.start
     uniforms.uFadeEnd.value = fade.end
+    uniforms.uStage.value = stage
     if (material.current) material.current.uniformsNeedUpdate = true
-  }, [fade.centerX, fade.centerZ, fade.start, fade.end, uniforms])
+  }, [fade.centerX, fade.centerZ, fade.start, fade.end, stage, uniforms])
   useFrame(({ camera }) => {
     if (!group.current) return
     group.current.position.set(camera.position.x, 0, camera.position.z)

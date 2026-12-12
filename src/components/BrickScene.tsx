@@ -81,6 +81,7 @@ export type BrickSceneProps = {
   onPreviewReady?: () => void
   progressivePreview?: boolean
   cinematicLighting?: boolean
+  stageView?: boolean
   building?: boolean
   buildingLabel?: string
   framingBricks?: PlacedBrick[]
@@ -2480,6 +2481,7 @@ export const BrickScene = ({
   onPreviewReady,
   progressivePreview = false,
   cinematicLighting = false,
+  stageView = false,
   building = false,
   buildingLabel,
   framingBricks,
@@ -2626,6 +2628,10 @@ export const BrickScene = ({
   const enableRealtimeShadows = performanceSettings.enableRealtimeShadows
   const lightMode = getLightMode(cinematicLighting, viewMode, visibleBricks.length)
   const sunlit = lightMode !== 'studio'
+  // A linked preview can still be edited: bring the construction grid back
+  // as soon as a tool needs it, even while the cinematic lights stay on.
+  const stageGround = sunlit && stageView && !placementActive && !firstPersonHeldBrick
+    && !transformsByBrickId?.size && !showHiddenObjects
   const scenePreparationBricks = !ldrawPreparationFailed && placementSourceBrickIds.length === 0 && visibleBricks.length >= 800
     && Math.abs(visibleBricks.length - displayedSceneRef.current.bricks.length) > 128 && preparedSceneBricks !== visibleBricks ? visibleBricks : undefined
   const preferDetailedGeometry = !ldrawPreparationFailed && !scenePreparationBricks && ldrawBoundsVersion > 0 && (visibleBricks.length < 800 || ldrawDefinitionsPrepared)
@@ -2894,6 +2900,7 @@ export const BrickScene = ({
       data-displayed-bricks={displayedBricks.length}
       data-lighting={sunlit ? 'cinematic' : 'studio'}
       data-shadow-mode={lightMode}
+      data-ground={stageGround ? 'stage' : 'grid'}
       shadows={enableRealtimeShadows}
       frameloop="demand"
       dpr={battleRenderScale === 1 ? [1, performanceSettings.maxDevicePixelRatio]
@@ -2939,7 +2946,7 @@ export const BrickScene = ({
           sceneCallbacks.onCancelPlacement?.()
         } : undefined}
       >
-        <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit}
+        <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} stage={stageGround}
           shadowBricks={lightMode === 'projected' ? visibleBricks : undefined} onBackgroundClick={clearBackgroundSelection} />
         <BrickLighting.Provider value={brickLighting}>
         {structuralDebug ? (
