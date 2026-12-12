@@ -267,6 +267,18 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     }
   }, 15_000)
 
+  it('has a level, four-stud rescue path under the moon arch from the pass to the cave fight', () => {
+    const walk = createSceneRouteValidator(plan.bricks)
+    const route = [
+      { id: 'ridge', x: 40, z: 0 },
+      { id: 'moon-arch', x: 40, z: 19 },
+      { id: 'fight', x: JOURNEY_WEST_WAYPOINTS.bowlCaveFight.x, z: JOURNEY_WEST_WAYPOINTS.bowlCaveFight.z },
+    ]
+    for (const points of [route, [...route].reverse()]) {
+      expect(walk(points, { width: 4 })).toMatchObject({ valid: true, minHeadroomStuds: 8, maxStepStuds: 0 })
+    }
+  })
+
   it('has zero 3D bounding-box overlap between any two placed bricks across the entire map', () => {
     const boxes = plan.bricks.map((brick) => ({ id: brick.id, brickId: brick.brickId, b: getBrickBounds(brick)! }))
     for (let i = 0; i < boxes.length; i += 1) {

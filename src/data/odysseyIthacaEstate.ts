@@ -104,13 +104,25 @@ function stall(b: ArchitectureBuilder, x: number, z: number, canvas: BrickColor,
     for (const dx of [1, 6]) b.place('hogwarts-ldraw-2453b', 'lego-19', x + dx, P, z + dz)
     b.place('plate-2x8', 'brown', x, 6.4, z + dz - 1, 0, roof)
   }
-  for (const dx of [0, 2, 4, 6]) b.place('plate-2x6', dx % 4 ? 'white' : canvas, x + dx, 6.8, z, 1, roof)
-  b.place('plate-2x8', canvas, x, 7.2, z + 2, 0, roof)
+  // Carry the same stripe continuously up both pitches. The single ridge
+  // binds all four strips together; the counter stays visible in cutaway.
+  for (const dx of [0, 2, 4, 6]) {
+    const cloth = dx % 4 ? 'white' : canvas
+    b.place('plate-2x6', cloth, x + dx, 6.8, z, 1, roof)
+    b.place('brick-2x2', cloth, x + dx, 7.2, z + 2, 0, roof)
+    for (const lift of [0, 1]) {
+      b.place('slope-2x2', cloth, x + dx, 7.2 + H * lift, z + lift, 0, roof)
+      b.place('slope-2x2', cloth, x + dx, 7.2 + H * lift, z + 4 - lift, 2, roof)
+    }
+  }
+  b.place('plate-2x8', 'white', x, 9.6, z + 2, 0, roof)
   b.place('brick-2x4', 'brown', x + 2, P, z + 2)
   b.place('plate-2x6', 'tan', x + 1, 1.6, z + 2)
   for (const dx of [1, 3, 5]) {
     b.place('brick-round-1x1', 'brown', x + dx, 2, z + 2)
     b.place('round-1x1-plate', goods, x + dx, 3.2, z + 2)
+    b.place('round-1x1-plate', goods, x + dx, 2, z + 3)
+    b.place('round-1x1-plate', goods, x + dx + 1, 2, z + 3)
   }
 }
 
@@ -124,8 +136,8 @@ function market(b: ArchitectureBuilder) {
   parapet(b, 'x', 43, 25, 26)
   stall(b, 3, 46, 'red', 'green')
   stall(b, 18, 46, 'blue', 'red')
-  stall(b, 3, 61, 'blue', 'orange')
-  stall(b, 17, 61, 'red', 'lime')
+  stall(b, 3, 61, 'green', 'orange')
+  stall(b, 17, 61, 'orange', 'lime')
   olive(b, 2, 54)
   olive(b, 11, 67)
   olive(b, 21, 67)
@@ -147,12 +159,32 @@ function propylaea(b: ArchitectureBuilder) {
   for (const z of [51, 57]) b.place('plate-2x6', 'yellow', 28, 10, z, 1, roof)
 }
 
+/** The royal threshold lines up with the four-stud arch at x=38..42.
+ * The columns hold a north-south ridge, perpendicular to the megaron. */
+function royalPorch(b: ArchitectureBuilder) {
+  b.place('plate-4x8', 'white', 38, P, 43, 1, { tag: 'floor' })
+  for (const x of [36, 42]) {
+    b.pillar({ x, z: 43, y0: P, courses: 6, round: true, color: 'tan', baseColor: 'white', capitalColor: 'white' })
+    b.place('plate-1x6', 'blue', x === 36 ? 37 : 42, P, 45, 1, { tag: 'floor' })
+  }
+  b.place('plate-2x8', 'blue', 36, 7.6, 43, 0, roof)
+  b.place('plate-2x8', 'white', 36, 8, 44, 0, roof)
+  b.place('plate-4x8', 'white', 36, 8.4, 43, 0, roof)
+  for (const z of [43, 45]) b.place('brick-2x4', 'white', 38, 8.8, z, 0, roof)
+  for (const tier of [0, 1]) {
+    b.place('slope-2x4', 'red', 36 + tier * 2, 8.8 + tier * H, 43, slopeFacingRotation['-x'], roof)
+    b.place('slope-2x4', 'red', 42 - tier * 2, 8.8 + tier * H, 43, slopeFacingRotation['+x'], roof)
+  }
+  b.place('plate-2x4', 'yellow', 39, 11.2, 43, 1, roof)
+}
+
 function court(b: ArchitectureBuilder) {
   pave(b, 26, 58, 43, 51, 'tan')
   pave(b, 26, 58, 51, 63, 'white')
   pave(b, 26, 58, 63, 73, 'tan')
   parapet(b, 'x', 72, 26, 58)
   propylaea(b)
+  royalPorch(b)
   for (const x of [28, 49]) olive(b, x, 45)
   for (const x of [28, 52]) olive(b, x, 64)
 
@@ -188,6 +220,22 @@ function sanctuary(b: ArchitectureBuilder) {
   for (const x of [60, 84]) {
     olive(b, x, 16)
     olive(b, x, 36)
+  }
+  // The white processional road runs between matching stone cisterns.
+  // Its four-stud width matches the inner temple bay and the harbor approach.
+  b.place('plate-4x8', 'white', 74, P, 27, 1, { tag: 'floor' })
+  for (const x of [73, 78]) {
+    for (const z of [27, 31]) b.place('plate-1x4', 'blue', x, P, z, 1, { tag: 'floor' })
+    b.place('tile-1x2', 'lego-297', x, P, 35, 1)
+  }
+  for (const x of [67, 79]) {
+    for (const z of [37, 40]) b.place('brick-1x6', 'white', x, P, z)
+    for (const dx of [0, 5]) b.place('brick-1x2', 'white', x + dx, P, 38, 1)
+    b.place('plate-2x4', 'blue', x + 1, P, 38)
+    b.place('plate-2x4', 'trans-cyan', x + 1, 2 * P, 38)
+    for (const dx of [0, 4]) {
+      for (const z of [37, 40]) b.place('tile-1x2', 'tan', x + dx, 1.6, z)
+    }
   }
   // Low blue pediment opposite the taller red megaron. A four-stud central bay
   // in each row gives the player a direct sightline to the gilded figure.

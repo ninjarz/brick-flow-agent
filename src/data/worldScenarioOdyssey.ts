@@ -898,17 +898,38 @@ const buildIthacaChamber = (b: ArchitectureBuilder) => {
   b.place('plate-1x2', 'lego-330', 54, 4.4, 41, 0, interior)
 }
 
+/** Daylit gallery facing the fountain and the temple. Only the two existing
+ * gate slots reach ground level; the paired windows sit above a solid dado. */
+const buildIthacaGallery = (b: ArchitectureBuilder) => {
+  const gallery = {
+    thickness: 1, y0: 0, courses: 6,
+    color: (_pos: number, layer: number): BrickColor =>
+      layer === 0 ? 'gray' : layer === 4 ? 'blue' : layer === 5 ? 'white' : 'tan',
+  } as const
+  const windows = (positions: number[]) => positions.map(from => ({
+    from, to: from + 2, yStart: 2 * BRICK_H, yEnd: 4 * BRICK_H, glazeColor: 'trans-cyan' as const,
+  }))
+  b.wallSegment({
+    ...gallery, axis: 'x', fixed: 42, from: 26, to: 58,
+    openings: [...windows([28, 33, 45, 50, 54]), { from: 38, to: 42, yStart: 0, yEnd: 6 * BRICK_H }],
+  })
+  b.wallSegment({
+    ...gallery, axis: 'z', fixed: 57, from: 14, to: 42,
+    openings: [...windows([16, 21, 31, 36]), { from: 25, to: 29, yStart: 0, yEnd: 6 * BRICK_H }],
+  })
+  for (const x of [28, 33, 45, 50, 54]) b.place('tile-1x2', 'lego-297', x, 7.2, 42)
+  for (const z of [16, 21, 31, 36]) b.place('tile-1x2', 'lego-297', 57, 7.2, z, 1)
+}
+
 /** ⑫ 伊萨卡王宫: X[26,58] Z[13,43]. The original island wall and gate still seal the shore. */
 const buildIthacaPalace = (expanded: boolean) => {
   const s = createBrickSink('palace')
+  const b = new ArchitectureBuilder('od-megaron')
   // Airtight 6-course (7.2H) N/S/E walls + West wall leaving 4-stud palace gate at X[26,28] Z[26,30]
   s.wallX1(26, 58, 13, 0, 6, 'tan', 'lego-72')
   if (expanded) {
     // Four-stud public passages tie the new court and shrine to the old hall.
-    s.wallX1(26, 38, 42, 0, 6, 'tan', 'lego-72')
-    s.wallX1(42, 58, 42, 0, 6, 'tan', 'lego-72')
-    s.wallZ1(57, 14, 25, 0, 6, 'tan', 'lego-72')
-    s.wallZ1(57, 29, 42, 0, 6, 'tan', 'lego-72')
+    buildIthacaGallery(b)
     s.place('hogwarts-ldraw-92950', 'lego-19', 37, 7.2, 42)
     s.place('hogwarts-ldraw-92950', 'lego-19', 57, 7.2, 24, 1)
     s.place('plate-1x4', 'white', 38, 0, 42)
@@ -933,7 +954,6 @@ const buildIthacaPalace = (expanded: boolean) => {
     s.place('cone-2x2', 'red', 26, 9.6, z, 0)
   }
 
-  const b = new ArchitectureBuilder('od-megaron')
   // A continuous stone floor, including under the separately toggled contest
   // mechanism. The borders point from the gate to the western dais (0.8H).
   b.plateFloor(28, 57, 14, 24, 0, 'tan')

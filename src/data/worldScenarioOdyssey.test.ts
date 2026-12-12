@@ -225,6 +225,29 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     }
   })
 
+  it('holds four independent awnings on the market posts and cuts away only their roofs on approach', () => {
+    const market = plan.structures!.find(s => s.id === 'struct-ithaca-agora')!
+    const roof = new Set(market.roofBrickIds)
+    const canopies = createBuildGraph(plan.bricks.filter(piece => roof.has(piece.id))).components
+    expect(canopies).toHaveLength(4)
+    const members = new Set(market.brickIds)
+    const marketGraph = createBuildGraph(plan.bricks.filter(piece => members.has(piece.id)))
+    for (const canopy of canopies) {
+      const supports = new Set(canopy.flatMap(({ id }) =>
+        [...marketGraph.attachmentEdges.get(id) ?? []].filter(neighbor => !roof.has(neighbor))))
+      expect(supports.size).toBe(4)
+      expect(canopy.every(piece => marketGraph.groundedIds.has(piece.id))).toBe(true)
+    }
+
+    const { world } = createOdysseyScenario()
+    const hero = world.entities.find(e => e.controller === 'player')!
+    // Walk up to a stall from the white lane, leaving the palace roof visible.
+    const approach = [{ id: 'lane', x: 7, z: 57 }, { id: 'counter', x: 7, z: 51 }]
+    expect(validateSceneRoute(plan.bricks, approach).valid).toBe(true)
+    const player = { ...hero, transform: { ...hero.transform, x: 7, z: 51, y: 0.4 } }
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, { ...world, entities: [player] })).toEqual(market.roofBrickIds)
+  })
+
   it('keeps the disguised hero’s route open from the nurse to Penelope and back to the dais after the contest appears', () => {
     const contest = new Set(plan.structures!.find((s) => s.id === 'struct-axe-line')!.brickIds)
     const before = plan.bricks.filter((brick) => !contest.has(brick.id))

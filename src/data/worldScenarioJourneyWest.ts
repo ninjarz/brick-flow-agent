@@ -692,8 +692,49 @@ const buildAncientTemple = (expanded: boolean): { bricks: PlacedBrick[]; roofBri
   return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }
 
-/** ② 白虎岭山道: X[28,52] Z[-12,12] (24x24). Four towering 14.4-stud mountain peaks framing a 6-stud crossroad pass. */
-const buildBaihuRidge = () => {
+/** Four different silhouettes make the turns readable from the pass. The
+ * crests all start at the same 7.2-stud rock shelf above the old trail. */
+const addRidgeCrests = (s: BrickSink) => {
+  // North-west: a pale split tooth with one high point and a broken spur.
+  s.place('plate-4x6', 'gray', 28, 7.2, -12)
+  s.wallX2(28, 34, -12, 7.6, 4, std2('gray'))
+  s.wallX2(30, 34, -10, 7.6, 3, std2('tan'))
+  s.pillar('brick-2x2', 'gray', 30, -12, 12.4, 2)
+  s.place('slope-2x2x3', 'white', 30, 14.8, -12, 1)
+  s.place('slope-2x2x3', 'gray', 28, 12.4, -12, 3)
+  s.place('slope-2x2', 'white', 32, 12.4, -12, 1)
+  s.place('slope-2x4', 'gray', 30, 11.2, -10, 2)
+  s.place('slope-2x2x3', 'gray', 34, 7.2, -12, 1)
+
+  // South-west: a windswept pine, with a branch reaching back over the shelf.
+  s.place('plate-4x6', 'green', 30, 7.2, 8)
+  s.pillar('brick-2x2', 'brown', 32, 9, 7.6, 3)
+  s.place('plate-2x6', 'green', 30, 11.2, 9)
+  s.place('slope-2x2', 'green', 30, 11.6, 9, 3)
+  s.place('brick-2x2', 'brown', 33, 11.6, 9)
+  s.place('plate-2x4', 'green', 32, 12.8, 9)
+  s.place('slope-2x2', 'green', 32, 13.2, 9, 3)
+  s.place('slope-2x2', 'green', 34, 13.2, 9, 1)
+
+  // East: leave a low mossy saddle towards the orchard so the moon gate
+  // is visible between the two high faces as players approach the junction.
+  s.wallX2(46, 52, -12, 7.2, 2, std2('gray'))
+  s.wallX2(46, 50, -10, 7.2, 4, std2('gray'))
+  s.place('slope-2x2x3', 'gray', 46, 12, -10, 3)
+  s.place('slope-2x2', 'white', 48, 12, -10, 1)
+  s.place('slope-2x4', 'tan', 46, 9.6, -12)
+  s.place('slope-2x2', 'green', 50, 9.6, -12, 1)
+  s.place('slope-2x2x3', 'tan', 44, 7.2, -10, 3)
+  s.place('plate-4x6', 'green', 45, 7.2, 8)
+  s.wallX2(47, 51, 10, 7.6, 2, std2('gray'))
+  s.place('slope-2x2', 'gray', 47, 10, 10, 3)
+  s.place('slope-2x2', 'tan', 49, 10, 10, 1)
+  s.place('slope-2x4', 'gray', 47, 7.6, 8)
+  s.place('slope-2x2', 'green', 45, 7.6, 9, 3)
+}
+
+/** ② 白虎岭山道: X[28,52] Z[-12,12] (24x24). Four peaks framing a 6-stud crossroad pass. */
+const buildBaihuRidge = (expanded: boolean) => {
   const s = createBrickSink('baihu')
   // Wide walkable mountain pass floor (y = 0..0.4):
   s.plateStripX(28, 38, -3, 3, 0, 'tan')
@@ -705,7 +746,7 @@ const buildBaihuRidge = () => {
   s.wallX2(28, 38, -8, 0, 5, std2('gray'))                // X[28,38] Z[-8,-6], y=0..6.0
   s.wallX2(28, 38, -6, 0, 4, std2('tan'))                 // X[28,38] Z[-6,-4], y=0..4.8
   s.wallX1(28, 38, -4, 0, 2, std1('gray'))                // X[28,38] Z[-4,-3], y=0..2.4
-  s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, -12, 0) // 8x4x7.2 peak seated 100% on 6082!
+  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, -12, 0)
   s.place('hogwarts-ldraw-38317', 'lego-72', 30, 6.0, -8, 0)  // 4x2x3.6 crag seated 100% on wall!
   s.place('slope-2x2', 'gray', 28, 4.8, -6, 0)
   s.place('slope-2x2', 'tan', 34, 4.8, -6, 0)
@@ -715,7 +756,7 @@ const buildBaihuRidge = () => {
   s.wallX2(28, 38, 6, 0, 5, std2('gray'))                 // X[28,38] Z[6,8], y=0..6.0
   s.wallX2(28, 38, 4, 0, 4, std2('tan'))                  // X[28,38] Z[4,6], y=0..4.8
   s.wallX1(28, 38, 3, 0, 2, std1('gray'))                 // X[28,38] Z[3,4], y=0..2.4
-  s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, 8, 0)
+  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, 8, 0)
   s.place('hogwarts-ldraw-38317', 'lego-72', 30, 6.0, 6, 0)
   s.place('slope-2x2', 'gray', 28, 4.8, 4, 2)
   s.place('slope-2x2', 'tan', 34, 4.8, 4, 2)
@@ -726,7 +767,7 @@ const buildBaihuRidge = () => {
   s.wallX2(44, 52, -8, 0, 5, std2('gray'))
   s.wallX2(44, 52, -6, 0, 4, std2('tan'))
   s.wallX1(44, 52, -4, 0, 2, std1('gray'))
-  s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, -12, 0) // 8x4 seated 100% on X[44,52] Z[-12,-8]!
+  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, -12, 0)
   s.place('slope-2x2', 'gray', 46, 6.0, -8, 0)
   s.place('slope-2x2', 'tan', 48, 6.0, -8, 0)
   s.place('slope-2x2', 'gray', 44, 4.8, -6, 0)
@@ -737,15 +778,51 @@ const buildBaihuRidge = () => {
   s.wallX2(44, 52, 8, 0, 6, std2('tan'))
   s.wallX2(44, 52, 6, 0, 4, std2('gray'))
   s.wallX1(44, 52, 5, 0, 2, std1('tan'))
-  s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, 8, 0) // 8x4 seated 100% on X[44,52] Z[8,12]!
+  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, 8, 0)
   s.place('slope-2x2', 'brown', 46, 4.8, 6, 2)
   s.place('round-1x1-plate', 'orange', 44, 4.8, 6, 0)
+  if (expanded) addRidgeCrests(s)
 
   return s.bricks
 }
 
-/** ③ 碗子山波月洞: X[30,52] Z[18,36] (22x18), towering 12.0H dark cavern with 6-stud bridged north arch & clear prison cell. */
-const buildBowlCave = () => {
+/** A second, open arch carries a moonstone under the uneven cliff above the
+ * cave. The outer niches are inset rather than built across the approach. */
+const addMoonCaveFront = (s: BrickSink) => {
+  s.place('plate-2x4', 'gray', 38, 0, 18)
+  for (const x of [36, 42]) s.pillar('brick-2x2', 'gray', x, 18, 0, 7)
+  for (const [left, right] of [[32, 36], [44, 50]]) {
+    s.wallX1(left, right, 19, 0, 7, std1('black'))
+    s.wallX1(left, right, 18, 0, 2, std1('gray'))
+    s.wallX1(left, right, 18, 7.2, 1, std1('gray'))
+    const x = (left + right) / 2
+    s.place('brick-1x2', 'brown', x - 1, 2.4, 18)
+    s.place('brick-1x2', 'trans-yellow', x - 1, 3.6, 18)
+    s.place('plate-1x2', 'orange', x - 1, 4.8, 18)
+  }
+  // Bond both cheeks to the existing arch. Cantilever the rock shelf
+  // inwards to keep the four-stud walk and the encounter positions intact.
+  s.place('brick-2x3', 'gray', 34, 8.4, 18)
+  s.place('brick-2x3', 'gray', 43, 8.4, 18)
+  for (const x of [34, 42]) s.place('brick-2x4', 'gray', x, 9.6, 18)
+  for (const x of [34, 40]) s.place('plate-4x6', 'gray', x, 10.8, 18)
+  for (const x of [34, 42]) {
+    s.wallX2(x, x + 4, 18, 11.2, 3, std2('gray'))
+    s.place('slope-2x4', 'gray', x, 11.2, 20, 2)
+  }
+  for (const z of [18, 19]) s.place('hogwarts-ldraw-92950', 'lego-19', 37, 14.8, z)
+  s.place('plate-2x6', 'gray', 37, 16, 18)
+  s.place('brick-1x2', 'tan', 39, 11.2, 19)
+  s.place('brick-1x2', 'trans-cyan', 39, 12.4, 19)
+  s.place('slope-2x2', 'gray', 35, 14.8, 18, 3)
+  s.place('slope-2x2x3', 'gray', 43, 14.8, 18, 1)
+  s.place('slope-2x4', 'gray', 30, 8.4, 18)
+  s.place('slope-2x2x3', 'gray', 46, 8.4, 18, 1)
+  s.place('slope-2x4', 'tan', 48, 8.4, 18)
+}
+
+/** ③ 碗子山波月洞: X[30,52] Z[18,36] (22x18), bridged north arch & clear prison cell. */
+const buildBowlCave = (expanded: boolean) => {
   const s = createBrickSink('bowl')
   // Full dark cave floor X[32,50] Z[20,34] (18x14, studded plates!)
   s.place('plate-6x12', 'black', 32, 0, 20, 0)
@@ -761,8 +838,11 @@ const buildBowlCave = () => {
   s.wallZ2(50, 18, 36, 0, 7, std2('gray'))
   s.wallX2(32, 50, 34, 0, 7, std2('gray'))
   // North wall flanks leaving 4-stud entrance at X[38,42] Z[18,20]
-  s.wallX2(32, 38, 18, 0, 7, std2('gray'))
-  s.wallX2(42, 50, 18, 0, 7, std2('gray'))
+  if (expanded) addMoonCaveFront(s)
+  else {
+    s.wallX2(32, 38, 18, 0, 7, std2('gray'))
+    s.wallX2(42, 50, 18, 0, 7, std2('gray'))
+  }
 
   // Twin 6-stud arches 92950 spanning X[37,43] at y = 8.4 — both ends rest solidly on the 2-stud north walls!
   s.place('hogwarts-ldraw-92950', 'lego-19', 37, 8.4, 18, 0)
@@ -770,7 +850,7 @@ const buildBowlCave = () => {
   s.place('brick-2x4', 'gray', 38, 9.6, 18, 0) // lintel crown seated squarely atop twin arches
 
   // High cavern peaks & steep rock crags seated 100% on 2-stud walls (y = 8.4..12.0)
-  for (const x of [32, 44]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 18, 0)
+  if (!expanded) for (const x of [32, 44]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 18, 0)
   for (const x of [34, 40, 46]) s.place('hogwarts-ldraw-38317', 'lego-72', x, 8.4, 34, 0)
   for (const z of [20, 30]) {
     s.place('hogwarts-ldraw-3678b', 'lego-72', 30, 8.4, z, 0)
@@ -1499,8 +1579,8 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
 
   const builders: Record<JourneyWestStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds?: string[] }> = {
     'struct-ancient-temple': () => buildAncientTemple(expanded),
-    'struct-baihu-ridge': buildBaihuRidge,
-    'struct-bowl-cave': buildBowlCave,
+    'struct-baihu-ridge': () => buildBaihuRidge(expanded),
+    'struct-bowl-cave': () => buildBowlCave(expanded),
     'struct-huaguo-mountain': buildHuaguoMountain,
     'struct-earth-god-temple': buildEarthGodTemple,
     'struct-banana-cave': buildBananaCave,

@@ -1,6 +1,10 @@
 import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, type ThreeEvent } from '@react-three/fiber'
-import { CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, Vector2, type Group, type ShaderMaterial } from 'three'
+import { CanvasTexture, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, Vector2, type Group, type ShaderMaterial } from 'three'
+import { getBrickBounds } from '../../lib/planUtils'
+import { colorOpacity } from '../../data/basicBricks'
+import { projectSunShadow } from '../../lib/sceneLighting'
+import type { PlacedBrick } from '../../types/bricks'
 
 const vertexShader = `
   varying vec2 vWorldGridPosition;
@@ -15,6 +19,10 @@ const fragmentShader = `
   uniform vec2 uCenter;
   uniform float uFadeStart;
   uniform float uFadeEnd;
+  #ifdef SUNLIT
+  uniform sampler2D uShade;
+  uniform bool uProjected;
+  #endif
   float gridLine(vec2 coordinate, float spacing) {
     vec2 scaled = coordinate / spacing;
     vec2 width = max(fwidth(scaled), vec2(0.0001));
@@ -28,16 +36,32 @@ const fragmentShader = `
     float pixelSize = max(fwidth(vWorldGridPosition.x), fwidth(vWorldGridPosition.y));
     float minor = gridLine(vWorldGridPosition, 1.0) * (1.0 - smoothstep(0.5, 1.5, pixelSize));
     float major = gridLine(vWorldGridPosition, 5.0) * (1.0 - smoothstep(2.5, 7.5, pixelSize));
+    #ifdef SUNLIT
+    vec2 uv = (vWorldGridPosition - uCenter) / (2. * uFadeEnd) + .5;
+    float shade = 0.;
+    if (uProjected) {
+      vec2 d = vec2(.0008, .0008);
+      shade = (texture2D(uShade, uv+d).a + texture2D(uShade, uv-d).a
+        + texture2D(uShade, uv+vec2(d.x,-d.y)).a + texture2D(uShade, uv+vec2(-d.x,d.y)).a) * .25;
+    }
+    vec3 sand = mix(vec3(.94,.86,.72), vec3(.65,.76,.79), smoothstep(.08,.83,uv.x-uv.y*.44));
+    sand = mix(sand, vec3(.34,.43,.56), shade*.65);
+    sand *= 1. - minor*.05 - major*.11;
+    gl_FragColor = vec4(sand, fade*.95);
+    #else
     vec3 color = mix(vec3(0.843,0.871,0.902), vec3(0.710,0.757,0.804), minor * 0.58);
     color = mix(color, vec3(0.514,0.588,0.663), major * 0.82);
     gl_FragColor = vec4(color, (0.72 + minor * 0.12 + major * 0.13) * fade);
+    #endif
   }
 `
 
 /** Two triangles keep background picking available across the visible ground.
  * The world-aligned grid fades only beyond the padded scene bounds. */
-export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick }: {
+export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, shadowBricks }: {
   receiveShadow: boolean
+  sunlit?: boolean
+  shadowBricks?: PlacedBrick[]
   fade: { centerX: number; centerZ: number; start: number; end: number }
   onBackgroundClick: () => boolean
 }) {
@@ -47,7 +71,39 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     uCenter: { value: new Vector2() },
     uFadeStart: { value: 0 },
     uFadeEnd: { value: 1 },
+    uProjected: { value: false },
+    uShade: { value: null as CanvasTexture | null },
   }), [])
+  // One union mask, not thousands of translucent decals. Rebuilt when the
+  // visible plan changes, never for camera motion, actor updates or hovering.
+  useLayoutEffect(() => {
+    if (!shadowBricks?.length) return
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1024
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.translate(512, 512)
+    ctx.scale(512 / fade.end, 512 / fade.end)
+    ctx.translate(-fade.centerX, -fade.centerZ)
+    for (const brick of shadowBricks) {
+      if (colorOpacity[brick.color] < 1) continue
+      const bounds = getBrickBounds(brick)
+      if (!bounds || bounds.maxY <= 0) continue
+      ctx.beginPath()
+      for (const [x, z] of projectSunShadow(bounds)) ctx.lineTo(x, z)
+      ctx.fill()
+    }
+    const texture = new CanvasTexture(canvas)
+    texture.flipY = false
+    uniforms.uShade.value = texture
+    uniforms.uProjected.value = true
+    if (material.current) material.current.uniformsNeedUpdate = true
+    return () => {
+      uniforms.uShade.value = null
+      uniforms.uProjected.value = false
+      texture.dispose()
+    }
+  }, [shadowBricks, fade.centerX, fade.centerZ, fade.end, uniforms])
   useLayoutEffect(() => {
     // Keep the uniform container stable: replacing it can leave the compiled
     // material uploading the original scene's small fade radius.
@@ -68,7 +124,7 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
   }
   return <group ref={group}>
     {receiveShadow && <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.02,0]} receiveShadow raycast={() => null}>
-      <planeGeometry args={[1,1]} /><shadowMaterial transparent opacity={.14} depthWrite={false} />
+      <planeGeometry args={[1,1]} /><shadowMaterial transparent color={sunlit ? '#243957' : '#000000'} opacity={sunlit ? .39 : .14} depthWrite={false} />
     </mesh>}
     {/* Draw the faded grid as a background before all model surfaces. Keeping
         it out of the transparent queue avoids depth competition with bottom
@@ -76,7 +132,7 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
         the existing soft edge while using the opaque queue's stable order. */}
     <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.01,0]} renderOrder={-1000} onPointerUp={release}>
       <planeGeometry args={[1,1]} />
-      <shaderMaterial ref={material} uniforms={uniforms} vertexShader={vertexShader} fragmentShader={fragmentShader} transparent={false} blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={OneFactor} blendDstAlpha={OneMinusSrcAlphaFactor} depthTest={false} depthWrite={false} side={DoubleSide} toneMapped={false} />
+      <shaderMaterial key={sunlit ? 'sun' : 'studio'} ref={material} uniforms={uniforms} vertexShader={vertexShader} fragmentShader={sunlit ? '#define SUNLIT\n' + fragmentShader : fragmentShader} transparent={false} blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={OneFactor} blendDstAlpha={OneMinusSrcAlphaFactor} depthTest={false} depthWrite={false} side={DoubleSide} toneMapped={false} />
     </mesh>
   </group>
 })

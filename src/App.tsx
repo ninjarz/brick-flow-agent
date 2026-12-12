@@ -35,6 +35,7 @@ import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import { createDefaultWorldScenario, createDefaultWorldScenarios } from './data/worldScenarios'
 import { DeferBrickGlyphs } from './lib/deferBrickGlyphs'
+import { Sun } from 'lucide-react'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
 import { copyBrickGroupToClipboard, findClipboardInventoryViolation, instantiateBrickClipboard, type BrickClipboardPayload } from './lib/brickClipboard'
 import {
@@ -438,6 +439,8 @@ function App() {
     void request.catch(() => {})
   }
   const [sceneViewMode, setSceneViewMode] = useState<BrickSceneViewMode>('border')
+  const [cinematicLighting, setCinematicLighting] = useState(false)
+  const diagnosticView = sceneViewMode === 'voxel' || sceneViewMode === 'xray'
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
@@ -3975,27 +3978,6 @@ function App() {
                   <Redo2 size={18} />
                 </button>
                 <button
-                  type="button"
-                  className={`icon-button ${sceneViewMode === 'border' ? '' : 'active'}`}
-                  aria-label={t('top.switchViewMode', {
-                    current: t(`top.viewMode.${sceneViewMode}`),
-                    next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
-                  })}
-                  title={t('top.switchViewMode', {
-                    current: t(`top.viewMode.${sceneViewMode}`),
-                    next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
-                  })}
-                  onClick={() => setSceneViewMode((mode) => getNextSceneViewMode(mode))}
-                >
-                  {sceneViewMode === 'border'
-                    ? <Box size={18} />
-                    : sceneViewMode === 'borderless'
-                      ? <Eye size={18} />
-                      : sceneViewMode === 'xray'
-                        ? <ScanLine size={18} />
-                        : <Boxes size={18} />}
-                </button>
-                <button
                   className={`icon-button ${isAutoSnapEnabled ? 'active' : ''}`}
                   type="button"
                   aria-label={isAutoSnapEnabled ? t('top.disableAutoSnap') : t('top.enableAutoSnap')}
@@ -4126,6 +4108,36 @@ function App() {
           className={`viewer${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
           ref={viewerRef}
         >
+          <div className="scene-display-toolbar" role="group" aria-label={t('top.displayEffects')}>
+            <button
+              type="button"
+              className="scene-view-mode"
+              aria-label={t('top.switchViewMode', {
+                current: t(`top.viewMode.${sceneViewMode}`),
+                next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
+              })}
+              title={t('top.switchViewMode', {
+                current: t(`top.viewMode.${sceneViewMode}`),
+                next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
+              })}
+              onClick={() => setSceneViewMode((mode) => getNextSceneViewMode(mode))}
+            >
+              {sceneViewMode === 'border'
+                ? <Box size={15} />
+                : sceneViewMode === 'borderless'
+                  ? <Eye size={15} />
+                  : sceneViewMode === 'xray'
+                    ? <ScanLine size={15} />
+                    : <Boxes size={15} />}
+              <span>{t(`top.viewMode.${sceneViewMode}`)}</span>
+            </button>
+            <button type="button" className="scene-lighting-toggle"
+              aria-pressed={cinematicLighting && !diagnosticView} disabled={diagnosticView}
+              title={t(diagnosticView ? 'top.lightingDiagnostic' : 'top.lightingHint')}
+              onClick={() => setCinematicLighting(active => !active)}>
+              <Sun size={15} />{t('top.lighting')}
+            </button>
+          </div>
           {(world.entities.length > 0 || world.hiddenTargets.length > 0) && (
             <>
               <div className="world-simulation-controls">
@@ -4430,6 +4442,7 @@ function App() {
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}
+              cinematicLighting={cinematicLighting}
               stabilityAnalysis={generationPreview ? undefined : sceneStabilityAnalysis}
               highlightedIds={highlightedSceneIds}
               blockedCollisionIds={blockedCollisionIds}

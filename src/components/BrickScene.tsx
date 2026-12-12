@@ -19,6 +19,8 @@ import { useLDrawBatchResources } from './scene/useLDrawBatchResources'
 import { useSceneCallbacks } from './scene/useSceneCallbacks'
 import { getEditorSupport, getEditorStability, backgroundAnalysisThreshold } from '../lib/editorAnalysisClient'
 import { SceneGround } from './scene/SceneGround'
+import { SceneAtmosphere } from './scene/SceneAtmosphere'
+import { getLightMode, sunDirection } from '../lib/sceneLighting'
 import { useSceneCanvasGesture } from './scene/useSceneCanvasGesture'
 import { useBrickInteractionHandlers } from './scene/useBrickInteractionHandlers'
 import { LDrawBatch, LDrawPrints, LDrawBatchLines } from './scene/LDrawBatches'
@@ -76,6 +78,7 @@ export type BrickSelectionOptions = {
 export type BrickSceneProps = {
   onPreviewReady?: () => void
   progressivePreview?: boolean
+  cinematicLighting?: boolean
   building?: boolean
   buildingLabel?: string
   framingBricks?: PlacedBrick[]
@@ -891,19 +894,23 @@ const SceneLighting = ({
   centerZ,
   size,
   enableShadows,
+  sunlit,
 }: {
   centerX: number
   centerY: number
   centerZ: number
   size: number
   enableShadows: boolean
+  sunlit: boolean
 }) => {
   const { scene } = useThree()
   const lightRef = useRef<DirectionalLight>(null)
   const target = useMemo(() => new Object3D(), [])
-  const shadowExtent = Math.max(24, size / 2 + 8)
+  const shadowExtent = Math.max(24, sunlit ? size * .8 : size / 2 + 8)
   const shadowFar = Math.max(90, shadowExtent * 4)
-  const lightOffset = useMemo(() => new Vector3(18, 28, 22), [])
+  const lightOffset = useMemo(() => sunlit
+    ? new Vector3(sunDirection.x, sunDirection.y, sunDirection.z).normalize().multiplyScalar(2 * shadowExtent)
+    : new Vector3(18, 28, 22), [sunlit, shadowExtent])
 
   useLayoutEffect(() => {
     scene.add(target)
@@ -933,11 +940,17 @@ const SceneLighting = ({
 
   return (
     <>
-      <ambientLight intensity={0.65} />
+      {sunlit ? (
+        <>
+          <hemisphereLight args={['#c6e2ff', '#f1bf94', 1.22]} />
+          <directionalLight position={[4, 6, -8]} color="#b4d9ff" intensity={.58} />
+        </>
+      ) : <ambientLight intensity={0.65} />}
       <directionalLight
         ref={lightRef}
         castShadow={enableShadows}
-        intensity={1.4}
+        color={sunlit ? '#ffda9c' : '#ffffff'}
+        intensity={sunlit ? 3.6 : 1.4}
         shadow-mapSize={[2048, 2048]}
         shadow-bias={-0.00015}
         shadow-normalBias={0.025}
@@ -2464,6 +2477,7 @@ export const BrickScene = ({
   bricks,
   onPreviewReady,
   progressivePreview = false,
+  cinematicLighting = false,
   building = false,
   buildingLabel,
   framingBricks,
@@ -2607,6 +2621,8 @@ export const BrickScene = ({
   const worldAnimationFps = getWorldAnimationFps(bricks.length, worldEntities.length)
   const battleRenderScale = useBattleRenderScale(worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
   const enableRealtimeShadows = performanceSettings.enableRealtimeShadows
+  const lightMode = getLightMode(cinematicLighting, viewMode, visibleBricks.length)
+  const sunlit = lightMode !== 'studio'
   const scenePreparationBricks = !ldrawPreparationFailed && placementSourceBrickIds.length === 0 && visibleBricks.length >= 800
     && Math.abs(visibleBricks.length - displayedSceneRef.current.bricks.length) > 128 && preparedSceneBricks !== visibleBricks ? visibleBricks : undefined
   const preferDetailedGeometry = !ldrawPreparationFailed && !scenePreparationBricks && ldrawBoundsVersion > 0 && (visibleBricks.length < 800 || ldrawDefinitionsPrepared)
@@ -2867,6 +2883,8 @@ export const BrickScene = ({
       key={preserveDrawingBuffer ? 'preserve' : 'default'}
       data-geometry-ready={preferDetailedGeometry ? 'true' : 'false'}
       data-displayed-bricks={displayedBricks.length}
+      data-lighting={sunlit ? 'cinematic' : 'studio'}
+      data-shadow-mode={lightMode}
       shadows={enableRealtimeShadows}
       frameloop="demand"
       dpr={battleRenderScale === 1 ? [1, performanceSettings.maxDevicePixelRatio]
@@ -2885,12 +2903,14 @@ export const BrickScene = ({
         && (!previewNeedsMoulds || previewMouldsSettled) && deferredCameraFrameKey === cameraFrameKey
         && <PreviewFirstFrame onReady={onPreviewReady} />}
       <color attach="background" args={['#eef2f5']} />
+      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} />}
       <SceneLighting
         centerX={gridFrame.centerX}
         centerY={gridFrame.centerY}
         centerZ={gridFrame.centerZ}
         size={gridFrame.size}
         enableShadows={enableRealtimeShadows}
+        sunlit={sunlit}
       />
       <group
         onPointerMove={placementActive ? (event) => {
@@ -2910,7 +2930,8 @@ export const BrickScene = ({
           sceneCallbacks.onCancelPlacement?.()
         } : undefined}
       >
-        <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} onBackgroundClick={clearBackgroundSelection} />
+        <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit}
+          shadowBricks={lightMode === 'projected' ? visibleBricks : undefined} onBackgroundClick={clearBackgroundSelection} />
         {structuralDebug ? (
           <StructuralVoxelScene
             bricks={visibleBricks}
