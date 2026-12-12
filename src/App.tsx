@@ -80,6 +80,7 @@ import { importAssetPlanIncrementally } from './lib/incrementalAssetImport'
 import { addWorldScenario, startWorldScenario } from './lib/worldScenarioImport'
 import { isWorldEntityDowned } from './lib/worldScenarioExtensions'
 import { canPlayerControlWorldEntity, canPlayerIssueOrderToWorldEntity, resolveWorldSettings } from './lib/worldSettings'
+import { getAutoHiddenRoofBrickIds } from './lib/brickArchitecture'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
 import { graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
@@ -910,7 +911,27 @@ function App() {
   }, [world.entities])
   const activeWorldScenarios = useMemo(() => getWorldScenarioObjectives(world), [world])
   const hiddenScenarioEntityIds = useMemo(() => [...worldHiddenTargets.hiddenEntityIds], [worldHiddenTargets])
-  const hiddenScenarioBrickIds = useMemo(() => [...worldHiddenTargets.hiddenBrickIds], [worldHiddenTargets])
+  const prevHiddenScenarioBrickIdsRef = useRef<string[]>([])
+  const hiddenScenarioBrickIds = useMemo(() => {
+    const base = new Set(worldHiddenTargets.hiddenBrickIds)
+    for (const cutawayId of getAutoHiddenRoofBrickIds(
+      plan.structures,
+      plan.bricks,
+      world,
+      activeControlledWorldEntityId,
+      selectedWorldEntityId || undefined,
+      { includePlayerHero: isPlayMode, cutawaySelectedBuilding: true },
+    )) {
+      base.add(cutawayId)
+    }
+    const next = [...base]
+    const prev = prevHiddenScenarioBrickIdsRef.current
+    if (prev.length === next.length && prev.every((id, index) => id === next[index])) {
+      return prev
+    }
+    prevHiddenScenarioBrickIdsRef.current = next
+    return next
+  }, [activeControlledWorldEntityId, isPlayMode, plan.bricks, plan.structures, selectedWorldEntityId, world, worldHiddenTargets])
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
   useEffect(() => {
     setEditorAnalysisActive(plan.bricks.length >= backgroundAnalysisThreshold || (manualSourcePlan?.bricks.length ?? 0) >= backgroundAnalysisThreshold || isManualPreparing)

@@ -246,6 +246,8 @@ export type BrickStructure = {
   name: string
   description: string
   brickIds: string[]
+  /** Optional subset of `brickIds` forming the roof/ceiling layer for top-down cutaway. */
+  roofBrickIds?: string[]
 }
 
 export type BuildPlan = {

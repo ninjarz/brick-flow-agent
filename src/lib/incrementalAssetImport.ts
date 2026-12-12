@@ -82,13 +82,19 @@ const remapAssetPlan = (
     structure.id,
     makeUniqueId('structure', usedStructureIds, idFactory),
   ]))
-  const structures = (assetPlan.structures ?? []).map((structure) => ({
-    ...structure,
-    id: structureIdMap.get(structure.id)!,
-    brickIds: structure.brickIds
-      .map((brickId) => brickIdMap.get(brickId))
-      .filter((brickId): brickId is string => Boolean(brickId)),
-  })).filter((structure) => structure.brickIds.length > 0)
+  const structures = (assetPlan.structures ?? []).map((structure) => {
+    const roofBrickIds = structure.roofBrickIds
+      ?.map((brickId) => brickIdMap.get(brickId))
+      .filter((brickId): brickId is string => Boolean(brickId))
+    return {
+      ...structure,
+      id: structureIdMap.get(structure.id)!,
+      brickIds: structure.brickIds
+        .map((brickId) => brickIdMap.get(brickId))
+        .filter((brickId): brickId is string => Boolean(brickId)),
+      ...(roofBrickIds && roofBrickIds.length > 0 ? { roofBrickIds } : {}),
+    }
+  }).filter((structure) => structure.brickIds.length > 0)
 
   return {
     bricks,
@@ -178,10 +184,14 @@ export const importAssetPlanIncrementally = (
       id: makeUniqueId('step', usedStepIds, idFactory),
     }))
   const placedIdSet = new Set(placedBricks.map((brick) => brick.id))
-  const importedStructures = remapped.structures.map((structure) => ({
-    ...structure,
-    brickIds: structure.brickIds.filter((brickId) => placedIdSet.has(brickId)),
-  })).filter((structure) => structure.brickIds.length > 0)
+  const importedStructures = remapped.structures.map((structure) => {
+    const roofBrickIds = structure.roofBrickIds?.filter((brickId) => placedIdSet.has(brickId))
+    return {
+      ...structure,
+      brickIds: structure.brickIds.filter((brickId) => placedIdSet.has(brickId)),
+      ...(roofBrickIds && roofBrickIds.length > 0 ? { roofBrickIds } : {}),
+    }
+  }).filter((structure) => structure.brickIds.length > 0)
   const structures = [...(currentPlan.structures ?? []), ...importedStructures]
 
   return {
