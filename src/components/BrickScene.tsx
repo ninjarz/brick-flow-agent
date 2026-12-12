@@ -75,6 +75,7 @@ export type BrickSelectionOptions = {
 
 export type BrickSceneProps = {
   onPreviewReady?: () => void
+  progressivePreview?: boolean
   building?: boolean
   buildingLabel?: string
   framingBricks?: PlacedBrick[]
@@ -2462,6 +2463,7 @@ const PreviewFirstFrame = ({ onReady }: { onReady: () => void }) => {
 export const BrickScene = ({
   bricks,
   onPreviewReady,
+  progressivePreview = false,
   building = false,
   buildingLabel,
   framingBricks,
@@ -2608,10 +2610,14 @@ export const BrickScene = ({
   const scenePreparationBricks = !ldrawPreparationFailed && placementSourceBrickIds.length === 0 && visibleBricks.length >= 800
     && Math.abs(visibleBricks.length - displayedSceneRef.current.bricks.length) > 128 && preparedSceneBricks !== visibleBricks ? visibleBricks : undefined
   const preferDetailedGeometry = !ldrawPreparationFailed && !scenePreparationBricks && ldrawBoundsVersion > 0 && (visibleBricks.length < 800 || ldrawDefinitionsPrepared)
-  const displayedBricks = scenePreparationBricks ? displayedSceneRef.current.bricks : visibleBricks
+  // Linked previews have no previous model worth retaining. Render the exact
+  // visible IDs and transforms as cheap instances while detailed batches stage.
+  // Do not advance displayedSceneRef until the upload is actually complete.
+  const refiningPreview = progressivePreview && !preferDetailedGeometry && Boolean(renderLDrawDefinitionIdsKey)
+  const displayedBricks = scenePreparationBricks && !refiningPreview ? displayedSceneRef.current.bricks : visibleBricks
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry }
-  const useSimplifiedInteractionView = performanceSettings.useSimplifiedView
+  const useSimplifiedInteractionView = refiningPreview || performanceSettings.useSimplifiedView
     && !showHiddenObjects
     && !visibleBricks.every((brick) => {
       const pack = brickById.get(brick.brickId)?.pack
@@ -2854,11 +2860,13 @@ export const BrickScene = ({
     excludedIds: new Set([...hiddenBrickIdSet, ...(transformsByBrickId?.keys() ?? [])]),
   }
 
+  const progressLabel = building ? buildingLabel ?? t('scene.building') : t(refiningPreview ? 'scene.refining' : 'scene.loading')
   return (
     <Canvas
       // The drawing-buffer flag is fixed at context creation: remount when it changes.
       key={preserveDrawingBuffer ? 'preserve' : 'default'}
       data-geometry-ready={preferDetailedGeometry ? 'true' : 'false'}
+      data-displayed-bricks={displayedBricks.length}
       shadows={enableRealtimeShadows}
       frameloop="demand"
       dpr={battleRenderScale === 1 ? [1, performanceSettings.maxDevicePixelRatio]
@@ -2868,8 +2876,8 @@ export const BrickScene = ({
       {...canvasGestureHandlers}
       onPointerMissed={clearBackgroundSelection}
     >
-      {(building || !ldrawPreparationFailed && !preferDetailedGeometry && renderLDrawDefinitionIdsKey) && <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]} style={{ pointerEvents: 'none' }}><div className="scene-loading-progress" role="progressbar" data-building-parts={building ? bricks.length : undefined} aria-label={(building ? buildingLabel ?? t('scene.building') : t('scene.loading'))} aria-valuemin={0} aria-valuemax={100} aria-valuenow={building ? undefined : loadingPercent}>
-        <div className="scene-loading-progress-label"><span>{(building ? buildingLabel ?? t('scene.building') : t('scene.loading'))}</span>{!building && <span>{loadingPercent}%</span>}</div>
+      {(building || !ldrawPreparationFailed && !preferDetailedGeometry && renderLDrawDefinitionIdsKey) && <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]} style={{ pointerEvents: 'none' }}><div className="scene-loading-progress" role="progressbar" data-refining={refiningPreview || undefined} data-building-parts={building ? bricks.length : undefined} aria-label={progressLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={building ? undefined : loadingPercent}>
+        <div className="scene-loading-progress-label"><span>{progressLabel}</span>{!building && <span>{loadingPercent}%</span>}</div>
         <div className="scene-loading-progress-track"><div className={building ? 'scene-building-indeterminate' : undefined} style={building ? undefined : { width: `${loadingPercent}%` }} /></div>
       </div></Html>}
       <PreparedSceneUpload request={sceneUpload} />
@@ -2921,7 +2929,7 @@ export const BrickScene = ({
             bricks={visibleBricks}
             selectedId={selectedId}
             highlightedIdSet={highlightedIdSet}
-            showEdges={showBrickEdges}
+            showEdges={showBrickEdges && !refiningPreview}
             displayColorByBrickId={resolvedDisplayColorByBrickId}
             transformsByBrickId={transformsByBrickId}
             placementActive={placementActive}

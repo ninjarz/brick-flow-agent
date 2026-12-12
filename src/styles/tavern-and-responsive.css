@@ -2165,6 +2165,12 @@
   background: rgba(255, 255, 255, .94);
   pointer-events: none;
 }
+.scene-loading-progress[data-refining] {
+  top: auto;
+  bottom: 12px;
+  min-width: min(188px, calc(100% - 24px));
+  padding: 6px 10px;
+}
 .scene-loading-progress-label { display: flex; justify-content: space-between; gap: 12px; white-space: nowrap; font-size: 12px; color: #64748b; }
 
 /* Long module names wrap to at most two lines; the percentage stays on one. */

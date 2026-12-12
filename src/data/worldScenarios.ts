@@ -1614,12 +1614,20 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   }
 }
 
-export const createDefaultWorldScenarios = (locale: Locale): WorldScenarioAsset[] => [
-  createBorderTavernScenario(locale),
-  createJourneyWestScenario(locale),
-  createArthurScenario(locale),
-  createOdysseyScenario(locale),
-  createHarryPotterScenario(locale),
-  createSiegeTeamBattleScenario(locale),
-  createCastleSiegeScenario(locale),
-]
+// A direct preview only needs its own plan. Building the whole catalog also
+// constructs all other districts, two armies and every story graph.
+const scenarioFactories = new Map<string, (locale: Locale) => WorldScenarioAsset>([
+  ['scenario-border-tavern', createBorderTavernScenario],
+  ['scenario-journey-west-flaming-mountain', createJourneyWestScenario],
+  ['scenario-arthur-holy-grail', createArthurScenario],
+  ['scenario-odyssey-nostos', createOdysseyScenario],
+  ['scenario-harry-potter-philosophers-stone', createHarryPotterScenario],
+  ['scenario-siege-team-battle', createSiegeTeamBattleScenario],
+  ['scenario-castle-siege', createCastleSiegeScenario],
+])
+
+export const createDefaultWorldScenario = (locale: Locale, id?: string | null) =>
+  id ? scenarioFactories.get(id)?.(locale) : undefined
+
+export const createDefaultWorldScenarios = (locale: Locale): WorldScenarioAsset[] =>
+  Array.from(scenarioFactories.values(), create => create(locale))

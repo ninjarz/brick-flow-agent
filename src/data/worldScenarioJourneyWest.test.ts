@@ -233,6 +233,21 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     }
   })
 
+  it('keeps the portal approaches clear, the brook path connected and both gables in the cutaway', () => {
+    const walk = createSceneRouteValidator(plan.bricks)
+    const porch = [{ id: 'inside', x: 59, z: -35 }, { id: 'outside', x: 67, z: -35 }]
+    const shortcut = [JOURNEY_WEST_EXPANDED_ROUTE[0], { id: 'ridge', x: 42, z: -8 }]
+    const brook = [{ id: 'brook', x: 58, z: 15 }, { id: 'cave-path', x: 40, z: 15 }]
+    expect(walk(porch, { width: 6 })).toMatchObject({ valid: true, maxStepStuds: 0, minHeadroomStuds: 9.2 })
+    expect(walk(shortcut, { width: 4 })).toMatchObject({ valid: true, maxStepStuds: 0, minHeadroomStuds: 6.8 })
+    expect(walk(brook)).toMatchObject({ valid: true, maxStepStuds: 0.4 })
+
+    const temple = plan.structures!.find(s => s.id === 'struct-ancient-temple')!
+    const roof = new Set(temple.roofBrickIds)
+    const upper = plan.bricks.filter(b => b.pose.yStud >= 12 && temple.brickIds.includes(b.id))
+    expect(upper.filter(b => !roof.has(b.id))).toEqual([])
+  })
+
   it('can guide Tang Sanzang from his actual spawn over the garden bridges to the ridge and back', () => {
     const { world } = createJourneyWestScenario()
     const tang = world.entities.find(entity => entity.id === E.tang)!

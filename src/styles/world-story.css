@@ -530,25 +530,34 @@
 .world-story-block-row.execution-failed { border-left: 2px solid #ef4444; padding-left: 8px; }
 .world-story-block-row.execution-skipped { opacity: 0.62; }
 
+.topbar:has(.scenario-playtest-bar) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  row-gap: 8px;
+}
+
+@media (max-width: 1180px) {
+  .topbar:has(.scenario-playtest-bar) { grid-template-columns: minmax(0, 1fr); }
+}
+
 .scenario-playtest-bar {
-  position: fixed;
-  top: 18px;
-  left: 50%;
-  z-index: 80;
+  grid-column: 1 / -1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100vw - 32px);
-  padding: 8px 10px 8px 14px;
-  border: 1px solid #a78bfa;
-  border-radius: 999px;
-  background: color-mix(in srgb, #f5f3ff 94%, transparent);
-  box-shadow: 0 8px 28px rgb(76 29 149 / 16%);
-  transform: translateX(-50%);
+  padding: 4px 6px 4px 12px;
+  border: 1px solid #ddd6fe;
+  border-radius: 8px;
+  background: #f5f3ff;
+  color: #5b21b6;
+  font-size: 12px;
+  font-weight: 700;
 }
 
-.scenario-playtest-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scenario-playtest-bar button { white-space: nowrap; }
+.scenario-playtest-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scenario-playtest-bar button { min-height: 28px; padding-inline: 9px; border-color: #ddd6fe; background: #fff; color: #5b21b6; white-space: nowrap; }
+.scenario-playtest-bar button:hover { background: #ede9fe; }
 
 .world-story-entry-replay {
   display: inline-grid;

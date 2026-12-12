@@ -521,6 +521,36 @@ const addFullTree = (
 // ---------------------------------------------------------------------------
 // 13 grand, zero-floating structure builders
 
+/** Raised timber frame on each recessed gable. The brackets sit in the
+ * one-stud channel behind the lower eaves, not on the sloping tiles. */
+const addTempleGableFrames = (b: ArchitectureBuilder, wallTop: number) => {
+  const roof = { tag: 'roof' } as const
+  const deck = wallTop + 2 * ARCH_PLATE_H
+  const cornice = deck + 4 * ARCH_BRICK_H
+  const face = cornice + 2 * ARCH_PLATE_H
+  const level = (course: number) => face + course * ARCH_BRICK_H
+  for (const [postX, faceX] of [[31, 30], [60, 61]]) {
+    for (let z = -44; z <= -28; z += 4) {
+      for (let i = 0; i < 3; i++) b.place('brick-1x2', 'red', postX, deck + i * ARCH_BRICK_H, z, 1, roof)
+      b.place('brick-2x2', 'brown', Math.min(postX, faceX), cornice - ARCH_BRICK_H, z, 0, roof)
+      b.place('plate-1x4', 'yellow', faceX, cornice, z - 1, 1, roof)
+      b.place('plate-1x4', 'brown', faceX, cornice + ARCH_PLATE_H, z - 1, 1, roof)
+    }
+    // Three uprights and a tie beam frame a raised amber seal over the doorway.
+    for (const z of [-42, -36, -30]) {
+      for (let i = 0; i < 3; i++) b.place('brick-1x2', 'brown', faceX, level(i), z, 1, roof)
+    }
+    for (let z = -43; z < -27; z += 4) b.place('brick-1x4', 'brown', faceX, level(3), z, 1, roof)
+    for (const i of [4, 8]) b.place('brick-1x4', 'red', faceX, level(i), -37, 1, roof)
+    for (const i of [5, 6, 7]) {
+      b.place('brick-1x2', 'red', faceX, level(i), -38, 1, roof)
+      b.place('brick-1x2', i === 6 ? 'trans-orange' : 'yellow', faceX, level(i), -36, 1, roof)
+      b.place('brick-1x2', 'red', faceX, level(i), -34, 1, roof)
+    }
+    for (const i of [9, 10, 11]) b.place('brick-1x2', i === 11 ? 'yellow' : 'brown', faceX, level(i), -36, 1, roof)
+  }
+}
+
 /**
  * ① 白虎岭下古寺（大雄宝殿）: X[28,64] Z[-52,-18] (36x34, 1,224 sq studs!), double-eaved palace roof (重檐歇山顶).
  * Features a long red-carpeted central nave, 8 vermilion colonnade columns, high golden clerestory windows,
@@ -658,6 +688,7 @@ const buildAncientTemple = (expanded: boolean): { bricks: PlacedBrick[]; roofBri
     ],
   })
 
+  if (expanded) addTempleGableFrames(b, wallTopY)
   return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }
 
@@ -1250,7 +1281,7 @@ const buildBananaGate = () => {
 }
 
 /** Main pilgrim highway & full-bodied pine / peach-grove trees outside all 13 structure boxes. */
-const buildRoadsAndLandmarks = () => {
+const buildRoadsAndLandmarks = (expanded: boolean) => {
   const s = createBrickSink('road')
   // 1. Temple south gate -> Baihu Ridge north mouth: X[40,44] Z[-18,-12]
   s.plateStripZ(40, 44, -18, -12, 0, 'tan')
@@ -1273,7 +1304,7 @@ const buildRoadsAndLandmarks = () => {
   addFullTree(s, 23, -7, 0, { trunkLayers: 3, leafColor: 'green' })
 
   // South Mountain Peach Grove full-bodied peach trees near (44,-14) (east of road X[40,44], inside Z[-17,-13])
-  addFullTree(s, 46, -17, 0, { trunkLayers: 3, leafColor: 'green', peachFruits: true })
+  addFullTree(s, 46, -17, expanded ? PLATE_H : 0, { trunkLayers: 3, leafColor: 'green', peachFruits: true })
 
   return s.bricks
 }
@@ -1293,6 +1324,33 @@ const addStoneLantern = (s: BrickSink, x: number, z: number) => {
   for (const dz of [0, 1]) s.place('brick-1x2', 'orange', x, 4.4, z + dz)
   s.place('plate-2x2', 'yellow', x, 5.6, z)
   s.place('slope-2x2', 'gray', x, 6, z)
+}
+
+/** East porch on the existing four-stud bank. Two overlapping courses span
+ * the full eight-stud doorway, with the lanterns outside the walking lane. */
+const addLotusPorch = (s: BrickSink) => {
+  for (const z of [-41, -31]) {
+    s.place('brick-2x2', 'gray', 65, PLATE_H, z)
+    s.pillar('brick-2x2', 'red', 65, z, 1.6, 6)
+    s.place('plate-2x2', 'yellow', 65, 8.8, z)
+    s.place('plate-2x2', 'brown', 65, 9.2, z)
+    s.place('plate-2x2', 'yellow', 65, 10, z)
+    s.place('plate-2x2', 'yellow', 65, 12, z)
+  }
+  for (const z of [-39, -32]) {
+    s.place('brick-1x1', 'red', 66, 8.4, z)
+    s.place('brick-1x1', 'trans-orange', 66, 7.2, z)
+    s.place('round-1x1-plate', 'yellow', 66, 6.8, z)
+  }
+  for (const z of [-41, -35]) s.place('plate-2x6', 'brown', 65, 9.6, z, 1)
+  s.place('plate-2x8', 'red', 65, 10, -39, 1)
+  for (let z = -41; z < -29; z += 2) {
+    s.place('plate-2x4', 'brown', 64, 10.4, z)
+    const tile = z === -41 || z === -31 ? 'yellow' : 'red'
+    s.place('slope-2x2', tile, 64, 10.8, z, 3)
+    s.place('slope-2x2', tile, 66, 10.8, z, 1)
+  }
+  s.place('plate-2x8', 'yellow', 65, 12, -39, 1)
 }
 
 const buildLotusCourt = () => {
@@ -1329,6 +1387,7 @@ const buildLotusCourt = () => {
     s.wallZ1(x, -32, -24, 0.8, 1, std1('white'))
     for (const z of [-44, -39, -32, -25]) s.place('round-1x1-plate', 'yellow', x, 2, z)
   }
+  addLotusPorch(s)
   return s.bricks
 }
 
@@ -1390,6 +1449,43 @@ const buildTempleGardens = () => {
     s.place('hogwarts-ldraw-6082', 'lego-28', x, PLATE_H, z, 1)
     s.place('hogwarts-ldraw-47543', 'lego-72', x, 7.6, z + 1, 1)
   }
+  // Close the bare seam between the south door and the ridge. The two
+  // stone shoulders flank the original four-stud shortcut without a step.
+  s.plateStripX(28, 38, -18, -12, 0, 'green')
+  s.plateStripX(46, 52, -18, -12, 0, 'green')
+  for (const x of [38, 44]) s.plateStripZ(x, x + 2, -18, -12, 0, 'gray')
+  addFullTree(s, 30, -17, PLATE_H, { trunkLayers: 4 })
+  addStoneLantern(s, 36, -16)
+
+  // Low, staggered banks carry the temple plinth into the pines and break
+  // up the otherwise straight outer edge. Keep the west pass open.
+  for (const [x, end, z] of [[28, 34, -54], [34, 44, -58], [44, 50, -56], [50, 58, -60], [58, 64, -58]]) {
+    s.plateStripZ(x, end, z, -52, 0, 'green')
+  }
+  for (const x of [36, 52]) {
+    s.place('brick-2x4', 'gray', x, PLATE_H, -56)
+    s.place('slope-2x2', 'gray', x, 1.6, -56)
+    s.place('slope-2x2', 'green', x + 2, 1.6, -56)
+  }
+
+  // Let the brook widen into a spring rather than terminating in a
+  // ruler-straight strip of blue. The orchard footpath bends back to the cave.
+  s.plateStripX(42, 52, 12, 18, 0, 'green')
+  s.plateStripX(44, 52, 14, 16, PLATE_H, 'gray')
+  s.plateStripX(52, 64, 20, 24, 0, 'green')
+  s.plateStripX(64, 72, 20, 24, 0, 'blue')
+  s.plateStripX(72, 80, 20, 24, 0, 'green')
+  s.plateStripX(60, 76, 24, 28, 0, 'blue')
+  s.plateStripX(62, 74, 28, 30, 0, 'blue')
+  for (const [x, end, z] of [[80, 86, 22], [88, 98, 24], [98, 104, 22], [104, 112, 26], [112, 116, 22]]) {
+    s.plateStripZ(x, end, 20, z, 0, 'green')
+  }
+  for (const [x, z] of [[60, 24], [62, 28], [70, 28], [72, 24], [104, 22]]) {
+    s.place('brick-2x4', 'gray', x, PLATE_H, z)
+    s.place('slope-2x2', 'green', x, 1.6, z, 2)
+    s.place('slope-2x2', 'gray', x + 2, 1.6, z, 2)
+  }
+  s.place('plate-1x4', 'cyan', 66, PLATE_H, 26)
   return s.bricks
 }
 
@@ -1447,7 +1543,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
     })
   }
 
-  const roadBricks = buildRoadsAndLandmarks()
+  const roadBricks = buildRoadsAndLandmarks(expanded)
   if (expanded) roadBricks.push(...buildTempleGardens())
   allBricks.push(...roadBricks)
   steps.push({
