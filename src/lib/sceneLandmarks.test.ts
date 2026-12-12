@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createOdysseyScenario } from '../data/worldScenarioOdyssey'
 import { createJourneyWestScenario } from '../data/worldScenarioJourneyWest'
 import { startWorldScenario } from './worldScenarioImport'
-import { frameSceneLandmark, getSceneLandmarks } from './sceneLandmarks'
+import { frameSceneLandmark, frameStoryTravel, getSceneLandmarks } from './sceneLandmarks'
 
 describe('story landmark camera guides', () => {
   it.each([createJourneyWestScenario, createOdysseyScenario])('guides the actual remapped world without changing it', make => {
@@ -24,6 +24,23 @@ describe('story landmark camera guides', () => {
     expect(getSceneLandmarks('scenario-odyssey-nostos', [source], canon, new Set([source.id]))).toEqual([])
     expect(getSceneLandmarks('scenario-odyssey-nostos', [source, { ...source, id: 'other' }], canon, new Set())).toEqual([])
     expect(frameSceneLandmark({ bricks: [], structures: [source] }, source.id, new Set(['roof']))).toBeUndefined()
+  })
+  it('reveals a distant, visible travel destination, not near steps or other commands', () => {
+    const asset = createJourneyWestScenario('en-US')
+    const plan = asset.plan
+    const landmarks = getSceneLandmarks(asset.id, plan.structures, plan.structures, new Set())
+    const well = landmarks.find(item => item.id === 'struct-xy-moonwell')!
+    const viewer = { x: -100, z: -100 }
+    const hidden = new Set<string>()
+    const target = { kind: 'structure', id: well.id } as const
+    const shot = frameStoryTravel(plan, { type: 'move', target }, viewer, landmarks, hidden)!
+    expect(shot).toEqual({ ...frameSceneLandmark(plan, well.id, hidden), azimuthDegrees: 167 })
+    expect(frameStoryTravel(plan, { type: 'move', target }, shot, landmarks, hidden)).toBeUndefined()
+    expect(frameStoryTravel(plan, { type: 'move', target }, viewer, [], hidden)).toBeUndefined()
+    expect(frameStoryTravel(plan, { type: 'interact', target }, viewer, landmarks, hidden)).toBeUndefined()
+    expect(frameStoryTravel(plan, { type: 'move', target: { kind: 'waypoint', id: 'point:22,.4,5' } }, viewer, landmarks, hidden))
+      .toEqual({ x: 22, y: 1.9, z: 5, radius: 10 })
+    expect(frameStoryTravel(plan, { type: 'move', target: { kind: 'waypoint', id: 'point:22,,5' } }, viewer, landmarks, hidden)).toBeUndefined()
   })
 })
 const makeFixture = () => ({ id: 'remapped', name: 'Palace', description: '', brickIds: ['roof'] })

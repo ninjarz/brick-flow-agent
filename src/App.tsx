@@ -35,7 +35,7 @@ import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import { createDefaultWorldScenario, createDefaultWorldScenarios } from './data/worldScenarios'
 import { DeferBrickGlyphs } from './lib/deferBrickGlyphs'
-import { frameSceneLandmark, getSceneLandmarks } from './lib/sceneLandmarks'
+import { frameSceneLandmark, frameStoryTravel, getSceneLandmarks } from './lib/sceneLandmarks'
 import { Sun } from 'lucide-react'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
 import { copyBrickGroupToClipboard, findClipboardInventoryViolation, instantiateBrickClipboard, type BrickClipboardPayload } from './lib/brickClipboard'
@@ -4556,8 +4556,18 @@ function App() {
                   ? () => applyWorldScenario('start', world.scenarios[0].assetId)
                   : undefined}
                 onStoryAction={(actionId) => {
-                  const action = getWorldStoryActions(worldRef.current, planRef.current.structures).find(candidate => candidate.id === actionId)
+                  const storyWorld = worldRef.current
+                  const storyPlan = planRef.current
+                  const action = getWorldStoryActions(storyWorld, storyPlan.structures).find(candidate => candidate.id === actionId)
                   if (!action || action.running || !issuePlayerWorldCommand(action.actorId, action.command)) return false
+                  const actor = storyWorld.entities.find(entity => entity.id === action.actorId)
+                  if (actor && scenarioPlaytest?.linked && !activeControlledWorldEntityId && scenarioLandmarks.length) {
+                    const shot = frameStoryTravel(storyPlan, action.command, actor.transform, scenarioLandmarks, new Set(hiddenScenarioBrickIds))
+                    if (shot) {
+                      setBattleFocus(undefined)
+                      setScenarioCameraFocus({ requestId: action.id, planId: storyPlan.id, shot })
+                    }
+                  }
                   if (action.companionCommands?.length) {
                     setWorld((current) => {
                       const currentPlan = planRef.current

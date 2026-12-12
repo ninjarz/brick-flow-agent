@@ -1,4 +1,5 @@
 import type { BrickStructure, BuildPlan, PlacedBrick } from '../types/bricks'
+import type { WorldEntityCommand } from '../types/world'
 import { getBrickBounds } from './planUtils'
 import type { BattleFocusShot } from './worldBattleFocus'
 
@@ -72,4 +73,27 @@ export function frameSceneLandmark(
   if (id === 'overview') return frame(plan.bricks, hiddenBricks)
   const structure = plan.structures?.find(item => item.id === id)
   return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds)) : undefined
+}
+
+/** Reveal the stage of an explicitly chosen travel action, never a live follow. */
+export function frameStoryTravel(
+  plan: Pick<BuildPlan, 'structures' | 'bricks'>,
+  command: WorldEntityCommand,
+  actor: Pick<BattleFocusShot, 'x' | 'z'>,
+  landmarks: readonly SceneLandmark[],
+  hiddenBricks: ReadonlySet<string>,
+): BattleFocusShot | undefined {
+  if (command.type !== 'move') return undefined
+  const { kind, id } = command.target
+  let shot: BattleFocusShot | undefined
+  if (kind === 'structure') {
+    const landmark = landmarks.find(item => item.id === id)
+    if (!landmark) return undefined
+    const frame = frameSceneLandmark(plan, id, hiddenBricks)
+    if (frame) shot = { ...frame, azimuthDegrees: landmark.azimuthDegrees }
+  } else if (kind === 'waypoint' && id.startsWith('point:')) {
+    const [x, y, z, ...rest] = id.slice(6).split(',').map(value => value.trim() ? Number(value) : NaN)
+    if (!rest.length && [x, y, z].every(Number.isFinite)) shot = { x, y: y + 1.5, z, radius: 10 }
+  }
+  return shot && Math.hypot(shot.x - actor.x, shot.z - actor.z) >= 12 ? shot : undefined
 }
