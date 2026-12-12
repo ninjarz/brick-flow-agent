@@ -1,5 +1,5 @@
 import { isWorldCoordinate } from './worldCoordinates'
-import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldEntityGoal, WorldDirectorEntry, WorldDirectorEvent, WorldDirectorCheckpoint, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
+import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldEntityGoal, WorldDirectorEntry, WorldDirectorEvent, WorldDirectorCheckpoint, WorldPlayerControlScope, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioTrigger, WorldSettings, WorldState, WorldTargetRef } from '../types/world'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { isWorldProjectileKind } from '../data/worldProjectileProfiles'
 import { createWorldEntityGoal, normalizeWorldCharacterSpark, normalizeWorldEntityGoals } from './worldCharacter'
@@ -189,6 +189,7 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
   return {
     ...entity,
     ...(typeof value.storylineId === 'string' && value.storylineId.trim() ? { storylineId: value.storylineId.slice(0, 160) } : {}),
+    ...(isFiniteNumber(value.visualScale) && value.visualScale >= 0.5 && value.visualScale <= 2.5 ? { visualScale: value.visualScale } : {}),
     health,
     commandQueue,
     ...(activeCommand ? { activeCommand } : {}),
@@ -807,12 +808,26 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     : isRecord(value.siegeBattle) && typeof value.siegeBattle.assetId === 'string'
       ? value.siegeBattle.assetId.slice(0, 160)
       : undefined
-  const parsedSettings = isRecord(value.settings)
+  const rawScope = isRecord(value.settings) ? value.settings.playerControlScope : undefined
+  const parsedControlScope: WorldPlayerControlScope = (
+    rawScope === 'all' || rawScope === 'player-only' || rawScope === 'whitelist'
+  )
+    ? rawScope
+    : (scenarios.length > 0 ? 'player-only' : 'all')
+  const parsedSettings: WorldSettings | undefined = isRecord(value.settings)
     ? {
         autoOpenStoryDock: typeof value.settings.autoOpenStoryDock === 'boolean' ? value.settings.autoOpenStoryDock : false,
         gravityCollapseEnabled: typeof value.settings.gravityCollapseEnabled === 'boolean' ? value.settings.gravityCollapseEnabled : true,
         showSpeechBubbles: typeof value.settings.showSpeechBubbles === 'boolean' ? value.settings.showSpeechBubbles : true,
         showNameplates: typeof value.settings.showNameplates === 'boolean' ? value.settings.showNameplates : true,
+        playerControlScope: parsedControlScope,
+        controllableEntityIds: Array.isArray(value.settings.controllableEntityIds)
+          ? Array.from(new Set(
+              value.settings.controllableEntityIds
+                .filter((id): id is string => typeof id === 'string' && Boolean(id.trim()))
+                .map((id) => id.trim().slice(0, 160)),
+            )).slice(0, 64)
+          : [],
       }
     : undefined
   return {

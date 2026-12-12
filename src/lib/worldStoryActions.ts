@@ -1,5 +1,5 @@
 import type { BrickStructure } from '../types/bricks'
-import type { WorldEntity, WorldEntityCommand, WorldScenarioArea, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
+import type { WorldEntity, WorldEntityCommand, WorldScenarioArea, WorldScenarioCondition, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
 import { evaluateWorldScenarioConditions } from './worldScenarioRuntime'
 import { getWorldScenarioPerformanceKind, orderWorldScenariosForEvaluation } from './worldScenarioScheduler'
 import { getScenarioObjectives } from './worldScenarioObjectives'
@@ -87,8 +87,19 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       }),
   )
   const areaById = new Map<string, WorldScenarioArea>()
+  const passiveTeleportStructureIds = new Set<string>()
   for (const scenario of world.scenarios) {
     for (const area of scenario.areas ?? []) areaById.set(area.id, area)
+    for (const node of scenario.graph.nodes) {
+      if (
+        node.kind === 'action'
+        && node.action.type === 'teleport'
+        && node.action.target.kind === 'structure'
+        && !node.action.suppressAreaEvents
+      ) {
+        passiveTeleportStructureIds.add(node.action.target.id)
+      }
+    }
   }
 
   const actions: WorldStoryAction[] = []
@@ -107,7 +118,52 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
           || (cand.eventType === 'command-complete' && cand.commandType === 'move') ? 'move'
           : undefined
     if (!type) return undefined
-    if (cand.conditions && !evaluateWorldScenarioConditions(world, cand.conditions, { activatedAtSeconds })) return undefined
+
+    let approachArea: WorldScenarioArea | undefined
+    let aliveCountTarget: WorldEntity | undefined
+
+    if (cand.eventType === 'defeated' && !cand.targetId) {
+      if (!cand.conditions || cand.conditions.mode !== 'all' || cand.conditions.negate) return undefined
+      const aliveCountConds = cand.conditions.conditions.filter(
+        (c): c is Extract<WorldScenarioCondition, { type: 'alive-count' }> => c.type === 'alive-count' && c.comparison === 'lte',
+      )
+      if (aliveCountConds.length !== 1) return undefined
+      const aliveCountCond = aliveCountConds[0]
+      const otherConditions = cand.conditions.conditions.filter(c => c !== aliveCountCond)
+      if (otherConditions.length > 0 && !evaluateWorldScenarioConditions(world, { mode: 'all', conditions: otherConditions }, { activatedAtSeconds })) {
+        return undefined
+      }
+      const livingTargets = aliveCountCond.entityIds
+        .map(id => world.entities.find(candidate => candidate.id === id))
+        .filter((candidate): candidate is WorldEntity => Boolean(
+          candidate
+          && candidate.id !== playerActor.id
+          && candidate.health > 0
+          && !hiddenEntityIds.has(candidate.id)
+          && candidate.factionId !== playerActor.factionId,
+        ))
+      if (livingTargets.length <= aliveCountCond.value || livingTargets.length === 0) return undefined
+      aliveCountTarget = livingTargets.reduce((nearest, candidate) => {
+        const bestDist = Math.hypot(nearest.transform.x - playerActor.transform.x, nearest.transform.z - playerActor.transform.z)
+        const candDist = Math.hypot(candidate.transform.x - playerActor.transform.x, candidate.transform.z - playerActor.transform.z)
+        return candDist < bestDist ? candidate : nearest
+      })
+    } else if (cand.conditions && !evaluateWorldScenarioConditions(world, cand.conditions, { activatedAtSeconds })) {
+      if (cand.conditions.mode !== 'all' || cand.conditions.negate) return undefined
+      const inAreaConds = cand.conditions.conditions.filter(
+        (c): c is Extract<WorldScenarioCondition, { type: 'in-area' }> => c.type === 'in-area',
+      )
+      if (inAreaConds.length !== 1) return undefined
+      const requiredAreaCond = inAreaConds[0]
+      const expectedActorId = cand.actorId ?? playerActor.id
+      if (requiredAreaCond.entityId !== expectedActorId) return undefined
+      const otherConditions = cand.conditions.conditions.filter(c => c !== requiredAreaCond)
+      if (otherConditions.length > 0 && !evaluateWorldScenarioConditions(world, { mode: 'all', conditions: otherConditions }, { activatedAtSeconds })) {
+        return undefined
+      }
+      approachArea = areaById.get(requiredAreaCond.areaId)
+      if (!approachArea) return undefined
+    }
 
     let companionId: string | undefined
     if (!cand.actorId) {
@@ -123,6 +179,8 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
     if (cand.eventType === 'area-enter') {
       const area = cand.targetId ? areaById.get(cand.targetId) : undefined
       if (!area) return undefined
+      // Passive teleport-only enclaves (e.g. Little Mount Meru) fire automatically on teleport and are never walked to.
+      if (area.shape.kind === 'structure' && passiveTeleportStructureIds.has(area.shape.structureId)) return undefined
       const resolved = resolveAreaMoveTarget(area, structures, hiddenStructureIds)
       if (!resolved) return undefined
       target = resolved.target
@@ -140,7 +198,7 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
         targetName = entity.name
       }
     } else {
-      const entity = world.entities.find(candidate => candidate.id === cand.targetId)
+      const entity = aliveCountTarget ?? world.entities.find(candidate => candidate.id === cand.targetId)
       if (!entity || playerActor.id === entity.id || entity.health <= 0 || hiddenEntityIds.has(entity.id)) return undefined
       if (companionId && companionId === entity.id) return undefined
       // Never suggest attacking an ally (a "defeated" or "health-threshold" case on an ally is a losing/retreat condition).
@@ -152,20 +210,32 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       targetName = entity.name
     }
 
-    const command: WorldEntityCommand = type === 'interact'
+    let command: WorldEntityCommand = type === 'interact'
       ? { type: 'interact', target: target as Extract<WorldTargetRef, { kind: 'entity' }> }
       : type === 'attack'
         ? { type: 'attack', target: target as Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }> }
         : { type: 'move', target }
 
-    const companionCommands = companionId
-      ? [{ entityId: companionId, command }]
-      : undefined
-    const companionEntity = companionId
-      ? world.entities.find(candidate => candidate.id === companionId)
+    if (approachArea) {
+      const approachResolved = resolveAreaMoveTarget(approachArea, structures, hiddenStructureIds)
+      if (!approachResolved) return undefined
+      command = { type: 'move', target: approachResolved.target }
+      targetName = approachResolved.targetName
+    }
+
+    const escortIds = new Set<string>()
+    if (companionId) escortIds.add(companionId)
+    if (approachArea && target.kind === 'entity' && target.id !== playerActor.id && activePartyMemberIds.has(target.id)) {
+      escortIds.add(target.id)
+    }
+    const companionCommands = escortIds.size > 0
+      ? [...escortIds].map(entityId => ({ entityId, command }))
       : undefined
     const running = isCommandRunningOn(playerActor, command)
-      || (companionId ? isCommandRunningOn(companionEntity, command) : false)
+      || [...escortIds].some(entityId => isCommandRunningOn(
+        world.entities.find(candidate => candidate.id === entityId),
+        command,
+      ))
 
     return {
       actorId: playerActor.id,

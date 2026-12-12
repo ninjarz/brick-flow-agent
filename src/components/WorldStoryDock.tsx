@@ -1,7 +1,7 @@
 import { orderWorldScenariosForEvaluation } from '../lib/worldScenarioScheduler'
 import { getWorldStoryActions, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
 import { graphActiveDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
-import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, TrendingUp, X } from 'lucide-react'
+import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, TrendingUp, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { resizeBottomDockHeight, resizeBottomDockWidth } from '../lib/bottomDockResize'
 import { isDebugModeEnabled } from '../lib/debugMode'
@@ -31,12 +31,14 @@ import type { TavernActivityKind, TavernActivityResult } from '../lib/worldTaver
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 import type { WorldDirectorTurn, WorldState } from '../types/world'
 import { isScenarioFinished, scenarioOutcomeCause } from '../lib/worldScenarioObjectives'
+import { getPlayerControlledWorldEntities } from '../lib/worldSettings'
 
 type WorldStoryDockProps = {
   openRequest: number
   world: WorldState
   bricks: PlacedBrick[]
   structures: BrickStructure[]
+  activeControlledEntityId?: string
   llmConfigured: boolean
   isLlmTesting: boolean
   isDirectorThinking: boolean
@@ -300,6 +302,7 @@ export const WorldStoryDock = ({
   world,
   bricks,
   structures,
+  activeControlledEntityId,
   llmConfigured,
   isLlmTesting,
   isDirectorThinking,
@@ -438,6 +441,22 @@ export const WorldStoryDock = ({
     ? (activeTurn.reasoning?.length ?? 0) + (activeTurn.streamPreview?.text.length ?? 0)
     : 0
   const availableEntities = world.entities.filter((entity) => entity.health > 0 && !world.hiddenTargets.some((target) => target.kind === 'entity' && target.id === entity.id))
+  const { thirdPersonEntity, playerEntities } = useMemo(
+    () => getPlayerControlledWorldEntities(world, activeControlledEntityId),
+    [activeControlledEntityId, world],
+  )
+  const leadPartyCompanionCount = useMemo(() => {
+    const lead = thirdPersonEntity ?? playerEntities[0]
+    if (!lead?.partyId) return 0
+    const party = world.parties.find((candidate) => candidate.id === lead.partyId)
+    if (!party) return 0
+    const hiddenIds = new Set(world.hiddenTargets.filter((target) => target.kind === 'entity').map((target) => target.id))
+    return party.members.filter((member) => {
+      if (member.entityId === lead.id || member.status !== 'active' || hiddenIds.has(member.entityId)) return false
+      const entity = world.entities.find((candidate) => candidate.id === member.entityId)
+      return Boolean(entity && entity.health > 0)
+    }).length
+  }, [playerEntities, thirdPersonEntity, world.entities, world.hiddenTargets, world.parties])
   const getResizeViewport = () => {
     const bounds = panelRef.current?.parentElement?.getBoundingClientRect()
     return bounds
@@ -798,6 +817,14 @@ export const WorldStoryDock = ({
           <BookOpen size={14} />
           <strong>{locale === 'zh-CN' ? '剧情对话' : 'Story dialogue'}</strong>
           <small>{collapsed && feed.at(-1)?.title ? feed.at(-1)?.title : (locale === 'zh-CN' ? `${feed.length} 段` : `${feed.length} passages`)}</small>
+          {collapsed && (thirdPersonEntity || playerEntities.length > 0) && (
+            <em className="world-story-header-control">
+              <Gamepad2 size={10} />
+              {thirdPersonEntity
+                ? thirdPersonEntity.name
+                : playerEntities.map((entity) => entity.name).join('、')}
+            </em>
+          )}
           {debugMode && <em className="world-story-debug-badge"><Bug size={10} />DEBUG</em>}
         </div>
         <span>
@@ -832,6 +859,45 @@ export const WorldStoryDock = ({
       </header>
       {!collapsed && (
         <div className="world-story-director">
+          <div className="world-story-control-bar" aria-label={locale === 'zh-CN' ? '当前控制角色' : 'Active controlled characters'}>
+            <span className="world-story-control-label">
+              <Gamepad2 size={12} />
+              {thirdPersonEntity
+                ? (locale === 'zh-CN' ? '正在操控（第三人称）' : 'Controlling (3rd person)')
+                : (locale === 'zh-CN' ? '当前控制' : 'Controlling')}
+            </span>
+            <div className="world-story-control-list">
+              {thirdPersonEntity ? (
+                <button
+                  type="button"
+                  className="world-story-control-pill active"
+                  onClick={() => onSelectEntity(thirdPersonEntity.id)}
+                >
+                  {thirdPersonEntity.name}
+                </button>
+              ) : playerEntities.length > 0 ? (
+                playerEntities.map((entity) => (
+                  <button
+                    key={entity.id}
+                    type="button"
+                    className="world-story-control-pill"
+                    onClick={() => onSelectEntity(entity.id)}
+                  >
+                    {entity.name}
+                  </button>
+                ))
+              ) : (
+                <span className="world-story-control-empty">
+                  {locale === 'zh-CN' ? '无（观战模式）' : 'None (spectating)'}
+                </span>
+              )}
+              {leadPartyCompanionCount > 0 && (
+                <small className="world-story-control-party">
+                  {locale === 'zh-CN' ? `同行 +${leadPartyCompanionCount}` : `+${leadPartyCompanionCount} party`}
+                </small>
+              )}
+            </div>
+          </div>
           <div
             ref={feedRef}
             className="world-story-feed narrative-feed"

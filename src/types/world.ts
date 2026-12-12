@@ -107,6 +107,8 @@ export type WorldEntity = {
   behaviorState: 'idle' | 'moving' | 'following' | 'guarding' | 'attacking' | 'reviving' | 'blocked' | 'dead'
   /** Scenario protection (extension E1): lethal damage downs the entity instead of defeating it. */
   essential?: boolean
+  /** Optional uniform visual scale multiplier (e.g. 1.3 for half-giant characters like Hagrid). */
+  visualScale?: number
   /** Scenario area ids the entity occupied on the last simulation step (extension T1). */
   areaIds?: string[]
   combat: {
@@ -767,11 +769,17 @@ export type WorldDirectorCheckpoint = Omit<WorldState, 'narrative'> & {
   directorTurnIds: string[]
 }
 
+export type WorldPlayerControlScope = 'all' | 'player-only' | 'whitelist'
+
 export type WorldSettings = {
   autoOpenStoryDock: boolean
   gravityCollapseEnabled: boolean
   showSpeechBubbles: boolean
   showNameplates: boolean
+  /** Restricts which characters the player may control in third-person / Tab switching. */
+  playerControlScope: WorldPlayerControlScope
+  /** Character IDs allowed when `playerControlScope === 'whitelist'`. */
+  controllableEntityIds: string[]
 }
 
 export const defaultWorldSettings: WorldSettings = {
@@ -779,4 +787,6 @@ export const defaultWorldSettings: WorldSettings = {
   gravityCollapseEnabled: true,
   showSpeechBubbles: true,
   showNameplates: true,
+  playerControlScope: 'all',
+  controllableEntityIds: [],
 }

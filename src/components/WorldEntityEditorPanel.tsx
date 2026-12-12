@@ -13,6 +13,8 @@ type WorldEntityEditorPanelProps = {
   entity?: WorldEntity
   commandTargets: WorldCommandTargetOption[]
   mode?: 'edit' | 'play'
+  canControlEntity?: boolean
+  canIssueOrders?: boolean
   onUpdate: (entity: WorldEntity) => void
   onIssueCommand: (entityId: string, command: WorldEntityCommand) => boolean
   onEnterThirdPerson?: (entityId: string) => void
@@ -20,7 +22,7 @@ type WorldEntityEditorPanelProps = {
   onClose: () => void
 }
 
-export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', onUpdate, onIssueCommand, onEnterThirdPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
+export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', canControlEntity = true, canIssueOrders, onUpdate, onIssueCommand, onEnterThirdPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
   const { t, locale } = useI18n()
   const [draftName, setDraftName] = useState(entity?.name ?? '')
   const [commandType, setCommandType] = useState<'wander' | 'move' | 'advance' | 'attack' | 'revive' | 'guard' | 'follow' | 'interact'>('move')
@@ -111,10 +113,16 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', 
         <button
           type="button"
           className="third-person-launch-button"
+          disabled={!canControlEntity}
+          title={!canControlEntity
+            ? (locale === 'zh-CN' ? '当前世界设置限制了可操控角色，可在「世界酒馆 → 世界设置」中调整' : 'Current world settings restrict controlling this character (adjust in Tavern → World Settings)')
+            : undefined}
           onClick={() => onEnterThirdPerson(entity.id)}
         >
           <Gamepad2 size={16} />
-          <span>{t('worldEntity.enterThirdPerson')}</span>
+          <span>{canControlEntity
+            ? t('worldEntity.enterThirdPerson')
+            : (locale === 'zh-CN' ? '当前设置不可操控此角色' : 'Control restricted by world settings')}</span>
         </button>
       )}
       {!isPlay && (
@@ -279,7 +287,7 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', 
             <Send size={15} />
             <h3>{t('worldEntity.orders')}</h3>
           </div>
-          {entity.controller === 'player' ? (
+          {(canIssueOrders ?? entity.controller === 'player') ? (
             <>
               <div className="world-command-fields">
                 <select

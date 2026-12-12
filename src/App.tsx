@@ -79,7 +79,7 @@ import { getEffectiveInventory, loadInventoryOverrides, saveInventoryOverrides }
 import { importAssetPlanIncrementally } from './lib/incrementalAssetImport'
 import { addWorldScenario, startWorldScenario } from './lib/worldScenarioImport'
 import { isWorldEntityDowned } from './lib/worldScenarioExtensions'
-import { resolveWorldSettings } from './lib/worldSettings'
+import { canPlayerControlWorldEntity, canPlayerIssueOrderToWorldEntity, resolveWorldSettings } from './lib/worldSettings'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
 import { graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
@@ -1037,8 +1037,14 @@ function App() {
       world: JSON.parse(JSON.stringify(result.world)) as WorldState,
     }
     setAssetImportFrameVersion((version) => version + 1)
-    setIsWorldStoryDockOpen(false)
-  }, [clearDestructionHistory, linkedScenario, workspaceSession, workspaceStorage.hydrated])
+    const targetWorldSettings = resolveWorldSettings(result.world)
+    if (isPlayMode && targetWorldSettings.autoOpenStoryDock && Boolean(linkedScenario.scenario)) {
+      setIsWorldStoryDockOpen(true)
+      setStoryDockOpenRequest((request) => request + 1)
+    } else {
+      setIsWorldStoryDockOpen(false)
+    }
+  }, [clearDestructionHistory, isPlayMode, linkedScenario, workspaceSession, workspaceStorage.hydrated])
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
     if (!query) return worldScenarios
@@ -2448,8 +2454,9 @@ function App() {
   }, [editWorld])
 
   const updateAllWorldEntityControllers = useCallback((controller: WorldEntityControllerKind) => {
+    if (isImmersivePlayLocked) return
     editWorld((current) => changeAllWorldEntityControllers(current, controller))
-  }, [editWorld])
+  }, [editWorld, isImmersivePlayLocked])
 
   const deleteWorldEntity = useCallback((entityId: string) => {
     if (isImmersivePlayLocked) return
@@ -2467,7 +2474,7 @@ function App() {
   const issuePlayerWorldCommand = useCallback((entityId: string, command: WorldEntityCommand) => {
     const currentWorld = worldRef.current
     const actor = currentWorld.entities.find((entity) => entity.id === entityId)
-    if (!actor || actor.controller !== 'player') return false
+    if (!actor || !canPlayerIssueOrderToWorldEntity(actor, resolveWorldSettings(currentWorld))) return false
     const currentPlan = planRef.current
     const currentHidden = createWorldHiddenTargetIndex(currentWorld.hiddenTargets, currentPlan.structures ?? [])
     if (currentHidden.hiddenEntityIds.has(entityId)) return false
@@ -3812,9 +3819,9 @@ function App() {
   }, [clearDestructionHistory, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
 
   const playableHeroEntity = useMemo(() => (
-    world.entities.find((entity) => entity.id === selectedWorldEntityId && entity.controller === 'player' && entity.health > 0)
-    ?? world.entities.find((entity) => entity.controller === 'player' && entity.health > 0)
-  ), [selectedWorldEntityId, world.entities])
+    world.entities.find((entity) => entity.id === selectedWorldEntityId && canPlayerIssueOrderToWorldEntity(entity, worldSettings))
+    ?? world.entities.find((entity) => canPlayerIssueOrderToWorldEntity(entity, worldSettings))
+  ), [selectedWorldEntityId, world.entities, worldSettings])
 
   return (
     <main className={`app-shell${workspaceMode === 'play' ? ' app-shell--play-mode' : ''}`} data-workspace-storage={workspaceStorage.status}>
@@ -4149,26 +4156,28 @@ function App() {
                     selectedId={selectedWorldEntityId}
                     onSelect={selectWorldEntity}
                   >
-                    <div className="world-entity-roster-controls">
-                      <span>
-                        <strong>{t('worldEntity.globalController')}</strong>
-                        <small>{t(`worldEntity.controller.${globalWorldController}`)}</small>
-                      </span>
-                      <div role="group" aria-label={t('worldEntity.globalController')}>
-                        {(['rule', 'player'] as const).map((controller) => (
-                          <button
-                            key={controller}
-                            type="button"
-                            className={globalWorldController === controller ? 'active' : ''}
-                            aria-pressed={globalWorldController === controller}
-                            title={t(`worldEntity.controller.${controller}`)}
-                            onClick={() => updateAllWorldEntityControllers(controller)}
-                          >
-                            {t(`worldEntity.controllerShort.${controller}`)}
-                          </button>
-                        ))}
+                    {!isPlayMode && (
+                      <div className="world-entity-roster-controls">
+                        <span>
+                          <strong>{t('worldEntity.globalController')}</strong>
+                          <small>{t(`worldEntity.controller.${globalWorldController}`)}</small>
+                        </span>
+                        <div role="group" aria-label={t('worldEntity.globalController')}>
+                          {(['rule', 'player'] as const).map((controller) => (
+                            <button
+                              key={controller}
+                              type="button"
+                              className={globalWorldController === controller ? 'active' : ''}
+                              aria-pressed={globalWorldController === controller}
+                              title={t(`worldEntity.controller.${controller}`)}
+                              onClick={() => updateAllWorldEntityControllers(controller)}
+                            >
+                              {t(`worldEntity.controllerShort.${controller}`)}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
                     {world.parties.length > 0 && (
                       <div className="world-party-list">
                         {world.parties.map((party) => (
@@ -4351,6 +4360,7 @@ function App() {
                 world={world}
                 bricks={plan.bricks}
                 structures={plan.structures ?? []}
+                activeControlledEntityId={activeControlledWorldEntityId}
                 llmConfigured={llmConfigComplete}
                 isLlmTesting={isTestingLlmConfig}
                 isDirectorThinking={isTavernDirectorThinking}
@@ -4469,6 +4479,8 @@ function App() {
                 entity={selectedWorldEntity}
                 commandTargets={worldCommandTargets}
                 mode={isPlayMode ? 'play' : 'edit'}
+                canControlEntity={canPlayerControlWorldEntity(selectedWorldEntity, worldSettings)}
+                canIssueOrders={canPlayerIssueOrderToWorldEntity(selectedWorldEntity, worldSettings)}
                 onUpdate={updateWorldEntity}
                 onIssueCommand={issuePlayerWorldCommand}
                 onEnterThirdPerson={enterThirdPersonControl}

@@ -575,6 +575,98 @@
   line-height: 1.5;
 }
 
+.tavern-setting-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tavern-setting-control-group select {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #d8be8d;
+  border-radius: 8px;
+  background: #fff;
+  color: #451a03;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tavern-control-whitelist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid #eadfc9;
+  border-radius: 10px;
+  background: #fbf7ef;
+}
+
+.tavern-control-whitelist-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #785f42;
+  font-weight: 600;
+}
+
+.tavern-control-whitelist-bar > div {
+  display: flex;
+  gap: 6px;
+}
+
+.tavern-control-whitelist-bar button {
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid #d8be8d;
+  border-radius: 6px;
+  background: #fffdf8;
+  color: #5b3518;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tavern-control-whitelist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 6px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.tavern-control-whitelist-grid label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid #eadfc9;
+  border-radius: 7px;
+  background: #fff;
+  font-size: 12px;
+  color: #451a03;
+  cursor: pointer;
+}
+
+.tavern-control-whitelist-grid label.checked {
+  border-color: #60a5fa;
+  background: #eff6ff;
+}
+
+.tavern-control-whitelist-grid em {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+}
+
 .tavern-content > .tavern-quest {
   grid-column: 1 / -1;
   overflow: visible;

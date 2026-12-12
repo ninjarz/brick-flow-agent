@@ -534,7 +534,14 @@ export const WorldTavern = ({
                       <Trash2 size={13} />
                       {confirmClear ? t('tavern.clearConfirmAction') : t('tavern.clearHistory')}
                     </button>
-                    <button type="button" onClick={() => onUpdateWorldSettings(defaultWorldSettings)}>
+                    <button
+                      type="button"
+                      onClick={() => onUpdateWorldSettings(
+                        world.scenarios.length > 0
+                          ? { ...defaultWorldSettings, autoOpenStoryDock: true, playerControlScope: 'player-only' }
+                          : defaultWorldSettings,
+                      )}
+                    >
                       <RotateCcw size={13} />
                       {zh ? '恢复默认' : 'Reset defaults'}
                     </button>
@@ -593,6 +600,85 @@ export const WorldTavern = ({
                       onChange={(event) => onUpdateWorldSettings({ showNameplates: event.target.checked })}
                     />
                   </label>
+                  <div className="tavern-setting-control-group">
+                    <label className="tavern-setting-row">
+                      <div>
+                        <strong>{zh ? '玩家可控制角色约束' : 'Player controllable characters'}</strong>
+                        <small>{zh
+                          ? '限制游玩模式下可进入第三人称操控与 Tab 切换的角色范围，防止误控关键 NPC 打乱剧情。'
+                          : 'Limit which characters can be controlled in play mode and Tab switching to prevent disrupting story NPCs.'}</small>
+                      </div>
+                      <select
+                        aria-label={zh ? '玩家可控制角色约束' : 'Player controllable characters'}
+                        value={worldSettings.playerControlScope}
+                        onChange={(event) => {
+                          const nextScope = event.target.value as WorldSettings['playerControlScope']
+                          const nextIds = nextScope === 'whitelist' && worldSettings.controllableEntityIds.length === 0
+                            ? world.entities.filter((entity) => entity.controller === 'player').map((entity) => entity.id)
+                            : worldSettings.controllableEntityIds
+                          onUpdateWorldSettings({ playerControlScope: nextScope, controllableEntityIds: nextIds })
+                        }}
+                      >
+                        <option value="player-only">{zh ? '仅限当前玩家主角（推荐）' : 'Player leads only (recommended)'}</option>
+                        <option value="whitelist">{zh ? '仅限指定角色白名单' : 'Selected characters only'}</option>
+                        <option value="all">{zh ? '不限制（任意存活角色）' : 'Unrestricted (any living character)'}</option>
+                      </select>
+                    </label>
+                    {worldSettings.playerControlScope === 'whitelist' && (
+                      <div className="tavern-control-whitelist">
+                        <div className="tavern-control-whitelist-bar">
+                          <span>{zh
+                            ? `已允许 ${worldSettings.controllableEntityIds.length} / ${world.entities.length} 名角色`
+                            : `${worldSettings.controllableEntityIds.length} / ${world.entities.length} characters allowed`}</span>
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateWorldSettings({
+                                controllableEntityIds: world.entities.filter((entity) => entity.controller === 'player').map((entity) => entity.id),
+                              })}
+                            >
+                              {zh ? '仅勾选主角' : 'Player leads'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateWorldSettings({
+                                controllableEntityIds: world.entities.map((entity) => entity.id),
+                              })}
+                            >
+                              {zh ? '全选' : 'Select all'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateWorldSettings({ controllableEntityIds: [] })}
+                            >
+                              {zh ? '清空' : 'Clear'}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="tavern-control-whitelist-grid">
+                          {world.entities.map((entity) => {
+                            const checked = worldSettings.controllableEntityIds.includes(entity.id)
+                            return (
+                              <label key={entity.id} className={checked ? 'checked' : undefined}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(event) => {
+                                    const nextIds = event.target.checked
+                                      ? [...worldSettings.controllableEntityIds, entity.id]
+                                      : worldSettings.controllableEntityIds.filter((id) => id !== entity.id)
+                                    onUpdateWorldSettings({ controllableEntityIds: nextIds })
+                                  }}
+                                />
+                                <span>{entity.name}</span>
+                                {entity.controller === 'player' && <em>{zh ? '主角' : 'Lead'}</em>}
+                              </label>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </section>
             )}

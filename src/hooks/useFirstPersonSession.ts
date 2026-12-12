@@ -6,6 +6,7 @@ import type { FirstPersonCombatHit } from '../components/scene/ThirdPersonCharac
 import type { Locale } from '../lib/i18n'
 import { isSoundMuted, playShieldBlockSound } from '../lib/soundEffects'
 import { isWorldEntityDowned } from '../lib/worldScenarioExtensions'
+import { canPlayerControlWorldEntity, canPlayerSquadCommandEntity, resolveWorldSettings } from '../lib/worldSettings'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BrickColor, BuildPlan } from '../types/bricks'
 import type { WorldEntity, WorldEntityCommand, WorldState } from '../types/world'
@@ -89,8 +90,15 @@ export const useFirstPersonSession = ({
       releaseControl(controlledWorldEntityId)
       setControlledWorldEntityId('')
       firstPersonHudStore.setShieldBlocking(false)
+    } else {
+      const settings = resolveWorldSettings(world)
+      if (settings.playerControlScope === 'whitelist' && !settings.controllableEntityIds.includes(controlledWorldEntity.id)) {
+        releaseControl(controlledWorldEntity.id, controlledWorldEntity.transform)
+        setControlledWorldEntityId('')
+        firstPersonHudStore.setShieldBlocking(false)
+      }
     }
-  }, [controlledWorldEntity, controlledWorldEntityId, releaseControl])
+  }, [controlledWorldEntity, controlledWorldEntityId, releaseControl, world])
 
   // Tab ally-switch & Q/E tactical squad commands
   useEffect(() => {
@@ -100,10 +108,16 @@ export const useFirstPersonSession = ({
       const currentWorld = worldRef.current
       const active = currentWorld.entities.find((e) => e.id === currentId)
       if (!active) return
+      const settings = resolveWorldSettings(currentWorld)
       const allies = currentWorld.entities.filter(
-        (e) => e.health > 0 && e.factionId === active.factionId,
+        (e) => e.health > 0
+          && e.factionId === active.factionId
+          && (e.id === currentId || canPlayerControlWorldEntity(e, settings)),
       )
-      if (allies.length <= 1) return
+      if (allies.length <= 1) {
+        firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? '当前设置下没有其他可切换角色' : 'No other controllable characters under current settings')
+        return
+      }
       const currentIdx = allies.findIndex((e) => e.id === currentId)
       const nextAlly = allies[(currentIdx + 1) % allies.length]
       const previous = suspendedOrders.current
@@ -148,10 +162,10 @@ export const useFirstPersonSession = ({
         } else {
           return prev
         }
+        const settings = resolveWorldSettings(prev)
         let orderedCount = 0
         const nextEntities = prev.entities.map((entity) => {
-          if (entity.id === leader.id || entity.health <= 0) return entity
-          if (leader.factionId !== 'neutral' && entity.factionId !== leader.factionId) return entity
+          if (!canPlayerSquadCommandEntity(leader, entity, prev, settings)) return entity
           const dist = Math.hypot(entity.transform.x - leader.transform.x, entity.transform.z - leader.transform.z)
           if (dist > 34) return entity
           orderedCount += 1
@@ -197,6 +211,7 @@ export const useFirstPersonSession = ({
     const current = worldRef.current
     const target = current.entities.find(entity => entity.id === entityId && entity.health > 0)
     if (!target || suspendedOrders.current?.id === entityId && suspendedOrders.current.planId === current.planId) return
+    if (!canPlayerControlWorldEntity(target, resolveWorldSettings(current))) return
     const previous = suspendedOrders.current
     const { id, controller, activeCommand, commandQueue } = target
     suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: current.planId }
@@ -216,6 +231,10 @@ export const useFirstPersonSession = ({
     const current = worldRef.current
     const target = current.entities.find(entity => entity.id === entityId && entity.health > 0)
     if (!target || target.id === controlledWorldEntityId) return
+    if (!canPlayerControlWorldEntity(target, resolveWorldSettings(current))) {
+      firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? '当前世界设置不允许操控该角色' : 'World settings restrict controlling this character')
+      return
+    }
     const { id, controller, activeCommand, commandQueue } = target
     suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: current.planId }
     setWorld(next => next.planId !== current.planId ? next : ({

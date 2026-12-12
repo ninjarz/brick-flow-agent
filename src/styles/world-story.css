@@ -119,6 +119,85 @@
   font-weight: 700;
 }
 
+.world-story-header-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.12);
+  color: #1d4ed8;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.world-story-control-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid #efe4cf;
+  background: #fffaf0;
+  font-size: 11px;
+}
+
+.world-story-control-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #785f42;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.world-story-control-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.world-story-control-pill {
+  min-height: 22px;
+  padding: 1px 8px;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.world-story-control-pill:hover {
+  border-color: #60a5fa;
+  background: #dbeafe;
+}
+
+.world-story-control-pill.active {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+
+.world-story-control-empty {
+  color: #9a7b55;
+  font-size: 11px;
+}
+
+.world-story-control-party {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .world-story-debug-badge {
   display: inline-flex;
   align-items: center;
