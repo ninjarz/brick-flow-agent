@@ -15,6 +15,8 @@ import { buildCyclopsCove, CYCLOPS_COVE } from './odysseyCyclopsCove'
 export { ODYSSEY_CYCLOPS_ROUTE } from './odysseyCyclopsCove'
 import { ITHACA_DISTRICTS, ithacaDistrictBuilders, type IthacaDistrictId } from './odysseyIthacaEstate'
 export { ODYSSEY_ITHACA_ROUTE } from './odysseyIthacaEstate'
+import { buildTroySlipway, TROY_SLIPWAY } from './odysseyTroySlipway'
+export { ODYSSEY_TROY_ROUTE } from './odysseyTroySlipway'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import {
@@ -222,6 +224,7 @@ export const ODYSSEY_CLASSIC_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = 
 
 export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
   ...ODYSSEY_CLASSIC_STRUCTURE_SPECS.map(spec => {
+    if (spec.id === TROY_SLIPWAY.id) return TROY_SLIPWAY
     if (spec.id === CYCLOPS_COVE.id) return CYCLOPS_COVE
     if (spec.id === CIRCE_PALACE.id) return CIRCE_PALACE
     return spec
@@ -1020,7 +1023,7 @@ const buildOdysseySeaMarkersAndGateJambs = (expanded: boolean) => {
   }
   // Sparse harbor water tiles outside island walls (strictly zero overlap with all 12 islands)
   const dockWaters: Array<[number, number]> = [
-    [-58, -22], [-31, expanded ? -14 : -20], [4, -25], [30, -45], [-56, 7], [-26, 9],
+    [-58, expanded ? -12 : -22], [-31, expanded ? -14 : -20], [4, -25], [30, -45], [-56, 7], [-26, 9],
     [2, 8], [32, 7], [-58, 37], [-26, 35], [-4, 16],
   ]
   for (const [x, z] of dockWaters) {
@@ -1038,7 +1041,7 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN', edition: OdysseyEd
   const zh = locale === 'zh-CN'
 
   const builders: Record<OdysseyStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds: string[] }> = {
-    'struct-troy-shore': buildTroyShore,
+    'struct-troy-shore': expanded ? buildTroySlipway : buildTroyShore,
     'struct-cyclops-island': expanded ? buildCyclopsCove : buildCyclopsIsland,
     'struct-cyclops-boulder': buildCyclopsBoulder,
     'struct-aeolia': buildAeolia,
