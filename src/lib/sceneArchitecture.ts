@@ -1,5 +1,5 @@
 import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
-import { createOdysseyScenario, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
+import { createOdysseyScenario, ODYSSEY_CIRCE_ROUTE, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { parseSemanticSpec, semanticSpecSchema } from './semanticArchitecture'
@@ -18,6 +18,7 @@ const maxCoordinate = 160
 const outerMargin = 20
 const EPS = 1e-6
 const plotClearance = 2
+export const scenePlotLimits = { outerMargin, plotClearance } as const
 
 const descriptors = {
   odyssey: { title: '奥德赛：归乡群岛', titleEn: 'The Odyssey: Aegean Archipelago', focus: '伊塔卡王宫与周边', focusEn: 'Ithaca Palace and its surroundings' },
@@ -188,6 +189,7 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
         id: 'cyclops-escape', title: '独眼巨人岛（巨石已移开）', expected: 'open',
         checkpoints: ODYSSEY_CYCLOPS_ROUTE, hideStructures: ['struct-cyclops-boulder'],
       },
+      { id: 'aeaea-terrace', title: '喀耳刻岛：码头、药室至观海台', expected: 'open', checkpoints: ODYSSEY_CIRCE_ROUTE },
       { id: 'ithaca-estate', title: '伊塔卡港城主线', expected: 'open', checkpoints: ODYSSEY_ITHACA_ROUTE },
       {
         id: 'ithaca-contest', title: '伊塔卡港城主线（十二把斧已摆出）', expected: 'open',
@@ -286,6 +288,6 @@ export function compileSceneArchitecture(input: unknown) {
   }
   return { spec, scene, report: {
     scene: spec.scene, edition: spec.edition, ...descriptors[spec.scene],
-    ...summarize(plan), protectedPoints: points, additions: spec.additions, routes,
+    ...summarize(plan), protectedPoints: points, protectedAreas: areas, additions: spec.additions, routes,
   } }
 }

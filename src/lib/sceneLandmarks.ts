@@ -19,6 +19,7 @@ const featured = new Map<string, readonly string[]>([
 // renderer's orbit convention: 0 is south, -90 west, +90 east.
 const approachAzimuth = new Map<string, number>([
   ['struct-cyclops-island', -66],
+  ['struct-aeaea', -56],
   ['struct-ancient-temple', 52],
   ['struct-bowl-cave', 166],
   ['struct-xy-moonwell', 167],

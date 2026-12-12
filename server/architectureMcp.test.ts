@@ -75,7 +75,10 @@ describe('architecture MCP over stdio', () => {
     expect(preview.project).toEqual({ format: 'brick-flow-scene-spec/v1', spec: preview.spec })
     expect(JSON.stringify(preview.project).length).toBeLessThan(512)
     expect(preview.report.brickCount).toBeGreaterThan(untouched.report.brickCount)
-    expect(preview.report.routes).toContainEqual(expect.objectContaining({ expected: 'open', passes: true }))
+    expect(preview.report.routes).toContainEqual(expect.objectContaining({
+      id: 'aeaea-terrace', expected: 'open', passes: true,
+      checkpoints: expect.arrayContaining([expect.objectContaining({ id: 'seaward', y: 6.8 })]),
+    }))
     const { scene, ...summary } = exported
     expect(summary).toEqual(preview)
     expect(scene.plan.structures).toContainEqual(expect.objectContaining({ id: 'scene-add-port' }))

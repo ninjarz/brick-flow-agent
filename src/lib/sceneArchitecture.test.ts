@@ -18,10 +18,14 @@ describe('story scene authoring', () => {
     const after = story(expanded.scene)
     expect(after.map(s => s.id)).toEqual(before.map(s => s.id))
     if (scene === 'odyssey') {
-      const inserted = new Set(['od-m1-hearth', 'od-m1-guard', 'od-m1-hold'])
+      const inserted = new Set([
+        'od-m1-hearth', 'od-m1-guard', 'od-m1-hold',
+        ...Array.from({ length: 6 }, (_, i) => `od-m4-landfall-${i + 1}`),
+      ])
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
-        expect(expandedStory.areas).toEqual(classicStory.areas)
+        // An expanded scene may author a landing height without moving the trigger.
+        expect(expandedStory.areas ?? []).toMatchObject(classicStory.areas ?? [])
         const extra = expandedStory.nodes?.filter(node => !classicStory.nodes?.some(old => old.id === node.id)) ?? []
         expect(extra.map(node => node.id).sort()).toEqual(i === 0 ? [...inserted].sort() : [])
         expect(extra.every(node => node.kind === 'action')).toBe(true)
