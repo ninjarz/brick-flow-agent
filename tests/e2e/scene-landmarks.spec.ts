@@ -1,7 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
-test('preview landmarks frame distant districts without changing the saved scene', async ({ page }) => {
-  test.setTimeout(120_000)
+const observePreview = async (page: Page) => {
   await page.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'en-US'))
   // The camera guide must work without the large detailed meshes.
   await page.route(/brick-flow-visuals\/chunk-.*\.bin\.gz|ldrawGeneratedVisualChunks\//, route => route.abort())
@@ -9,9 +8,35 @@ test('preview landmarks frame distant districts without changing the saved scene
     const response = await route.fetch()
     const source = await response.text()
     const marker = 'const orbit = controls;'
+    const frame = 'const move = transition.current;'
     expect(source).toContain(marker)
-    await route.fulfill({ response, body: source.replace(marker, marker + ' window.landmarkTestOrbit = orbit;') })
+    expect(source).toContain(frame)
+    // Observe before interpolation and before the renderer draws. The first
+    // animation callback can precede Drei's assignment of the default controls.
+    const body = source.replace(marker, marker + ' window.landmarkTestOrbit = orbit;').replace(frame, frame + `
+      if (!window.landmarkFirstView) {
+        const d = camera.getWorldDirection(camera.position.clone());
+        window.landmarkFirstView = {
+          bearing: Math.atan2(-d.x, -d.z) * 180 / Math.PI,
+          position: camera.position.toArray(),
+        };
+      }
+      if (orbit) {
+        const trail = window.landmarkTargetTrail ??= [];
+        if (trail.length < 100 && trail.at(-1) !== orbit.target.z) trail.push(orbit.target.z);
+      }
+    `)
+    await route.fulfill({ response, body })
   })
+}
+
+const firstView = (page: Page) => page.evaluate(() => (
+  window as Window & { landmarkFirstView?: { bearing: number; position: number[] } }
+).landmarkFirstView)
+
+test('preview landmarks frame distant districts without changing the saved scene', async ({ page }) => {
+  test.setTimeout(120_000)
+  await observePreview(page)
   await page.goto('./?scenario=scenario-odyssey-nostos&landmark=struct-aeaea')
   const guide = page.getByRole('combobox', { name: 'Landmark tour' })
   await expect(guide).toBeVisible({ timeout: 30_000 })
@@ -28,12 +53,18 @@ test('preview landmarks frame distant districts without changing the saved scene
     const dx = o.object.position.x - o.target.x, dz = o.object.position.z - o.target.z
     return dx / Math.max(1, Math.hypot(dx, dz))
   })
-  // A canonical link frames Circe's west portico without waiting for
-  // detailed parts or selecting a camera location from the guide.
-  await expect.poll(westBearing, { timeout: 12_000 }).toBeLessThan(-.8)
+  // No overview flash or interpolation on the way to the west portico.
+  await expect.poll(async () => (await firstView(page))?.bearing).toBeCloseTo(-56, 2)
+  const openingPosition = (await firstView(page))!.position
+  const position = await page.evaluate(() => (
+    window as Window & { landmarkTestOrbit: { object: { position: { toArray(): number[] } } } }
+  ).landmarkTestOrbit.object.position.toArray())
+  position.forEach((value, axis) => expect(value).toBeCloseTo(openingPosition[axis], 4))
   const aeaeaZ = (await readTarget())![2]
   await guide.selectOption('overview')
   await expect.poll(async () => ((await readTarget())?.[2] ?? aeaeaZ) - aeaeaZ, { timeout: 12_000 }).toBeGreaterThan(20)
+  const trail = await page.evaluate(() => (window as Window & { landmarkTargetTrail: number[] }).landmarkTargetTrail)
+  expect(trail.some(z => z - aeaeaZ > .01 && z - aeaeaZ < 20)).toBe(true)
   const overview = (await readTarget())!
   await expect.poll(() => page.evaluate(() => localStorage.getItem('brick-flow-agent:workspace-draft:v1'))).not.toBeNull()
   const saved = await page.evaluate(() => localStorage.getItem('brick-flow-agent:workspace-draft:v1'))
@@ -52,4 +83,10 @@ test('preview landmarks frame distant districts without changing the saved scene
   // entrance, rather than its back wall, in the middle of the shot.
   await expect.poll(westBearing, { timeout: 12_000 }).toBeLessThan(-.8)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('brick-flow-agent:workspace-draft:v1'))).toBe(saved)
+})
+
+test('an unknown landmark keeps the normal overview on the first frame', async ({ page }) => {
+  await observePreview(page)
+  await page.goto('./?scenario=scenario-odyssey-nostos&landmark=struct-moyun-cave')
+  await expect.poll(async () => (await firstView(page))?.bearing, { timeout: 25_000 }).toBeCloseTo(18, 2)
 })

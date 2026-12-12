@@ -148,7 +148,14 @@ type WorldEntityPlacementSession = {
 type ClipboardNotice =
   | { kind: 'bricks'; count: number }
   | { kind: 'entity'; factionId: string; name: string }
-type ScenarioPlaytestSession = { world: WorldState; plan: BuildPlan; scenarioTitle: string; stageTitle: string; linked?: boolean }
+type ScenarioPlaytestSession = {
+  world: WorldState
+  plan: BuildPlan
+  scenarioTitle: string
+  stageTitle: string
+  linked?: boolean
+  openingShot?: BattleFocusShot
+}
 const tavernDirectorPlaybackTimeoutMs = 15_000
 const tavernScenarioDialogueTimeoutMs = 60_000
 const sceneViewModeOrder: BrickSceneViewMode[] = ['border', 'borderless', 'xray', 'voxel']
@@ -1091,21 +1098,20 @@ function App() {
     // the active project shared by both tabs.
     const original = workspaceSession.getSnapshot()
     workspaceSession.beginPlaytest(result.world, { plan: result.plan, prompt: result.plan.prompt })
-    setScenarioPlaytest({
-      world: original.world, plan: original.plan, scenarioTitle: linkedScenario.title,
-      stageTitle: locale === 'zh-CN' ? '场景预览' : 'Scene preview', linked: true,
-    })
+    let openingShot: BattleFocusShot | undefined
     const landmarkId = launchParams.get('landmark')
     if (landmarkId) {
       const hidden = createWorldHiddenTargetIndex(result.world.hiddenTargets, result.plan.structures ?? [])
       const landmark = getSceneLandmarks(linkedScenario.id, result.plan.structures, linkedScenario.plan.structures, hidden.hiddenStructureIds)
         .find(item => item.canonicalId === landmarkId)
       const shot = landmark && frameSceneLandmark(result.plan, landmark.id, hidden.hiddenBrickIds, landmark.canonicalId)
-      if (shot) setScenarioCameraFocus({
-        requestId: `preview:${landmarkId}`, planId: result.plan.id,
-        shot: { ...shot, azimuthDegrees: landmark.azimuthDegrees },
-      })
+      if (shot) openingShot = { ...shot, azimuthDegrees: landmark.azimuthDegrees }
     }
+    // A linked destination is the initial composition, not travel from the map.
+    setScenarioPlaytest({
+      world: original.world, plan: original.plan, scenarioTitle: linkedScenario.title,
+      stageTitle: locale === 'zh-CN' ? '场景预览' : 'Scene preview', linked: true, openingShot,
+    })
     worldResetSnapshotRef.current = {
       planId: result.plan.id,
       plan: JSON.parse(JSON.stringify(result.plan)) as BuildPlan,
@@ -4478,6 +4484,7 @@ function App() {
             <Suspense fallback={<div className="scene-loading">{t('scene.loading')}</div>}>
               {openingLink ? <div className="scene-loading">{t('scene.loading')}</div> : <BrickScene
               progressivePreview={scenarioPlaytest?.linked}
+              initialCameraShot={scenarioPlaytest?.openingShot}
               onPreviewReady={deferGlyphs ? () => setLinkStage('ready') : undefined}
               bricks={generationPreview?.bricks ?? plan.bricks}
               preserveDrawingBuffer={llmConfig.buildMode === 'agentic'}

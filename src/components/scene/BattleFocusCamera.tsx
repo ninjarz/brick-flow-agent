@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { PerspectiveCamera, Vector3 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
-import { getBattleShotDistance, type BattleFocusShot } from '../../lib/worldBattleFocus'
+import { getFocusCameraPosition } from '../../lib/sceneCamera'
+import type { BattleFocusShot } from '../../lib/worldBattleFocus'
 
 export const BattleFocusCamera = ({ focus, onInterrupt }: { focus?: BattleFocusShot; onInterrupt?: () => void }) => {
   const { camera, controls, invalidate } = useThree()
@@ -20,19 +21,8 @@ export const BattleFocusCamera = ({ focus, onInterrupt }: { focus?: BattleFocusS
   useEffect(() => {
     if (!focus || !orbit || !(camera instanceof PerspectiveCamera)) return
     const target = new Vector3(focus.x, focus.y, focus.z)
-    const offset = camera.position.clone().sub(orbit.target)
-    const horizontal = Math.hypot(offset.x, offset.z)
-    // Look down over the nearest battlements while retaining the viewer's heading.
-    if (focus.azimuthDegrees !== undefined && Number.isFinite(focus.azimuthDegrees)) {
-      const angle = focus.azimuthDegrees * Math.PI / 180
-      const pitch = focus.elevationDegrees
-      const rise = pitch !== undefined && Number.isFinite(pitch)
-        ? Math.tan(Math.max(15, Math.min(70, pitch)) * Math.PI / 180) : 1.02
-      offset.set(Math.sin(angle), rise, Math.cos(angle))
-    } else if (horizontal > .01) offset.set(offset.x / horizontal, 1.16, offset.z / horizontal)
-    else offset.set(Math.SQRT1_2, 1.16, Math.SQRT1_2)
-    offset.setLength(getBattleShotDistance(focus.radius, camera.getEffectiveFOV(), aspect))
-    const toCamera = target.clone().add(offset)
+    const heading = camera.position.clone().sub(orbit.target)
+    const toCamera = getFocusCameraPosition(focus, heading, camera.getEffectiveFOV(), aspect)
     transition.current = {
       fromTarget: orbit.target.clone(), fromCamera: camera.position.clone(),
       toTarget: target, toCamera, progress: 0,

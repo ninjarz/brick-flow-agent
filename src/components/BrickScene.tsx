@@ -34,7 +34,7 @@ import { Edges, Html, Line, OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { memo, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
+import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
 import { brickById, colorHex, colorOpacity } from '../data/basicBricks'
 import { createRound2x2AxleBodyGeometry, createRound2x2AxleGrilleBodyGeometry } from '../lib/csgBrickGeometry'
 import { getBrickLocalBounds } from '../lib/ldrawBounds'
@@ -44,7 +44,7 @@ import { createLoadedLDrawBodyGeometry, createLDrawPrintGeometries } from '../li
 import { getVisibleBricksDuringPlacement, getVisibleSceneBricks } from '../lib/brickPlacementPreview'
 import { createBuildGraph, getBrickBounds } from '../lib/planUtils'
 import { crowdedBattleEntityThreshold, getScenePerformanceSettings, getWorldAnimationFps, shouldInstanceVoxelGroup } from '../lib/scenePerformance'
-import { getSceneCameraFrameRequestKey } from '../lib/sceneCamera'
+import { getFocusCameraPosition, getSceneCameraFrameRequestKey } from '../lib/sceneCamera'
 import { analyzeBuildStability, getStabilityRiskColor, type StabilityAnalysis } from '../lib/stabilityAnalysis'
 import { getBrickWorldRenderStructuralCellBoxes, type StructuralCellKind, type WorldStructuralCellBox } from '../lib/structuralGrid'
 import { WORLD_EDIT_STEP_STUDS, getBrickConnectors, getBrickWorldFrame, poseToWorld } from '../lib/brickUnits'
@@ -97,6 +97,7 @@ export type BrickSceneProps = {
   cameraFocusBrickIds?: string[]
   preserveDrawingBuffer?: boolean
   initialCameraAzimuthDegrees?: number
+  initialCameraShot?: BattleFocusShot
   viewMode?: BrickSceneViewMode
   cameraPeekEnabled?: boolean
   stabilityAnalysis?: StabilityAnalysis
@@ -805,28 +806,34 @@ const KeyboardShortcuts = ({
   return null
 }
 
-const CameraFrame = ({ centerX, centerY, centerZ, size, frameKey, azimuthDegrees = 18 }: {
+const CameraFrame = ({ centerX, centerY, centerZ, size, frameKey, azimuthDegrees = 18, openingShot }: {
   centerX: number
   centerY: number
   centerZ: number
   size: number
   frameKey: string
   azimuthDegrees?: number
+  openingShot?: BattleFocusShot
 }) => {
   const { camera } = useThree()
-  const frameRef = useRef({ centerX, centerY, centerZ, size, azimuthDegrees })
-  frameRef.current = { centerX, centerY, centerZ, size, azimuthDegrees }
+  const frameRef = useRef({ centerX, centerY, centerZ, size, azimuthDegrees, openingShot })
+  frameRef.current = { centerX, centerY, centerZ, size, azimuthDegrees, openingShot }
 
-  useEffect(() => {
-    const { centerX, centerY, centerZ, size, azimuthDegrees } = frameRef.current
+  useLayoutEffect(() => {
+    const { centerX, centerY, centerZ, size, azimuthDegrees, openingShot } = frameRef.current
     const distance = Math.max(9, size)
     const azimuth = (azimuthDegrees * Math.PI) / 180
     const horizontalDistance = distance * 1.14
-    camera.position.set(
-      centerX + Math.sin(azimuth) * horizontalDistance,
-      centerY + distance * 0.62 + 4,
-      centerZ + Math.cos(azimuth) * horizontalDistance,
-    )
+    if (openingShot && camera instanceof PerspectiveCamera) {
+      const heading = { x: Math.sin(azimuth), z: Math.cos(azimuth) }
+      camera.position.copy(getFocusCameraPosition(openingShot, heading, camera.getEffectiveFOV(), camera.aspect))
+    } else {
+      camera.position.set(
+        centerX + Math.sin(azimuth) * horizontalDistance,
+        centerY + distance * 0.62 + 4,
+        centerZ + Math.cos(azimuth) * horizontalDistance,
+      )
+    }
     camera.near = 0.1
     camera.far = Math.max(100, distance * 8)
     camera.lookAt(centerX, centerY, centerZ)
@@ -2488,6 +2495,7 @@ export const BrickScene = ({
   cameraFocusBrickIds,
   preserveDrawingBuffer = false,
   initialCameraAzimuthDegrees,
+  initialCameraShot,
   viewMode = 'border',
   cameraPeekEnabled = true,
   stabilityAnalysis,
@@ -2646,6 +2654,8 @@ export const BrickScene = ({
   // reframing operations such as loading/importing a plan or changing a
   // manual step.
   const cameraFrameRequestKey = resolvedCameraFrameKey
+  const firstFrameKey = useRef(cameraFrameRequestKey)
+  const openingShot = firstFrameKey.current === cameraFrameRequestKey ? initialCameraShot : undefined
   const orbitTargetRef = useRef<[number, number, number]>([0, 1, 0])
   const orbitTargetKeyRef = useRef('')
 
@@ -2861,7 +2871,10 @@ export const BrickScene = ({
 
   if (orbitTargetKeyRef.current !== cameraFrameRequestKey) {
     orbitTargetKeyRef.current = cameraFrameRequestKey
-    orbitTargetRef.current = [gridFrame.modelCenterX, gridFrame.centerY, gridFrame.modelCenterZ]
+    // Give OrbitControls the same target as the initial camera before its first update.
+    orbitTargetRef.current = openingShot
+      ? [openingShot.x, openingShot.y, openingShot.z]
+      : [gridFrame.modelCenterX, gridFrame.centerY, gridFrame.modelCenterZ]
   }
 
   preparationOptionsRef.current = {
@@ -3046,9 +3059,10 @@ export const BrickScene = ({
         return controlled ? <FirstPersonWeaponViewmodel roleId={controlled.definitionId} factionId={controlled.factionId} /> : null
       })()}
       <CameraFrame
-        centerX={gridFrame.modelCenterX}
-        centerY={gridFrame.centerY}
-        centerZ={gridFrame.modelCenterZ}
+        centerX={orbitTargetRef.current[0]}
+        centerY={orbitTargetRef.current[1]}
+        centerZ={orbitTargetRef.current[2]}
+        openingShot={openingShot}
         size={gridFrame.cameraSize}
         frameKey={cameraFrameRequestKey}
         azimuthDegrees={initialCameraAzimuthDegrees}
