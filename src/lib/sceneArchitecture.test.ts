@@ -18,6 +18,10 @@ describe('story scene authoring', () => {
     const after = story(expanded.scene)
     expect(after.map(s => s.id)).toEqual(before.map(s => s.id))
     if (scene === 'odyssey') {
+      expect(classic.report.routes.some(route => route.id === 'troy-slipway')).toBe(false)
+      const slipway = expanded.report.routes.find(route => route.id === 'troy-slipway')!
+      expect(slipway).toMatchObject({ expected: 'open', passes: true, lengthStuds: 40 })
+      expect(slipway.checkpoints.find(mark => mark.id === 'board')?.y).toBe(2)
       const inserted = new Set([
         'od-m1-hearth', 'od-m1-guard', 'od-m1-hold',
         ...Array.from({ length: 6 }, (_, i) => `od-m4-landfall-${i + 1}`),

@@ -1,5 +1,5 @@
 import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_FIRE_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_MOYUN_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
-import { createOdysseyScenario, ODYSSEY_CIRCE_ROUTE, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
+import { createOdysseyScenario, ODYSSEY_CIRCE_ROUTE, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_TROY_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { parseSemanticSpec, semanticSpecSchema } from './semanticArchitecture'
@@ -181,6 +181,7 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
   )
   if (edition === 'expanded') {
     if (scene === 'odyssey') routes.push(
+      { id: 'troy-slipway', title: '特洛伊海滩：残城门、下水道至甲板', expected: 'open', checkpoints: ODYSSEY_TROY_ROUTE },
       {
         id: 'cyclops-sealed', title: '独眼巨人岛（巨石封住洞口）', expected: 'locked',
         checkpoints: ODYSSEY_CYCLOPS_ROUTE, blockedBy: 'struct-cyclops-boulder',

@@ -18,6 +18,7 @@ const featured = new Map<string, readonly string[]>([
 // Stand on the approach side, not behind the stage set. Angles follow the
 // renderer's orbit convention: 0 is south, -90 west, +90 east.
 const approachAzimuth = new Map<string, number>([
+  ['struct-troy-shore', 35],
   ['struct-cyclops-island', -66],
   ['struct-aeaea', -56],
   ['struct-ancient-temple', 52],
@@ -71,6 +72,9 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
   // Keep the tall entrance and its approach framed even when Play peels the roof.
   if (landmarkId === 'struct-moyun-cave') return {
     x: (x0 + x1) / 2 - 1, y: y0 + 5.6, z: (z0 + z1) / 2, radius: 12, elevationDegrees: 37,
+  }
+  if (landmarkId === 'struct-troy-shore') return {
+    x: (x0 + x1) / 2, y: y0 + 7, z: (z0 + z1) / 2, radius: 20, elevationDegrees: 36,
   }
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
     radius: Math.max(4, Math.hypot(x1 - x0, y1 - y0, z1 - z0) * .5) }

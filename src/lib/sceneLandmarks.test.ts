@@ -71,5 +71,15 @@ describe('story landmark camera guides', () => {
     expect(shot).toMatchObject({ radius: 12, elevationDegrees: 37 })
     expect(frameSceneLandmark(plan, guide.id, new Set(cave.roofBrickIds), guide.canonicalId)).toEqual(shot)
   })
+  it('guides the remapped Troy shoreline from the open side of the slipway', () => {
+    const asset = createOdysseyScenario('en-US', 'expanded')
+    let next = 0
+    const { plan } = startWorldScenario(asset, tag => `${tag}-${++next}`)!
+    const guide = getSceneLandmarks(asset.id, plan.structures, asset.plan.structures, new Set())
+      .find(item => item.canonicalId === 'struct-troy-shore')!
+    expect(guide.azimuthDegrees).toBe(35)
+    expect(frameSceneLandmark(plan, guide.id, new Set(), guide.canonicalId))
+      .toMatchObject({ radius: 20, elevationDegrees: 36 })
+  })
 })
 const makeFixture = () => ({ id: 'remapped', name: 'Palace', description: '', brickIds: ['roof'] })
