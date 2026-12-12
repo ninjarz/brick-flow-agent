@@ -859,13 +859,15 @@ function App() {
       return
     }
     setBattleFocus(undefined)
-    setSelectedWorldEntityId(target.id)
+    // A linked preview's cutscene focuses the camera without opening an
+    // inspector over the set. A player can still click a character explicitly.
+    if (!scenarioPlaytest?.linked) setSelectedWorldEntityId(target.id)
     setScenarioCameraFocus({
       requestId: request.id,
       planId: plan.id,
       shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: 6 },
     })
-  }, [activeControlledWorldEntityId, plan.id, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
+  }, [activeControlledWorldEntityId, plan.id, scenarioPlaytest?.linked, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
   const worldCommandTargets = useMemo<WorldCommandTargetOption[]>(() => [
     ...visibleWorldEntities.map((entity) => {
       const downed = isWorldEntityDowned(entity, world.elapsedSeconds)
@@ -939,7 +941,9 @@ function App() {
       world,
       activeControlledWorldEntityId,
       selectedWorldEntityId || undefined,
-      { includePlayerHero: isPlayMode, cutawaySelectedBuilding: true },
+      // Scripted focus also selects a character in Play. Do not mistake that
+      // for an editor inspection and remove the open-air set above their head.
+      { includePlayerHero: isPlayMode, cutawaySelectedBuilding: !isPlayMode },
     )) {
       base.add(cutawayId)
     }

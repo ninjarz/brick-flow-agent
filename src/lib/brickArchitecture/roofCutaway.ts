@@ -82,9 +82,10 @@ export const getAutoHiddenRoofBrickIds = (
     // A structure can include a courtyard, shore or jetty. Only the actual
     // roof footprint should trigger automatic cutaway while walking outside.
     // Explicit actor selection in the editor still offers the wider cutaway.
-    const selectionBox = selectedEntity ? computeFootprint(structure.brickIds, brickByIdMap) : undefined
-    const roofBox = playerEntities.length && structure.roofBrickIds?.length
+    const roofBox = (selectedEntity || playerEntities.length) && structure.roofBrickIds?.length
       ? computeFootprint(structure.roofBrickIds, brickByIdMap) : undefined
+    const selectionBox = selectedEntity && cutawaySelectedBuilding
+      ? computeFootprint(structure.brickIds, brickByIdMap) : roofBox
     const selectedInside = Boolean(selectedEntity && selectionBox && isInside(selectedEntity, selectionBox))
     const playerInside = Boolean(roofBox && playerEntities.some(entity => isInside(entity, roofBox)))
 
