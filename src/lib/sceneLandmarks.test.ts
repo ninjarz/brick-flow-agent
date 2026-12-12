@@ -47,16 +47,16 @@ describe('story landmark camera guides', () => {
     const plan = asset.plan
     const ridge = 'struct-flaming-mountain-north'
     const barrier = plan.structures!.find(structure => structure.id === 'struct-fire-wall')!
-    const shot = { x: -8, y: 6, z: 0, radius: 24, elevationDegrees: 31 }
+    const shot = { x: -8, y: 6, z: 0, radius: 17, elevationDegrees: 47 }
     expect(frameSceneLandmark(plan, ridge, new Set())).toEqual(shot)
     expect(frameSceneLandmark(plan, ridge, new Set(barrier.brickIds))).toEqual(shot)
     let next = 0
     const started = startWorldScenario(asset, tag => `${tag}-${++next}`)!
     const guided = getSceneLandmarks(asset.id, started.plan.structures, plan.structures, new Set())
       .find(item => item.canonicalId === ridge)!
-    expect(guided.azimuthDegrees).toBe(64)
+    expect(guided.azimuthDegrees).toBe(67)
     expect(frameSceneLandmark(started.plan, guided.id, new Set(), guided.canonicalId))
-      .toMatchObject({ radius: 24, elevationDegrees: 31 })
+      .toMatchObject({ radius: 17, elevationDegrees: 47 })
   })
 })
 const makeFixture = () => ({ id: 'remapped', name: 'Palace', description: '', brickIds: ['roof'] })

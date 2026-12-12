@@ -1,4 +1,4 @@
-import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
+import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_FIRE_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
 import { createOdysseyScenario, ODYSSEY_CIRCE_ROUTE, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldScenarioAsset } from '../types/worldScenario'
@@ -206,6 +206,14 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
       {
         id: 'bowl-cell-open', title: '波月洞牢门（解锁）', expected: 'open', checkpoints: moonwellCellPassage,
         hideBricks: [JOURNEY_WEST_CELL_DOOR.id],
+      },
+      {
+        id: 'flaming-pass-locked', title: '望火台与火焰山口（火未熄）', expected: 'locked',
+        checkpoints: JOURNEY_WEST_FIRE_ROUTE, showStructures: ['struct-fire-wall'], blockedBy: 'struct-fire-wall',
+      },
+      {
+        id: 'flaming-pass-open', title: '火焰山口至西去大道（火已熄）', expected: 'open',
+        checkpoints: JOURNEY_WEST_FIRE_ROUTE, hideStructures: ['struct-fire-wall'],
       },
     )
   }

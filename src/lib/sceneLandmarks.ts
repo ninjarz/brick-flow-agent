@@ -23,7 +23,7 @@ const approachAzimuth = new Map<string, number>([
   ['struct-ancient-temple', 52],
   ['struct-bowl-cave', 166],
   ['struct-xy-moonwell', 167],
-  ['struct-flaming-mountain-north', 64],
+  ['struct-flaming-mountain-north', 67],
   ['struct-ithaca-palace', -27],
   ['struct-ithaca-agora', -32],
 ])
@@ -66,7 +66,7 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
   // The pass lies just beyond the north ridge's southern edge. Deriving the
   // shot from this always-visible ridge works before and after the fire falls,
   // even when scene import moves the canonical geometry to new coordinates.
-  if (framePass) return { x: (x0 + x1) / 2, y: y0 + 6, z: z1 + 6, radius: 24, elevationDegrees: 31 }
+  if (framePass) return { x: (x0 + x1) / 2, y: y0 + 6, z: z1 + 6, radius: 17, elevationDegrees: 47 }
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
     radius: Math.max(4, Math.hypot(x1 - x0, y1 - y0, z1 - z0) * .5) }
 }

@@ -49,6 +49,13 @@ describe('story scene authoring', () => {
         expect(collapsed(expandedStory.edges)).toEqual(collapsed(classicStory.edges))
       }
     } else {
+      const sealed = expanded.report.routes.find(route => route.id === 'flaming-pass-locked')!
+      const crossing = expanded.report.routes.find(route => route.id === 'flaming-pass-open')!
+      const fire = expanded.scene.plan.structures?.find(structure => structure.id === 'struct-fire-wall')
+      expect(sealed).toMatchObject({ expected: 'locked', passes: true, failure: { reason: 'blocked' } })
+      expect(fire?.brickIds).toContain(sealed.failure?.brickId)
+      expect(crossing).toMatchObject({ expected: 'open', passes: true, lengthStuds: 72 })
+      expect(crossing.checkpoints.find(mark => mark.id === 'fan-lookout')?.y).toBe(4)
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
         expect(expandedStory.areas).toEqual(expect.arrayContaining((classicStory.areas ?? []).map(area => expect.objectContaining(area))))
