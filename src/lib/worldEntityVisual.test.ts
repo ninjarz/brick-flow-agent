@@ -6,7 +6,11 @@ import { registerWorldEntityRig, updateWorldEntityRigJoints, updateWorldEntityRi
 beforeAll(async () => { await loadMinifigureMoulds() })
 
 describe('native minifigure actors', () => {
-  it.each(['knight', 'pikeman', 'archer', 'mage', 'priest', 'catapult', 'skeleton', 'golem', 'dragon'])('shares a lightweight, grounded %s silhouette', role => {
+  it.each([
+    'knight', 'pikeman', 'archer', 'mage', 'priest', 'catapult', 'skeleton', 'golem', 'dragon',
+    'monkey-king', 'rake-warrior', 'white-horse', 'disguise-villager', 'bone-demon', 'bull-demon-king', 'fan-princess',
+    'crowned-knight', 'court-wizard', 'enchantress', 'green-giant-knight', 'grail-knight', 'lake-spirit', 'heavy-knight',
+  ])('shares a lightweight, grounded %s silhouette', role => {
     const distant = getDistantWorldEntityVisual(role, 'blue')
     const detailed = createWorldEntityVisual(role, 'blue')
     let detailedVertices = 0
@@ -86,7 +90,11 @@ describe('native minifigure actors', () => {
     expect(model.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
     expect(model.getObjectByName('shield')).toBeUndefined()
   })
-  it.each(['knight', 'pikeman', 'archer', 'priest', 'mage', 'skeleton'])('anchors the %s hand and equipment to an articulated grip', id => {
+  it.each([
+    'knight', 'pikeman', 'archer', 'priest', 'mage', 'skeleton',
+    'monkey-king', 'rake-warrior', 'disguise-villager', 'bone-demon', 'fan-princess',
+    'crowned-knight', 'court-wizard', 'enchantress', 'grail-knight', 'lake-spirit', 'heavy-knight',
+  ])('anchors the %s hand and equipment to an articulated grip', id => {
     const model = createWorldEntityVisual(id)
     const grip = model.getObjectByName('right-grip')!
     const weapon = model.getObjectByName('weapon')!
@@ -151,5 +159,95 @@ describe('native minifigure actors', () => {
       expect(crew.getWorldDirection(new Vector3()).dot(movementHeading)).toBeCloseTo(1)
       expect(model.getObjectByName('front-axle')!.getWorldPosition(new Vector3()).dot(movementHeading)).toBeGreaterThan(1)
     }
+  })
+
+  it('builds grounded bespoke brick models for Journey to the West prototypes with expected props and joints', () => {
+    const jttwRoles = [
+      'monkey-king', 'rake-warrior', 'white-horse', 'disguise-villager', 'bone-demon', 'bull-demon-king', 'fan-princess',
+    ] as const
+    for (const role of jttwRoles) {
+      const model = createWorldEntityVisual(role, 'blue')
+      const bounds = new Box3().setFromObject(model, true)
+      expect(bounds.min.y).toBeCloseTo(0, 4)
+      for (const joint of ['left-leg', 'right-leg', 'left-arm', 'right-arm']) {
+        expect(model.getObjectByName(joint)).toBeDefined()
+      }
+      const ghost = createWorldEntityVisual(role, 'red', true)
+      ghost.traverse(object => {
+        if (object instanceof Mesh) {
+          expect((object.material as MeshStandardMaterial).transparent).toBe(true)
+          expect((object.material as MeshStandardMaterial).depthWrite).toBe(false)
+        }
+      })
+    }
+
+    const horse = createWorldEntityVisual('white-horse', 'blue')
+    const horseBounds = new Box3().setFromObject(horse, true)
+    expect(horseBounds.max.y).toBeGreaterThan(4.2)
+    expect(horseBounds.max.y).toBeLessThan(4.8)
+
+    const bull = createWorldEntityVisual('bull-demon-king', 'red')
+    const bullBounds = new Box3().setFromObject(bull, true)
+    expect(bullBounds.max.y).toBeGreaterThan(6.1)
+    expect(bull.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
+
+    const villager = createWorldEntityVisual('disguise-villager', 'neutral')
+    expect(villager.getObjectByName('left-grip')?.getObjectByName('basket')).toBeDefined()
+    expect(villager.getObjectByName('shield')).toBeUndefined()
+
+    const princess = createWorldEntityVisual('fan-princess', 'red')
+    expect(princess.getObjectByName('banana-fan')).toBeDefined()
+    expect(princess.getObjectByName('left-grip')?.getObjectByName('offhand-weapon')).toBeDefined()
+  })
+
+  it('builds grounded bespoke brick models for King Arthur prototypes with expected props, scale, and faction variants', () => {
+    const arthurRoles = [
+      'crowned-knight', 'court-wizard', 'enchantress', 'green-giant-knight', 'grail-knight', 'lake-spirit', 'heavy-knight',
+    ] as const
+    for (const role of arthurRoles) {
+      const model = createWorldEntityVisual(role, 'blue')
+      const bounds = new Box3().setFromObject(model, true)
+      expect(bounds.min.y).toBeCloseTo(0, 4)
+      for (const joint of ['left-leg', 'right-leg', 'left-arm', 'right-arm']) {
+        expect(model.getObjectByName(joint)).toBeDefined()
+      }
+      const ghost = createWorldEntityVisual(role, 'red', true)
+      ghost.traverse(object => {
+        if (object instanceof Mesh) {
+          expect((object.material as MeshStandardMaterial).transparent).toBe(true)
+          expect((object.material as MeshStandardMaterial).depthWrite).toBe(false)
+        }
+      })
+    }
+
+    const crowned = createWorldEntityVisual('crowned-knight', 'blue')
+    expect(crowned.getObjectByName('scabbard')).toBeDefined()
+    expect(crowned.getObjectByName('shield')).toBeUndefined()
+
+    // Merlin wears a brimless cowl/hood (never a tall Disney pointed hat)
+    const merlin = createWorldEntityVisual('court-wizard', 'blue')
+    const merlinBounds = new Box3().setFromObject(merlin, true)
+    expect(merlinBounds.max.y).toBeLessThan(5.35)
+    expect(merlin.getObjectByName('right-grip')?.getObjectByName('weapon')).toBeDefined()
+
+    // Green Giant Knight towers ~1.5x minifigure height with greataxe on right-arm
+    const greenGiant = createWorldEntityVisual('green-giant-knight', 'neutral')
+    const giantBounds = new Box3().setFromObject(greenGiant, true)
+    expect(giantBounds.max.y).toBeGreaterThan(6.8)
+    expect(greenGiant.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
+
+    // Lake Spirit has translucent skirt hem & orbiting water droplets
+    const spirit = createWorldEntityVisual('lake-spirit', 'neutral')
+    const skirt = spirit.getObjectByName('skirt-hem') as Mesh
+    expect(skirt).toBeDefined()
+    expect((skirt.material as MeshStandardMaterial).transparent).toBe(true)
+    expect(spirit.getObjectByName('water-droplets')?.children.length).toBeGreaterThanOrEqual(4)
+
+    // Heavy Knight carries a rectangular tower shield and swaps silver (blue) vs black (red) armor
+    const heavyBlue = createWorldEntityVisual('heavy-knight', 'blue')
+    const heavyRed = createWorldEntityVisual('heavy-knight', 'red')
+    expect(heavyBlue.getObjectByName('shield')?.parent?.name).toBe('left-grip')
+    expect(heavyRed.getObjectByName('shield')?.parent?.name).toBe('left-grip')
+    expect(getDistantWorldEntityVisual('heavy-knight', 'blue')).not.toBe(getDistantWorldEntityVisual('heavy-knight', 'red'))
   })
 })

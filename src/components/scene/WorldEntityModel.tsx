@@ -245,7 +245,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     const swing = walking ? Math.sin(time.current * 9) * .38 : 0
     joints[0].rotation.x = swing
     joints[1].rotation.x = -swing
-    joints[2].rotation.x = definitionId === 'knight' && blocking
+    joints[2].rotation.x = (definitionId === 'knight' || definitionId === 'heavy-knight') && blocking
       ? -.85 + Math.sin(time.current * 6) * .05
       : -swing * .65
     joints[3].rotation.x = swing * .65
@@ -341,9 +341,10 @@ export const WorldEntityModel = memo(function WorldEntityModel({
         leftArmAngle.current += (targetLeft - leftArmAngle.current) * smooth
         joints[3].rotation.x = rightArmAngle.current
         joints[2].rotation.x = leftArmAngle.current
-      } else if (definitionId === 'golem') {
-        // Stone Golem: heavy two-handed overhead raise on windup -> thunderous ground slam on hit
-        const sinceSlam = golemCombat.cooldownSeconds - cooldown
+      } else if (definitionId === 'golem' || definitionId === 'bull-demon-king' || definitionId === 'green-giant-knight') {
+        // Heavy boss two-handed overhead raise on windup -> thunderous ground slam on hit
+        const heavyCombat = worldEntityDefinitionById.get(definitionId)?.combat ?? golemCombat
+        const sinceSlam = heavyCombat.cooldownSeconds - cooldown
         let targetArm = -0.25 + Math.sin(time.current * 2.6) * 0.05
         if (sinceSlam >= 0 && sinceSlam < 0.22) {
           const t = sinceSlam / 0.22
@@ -351,8 +352,8 @@ export const WorldEntityModel = memo(function WorldEntityModel({
         } else if (sinceSlam >= 0.22 && sinceSlam < 0.65) {
           const t = (sinceSlam - 0.22) / 0.43
           targetArm = 0.45 - t * 0.7
-        } else if (cooldown <= golemCombat.windupSeconds) {
-          const t = 1 - Math.max(0, cooldown) / golemCombat.windupSeconds
+        } else if (cooldown <= heavyCombat.windupSeconds) {
+          const t = 1 - Math.max(0, cooldown) / heavyCombat.windupSeconds
           targetArm = -0.25 - t * 1.85
         }
         rightArmAngle.current += (targetArm - rightArmAngle.current) * smooth
@@ -379,25 +380,25 @@ export const WorldEntityModel = memo(function WorldEntityModel({
         joints[3].rotation.x = rightArmAngle.current
         joints[2].rotation.x = -0.38 + Math.sin(time.current * 4.5) * 0.08
       } else {
-        // Knight: synchronize slash 1:1 with combat cooldown & windup
-        // (windup -> fast forward chop right when hit lands -> recovery -> ready stance)
-        const sinceStrike = knightCombat.cooldownSeconds - cooldown
+        // Generic melee/caster attack synced to each definition's own combat cooldown & windup
+        const roleCombat = worldEntityDefinitionById.get(definitionId)?.combat ?? knightCombat
+        const sinceStrike = roleCombat.cooldownSeconds - cooldown
         let targetSlashAngle: number
         if (sinceStrike >= 0 && sinceStrike < 0.16) {
           const t = sinceStrike / 0.16
-          targetSlashAngle = -1.05 + t * 1.47 // fast downward chop to +0.42
+          targetSlashAngle = -1.05 + t * 1.47 // fast forward strike/cast
         } else if (sinceStrike >= 0.16 && sinceStrike < 0.48) {
           const t = (sinceStrike - 0.16) / 0.32
-          targetSlashAngle = 0.42 - t * 0.77 // recover smoothly to -0.35
-        } else if (cooldown <= knightCombat.windupSeconds) {
-          const t = 1 - Math.max(0, cooldown) / knightCombat.windupSeconds
-          targetSlashAngle = -0.35 - t * 0.7 // wind up to -1.05 before next hit
+          targetSlashAngle = 0.42 - t * 0.77 // recover smoothly to ready stance
+        } else if (cooldown <= roleCombat.windupSeconds) {
+          const t = 1 - Math.max(0, cooldown) / Math.max(0.05, roleCombat.windupSeconds)
+          targetSlashAngle = -0.35 - t * 0.7 // wind up before next hit
         } else {
           targetSlashAngle = -0.35 + Math.sin(time.current * 4) * 0.04 // combat ready stance
         }
         rightArmAngle.current += (targetSlashAngle - rightArmAngle.current) * smooth
         joints[3].rotation.x = rightArmAngle.current
-        // Hold shield arm defensively forward
+        // Hold off-hand/shield arm defensively forward
         joints[2].rotation.x = -.42 + Math.sin(time.current * 3.8) * .06
       }
     } else {
