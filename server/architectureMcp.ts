@@ -8,6 +8,7 @@ import {
   compileSceneArchitecture, inspectSceneArchitecture, listSceneArchitecture, sceneCompileSchema, sceneInspectSchema,
 } from '../src/lib/sceneArchitecture'
 import { sceneProjectFormat } from '../src/lib/sceneProject'
+import { sceneSitesSchema, suggestSceneSites } from '../src/lib/sceneSites'
 import {
   compileArchitecture, parseSemanticSpec, searchArchitecture, semanticPalettes, semanticScales, semanticSpecSchema,
 } from '../src/lib/semanticArchitecture'
@@ -16,9 +17,9 @@ type Fields = Record<string, unknown>
 const isObject = (value: unknown): value is Fields =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const serverInfo = { name: 'brick-flow-architecture', version: '1.1.0' }
+const serverInfo = { name: 'brick-flow-architecture', version: '1.2.0' }
 const capabilities = { tools: {} }
-const instructions = 'Search the catalog for individual buildings. For built-in stories, list and inspect the scene, then preview changes before a full export. No tool reads or changes your active scene.'
+const instructions = 'Search the catalog for individual buildings. For built-in stories, inspect the scene, use suggest_scene_sites to find space, then preview one spec before exporting. No tool reads or changes your active scene.'
 const tools = [
   {
     name: 'search_architecture',
@@ -46,6 +47,11 @@ const tools = [
     inputSchema: sceneInspectSchema,
   },
   {
+    name: 'suggest_scene_sites',
+    description: 'Find up to three checked alternative sites for one building. Include the current scene recipe and prior additions. For example, near: "struct-ithaca-palace", building: {intent:"pavilion"}. Send one returned spec to preview_scene_architecture.',
+    inputSchema: sceneSitesSchema,
+  },
+  {
     name: 'preview_scene_architecture',
     description: 'Check an edition, additions and story routes. Save structuredContent.project as small JSON to import into the same editor version. Starts from the built-in map, not your active project.',
     inputSchema: sceneCompileSchema,
@@ -71,6 +77,7 @@ const callTool = async (name: string, args: Fields) => {
     if (name === 'inspect_scene_architecture') {
       return toolResult({ report: inspectSceneArchitecture(args) })
     }
+    if (name === 'suggest_scene_sites') return toolResult(suggestSceneSites(args))
     if (name === 'preview_scene_architecture' || name === 'compile_scene_architecture') {
       // The story compiler checks placements, protected story points and routes.
       // A whole map is not a single freestanding, inventory-limited model.

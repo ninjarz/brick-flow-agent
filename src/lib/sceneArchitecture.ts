@@ -252,7 +252,9 @@ export function inspectSceneArchitecture(input: unknown) {
   }
 }
 
-export function compileSceneArchitecture(input: unknown) {
+/** Prepare the authored map and the existing additions once. Alternative sites
+ * share this exact snapshot, including the *original* expansion boundary. */
+export function prepareSceneArchitecture(input: unknown) {
   const spec = parseSceneArchitectureSpec(input)
   const scene = buildScene(spec.scene, spec.edition)
   const points = anchorPoints(spec.scene, scene)
@@ -260,19 +262,23 @@ export function compileSceneArchitecture(input: unknown) {
   const reservations = scene.plan.bricks.map(brick => ({ id: brick.id, bounds: boundsOf(brick) }))
   const originalBounds = mergeBounds(reservations.map(item => item.bounds))
   const plan = scene.plan
-  for (const addition of spec.additions) {
-    const module = placeModule(addition)
-    if (!insideLimit(module.bounds, originalBounds)) {
-      throw new Error(`Addition ${addition.id} must remain within ${outerMargin} studs of the scene boundary.`)
+  function placementConflict(id: string, bounds: Bounds) {
+    if (!insideLimit(bounds, originalBounds)) {
+      return `Addition ${id} must remain within ${outerMargin} studs of the scene boundary.`
     }
-    const anchor = points.find(point => inXZ(module.bounds, point.x, point.z, plotClearance))
-    if (anchor) throw new Error(`Addition ${addition.id} would crowd protected plot point ${anchor.id}.`)
+    const anchor = points.find(point => inXZ(bounds, point.x, point.z, plotClearance))
+    if (anchor) return `Addition ${id} would crowd protected plot point ${anchor.id}.`
     // Ground-level modules reserve the whole footprint. Reject overlap even
     // with initially hidden mechanisms, and don't allow covering existing roads.
-    const blocker = reservations.find(item => overlapXZ(module.bounds, item.bounds))
-    if (blocker) throw new Error(`Addition ${addition.id} occupies existing space at ${blocker.id}. Choose empty ground.`)
-    const area = areas.find(item => intersectsArea(module.bounds, item))
-    if (area) throw new Error(`Addition ${addition.id} occupies protected story area ${area.id}.`)
+    const blocker = reservations.find(item => overlapXZ(bounds, item.bounds))
+    if (blocker) return `Addition ${id} occupies existing space at ${blocker.id}. Choose empty ground.`
+    const area = areas.find(item => intersectsArea(bounds, item))
+    if (area) return `Addition ${id} occupies protected story area ${area.id}.`
+  }
+  for (const addition of spec.additions) {
+    const module = placeModule(addition)
+    const conflict = placementConflict(addition.id, module.bounds)
+    if (conflict) throw new Error(conflict)
     plan.bricks.push(...module.bricks)
     plan.steps.push(...module.steps)
     plan.structures ??= []
@@ -286,8 +292,24 @@ export function compileSceneArchitecture(input: unknown) {
     const location = point ? ` at (${point.x}, ${point.z}): ${point.reason}` : ''
     throw new Error(`Route ${failed.id} did not match its expected state (${failed.expected})${location}.`)
   }
-  return { spec, scene, report: {
+  const report = {
     scene: spec.scene, edition: spec.edition, ...descriptors[spec.scene],
     ...summarize(plan), protectedPoints: points, protectedAreas: areas, additions: spec.additions, routes,
-  } }
+  }
+
+  function tryAddition(input: unknown) {
+    const trial = parseSceneArchitectureSpec({ ...spec, additions: [...spec.additions, input] })
+    const addition = trial.additions.at(-1)!
+    const module = placeModule(addition)
+    if (placementConflict(addition.id, module.bounds)) return
+    const trialPlan = {
+      ...plan, bricks: [...plan.bricks, ...module.bricks], steps: [...plan.steps, ...module.steps],
+      structures: [...(plan.structures ?? []), module.structure],
+    }
+    const trialRoutes = checkRoutes({ ...scene, plan: trialPlan }, spec.scene, spec.edition)
+    if (trialRoutes.every(route => route.passes)) return trial
+  }
+  return { compiled: { spec, scene, report }, originalBounds, reservations, tryAddition }
 }
+
+export const compileSceneArchitecture = (input: unknown) => prepareSceneArchitecture(input).compiled

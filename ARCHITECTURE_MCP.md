@@ -45,7 +45,7 @@ MCP 进程不监听网络，不读取当前项目，也不能改动画布；本�
 
 1. `list_scene_architecture`：列出现有场景及可选版本。
 2. `inspect_scene_architecture`：传 `{"scene":"odyssey"}` 或 `{"scene":"journey-west"}`，查看经典版与扩建版的范围、结构、剧情点。
-3. `preview_scene_architecture`：检查规范化参数、砖数、结构、动线报告，不返回所有砖件。按返回的底图坐标放置。编辑现有场景时先试预览。
+3. 不确定坐标时，先用 `suggest_scene_sites` 选址。将**一个**方案的 `spec` 传给 `preview_scene_architecture`，检查规范化参数、砖数、结构和动线报告。已有完整参数也可直接预览。
 4. 保存预览返回的 `structuredContent.project` 为小型 JSON，在「作品与素材 → 当前作品 → 导入 JSON / LDraw」导入。编辑器用同一份参数重建场景。如果需要保存所有砖件、避免今后模板变化影响结果，则用 `compile_scene_architecture` 保存 `structuredContent.scene` 完整场景 JSON。两种格式都会在替换当前作品前确认；想留档请先导出当前项目。不要只保存 `scene.plan`，否则剧情会丢失。
 
 ```json
@@ -68,6 +68,40 @@ MCP 进程不监听网络，不读取当前项目，也不能改动画布；本�
 - 一次最多添加八个模块。不能覆盖已有砖或隐藏机关、挤进保留的剧情点，或离场景边界太远。
 - **目前是选用已做好的重建方案，再用已有模块扩建空地。** MCP 不支持输入任意逐砖程序、改剧情图、替换任意现有房间，也不会直接写文件或覆盖编辑器。
 - 浏览器私有预览支持选场景和导入，但本地 stdio MCP 由本机工具启动。返回的完整场景较大；Agent 先看预览，确认方案后再导出。
+
+### 例：在伊塔卡王宫附近加一座青瓦凉亭
+
+先用 `inspect_scene_architecture` 找到王宫的结构 ID，再调用 `suggest_scene_sites`：
+
+```json
+{
+  "scene": "odyssey",
+  "edition": "expanded",
+  "additions": [],
+  "building": {"id":"tea","intent":"pavilion","scale":"compact","palette":"jade"},
+  "near": "struct-ithaca-palace"
+}
+```
+
+返回的 `structuredContent.suggestions` 最多包含三个**互为替代**的位置。选一个，将其 `spec` 原样传给
+`preview_scene_architecture`。例如，以下是本版的一个可用结果：
+
+```json
+{
+  "scene": "odyssey",
+  "edition": "expanded",
+  "additions": [
+    {"id":"tea","intent":"pavilion","scale":"compact","palette":"jade","x":60,"z":0,"rotation":1}
+  ]
+}
+```
+
+要继续加盖，把选中的 `spec` 作为下次选址的底图，保留其 `additions`，再加上新的 `building` 和可选的
+`near`。不要合并同一轮的候选，也不要把 `building` 或 `near` 传给预览。服务不读取编辑器，已有加盖必须随请求传入，最多七个，给新建筑留一个位置。
+
+- `building` 只必填 `intent`。省略 `id` 时分配未使用的编号；省略 `rotation` 时优先让正面朝向目标。不要填写 `x/z`。
+- `near` 可传当前版本的结构、保护点、动线检查点 ID 或坐标（如 `{"x":42,"z":28}`）。省略时以原地图中心为目标。可用顶层 `maxDistanceStuds` 限制正面边缘中点到目标的直线距离（大于 0 且不超过 512 格）。返回空数组时，可放宽距离、取消固定朝向或改用小型建筑。
+- 只在地面空地上选址，避开已占用区域、隐藏机关与剧情点，检查入口余地，并按预览的规则复核已有剧情动线。`routeChecksPerSite` 为 0 表示该版本没有预设动线可检查。有限搜索不保证找到全部位置，也不模拟 NPC 寻路。
 
 ### 预览显示
 
