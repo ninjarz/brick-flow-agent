@@ -837,6 +837,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     elapsedSeconds: isFiniteNumber(value.elapsedSeconds) ? Math.max(0, value.elapsedSeconds) : 0,
     paused: value.paused === true,
     ...(scenarioAssetId ? { scenarioAssetId } : {}),
+    ...(value.scenarioSource === 'file' ? { scenarioSource: 'file' as const } : {}),
     ...(parsedSettings ? { settings: parsedSettings } : {}),
     entities: restoredEntities,
     parties,

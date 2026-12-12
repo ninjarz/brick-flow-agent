@@ -5,6 +5,10 @@ import { parseImportedPlan } from '../src/lib/planFileIO'
 import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan } from '../src/lib/planUtils'
 import { prepareAnalysisGeometry } from '../src/lib/prepareAnalysisGeometry'
 import {
+  compileSceneArchitecture, inspectSceneArchitecture, listSceneArchitecture, sceneCompileSchema, sceneInspectSchema,
+} from '../src/lib/sceneArchitecture'
+import { sceneProjectFormat } from '../src/lib/sceneProject'
+import {
   compileArchitecture, parseSemanticSpec, searchArchitecture, semanticPalettes, semanticScales, semanticSpecSchema,
 } from '../src/lib/semanticArchitecture'
 
@@ -12,9 +16,9 @@ type Fields = Record<string, unknown>
 const isObject = (value: unknown): value is Fields =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const serverInfo = { name: 'brick-flow-architecture', version: '1.0.0' }
+const serverInfo = { name: 'brick-flow-architecture', version: '1.1.0' }
 const capabilities = { tools: {} }
-const instructions = 'Search the catalog first. Validate a small spec before exporting. No tool reads or changes your active scene.'
+const instructions = 'Search the catalog for individual buildings. For built-in stories, list and inspect the scene, then preview changes before a full export. No tool reads or changes your active scene.'
 const tools = [
   {
     name: 'search_architecture',
@@ -31,6 +35,26 @@ const tools = [
     description: 'Export a validated spec as a full BuildPlan. Save result.plan as JSON for manual editor import. This response can be large.',
     inputSchema: semanticSpecSchema,
   },
+  {
+    name: 'list_scene_architecture',
+    description: 'List supported built-in story scenes and available editions. These are templates, not your open project.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'inspect_scene_architecture',
+    description: 'Compare classic and expanded layouts. Check structures, protected plot points and routes before choosing space for additions.',
+    inputSchema: sceneInspectSchema,
+  },
+  {
+    name: 'preview_scene_architecture',
+    description: 'Check an edition, additions and story routes. Save structuredContent.project as small JSON to import into the same editor version. Starts from the built-in map, not your active project.',
+    inputSchema: sceneCompileSchema,
+  },
+  {
+    name: 'compile_scene_architecture',
+    description: 'Export a full story snapshot (large). Save structuredContent.scene as JSON, not just the plan, to include cast and story. For small JSON, use preview_scene_architecture and save structuredContent.project instead. No file is written.',
+    inputSchema: sceneCompileSchema,
+  },
 ].map(tool => ({ ...tool, annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true } }))
 
 const toolResult = (structuredContent: Fields, isError = false) => ({
@@ -40,6 +64,22 @@ const toolResult = (structuredContent: Fields, isError = false) => ({
 const callTool = async (name: string, args: Fields) => {
   let spec, plan
   try {
+    if (name === 'list_scene_architecture') {
+      if (Object.keys(args).length) throw new Error('list_scene_architecture takes no arguments.')
+      return toolResult({ scenes: listSceneArchitecture() })
+    }
+    if (name === 'inspect_scene_architecture') {
+      return toolResult({ report: inspectSceneArchitecture(args) })
+    }
+    if (name === 'preview_scene_architecture' || name === 'compile_scene_architecture') {
+      // The story compiler checks placements, protected story points and routes.
+      // A whole map is not a single freestanding, inventory-limited model.
+      const { spec, report, scene } = compileSceneArchitecture(args)
+      return toolResult({
+        valid: true, spec, report, project: { format: sceneProjectFormat, spec },
+        ...(name === 'compile_scene_architecture' ? { scene } : {}),
+      })
+    }
     if (name === 'search_architecture') {
       const { query } = args
       if (Object.keys(args).some(key => key !== 'query') || (query !== undefined && typeof query !== 'string')) {

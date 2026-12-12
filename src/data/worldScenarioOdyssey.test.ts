@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { brickById } from './basicBricks'
 import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
+import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { createBuildGraph, getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
@@ -14,6 +15,8 @@ import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './worldScenarios'
 import {
   ODYSSEY_CAMPAIGN_ID,
+  ODYSSEY_CLASSIC_STRUCTURE_SPECS,
+  ODYSSEY_ITHACA_ROUTE,
   ODYSSEY_ENTITY_IDS,
   ODYSSEY_MAP_BOUNDS,
   ODYSSEY_STRUCTURE_SPECS,
@@ -75,7 +78,7 @@ const isPointBlockedForActor = (
   return isWorldEntityGroundPointBlockedByBricks({ definitionId, transform: { y: floorY } }, point, bricks)
 }
 
-/** 1-stud BFS walkability check inside the strict map boundary X[-60,60] Z[-45,45]. */
+/** 1-stud BFS walkability check inside the authored archipelago bounds. */
 const canWalkWithinMap = (
   bricks: ReturnType<typeof buildOdysseyMapPlan>['bricks'],
   from: { x: number; z: number },
@@ -106,7 +109,7 @@ const canWalkWithinMap = (
   return false
 }
 
-describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mechanisms)', () => {
+describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new districts + 3 mechanisms)', () => {
   const plan = buildOdysseyMapPlan('zh-CN')
 
   beforeAll(async () => {
@@ -128,14 +131,14 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     expect(buildOdysseyMapPlan('zh-CN')).toEqual(plan)
 
     const enPlan = buildOdysseyMapPlan('en-US')
-    expect(enPlan.structures).toHaveLength(15)
+    expect(enPlan.structures).toHaveLength(19)
     expect(enPlan.structures![0].name).not.toBe(plan.structures![0].name)
 
     expect(buildOdysseyAreas('zh-CN')).toHaveLength(25)
     expect(buildOdysseyAreas('en-US')).toHaveLength(25)
   })
 
-  it('keeps every brick inside the 120x90 map bounds and above ground', () => {
+  it('keeps every brick inside the expanded 150x118 map bounds and above ground', () => {
     for (const brick of plan.bricks) {
       const b = getBrickBounds(brick)
       expect(b, `missing bounds for ${brick.id} (${brick.brickId})`).toBeDefined()
@@ -147,12 +150,12 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     }
   })
 
-  it('matches all 12 top-level island boxes with zero pairwise overlap and nests all 3 mechanisms strictly inside their parents', () => {
-    expect(plan.structures).toHaveLength(15)
+  it('matches all 12 islands and four extension boxes with zero pairwise overlap and nests all 3 mechanisms strictly inside their parents', () => {
+    expect(plan.structures).toHaveLength(19)
 
     const topSpecs = ODYSSEY_STRUCTURE_SPECS.filter((spec) => !spec.parentId)
     const subSpecs = ODYSSEY_STRUCTURE_SPECS.filter((spec) => Boolean(spec.parentId))
-    expect(topSpecs).toHaveLength(12)
+    expect(topSpecs).toHaveLength(16)
     expect(subSpecs).toHaveLength(3)
 
     const computed: Array<{ id: string; box: Box2D }> = []
@@ -231,6 +234,36 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     expect(canWalkWithinMap(before, ODYSSEY_WAYPOINTS.ithacaHall, nurse, 'wanderer-beggar')).toBe(true)
     expect(canWalkWithinMap(before, nurse, chamber, 'wanderer-beggar')).toBe(true)
     expect(canWalkWithinMap(plan.bricks, chamber, dais, 'wanderer-beggar')).toBe(true)
+  })
+
+  it('keeps a playable classic edition and opens the four new districts only in the expanded edition', () => {
+    const classic = createOdysseyScenario('zh-CN', 'classic')
+    expect(classic.plan.structures!.map(s => s.id)).toEqual(ODYSSEY_CLASSIC_STRUCTURE_SPECS.map(s => s.id))
+    expect(classic.plan.structures).toHaveLength(15)
+    expect(classic.plan.bricks).toHaveLength(2500)
+    expect(getBlockingBuildPlanIssues(validateBuildPlan(classic.plan))).toEqual([])
+    expect(canWalkWithinMap(classic.plan.bricks, ODYSSEY_WAYPOINTS.ithacaShore, ODYSSEY_WAYPOINTS.ithacaHall)).toBe(true)
+    expect(validateSceneRoute(classic.plan.bricks, ODYSSEY_ITHACA_ROUTE).valid).toBe(false)
+    const expanded = createOdysseyScenario()
+    expect(expanded.plan).toEqual(plan)
+    expect(expanded.world.entities.map(e => e.transform)).toEqual(classic.world.entities.map(e => e.transform))
+    expect(expanded.world.hiddenTargets).toEqual(classic.world.hiddenTargets)
+    expect(expanded.scenario).toEqual(classic.scenario)
+    expect(expanded.additionalScenarios).toEqual(classic.additionalScenarios)
+  })
+
+  it('connects the landing, market, fountain, palace, sanctuary and beacon without opening the island to the sea', () => {
+    const route = validateSceneRoute(plan.bricks, ODYSSEY_ITHACA_ROUTE)
+    expect(route.failure).toBeUndefined()
+    expect(route.valid).toBe(true)
+    expect(route.lengthStuds).toBeGreaterThan(200)
+    expect(route.maxStepStuds).toBeLessThanOrEqual(0.4)
+    expect(route.minHeadroomStuds).toBeGreaterThanOrEqual(5.5)
+    expect(route.checkpoints.every(({ y }) => y >= 0.4)).toBe(true)
+    expect(validateSceneRoute(plan.bricks, [...ODYSSEY_ITHACA_ROUTE].reverse()).valid).toBe(true)
+    const end = ODYSSEY_ITHACA_ROUTE.at(-1)!
+    expect(canWalkWithinMap(plan.bricks, end, { x: 67, z: 70 })).toBe(false)
+    expect(canWalkWithinMap(plan.bricks, end, ODYSSEY_WAYPOINTS.sirenWest)).toBe(false)
   })
 
   it('keeps all 17 waypoints standable, enforces strict island walking isolation, and tests Cyclops boulder & Ithaca gate connectivity', () => {
@@ -504,7 +537,7 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     expect(loaded!.world.entities).toHaveLength(37)
     expect(loaded!.world.scenarios).toHaveLength(5)
     expect(loaded!.world.hiddenTargets).toHaveLength(5)
-    expect(loaded!.plan.structures).toHaveLength(15)
+    expect(loaded!.plan.structures).toHaveLength(19)
 
     // Exercise remapped ids, not just the authored plan. Only roof pieces
     // should disappear, leaving the floor and contest mechanism playable.

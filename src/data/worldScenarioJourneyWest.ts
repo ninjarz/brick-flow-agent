@@ -2,9 +2,8 @@
  * Deterministic LEGO map builder for "Journey to the West: Three Strikes & Three Borrows"
  * (docs/scenarios/journey_to_the_west_flaming_mountain_design_zh.md, Chapters 2 & 3).
  *
- * Map span: X ∈ [-50, +50] (100 studs, east = +X), Z ∈ [-38, +38] (76 studs).
- * All 13 structures use verified catalog brickIds & legal colors with zero internal overlap
- * and exact bounding boxes matching Section 3.2.
+ * Classic keeps the 13 original story landmarks. Expanded opens the temple's
+ * east wall onto a second playable route, without moving any plot anchors.
  */
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
 import {
@@ -14,7 +13,8 @@ import {
   buildChineseGableRoof,
   buildVaultedCaveRoof,
 } from '../lib/brickArchitecture'
-import type { Locale } from '../lib/i18n'
+import type { Locale } from '../types/locale'
+import { placeModule, type SceneArchitectureAddition } from '../lib/semanticArchitecture/placeInScene'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import {
@@ -49,12 +49,35 @@ import { worldEntityDefinitionById } from './worldEntityDefinitions'
 const BRICK_H = 1.2
 const PLATE_H = 0.4
 
-export const JOURNEY_WEST_MAP_BOUNDS = {
+type JourneyWestEdition = 'classic' | 'expanded'
+
+export const JOURNEY_WEST_CLASSIC_MAP_BOUNDS = {
   minX: -64,
   maxX: 68,
   minZ: -52,
   maxZ: 50,
 } as const
+
+export const JOURNEY_WEST_MAP_BOUNDS = {
+  ...JOURNEY_WEST_CLASSIC_MAP_BOUNDS,
+  maxX: 116,
+  minZ: -62,
+} as const
+
+export const JOURNEY_WEST_EXPANDED_ROUTE = [
+  { id: 'temple-spawn', x: 42, z: -26, nameZh: '大殿集结', nameEn: 'Temple assembly' },
+  { id: 'nave', x: 42, z: -35, nameZh: '佛前回廊', nameEn: 'Sanctuary aisle' },
+  { id: 'east-portal', x: 63, z: -35, nameZh: '大殿东门', nameEn: 'East portal' },
+  { id: 'lotus-bank', x: 70, z: -35, nameZh: '莲池西岸', nameEn: 'West bank' },
+  { id: 'lotus-bridge', x: 84, z: -35, nameZh: '十字莲桥', nameEn: 'Lotus crossing' },
+  { id: 'mountain-gate', x: 84, z: -15, nameZh: '三檐山门', nameEn: 'Mountain gate' },
+  { id: 'peach-grove', x: 84, z: 0, nameZh: '桃林驿道', nameEn: 'Peach grove road' },
+  // Give NPCs a dry approach before pathfinding onto the raised bridge.
+  { id: 'brook-bank', x: 76, z: 0, nameZh: '溪东岸', nameEn: 'East brook bank' },
+  { id: 'stream-bridge', x: 68, z: 0, nameZh: '渡溪桥', nameEn: 'Brook bridge' },
+  { id: 'east-pass', x: 52, z: 0, nameZh: '白虎岭东口', nameEn: 'East pass' },
+  { id: 'baihu-ridge', x: 40, z: 0, nameZh: '白虎岭山道', nameEn: 'White Bone Ridge' },
+] as const
 
 export type JourneyWestStructureId =
   | 'struct-ancient-temple'
@@ -70,6 +93,11 @@ export type JourneyWestStructureId =
   | 'struct-xumi-mountain'
   | 'struct-west-road'
   | 'struct-banana-gate'
+  | 'struct-xy-lotus-court'
+  | 'struct-xy-sutra-hall'
+  | 'struct-xy-tea-pavilion'
+  | 'struct-xy-mountain-gate'
+  | 'struct-xy-peach-trail'
 
 export type JourneyWestStructureSpec = {
   id: JourneyWestStructureId
@@ -82,7 +110,7 @@ export type JourneyWestStructureSpec = {
   enclave?: boolean
 }
 
-export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] = [
+const classicStructureSpecs: readonly JourneyWestStructureSpec[] = [
   {
     id: 'struct-ancient-temple',
     nameZh: '白虎岭下古寺',
@@ -192,6 +220,53 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
     mechanism: true,
   },
 ] as const
+
+export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] = [
+  ...classicStructureSpecs.map(spec => {
+    if (spec.id === 'struct-flaming-mountain-north') {
+      // Keep the barrier sealed to the new north edge; no way around the quest gate.
+      return { ...spec, bounds: { ...spec.bounds, minZ: JOURNEY_WEST_MAP_BOUNDS.minZ } }
+    }
+    if (spec.id === 'struct-ancient-temple') {
+      return {
+        ...spec,
+        descriptionZh: '重檐大殿设两处出口。南门直抵白虎岭，东门经莲池、藏经阁和山门绕行桃林。',
+        descriptionEn: 'The south door leads directly to White Bone Ridge. The east door opens onto the lotus court, Sutra Hall and a longer orchard trail.',
+      }
+    }
+    return spec
+  }),
+  {
+    id: 'struct-xy-lotus-court', nameZh: '放生池与十字莲桥', nameEn: 'Lotus Court & Cross Bridge',
+    descriptionZh: '四池环抱十字莲桥，西通大殿，北接藏经阁，东临茶亭，向南可出山门。',
+    descriptionEn: 'A raised crossing links the main hall, scripture library, tea pavilion and southern gate over four lotus pools.',
+    bounds: { minX: 64, maxX: 104, minZ: -46, maxZ: -20 },
+  },
+  {
+    id: 'struct-xy-sutra-hall', nameZh: '北院藏经阁', nameEn: 'Sutra Hall',
+    descriptionZh: '隔水正对山门的重檐藏经阁，推门可见长案与高窗。',
+    descriptionEn: 'A double-eaved library across the pools with a reading table and clerestory windows.',
+    bounds: { minX: 74, maxX: 94, minZ: -62, maxZ: -46 },
+  },
+  {
+    id: 'struct-xy-tea-pavilion', nameZh: '临水茶亭', nameEn: 'Waterside Tea Pavilion',
+    descriptionZh: '坐东朝西的青瓦茶亭，临池设长凳，俯视入亭可揭瓦。',
+    descriptionEn: 'A west-facing jade pavilion with a bench overlooking the pools.',
+    bounds: { minX: 104, maxX: 116, minZ: -43, maxZ: -27 },
+  },
+  {
+    id: 'struct-xy-mountain-gate', nameZh: '三檐山门', nameEn: 'Mountain Gate',
+    descriptionZh: '朱柱双翼门楼，六格宽的中门贯通莲桥与桃林驿道。',
+    descriptionEn: 'A six-stud central passage between twin tiled wings connects the bridge to the orchard.',
+    bounds: { minX: 70, maxX: 98, minZ: -20, maxZ: -10 },
+  },
+  {
+    id: 'struct-xy-peach-trail', nameZh: '桃林双桥驿道', nameEn: 'Twin Bridges Orchard Trail',
+    descriptionZh: '山门外两条步道环绕桃林，跨溪后向西汇入白虎岭。',
+    descriptionEn: 'Two trails loop through the peach grove, crossing the brook toward White Bone Ridge.',
+    bounds: { minX: 52, maxX: 116, minZ: -10, maxZ: 20 },
+  },
+]
 
 export const JOURNEY_WEST_WAYPOINTS = {
   templeSpawn: { x: 42, y: 0, z: -26 },
@@ -451,11 +526,12 @@ const addFullTree = (
  * Features a long red-carpeted central nave, 8 vermilion colonnade columns, high golden clerestory windows,
  * grand 4-step stone stairway up to the elevated northern Buddha sanctuary, and 6 suspended interior lanterns.
  */
-const buildAncientTemple = (): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
+const buildAncientTemple = (expanded: boolean): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
   const b = new ArchitectureBuilder('temple')
   // Expansive interior floor X[30,62] Z[-50,-20] with red ceremonial central aisle X[42,50] + south gateway X[39,45] Z[-20,-18]
   b.plateFloor(30, 62, -50, -20, 0, (x) => (x >= 42 && x < 50 ? 'red' : 'tan'))
   b.plateFloor(39, 45, -20, -18, 0, 'tan')
+  if (expanded) b.plateFloor(62, 64, -39, -31, 0, 'tan')
 
   // Grand raised northern Buddha sanctuary platform X[36,56] Z[-50,-42] (y = 0.4 -> 2.0, 4 plates high)
   for (let layer = 1; layer <= 4; layer += 1) {
@@ -527,7 +603,9 @@ const buildAncientTemple = (): { bricks: PlacedBrick[]; roofBrickIds: string[] }
       color: wallColor,
       openings: [
         { from: -47, to: -43, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
-        { from: -37, to: -33, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
+        expanded && fixedX === 62
+          ? { from: -39, to: -31, yStart: 0, yEnd: 8 * ARCH_BRICK_H }
+          : { from: -37, to: -33, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
         { from: -27, to: -23, yStart: 5 * ARCH_BRICK_H, yEnd: 8 * ARCH_BRICK_H, glazeColor: 'trans-yellow' },
       ],
     })
@@ -1200,33 +1278,155 @@ const buildRoadsAndLandmarks = () => {
   return s.bricks
 }
 
+// The eastern precinct uses the same building specifications and orthogonal
+// placement as MCP. Its landscape is authored around the playable walkways.
+const pilgrimModule = (addition: SceneArchitectureAddition) => {
+  const { bricks, structure } = placeModule(addition)
+  return { bricks, roofBrickIds: structure.roofBrickIds }
+}
+
+const addStoneLantern = (s: BrickSink, x: number, z: number) => {
+  s.place('brick-2x2', 'gray', x, PLATE_H, z)
+  s.pillar('brick-1x1', 'brown', x, z, 1.6, 2)
+  s.pillar('brick-1x1', 'brown', x + 1, z + 1, 1.6, 2)
+  s.place('plate-2x2', 'red', x, 4, z)
+  for (const dz of [0, 1]) s.place('brick-1x2', 'orange', x, 4.4, z + dz)
+  s.place('plate-2x2', 'yellow', x, 5.6, z)
+  s.place('slope-2x2', 'gray', x, 6, z)
+}
+
+const buildLotusCourt = () => {
+  const s = createBrickSink('lotus')
+  // The two stone banks are level with the temple, one plate below the
+  // crossing. Cross-bond the east/west deck over the blue pond plates.
+  for (const x of [64, 100]) {
+    s.plateStripZ(x, x + 4, -46, -20, 0, 'tan')
+    for (const z of [-44, -28]) addStoneLantern(s, x + 1, z)
+  }
+  s.plateStripZ(68, 100, -46, -20, 0, 'blue')
+  s.plateStripX(68, 100, -46, -44, PLATE_H, 'gray')
+  s.plateStripX(68, 100, -24, -20, PLATE_H, 'gray')
+  s.plateStripX(80, 88, -44, -24, PLATE_H, 'red')
+  for (const x of [68, 88]) {
+    s.plateStripX(x, x + 12, -38, -32, PLATE_H, 'tan')
+    for (const z of [-38, -33]) {
+      s.wallX1(x, x + 12, z, 0.8, 1, std1('white'))
+      for (const offset of [0, 5, 11]) s.place('round-1x1-plate', 'yellow', x + offset, 2, z)
+    }
+    for (const z of [-44, -32]) {
+      // Offset paired water lilies, buds and ripples rather than a uniform blue slab.
+      for (const dx of [2, 8]) {
+        const dz = (x === 68) === (dx === 2) ? 1 : 3
+        s.place('plate-2x2', 'green', x + dx, PLATE_H, z + dz)
+        s.place('round-1x1-plate', 'pink', x + dx, 0.8, z + dz)
+        s.place('round-1x1-plate', 'white', x + dx + 1, 0.8, z + dz + 1)
+        s.place('plate-1x4', 'cyan', x + dx - 1, PLATE_H, z + (dz === 1 ? 4 : 1))
+      }
+    }
+  }
+  for (const x of [80, 87]) {
+    s.wallZ1(x, -44, -38, 0.8, 1, std1('white'))
+    s.wallZ1(x, -32, -24, 0.8, 1, std1('white'))
+    for (const z of [-44, -39, -32, -25]) s.place('round-1x1-plate', 'yellow', x, 2, z)
+  }
+  return s.bricks
+}
+
+const buildPeachTrail = () => {
+  const s = createBrickSink('orchard')
+  // Redirection cues: follow the tan road to the ridge or loop back by
+  // the white stone footbridge. Neither bridge is a teleport or a shortcut.
+  for (const [z0, z1] of [[-10, -4], [4, 12], [18, 20]]) {
+    for (const [x0, x1] of [[52, 56], [60, 64], [72, 80], [88, 116]]) {
+      s.plateStripX(x0, x1, z0, z1, 0, 'green')
+    }
+    s.plateStripZ(56, 60, z0, z1, 0, 'gray')
+    s.plateStripZ(80, 88, z0, z1, 0, 'tan')
+  }
+  s.plateStripZ(64, 72, -10, 20, 0, 'blue')
+  for (const [z0, z1] of [[-4, 4], [12, 18]]) {
+    const roadColor = z0 === -4 ? 'tan' : 'gray'
+    s.plateStripX(52, 64, z0, z1, 0, roadColor)
+    s.plateStripX(72, 88, z0, z1, 0, roadColor)
+    s.plateStripX(88, 116, z0, z1, 0, 'green')
+    s.plateStripX(64, 72, z0, z1, PLATE_H, z0 === -4 ? 'red' : 'white')
+    for (const z of [z0, z1 - 1]) {
+      s.wallX1(64, 72, z, 0.8, 1, std1('brown'))
+      for (const x of [64, 71]) s.place('round-1x1-plate', 'yellow', x, 2, z)
+    }
+  }
+  for (const x of [74, 90]) addStoneLantern(s, x, -8)
+  for (const x of [60, 74]) addStoneLantern(s, x, 8)
+  for (const [x, z] of [
+    [52, -9], [60, -9], [52, 6], [76, 5], [90, 0], [94, -8], [99, -5],
+    [90, 8], [96, 6], [102, 3], [91, 14], [99, 13], [105, 11],
+  ]) addFullTree(s, x, z, PLATE_H, { trunkLayers: 3 + (x % 3), peachFruits: true })
+  // Break the eastern skyline into a succession of staggered cliffs.
+  for (const [x, z] of [[106, -10], [111, -4], [110, 8]]) {
+    s.place('hogwarts-ldraw-6082', 'lego-28', x, PLATE_H, z, 1)
+    s.place('hogwarts-ldraw-47543', 'lego-72', x, 7.6, z + 1, 1)
+  }
+  return s.bricks
+}
+
+const buildTempleGardens = () => {
+  const s = createBrickSink('garden')
+  // Join the three roofs to the main compound with walled pine gardens.
+  for (const x of [64, 94]) {
+    s.plateStripX(x, x + 10, -62, -46, 0, 'green')
+    s.wallX2(x, x + 10, -62, PLATE_H, 3, std2('white'))
+    s.plateStripX(x, x + 10, -62, -60, 4, 'gray')
+    addFullTree(s, x + 1, -56, PLATE_H, { trunkLayers: 6 })
+    addFullTree(s, x + 5, -51, PLATE_H, { trunkLayers: 4 })
+  }
+  for (const [x0, x1, z0, z1] of [
+    [104, 116, -62, -44], [104, 116, -26, -10], [64, 70, -20, -10], [98, 104, -20, -10], [52, 64, -18, -10],
+  ]) {
+    s.plateStripX(x0, x1, z0, z1, 0, 'green')
+    addFullTree(s, x0 + 1, z0 + 1, PLATE_H, { trunkLayers: 5 })
+    addFullTree(s, x1 - 5, z1 - 5, PLATE_H, { trunkLayers: 3, peachFruits: true })
+  }
+  for (const [x, z] of [[111, -62], [110, -26]]) {
+    s.place('hogwarts-ldraw-6082', 'lego-28', x, PLATE_H, z, 1)
+    s.place('hogwarts-ldraw-47543', 'lego-72', x, 7.6, z + 1, 1)
+  }
+  return s.bricks
+}
+
 // ---------------------------------------------------------------------------
 // Public deterministic BuildPlan entry point
 
-export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
+export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded'): BuildPlan => {
   const zh = locale === 'zh-CN'
+  const expanded = edition === 'expanded'
+  const bounds = expanded ? JOURNEY_WEST_MAP_BOUNDS : JOURNEY_WEST_CLASSIC_MAP_BOUNDS
 
   const builders: Record<JourneyWestStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds?: string[] }> = {
-    'struct-ancient-temple': buildAncientTemple,
+    'struct-ancient-temple': () => buildAncientTemple(expanded),
     'struct-baihu-ridge': buildBaihuRidge,
     'struct-bowl-cave': buildBowlCave,
     'struct-huaguo-mountain': buildHuaguoMountain,
     'struct-earth-god-temple': buildEarthGodTemple,
     'struct-banana-cave': buildBananaCave,
     'struct-moyun-cave': buildMoyunCave,
-    'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', -52, -6),
-    'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, 50),
+    'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6),
+    'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, bounds.maxZ),
     'struct-fire-wall': buildFireWall,
     'struct-xumi-mountain': buildXumiMountain,
     'struct-west-road': buildWestRoad,
     'struct-banana-gate': buildBananaGate,
+    'struct-xy-lotus-court': buildLotusCourt,
+    'struct-xy-sutra-hall': () => pilgrimModule({ id: 'xy-sutra', intent: 'hall', scale: 'standard', palette: 'sandstone', x: 74, z: -62, rotation: 0 }),
+    'struct-xy-tea-pavilion': () => pilgrimModule({ id: 'xy-tea', intent: 'pavilion', scale: 'standard', palette: 'jade', x: 104, z: -43, rotation: 1 }),
+    'struct-xy-mountain-gate': () => pilgrimModule({ id: 'xy-gate', intent: 'gate', scale: 'grand', palette: 'vermilion', x: 70, z: -20, rotation: 0 }),
+    'struct-xy-peach-trail': buildPeachTrail,
   }
 
   const allBricks: PlacedBrick[] = []
   const structures: BrickStructure[] = []
   const steps: BuildStep[] = []
 
-  for (const spec of JOURNEY_WEST_STRUCTURE_SPECS) {
+  for (const spec of expanded ? JOURNEY_WEST_STRUCTURE_SPECS : classicStructureSpecs) {
     const built = builders[spec.id]()
     const pieceList = Array.isArray(built) ? built : built.bricks
     const roofBrickIds = Array.isArray(built) ? undefined : built.roofBrickIds
@@ -1248,6 +1448,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => 
   }
 
   const roadBricks = buildRoadsAndLandmarks()
+  if (expanded) roadBricks.push(...buildTempleGardens())
   allBricks.push(...roadBricks)
   steps.push({
     id: 'step-xy-roads',
@@ -1632,7 +1833,7 @@ const buildJourneyWestCast = (locale: Locale): WorldEntity[] => {
   ]
 }
 
-const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
+const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition): WorldScenarioRuntime[] => {
   const zh = locale === 'zh-CN'
   const E = JOURNEY_WEST_ENTITY_IDS
   const partyName = zh ? '取经师徒' : 'Westward Pilgrims'
@@ -1690,7 +1891,9 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       arrive: { label: zh ? '步入白虎岭' : 'Enter White Bone Ridge', value: enters(E.tang, 'xy-area-baihu-ridge') },
     }, {
       title: zh ? '白虎岭化斋' : 'Alms on White Bone Ridge',
-      description: zh ? '护送唐三藏走入白虎岭山道。' : 'Escort Tang Sanzang into White Bone Ridge Pass.',
+      description: edition === 'expanded'
+        ? (zh ? '护送唐三藏去白虎岭。走南门直达，或从东门过莲桥、出山门，沿桃林驿道向西。' : 'Escort Tang to White Bone Ridge. Take the south door directly, or cross the east court and turn west after the mountain gate.')
+        : (zh ? '护送唐三藏走入白虎岭山道。' : 'Escort Tang Sanzang into White Bone Ridge Pass.'),
     })
     const m3 = g.wait('xy-m3', {
       reveal: { label: zh ? '火眼揭穿村姑' : 'Expose the maiden', value: talkTo(E.wukong, E.maiden) },
@@ -2904,12 +3107,12 @@ const groundEntitiesOnFloorPlates = (entities: WorldEntity[], bricks: PlacedBric
   })
 }
 
-export const createJourneyWestScenario = (locale: Locale = 'zh-CN'): WorldScenarioAsset => {
+export const createJourneyWestScenario = (locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded'): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
-  const plan = buildJourneyWestMapPlan(locale)
+  const plan = buildJourneyWestMapPlan(locale, edition)
   const entities = groundEntitiesOnFloorPlates(buildJourneyWestCast(locale), plan.bricks)
   const E = JOURNEY_WEST_ENTITY_IDS
-  const [mainScenario, ...additionalScenarios] = buildJourneyWestStorylines(locale)
+  const [mainScenario, ...additionalScenarios] = buildJourneyWestStorylines(locale, edition)
 
   const world: WorldState = {
     ...createEmptyWorldState(plan.id),
@@ -2963,9 +3166,13 @@ export const createJourneyWestScenario = (locale: Locale = 'zh-CN'): WorldScenar
     id: 'scenario-journey-west-flaming-mountain',
     title: zh ? '西游记：三打白骨精 · 三借芭蕉扇' : 'Journey to the West: Three Strikes & Three Borrows',
     category: zh ? '剧情场景' : 'Story Scene',
-    description: zh
-      ? '大型史诗剧情场景：含 13 处乐高地标与机关、20 名具名角色、6 条战役联动节点图剧情线与 4 个战役结局，完整演绎三打白骨精、波月洞救师、义激美猴王与三借芭蕉扇。'
-      : 'Flagship epic story world with 13 LEGO landmarks and gates, 20 named characters, 6 linked node-graph storylines, and 4 campaign endings spanning White Bone Ridge and Flaming Mountain.',
+    description: edition === 'expanded'
+      ? (zh
+          ? '出古寺南门直抵白虎岭，或从东门漫游莲池、藏经阁、临水茶亭与桃林双桥。18 处地标与机关、20 名角色、6 条剧情线与 4 个结局。'
+          : 'Take the south door to White Bone Ridge or explore the lotus pools, Sutra Hall, tea pavilion and twin orchard bridges. 18 landmarks and gates, 20 characters, 6 storylines and 4 endings.')
+      : (zh
+          ? '大型史诗剧情场景：含 13 处乐高地标与机关、20 名具名角色、6 条战役联动节点图剧情线与 4 个战役结局，完整演绎三打白骨精、波月洞救师、义激美猴王与三借芭蕉扇。'
+          : 'Flagship epic story world with 13 LEGO landmarks and gates, 20 named characters, 6 linked node-graph storylines, and 4 campaign endings spanning White Bone Ridge and Flaming Mountain.'),
     plan,
     world,
     scenario: mainScenario,

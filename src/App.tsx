@@ -56,7 +56,8 @@ import { loadCatalogPreferences, type CatalogPackPreference } from './lib/catalo
 import { getBrickWorldFrame, normalizeHorizontalStud, normalizeYStud, roundToGrid, STUD_PITCH_WORLD, translateBrickPose } from './lib/brickUnits'
 import { useI18n } from './lib/i18n'
 import type { ObjImportResult } from './lib/objImport'
-import { parseImportedProject, type ImportText } from './lib/planFileIO'
+import { isWorldScenarioFile, parseImportedProject, type ImportText } from './lib/planFileIO'
+import { isSceneProject } from './lib/sceneProject'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
 import { playBrickPlaceSound, setSoundMuted } from './lib/soundEffects'
@@ -143,7 +144,7 @@ type WorldEntityPlacementSession = {
 type ClipboardNotice =
   | { kind: 'bricks'; count: number }
   | { kind: 'entity'; factionId: string; name: string }
-type ScenarioPlaytestSession = { world: WorldState; plan: BuildPlan; scenarioTitle: string; stageTitle: string }
+type ScenarioPlaytestSession = { world: WorldState; plan: BuildPlan; scenarioTitle: string; stageTitle: string; linked?: boolean }
 const tavernDirectorPlaybackTimeoutMs = 15_000
 const tavernScenarioDialogueTimeoutMs = 60_000
 const sceneViewModeOrder: BrickSceneViewMode[] = ['border', 'borderless', 'xray', 'voxel']
@@ -518,7 +519,8 @@ function App() {
     const currentPlanId = planRef.current.id
     const currentPlanTitle = planRef.current.title
     const activeScenarioAssetId = worldRef.current.scenarioAssetId ?? worldRef.current.scenarios[0]?.assetId
-    const matchedScenario = findResettableScenario(locale, currentPlanId, currentPlanTitle, activeScenarioAssetId)
+    const matchedScenario = worldRef.current.scenarioSource !== 'file' &&
+      findResettableScenario(locale, currentPlanId, currentPlanTitle, activeScenarioAssetId)
     if (matchedScenario) {
       const fresh = startWorldScenario(matchedScenario)
       if (fresh) {
@@ -781,9 +783,9 @@ function App() {
   const replayCounts = battleResult && replaySnapshot?.planId === plan.id
     ? countBattleFactions(replaySnapshot.world.entities) : undefined
   const resetScenarioAssetId = world.scenarioAssetId ?? world.scenarios[0]?.assetId
-  const canReplayBuiltInBattle = useMemo(() => Boolean(battleResult
+  const canReplayBuiltInBattle = useMemo(() => Boolean(battleResult && world.scenarioSource !== 'file'
     && findResettableScenario(locale, plan.id, plan.title, resetScenarioAssetId)),
-  [battleResult, locale, plan.id, plan.title, resetScenarioAssetId])
+  [battleResult, locale, plan.id, plan.title, resetScenarioAssetId, world.scenarioSource])
   const canReplayBattle = Boolean(battleResult && (canReplayBuiltInBattle || (replayCounts?.blue.alive && replayCounts.red.alive)))
   const canFollowBattle = viewerFullscreen && !activeControlledWorldEntityId && !placementSession
   const followingBattle = canFollowBattle && battleFocus?.planId === plan.id
@@ -1051,7 +1053,14 @@ function App() {
     linkedScenarioStarted.current = true
     if (!result) return
     clearDestructionHistory()
-    workspaceSession.replace({ plan: result.plan, world: result.world, prompt: result.plan.prompt })
+    // A scene opened in another tab is a disposable playtest, not a write to
+    // the active project shared by both tabs.
+    const original = workspaceSession.getSnapshot()
+    workspaceSession.beginPlaytest(result.world, { plan: result.plan, prompt: result.plan.prompt })
+    setScenarioPlaytest({
+      world: original.world, plan: original.plan, scenarioTitle: linkedScenario.title,
+      stageTitle: locale === 'zh-CN' ? '场景预览' : 'Scene preview', linked: true,
+    })
     worldResetSnapshotRef.current = {
       planId: result.plan.id,
       plan: JSON.parse(JSON.stringify(result.plan)) as BuildPlan,
@@ -1065,7 +1074,7 @@ function App() {
     } else {
       setIsWorldStoryDockOpen(false)
     }
-  }, [clearDestructionHistory, isPlayMode, linkedScenario, workspaceSession, workspaceStorage.hydrated])
+  }, [clearDestructionHistory, isPlayMode, linkedScenario, locale, workspaceSession, workspaceStorage.hydrated])
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
     if (!query) return worldScenarios
@@ -1343,6 +1352,12 @@ function App() {
   const pendingImportRef = useRef<File>()
   const handleImportPlan = useCallback((file?: File) => {
     if (!file) return
+    if (scenarioPlaytest?.linked) {
+      setGenerationFailure(locale === 'zh-CN'
+        ? '这是临时场景。请先点「退出并还原」，再导入文件。'
+        : 'This scene is temporary. Choose “Exit and restore” before importing a file.')
+      return
+    }
     // Hydration replaces the initial session epoch. Start the user's import
     // afterwards so storage restoration cannot silently cancel it.
     if (!workspaceStorage.hydrated) { pendingImportRef.current = file; return }
@@ -1385,18 +1400,52 @@ function App() {
         if (workspaceSession.getEpoch() !== importEpoch) return
         const ldrawResult = workerResult?.result
         parsedLDraw = ldrawResult
+        let json: unknown = isLDrawFile ? undefined : JSON.parse(text)
+        if (isSceneProject(json)) {
+          try {
+            const { compileSceneArchitecture } = await import('./lib/sceneArchitecture')
+            if (workspaceSession.getEpoch() !== importEpoch) return
+            json = compileSceneArchitecture(json.spec).scene
+          } catch (error) {
+            if (workspaceSession.getEpoch() !== importEpoch) return
+            const message = error instanceof Error
+              ? t('error.importSceneSpec', { reason: error.message })
+              : t('error.importScenarioInvalid')
+            recordFailure(message)
+            setGenerationFailure(message)
+            return
+          }
+        }
+        const scenarioFile = isWorldScenarioFile(json)
         const importedProject = isLDrawFile
           ? ldrawResult?.plan ? { plan: ldrawResult.plan } : undefined
-          : parseImportedProject(JSON.parse(text) as unknown, importText)
+          : parseImportedProject(json, importText)
         const importedPlan = importedProject?.plan
         if (!importedPlan) {
-          const message = t(isLDrawFile ? 'error.importLDrawInvalid' : 'error.importInvalid')
+          const message = t(isLDrawFile ? 'error.importLDrawInvalid' : scenarioFile ? 'error.importScenarioInvalid' : 'error.importInvalid')
           recordFailure(message)
           setGenerationFailure(message)
           return
         }
 
-        const issues = workerResult?.issues ?? validateBuildPlan(importedPlan)
+        let issues = workerResult?.issues
+        if (scenarioFile) {
+          // Large maps share the editor's geometry worker and validation cache.
+          setIsLoadingAsset(true)
+          try {
+            issues = await getEditorValidation(importedPlan)
+          } catch {
+            if (workspaceSession.getEpoch() !== importEpoch) return
+            const message = t('error.geometryLoad')
+            recordFailure(message)
+            setGenerationFailure(message)
+            return
+          } finally {
+            setIsLoadingAsset(false)
+          }
+          if (workspaceSession.getEpoch() !== importEpoch) return
+        }
+        issues ??= validateBuildPlan(importedPlan)
         const blockingIssues = getBlockingBuildPlanIssues(issues)
         if (blockingIssues.length > 0) {
           const message = t('error.importIssues', { summary: summarizeBuildPlanIssues(issues, locale) })
@@ -1405,7 +1454,28 @@ function App() {
           return
         }
 
-        workspaceSession.replace({ plan: importedPlan, world: importedProject.world ?? createEmptyWorldState(importedPlan.id), prompt: importedPlan.prompt })
+        const importedWorld = importedProject.world ?? createEmptyWorldState(importedPlan.id)
+        if (scenarioFile) {
+          const current = workspaceSession.getSnapshot()
+          if ((current.plan.bricks.length || current.world.entities.length || current.world.scenarios.length) &&
+            !window.confirm(t('asset.importScenarioConfirm', {
+              parts: importedPlan.bricks.length, characters: importedWorld.entities.length, stories: importedWorld.scenarios.length,
+            }))) return
+          // A later exit from Play must not bring back the previous canvas.
+          playModeSnapshotRef.current = undefined
+          worldResetSnapshotRef.current = null
+          setWorkspaceMode('edit')
+          setIsWorldStoryDockOpen(false)
+          setShowHiddenScenarioObjects(false)
+          setControlledWorldEntityId('')
+          setBattleFocus(undefined)
+          setScenarioCameraFocus(undefined)
+          setPlacementSession(undefined)
+          setWorldEntityPlacement(undefined)
+          clearDestructionHistory()
+          setAssetImportFrameVersion(version => version + 1)
+        }
+        workspaceSession.replace({ plan: importedPlan, world: importedWorld, prompt: importedPlan.prompt })
         setScenarioPlaytest(undefined)
         selectBrick('')
         clearGenerationFeedback()
@@ -1422,7 +1492,9 @@ function App() {
           title: locale === 'zh-CN'
             ? `已导入“${importedPlan.title}” · ${importedPlan.bricks.length} 个零件`
             : `Imported “${importedPlan.title}” · ${importedPlan.bricks.length} parts`,
-          details: warnings.length > 0
+          details: scenarioFile
+            ? [t('asset.importScenarioReady', { characters: importedWorld.entities.length, stories: importedWorld.scenarios.length }), ...warnings]
+            : warnings.length > 0
             ? warnings
             : [locale === 'zh-CN' ? '没有发现阻塞问题或不支持的零件。' : 'No blocking issues or unsupported parts were found.'],
         })
@@ -1455,7 +1527,7 @@ function App() {
       }
     }
     reader.readAsText(file)
-  }, [clearGenerationFeedback, importText, locale, selectBrick, setGenerationFailure, setGenerationWarning, t, workspaceSession, workspaceStorage.hydrated])
+  }, [clearDestructionHistory, clearGenerationFeedback, importText, locale, scenarioPlaytest?.linked, selectBrick, setControlledWorldEntityId, setGenerationFailure, setGenerationWarning, setIsLoadingAsset, setPlacementSession, t, workspaceSession, workspaceStorage.hydrated])
 
   useEffect(() => {
     if (!workspaceStorage.hydrated || !pendingImportRef.current) return
@@ -4717,7 +4789,15 @@ function App() {
           <button type="button" onClick={() => {
             workspaceSession.restorePlaytest()
             setScenarioPlaytest(undefined)
-            setIsTavernOpen(true)
+            if (scenarioPlaytest.linked) {
+              worldResetSnapshotRef.current = null
+              playModeSnapshotRef.current = undefined
+              setWorkspaceMode('edit')
+              setIsWorldStoryDockOpen(false)
+              setScenarioCameraFocus(undefined)
+              setControlledWorldEntityId('')
+              setAssetImportFrameVersion(version => version + 1)
+            } else setIsTavernOpen(true)
           }}>{locale === 'zh-CN' ? '退出并还原' : 'Exit and restore'}</button>
         </div>
       )}

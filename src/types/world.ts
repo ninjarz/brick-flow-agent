@@ -750,6 +750,8 @@ export type WorldState = {
   elapsedSeconds: number
   paused: boolean
   scenarioAssetId?: string
+  /** A rebuilt scene can share all its names and IDs with a bundled original. */
+  scenarioSource?: 'file'
   entities: WorldEntity[]
   parties: WorldParty[]
   events: WorldEvent[]

@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest'
+import { compileSceneArchitecture, inspectSceneArchitecture, parseSceneArchitectureSpec } from './sceneArchitecture'
+import { compileArchitecture } from './semanticArchitecture'
+import { boundsOf, placeModule } from './semanticArchitecture/placeInScene'
+import { validateWorldScenario } from './worldScenarioValidation'
+
+describe('story scene authoring', () => {
+  it.each(['odyssey', 'journey-west'])('%s keeps whole story graphs in both building editions', scene => {
+    const reference = inspectSceneArchitecture({ scene })
+    const classic = compileSceneArchitecture({ scene, edition: 'classic' })
+    const expanded = compileSceneArchitecture({ scene })
+    const story = ({ scenario, additionalScenarios }: typeof classic.scene) =>
+      [scenario, ...(additionalScenarios ?? [])].map(s => ({
+        id: s?.id, edges: s?.graph.edges, areas: s?.areas,
+        nodes: s?.graph.nodes.map(node => ({ ...node, description: undefined })),
+      }))
+    expect(story(expanded.scene)).toEqual(story(classic.scene))
+    expect(expanded.report.brickCount).toBeGreaterThan(classic.report.brickCount)
+    expect(reference.expanded.brickCount).toBe(expanded.report.brickCount)
+    for (const { plan, world, scenario, additionalScenarios } of [classic.scene, expanded.scene]) {
+      const allScenarios = [scenario, ...(additionalScenarios ?? [])].filter(s => s !== undefined)
+      const ids = new Set(plan.bricks.map(brick => brick.id))
+      expect(ids.size).toBe(plan.bricks.length)
+      expect(plan.structures?.every(s => [...s.brickIds, ...(s.roofBrickIds ?? [])].every(id => ids.has(id)))).toBe(true)
+      expect(plan.steps.every(step => step.brickIds.every(id => ids.has(id)))).toBe(true)
+      for (const story of allScenarios) {
+        const errors = validateWorldScenario(story, {
+          entityIds: world.entities.map(entity => entity.id), brickIds: ids,
+          structureIds: (plan.structures ?? []).map(item => item.id),
+          areaIds: allScenarios.flatMap(s => (s.areas ?? []).map(a => a.id)),
+        }).filter(issue => issue.severity === 'error')
+        expect(errors).toEqual([])
+      }
+    }
+  })
+
+  it('parses bounded recipes and rejects raw bricks, coordinate overflow and duplicate IDs', () => {
+    expect(() => parseSceneArchitectureSpec({ scene: 'odyssey', bricks: [] })).toThrow()
+    expect(() => parseSceneArchitectureSpec({ scene: 'odyssey', additions: [{ id: 'n', x: Infinity, z: 0, intent: 'hall' }] })).toThrow()
+    const sample = { id: 'n', x: 70, z: 0, intent: '凉亭', scale: 'compact' }
+    expect(() => parseSceneArchitectureSpec({ scene: 'odyssey', additions: [sample, sample] })).toThrow(/unique/)
+    expect(parseSceneArchitectureSpec({ scene: 'odyssey', additions: [sample] }).additions[0].intent).toBe('pavilion')
+  })
+
+  it('adds to a vacant plot with distinct IDs and does not change the storyline', () => {
+    const scene = 'odyssey'
+    const reference = compileSceneArchitecture({ scene, edition: 'classic' })
+    const edition = 'classic'
+    const addition = { id: 'outlook', x: 60, z: -30, intent: 'pavilion', scale: 'compact', rotation: 1 }
+    const changed = compileSceneArchitecture({ scene, edition, additions: [addition] })
+    expect({ ...changed.scene.world, id: null }).toEqual({ ...reference.scene.world, id: null })
+    expect(changed.scene.scenario).toEqual(reference.scene.scenario)
+    expect(changed.scene.plan.bricks.slice(0, reference.report.brickCount)).toEqual(reference.scene.plan.bricks)
+    expect(changed.report.structures.at(-1)).toMatchObject({
+      id: 'scene-add-outlook', bounds: { minX: 60, minZ: -30 },
+    })
+    expect(() => compileSceneArchitecture({
+      scene, edition, additions: [{ ...addition, id: 'inside', x: 34, z: 23 }],
+    })).toThrow(/protected plot point/)
+    expect(() => compileSceneArchitecture({
+      scene, edition, additions: [addition, { ...addition, id: 'clashes' }],
+    })).toThrow(/occupies existing space/)
+  })
+
+  it.each([0, 1, 2, 3] as const)('rotates every brick and roof reference as one rigid module (%i quarter turns)', rotation => {
+    const prototype = { intent: 'gate', scale: 'compact' } as const
+    const original = compileArchitecture(prototype)
+    const placed = placeModule({ ...prototype, id: 'portal', x: -17, z: 42, rotation })
+    expect(placed.bounds.minX).toBe(-17)
+    expect(placed.bounds.minZ).toBe(42)
+    expect(placed.bricks.length).toBe(original.bricks.length)
+    expect(placed.structure.roofBrickIds?.length).toBe(original.structures?.[0].roofBrickIds?.length)
+    const cell = (x: number, y: number, z: number) => `${x}|${y}|${z}`
+    const seen = new Set<string>()
+    for (const brick of placed.bricks) {
+      const bounds = boundsOf(brick)
+      for (let x = bounds.minX; x < bounds.maxX - 0.01; x++) {
+        for (let z = bounds.minZ; z < bounds.maxZ - 0.01; z++) {
+          for (let y = Math.round(bounds.minY / 0.4); y < Math.round(bounds.maxY / 0.4); y++) {
+            expect(seen.has(cell(x, y, z))).toBe(false)
+            seen.add(cell(x, y, z))
+          }
+        }
+      }
+    }
+  })
+})

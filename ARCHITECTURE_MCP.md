@@ -38,3 +38,33 @@ args = ["/absolute/path/to/brick-flow-agent/server/architecture-mcp.mjs"]
 省略时分别使用 `standard` 和 `vermilion`。先用搜索了解本版本支持的原型与别名。
 MCP 进程不监听网络，不读取当前项目，也不能改动画布；本地导入是显式操作。
 结构校验通过表示满足数字编辑器的规则，不等同于真实积木的承重测试。
+
+## 剧情场景：从现有场景扩建或重建
+
+同一个 MCP 进程也支持《奥德赛》和《西游记》。生成的是带剧情、地图、人物和机关的**完整场景**，不是一堆独立的砖。
+
+1. `list_scene_architecture`：列出现有场景及可选版本。
+2. `inspect_scene_architecture`：传 `{"scene":"odyssey"}` 或 `{"scene":"journey-west"}`，查看经典版与扩建版的范围、结构、剧情点。
+3. `preview_scene_architecture`：检查规范化参数、砖数、结构、动线报告，不返回所有砖件。按返回的底图坐标放置。编辑现有场景时先试预览。
+4. 保存预览返回的 `structuredContent.project` 为小型 JSON，在「作品与素材 → 当前作品 → 导入 JSON / LDraw」导入。编辑器用同一份参数重建场景。如果需要保存所有砖件、避免今后模板变化影响结果，则用 `compile_scene_architecture` 保存 `structuredContent.scene` 完整场景 JSON。两种格式都会在替换当前作品前确认；想留档请先导出当前项目。不要只保存 `scene.plan`，否则剧情会丢失。
+
+```json
+{"scene":"odyssey","edition":"expanded"}
+```
+
+`expanded` 默认应用人工设计并校验过的重建；`classic` 使用原版建筑，适合比较或自己试着在空地扩。两者保留现有剧情资产。以下例子在经典版的外围另加一座已知可放置的凉亭：
+
+```json
+{
+  "scene": "odyssey",
+  "edition": "classic",
+  "additions": [
+    {"id":"outlook","intent":"pavilion","scale":"compact","palette":"sandstone","x":60,"z":-30,"rotation":1}
+  ]
+}
+```
+
+- `x/z` 为旋转后的包围盒最小 X/Z，单位为格。朝向以 +Z 为 0，每次 90°；放置以整个占地为准。
+- 一次最多添加八个模块。不能覆盖已有砖或隐藏机关、挤进保留的剧情点，或离场景边界太远。
+- **目前是选用已做好的重建方案，再用已有模块扩建空地。** MCP 不支持输入任意逐砖程序、改剧情图、替换任意现有房间，也不会直接写文件或覆盖编辑器。
+- 浏览器私有预览支持选场景和导入，但本地 stdio MCP 由本机工具启动。返回的完整场景较大；Agent 先看预览，确认方案后再导出。

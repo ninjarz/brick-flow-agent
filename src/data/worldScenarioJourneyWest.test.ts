@@ -3,20 +3,22 @@ import { brickById } from './basicBricks'
 import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
-import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
+import { createWorldObstacleIndex, getWorldGroundBounds, queryWorldObstacleBounds } from '../lib/worldObstacleIndex'
+import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
 import { parseStoredWorldState } from '../lib/worldEntity'
 import { getWorldStoryDelay, getWorldStoryEnding } from '../lib/worldStoryActions'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
 import { scenarioAuthoredActions, validateWorldScenario } from '../lib/worldScenarioValidation'
-import { isWorldEntityGroundPointBlockedByBricks } from '../lib/worldSimulation'
+import { isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from '../lib/worldSimulation'
 import type { WorldEvent, WorldState } from '../types/world'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './worldScenarios'
 import {
   JOURNEY_WEST_CAMPAIGN_ID,
   JOURNEY_WEST_ENTITY_IDS,
+  JOURNEY_WEST_EXPANDED_ROUTE,
   JOURNEY_WEST_MAP_BOUNDS,
   JOURNEY_WEST_STRUCTURE_SPECS,
   JOURNEY_WEST_WAYPOINTS,
@@ -69,7 +71,9 @@ const isPointBlockedForActor = (
   const def = worldEntityDefinitionById.get(definitionId)!
   const radius = def.body.shape === 'capsule' ? def.body.radiusStuds : Math.hypot(def.body.widthStuds, def.body.depthStuds) / 2
   let floorY = 0
-  for (const b of index.bounds) {
+  for (const b of queryWorldObstacleBounds(index, {
+    minX: point.x - radius, maxX: point.x + radius, minZ: point.z - radius, maxZ: point.z + radius,
+  })) {
     if (b.maxY <= 0.85 && point.x + radius > b.minX && point.x - radius < b.maxX && point.z + radius > b.minZ && point.z - radius < b.maxZ) {
       if (b.maxY > floorY) floorY = b.maxY
     }
@@ -77,7 +81,7 @@ const isPointBlockedForActor = (
   return isWorldEntityGroundPointBlockedByBricks({ definitionId, transform: { y: floorY } }, point, bricks)
 }
 
-/** 1-stud BFS walkability check inside the strict map boundary X[-50,50] Z[-38,38]. */
+/** 1-stud BFS walkability check inside the authored map boundary. */
 const canWalkWithinMap = (
   bricks: ReturnType<typeof buildJourneyWestMapPlan>['bricks'],
   from: { x: number; z: number },
@@ -144,7 +148,7 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     expect(second).toEqual(plan)
 
     const enPlan = buildJourneyWestMapPlan('en-US')
-    expect(enPlan.structures).toHaveLength(13)
+    expect(enPlan.structures).toHaveLength(18)
     expect(enPlan.structures![0].name).not.toBe(plan.structures![0].name)
 
     const areasZh = buildJourneyWestAreas('zh-CN')
@@ -153,7 +157,7 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     expect(areasEn).toHaveLength(14)
   })
 
-  it('keeps every brick inside the 100x76 map bounds and above ground', () => {
+  it('keeps every brick inside the expanded map bounds and above ground', () => {
     for (const brick of plan.bricks) {
       const b = getBrickBounds(brick)
       expect(b, `missing bounds for ${brick.id} (${brick.brickId})`).toBeDefined()
@@ -165,8 +169,8 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     }
   })
 
-  it('matches all 13 structure bounding boxes from Section 3.2 with zero pairwise interior overlap', () => {
-    expect(plan.structures).toHaveLength(13)
+  it('matches all expanded structure bounding boxes with zero pairwise interior overlap', () => {
+    expect(plan.structures).toHaveLength(JOURNEY_WEST_STRUCTURE_SPECS.length)
 
     const computed: Array<{ id: string; box: Box2D; maxY: number }> = []
     for (const spec of JOURNEY_WEST_STRUCTURE_SPECS) {
@@ -182,7 +186,7 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     expect(computed.find((item) => item.id === 'struct-flaming-mountain-north')!.maxY).toBeGreaterThanOrEqual(7.2 - EPS)
     expect(computed.find((item) => item.id === 'struct-flaming-mountain-south')!.maxY).toBeGreaterThanOrEqual(7.2 - EPS)
 
-    // Pairwise interior overlap area between all 13 structure boxes must be strictly 0
+    // Interiors cannot overlap, even when the eaves of adjacent buildings meet.
     for (let i = 0; i < computed.length; i += 1) {
       for (let j = i + 1; j < computed.length; j += 1) {
         const area = interiorOverlapArea2D(computed[i].box, computed[j].box)
@@ -190,6 +194,63 @@ describe('Journey to the West deterministic LEGO map builder', () => {
       }
     }
   })
+
+  it('keeps the original campaign landmarks and opens the eastern portal only in expanded mode', () => {
+    const classic = createJourneyWestScenario('zh-CN', 'classic')
+    const expanded = createJourneyWestScenario('zh-CN')
+    expect(classic.plan.bricks).toHaveLength(4688)
+    expect(classic.plan.structures).toHaveLength(13)
+    expect(expanded.plan.structures?.slice(0, 13).map(s => s.id)).toEqual(classic.plan.structures?.map(s => s.id))
+    expect(expanded.world.entities.map(e => [e.id, e.transform])).toEqual(classic.world.entities.map(e => [e.id, e.transform]))
+    expect(expanded.plan.bricks.length).toBeGreaterThan(classic.plan.bricks.length + 1500)
+    expect(createSceneRouteValidator(classic.plan.bricks)(JOURNEY_WEST_EXPANDED_ROUTE).failure?.to).toBe('east-portal')
+    const bounds = getWorldGroundBounds(plan.bricks)
+    expect(bounds.maxX).toBeGreaterThan(116)
+    expect(bounds.minZ).toBeLessThan(-62)
+    for (const id of ['struct-xy-sutra-hall', 'struct-xy-tea-pavilion', 'struct-xy-mountain-gate']) {
+      const structure = plan.structures!.find(s => s.id === id)!
+      expect(structure.roofBrickIds?.length).toBeGreaterThan(20)
+      expect(structure.roofBrickIds?.every(brickId => structure.brickIds.includes(brickId))).toBe(true)
+    }
+  })
+
+  it('connects the lotus bridge to both side buildings and the orchard loop in both directions', () => {
+    const inspect = createSceneRouteValidator(plan.bricks)
+    const route = JOURNEY_WEST_EXPANDED_ROUTE
+    const cross = route.find(point => point.id === 'lotus-bridge')!
+    const paths = [
+      route,
+      [cross, { id: 'sutra-hall', x: 84, z: -54 }],
+      [cross, { id: 'tea-pavilion', x: 110, z: -35 }],
+      [{ id: 'orchard', x: 84, z: 0 }, { id: 'south', x: 84, z: 15 }, { id: 'brook', x: 58, z: 15 }, { id: 'return', x: 58, z: 0 }],
+    ]
+    for (const path of paths) {
+      for (const points of [path, [...path].reverse()]) {
+        const report = inspect(points)
+        expect(report.failure).toBeUndefined()
+        expect(report.maxStepStuds).toBeLessThanOrEqual(0.4)
+      }
+    }
+  })
+
+  it('can guide Tang Sanzang from his actual spawn over the garden bridges to the ridge and back', () => {
+    const { world } = createJourneyWestScenario()
+    const tang = world.entities.find(entity => entity.id === E.tang)!
+    let state: WorldState = { ...world, paused: false, entities: [tang] }
+    const { checkpoints } = createSceneRouteValidator(plan.bricks)(JOURNEY_WEST_EXPANDED_ROUTE)
+    expect(checkpoints).toHaveLength(JOURNEY_WEST_EXPANDED_ROUTE.length)
+    for (const point of [...checkpoints, ...checkpoints.slice(0, -1).reverse()]) {
+      const target = { kind: 'waypoint' as const, id: `point:${point.x},${point.y},${point.z}` }
+      state = { ...state, entities: [{ ...state.entities[0], activeCommand: { type: 'move', target } }] }
+      for (let i = 0; i < 180 && state.entities[0].activeCommand; i++) {
+        state = stepWorldSimulation(state, plan.bricks, 0.1, plan.structures, { suspendAutomaticControllers: true })
+      }
+      const { transform, navigation } = state.entities[0]
+      expect(navigation.status, point.id).toBe('idle')
+      expect(transform.y, point.id).toBeCloseTo(point.y)
+      expect(Math.hypot(point.x - transform.x, point.z - transform.z), point.id).toBeLessThan(0.36)
+    }
+  }, 15_000)
 
   it('has zero 3D bounding-box overlap between any two placed bricks across the entire map', () => {
     const boxes = plan.bricks.map((brick) => ({ id: brick.id, brickId: brick.brickId, b: getBrickBounds(brick)! }))
@@ -318,7 +379,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     expect(loaded!.world.entities).toHaveLength(20)
     expect(loaded!.world.scenarios).toHaveLength(6)
     expect(loaded!.world.hiddenTargets).toHaveLength(10)
-    expect(loaded!.plan.structures).toHaveLength(13)
+    expect(loaded!.plan.structures).toHaveLength(18)
   })
 
   it('spawns all 20 characters on standable points with exact essential/hidden/relationship seeds', () => {

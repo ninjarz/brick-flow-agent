@@ -2,13 +2,15 @@
  * Deterministic LEGO archipelago map builder for "The Odyssey: Road Home"
  * (docs/scenarios/odyssey_design_zh.md v1.2, Chapters 2 & 3).
  *
- * Map span: X ∈ [-60, +60] (120 studs), Z ∈ [-45, +45] (90 studs; active Z ∈ [-43, +43]).
- * Contains 12 top-level islands/buildings, 3 embedded mechanism sub-structures, 23 scenario areas,
- * and 16 waypoints with verified catalog brickIds & legal colors, zero overlap, and strict island isolation.
+ * Classic map: X ∈ [-60, +60], Z ∈ [-45, +45]. The expanded Ithaca extends to X=90, Z=73.
+ * Contains 12 top-level islands/buildings, 3 embedded mechanisms, 25 scenario areas,
+ * and 17 waypoints with verified catalog brickIds & legal colors, zero overlap, and strict island isolation.
  */
 import { ArchitectureBuilder, slopeFacingRotation } from '../lib/brickArchitecture'
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
-import type { Locale } from '../lib/i18n'
+import type { Locale } from '../types/locale'
+import { ITHACA_DISTRICTS, ithacaDistrictBuilders, type IthacaDistrictId } from './odysseyIthacaEstate'
+export { ODYSSEY_ITHACA_ROUTE } from './odysseyIthacaEstate'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import {
@@ -41,14 +43,19 @@ import { worldEntityDefinitionById } from './worldEntityDefinitions'
 const BRICK_H = 1.2
 const PLATE_H = 0.4
 
-export const ODYSSEY_MAP_BOUNDS = {
+export type OdysseyEdition = 'classic' | 'expanded'
+
+export const ODYSSEY_CLASSIC_MAP_BOUNDS = {
   minX: -60,
   maxX: 60,
   minZ: -45,
   maxZ: 45,
 } as const
 
+export const ODYSSEY_MAP_BOUNDS = { ...ODYSSEY_CLASSIC_MAP_BOUNDS, maxX: 90, maxZ: 73 } as const
+
 export type OdysseyTopLevelStructureId =
+  | IthacaDistrictId
   | 'struct-troy-shore'
   | 'struct-cyclops-island'
   | 'struct-aeolia'
@@ -80,7 +87,7 @@ export type OdysseyStructureSpec = {
   mechanism?: boolean
 }
 
-export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
+export const ODYSSEY_CLASSIC_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
   {
     id: 'struct-troy-shore',
     nameZh: '特洛伊海岸',
@@ -208,6 +215,8 @@ export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
     mechanism: true,
   },
 ] as const
+
+export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [...ODYSSEY_CLASSIC_STRUCTURE_SPECS, ...ITHACA_DISTRICTS]
 
 export const ODYSSEY_WAYPOINTS = {
   troy: { x: -46, y: 0, z: -32 },
@@ -768,19 +777,44 @@ const buildOgygiaRaft = () => {
 }
 
 /** ⑪ 伊萨卡海岸: X[0,25] Z[13,43] (25x30). Harbor, Eumaeus's pitched-roof stone cottage, olive grove & east gate. */
-const buildIthacaShore = () => {
+const buildIthacaShore = (expanded: boolean) => {
   const s = createBrickSink('ithacashore')
   // Airtight 5-course (6.0H) N/S/W walls + East wall leaving 4-stud gate at X[24,25] Z[26,30]
   s.wallX1(0, 25, 13, 0, 5, 'lego-28', 'tan')
-  s.wallX1(0, 25, 42, 0, 5, 'lego-28', 'tan')
+  if (expanded) {
+    s.wallX1(0, 14, 42, 0, 5, 'lego-28', 'tan')
+    s.wallX1(18, 25, 42, 0, 5, 'lego-28', 'tan')
+    s.place('hogwarts-ldraw-92950', 'lego-19', 13, 6, 42)
+    s.place('plate-1x4', 'white', 14, 0, 42)
+  } else {
+    s.wallX1(0, 25, 42, 0, 5, 'lego-28', 'tan')
+  }
   s.wallZ1(0, 14, 42, 0, 5, 'lego-28', 'tan')
   s.wallZ1(24, 14, 26, 0, 5, 'lego-28', 'tan')
   s.wallZ1(24, 30, 42, 0, 5, 'lego-28', 'tan')
 
   // Harbor beach, road to palace gate, and Eumaeus's stead yard
-  s.plateRect(1, 11, 14, 22, 0, 'tan')
-  s.plateRect(9, 24, 26, 30, 0, 'tan')
-  s.plateRect(8, 20, 32, 42, 0, 'green')
+  if (expanded) {
+    // The old rectangular strips left exposed ground at the olive grove.
+    // Pave up to the odd-width shore edges and around the existing cottage.
+    const ground = new ArchitectureBuilder('od-landing')
+    ground.plateFloor(1, 18, 14, 22, 0, 'tan')
+    ground.plateFloor(18, 24, 14, 26, 0, 'green')
+    ground.plateFloor(1, 10, 22, 26, 0, 'green')
+    ground.plateFloor(10, 18, 22, 26, 0, 'white')
+    ground.plateFloor(1, 9, 26, 30, 0, 'green')
+    ground.plateFloor(9, 24, 26, 30, 0, 'tan')
+    ground.plateFloor(1, 8, 30, 34, 0, 'green')
+    ground.plateFloor(8, 24, 30, 42, 0, 'green')
+    ground.plateFloor(1, 2, 34, 40, 0, 'green')
+    ground.plateFloor(3, 8, 35, 39, 0, 'tan')
+    ground.plateFloor(1, 8, 40, 42, 0, 'green')
+    s.bricks.push(...ground.bricks)
+  } else {
+    s.plateRect(1, 11, 14, 22, 0, 'tan')
+    s.plateRect(9, 24, 26, 30, 0, 'tan')
+    s.plateRect(8, 20, 32, 42, 0, 'green')
+  }
 
   // Eumaeus's pitched-roof stone cottage at X[2,8] Z[34,40] (height 6.4H, clear of (12,35),(14,37),(17,39))
   s.wallX1(2, 8, 34, 0, 3, 'tan', 'gray')
@@ -796,8 +830,8 @@ const buildIthacaShore = () => {
   s.place('slope-2x2', 'brown', 4, 5.2, 36, 0)
 
   // Olive grove trees & swine pen log rail
-  addOdysseyTree(s, 18, 15, 0, { trunkLayers: 3 })
-  addOdysseyTree(s, 2, 24, 0, { trunkLayers: 3 })
+  addOdysseyTree(s, 18, 15, expanded ? PLATE_H : 0, { trunkLayers: 3 })
+  addOdysseyTree(s, 2, 24, expanded ? PLATE_H : 0, { trunkLayers: 3 })
   s.place('hogwarts-ldraw-30136', 'lego-70', 18, PLATE_H, 33, 0)
   return s.bricks
 }
@@ -865,12 +899,24 @@ const buildIthacaChamber = (b: ArchitectureBuilder) => {
 }
 
 /** ⑫ 伊萨卡王宫: X[26,58] Z[13,43]. The original island wall and gate still seal the shore. */
-const buildIthacaPalace = () => {
+const buildIthacaPalace = (expanded: boolean) => {
   const s = createBrickSink('palace')
   // Airtight 6-course (7.2H) N/S/E walls + West wall leaving 4-stud palace gate at X[26,28] Z[26,30]
   s.wallX1(26, 58, 13, 0, 6, 'tan', 'lego-72')
-  s.wallX1(26, 58, 42, 0, 6, 'tan', 'lego-72')
-  s.wallZ1(57, 14, 42, 0, 6, 'tan', 'lego-72')
+  if (expanded) {
+    // Four-stud public passages tie the new court and shrine to the old hall.
+    s.wallX1(26, 38, 42, 0, 6, 'tan', 'lego-72')
+    s.wallX1(42, 58, 42, 0, 6, 'tan', 'lego-72')
+    s.wallZ1(57, 14, 25, 0, 6, 'tan', 'lego-72')
+    s.wallZ1(57, 29, 42, 0, 6, 'tan', 'lego-72')
+    s.place('hogwarts-ldraw-92950', 'lego-19', 37, 7.2, 42)
+    s.place('hogwarts-ldraw-92950', 'lego-19', 57, 7.2, 24, 1)
+    s.place('plate-1x4', 'white', 38, 0, 42)
+    s.place('plate-1x4', 'white', 57, 0, 25, 1)
+  } else {
+    s.wallX1(26, 58, 42, 0, 6, 'tan', 'lego-72')
+    s.wallZ1(57, 14, 42, 0, 6, 'tan', 'lego-72')
+  }
   s.wallZ1(26, 14, 26, 0, 6, 'tan', 'lego-72')
   s.wallZ1(26, 30, 42, 0, 6, 'tan', 'lego-72')
   // Reinforced inner gatehouse jambs at X[27,28] supporting twin 6-stud bridged arches 92950 + twin 12.0H towers
@@ -955,7 +1001,8 @@ const buildOdysseySeaMarkersAndGateJambs = () => {
 // ---------------------------------------------------------------------------
 // Public deterministic BuildPlan entry point
 
-export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
+export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded'): BuildPlan => {
+  const expanded = edition === 'expanded'
   const zh = locale === 'zh-CN'
 
   const builders: Record<OdysseyStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds: string[] }> = {
@@ -971,8 +1018,9 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
     'struct-thrinacia': buildThrinacia,
     'struct-ogygia': buildOgygia,
     'struct-ogygia-raft': buildOgygiaRaft,
-    'struct-ithaca-shore': buildIthacaShore,
-    'struct-ithaca-palace': buildIthacaPalace,
+    'struct-ithaca-shore': () => buildIthacaShore(expanded),
+    'struct-ithaca-palace': () => buildIthacaPalace(expanded),
+    ...ithacaDistrictBuilders,
     'struct-axe-line': buildAxeLine,
   }
 
@@ -980,7 +1028,7 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
   const structures: BrickStructure[] = []
   const steps: BuildStep[] = []
 
-  for (const spec of ODYSSEY_STRUCTURE_SPECS) {
+  for (const spec of expanded ? ODYSSEY_STRUCTURE_SPECS : ODYSSEY_CLASSIC_STRUCTURE_SPECS) {
     const built = builders[spec.id]()
     const pieceList = Array.isArray(built) ? built : built.bricks
     const brickIds = pieceList.map((brick) => brick.id)
@@ -2787,9 +2835,9 @@ const groundOdysseyEntitiesOnFloorPlates = (entities: WorldEntity[], bricks: Pla
   })
 }
 
-export const createOdysseyScenario = (locale: Locale = 'zh-CN'): WorldScenarioAsset => {
+export const createOdysseyScenario = (locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded'): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
-  const plan = buildOdysseyMapPlan(locale)
+  const plan = buildOdysseyMapPlan(locale, edition)
   const entities = groundOdysseyEntitiesOnFloorPlates(buildOdysseyCast(locale), plan.bricks)
   const E = ODYSSEY_ENTITY_IDS
   const [mainScenario, ...additionalScenarios] = buildOdysseyStorylines(locale)

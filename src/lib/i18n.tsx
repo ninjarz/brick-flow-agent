@@ -2,7 +2,8 @@ import { safeStorage } from './safeStorage'
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 
-export type Locale = 'zh-CN' | 'en-US'
+import type { Locale } from '../types/locale'
+export type { Locale } from '../types/locale'
 
 type I18nContextValue = {
   locale: Locale
@@ -637,6 +638,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'asset.exitScenarioPreview': '退出试玩',
     'asset.preparingScenarioPreview': '正在准备场景',
     'asset.startScenarioConfirm': '开始场景会替换当前画布和世界角色，确定继续吗？',
+    'asset.importScenarioConfirm': '这个世界包含 {parts} 个零件、{characters} 名角色、{stories} 条剧情线。导入将替换当前画布和世界，确定继续吗？',
+    'asset.importScenarioReady': '已载入 {characters} 名角色和 {stories} 条剧情线。进入游玩模式即可开始。',
     'asset.addScenario': '添加到当前世界',
     'asset.noScenarioMatches': '没有匹配的世界场景。',
     'asset.titlePlaceholder': '标题，默认：{title}',
@@ -753,6 +756,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'manual.importedStepTitle': '第 {step} 步',
     'manual.importedPlanTitle': '导入的手册方案',
     'error.importInvalid': '导入失败：JSON 不是有效的搭建方案或手册',
+    'error.importScenarioInvalid': '世界场景导入失败：请检查角色、建筑、互动对象和剧情引用。原作品未更改。',
+    'error.importSceneSpec': '场景参数有误，原作品未更改：{reason}',
     'error.importIssues': '导入失败：{summary}',
     'error.importParse': '导入失败：JSON 解析错误',
     'error.importLDrawInvalid': '导入失败：LDraw/MPD 中没有可识别的受支持零件。',
@@ -1402,6 +1407,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'asset.exitScenarioPreview': 'Exit Preview',
     'asset.preparingScenarioPreview': 'Preparing scene',
     'asset.startScenarioConfirm': 'Starting this scene replaces the current canvas and world characters. Continue?',
+    'asset.importScenarioConfirm': 'This world has {parts} parts, {characters} characters, and {stories} storylines. Replace the current canvas and world?',
+    'asset.importScenarioReady': 'Loaded {characters} characters and {stories} storylines. Enter Play mode to start.',
     'asset.addScenario': 'Add to Current World',
     'asset.noScenarioMatches': 'No matching world scenes.',
     'asset.titlePlaceholder': 'Title, default: {title}',
@@ -1518,6 +1525,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'manual.importedStepTitle': 'Step {step}',
     'manual.importedPlanTitle': 'Imported manual plan',
     'error.importInvalid': 'Import failed: JSON is not a valid build plan or manual',
+    'error.importScenarioInvalid': 'World import failed. Check the characters, structures, objects and storyline references. Your work is unchanged.',
+    'error.importSceneSpec': 'Scene recipe failed. Your work is unchanged: {reason}',
     'error.importIssues': 'Import failed: {summary}',
     'error.importParse': 'Import failed: JSON parse error',
     'error.importLDrawInvalid': 'Import failed: the LDraw/MPD file contains no recognizable supported parts.',

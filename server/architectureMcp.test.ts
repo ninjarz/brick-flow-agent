@@ -15,7 +15,8 @@ const initialized = { jsonrpc: '2.0', method: 'notifications/initialized' }
 // and the guarantee that stdout contains only one JSON object per response.
 const run = (...messages: (object | string)[]) => {
   const child = spawnSync(process.execPath, [entry], {
-    cwd: tmpdir(), encoding: 'utf8', timeout: 20_000,
+    // A full story includes both the structured response and its text mirror.
+    cwd: tmpdir(), encoding: 'utf8', timeout: 20_000, maxBuffer: 16 * 1024 * 1024,
     input: messages.map(value => typeof value === 'string' ? value : JSON.stringify(value)).join('\r\n') + '\r\n',
   })
   expect(child.error).toBeUndefined()
@@ -32,7 +33,10 @@ describe('architecture MCP over stdio', () => {
     expect(replies.map(r => r.id)).toEqual([0, 'list', 2, 3, 4, 5])
     const [hello, list, search, preview, exported, ping] = replies.map(r => r.result)
     expect(hello).toMatchObject({ protocolVersion: '2025-11-25', capabilities: { tools: {} } })
-    expect(list.tools).toHaveLength(3)
+    expect(list.tools.map(({ name }: { name: string }) => name)).toEqual(expect.arrayContaining([
+      'search_architecture', 'validate_architecture', 'compile_architecture', 'list_scene_architecture',
+      'inspect_scene_architecture', 'preview_scene_architecture', 'compile_scene_architecture',
+    ]))
     for (const tool of list.tools) {
       expect(tool.annotations).toMatchObject({ readOnlyHint: true, openWorldHint: false })
       expect(tool.inputSchema).toMatchObject({ type: 'object', additionalProperties: false })
@@ -49,6 +53,68 @@ describe('architecture MCP over stdio', () => {
     expect(summary.stepCount).toBe(plan.steps.length)
     expect(JSON.parse(exported.content[0].text)).toEqual(exported.structuredContent)
     expect(ping).toEqual({})
+  }, 25_000)
+
+  it('previews an addition without mutating the story and exports playable scene data, not just bricks', () => {
+    const map = { scene: 'odyssey' }
+    const spec = { ...map, additions: [{ id: 'port', intent: '山门', scale: 'compact', x: -74, z: -43, rotation: 1 }] }
+    const [, catalog, inspection, preview, exported, untouched, west] = run(initialize, initialized,
+      call(1, 'list_scene_architecture'), call(2, 'inspect_scene_architecture', map),
+      call(3, 'preview_scene_architecture', spec), call(4, 'compile_scene_architecture', spec),
+      call(5, 'preview_scene_architecture', map), call(6, 'compile_scene_architecture', { scene: 'journey-west', edition: 'classic' }),
+    ).map(row => row.result.structuredContent)
+    expect(catalog.scenes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'odyssey' }), expect.objectContaining({ id: 'journey-west' }),
+    ]))
+    expect(inspection.report.protectedPoints.length).toBeGreaterThan(0)
+    expect(inspection.report.classic.structures.length).toBeGreaterThan(0)
+    expect(inspection.report.expanded.brickCount).toBeGreaterThan(inspection.report.classic.brickCount)
+    expect(untouched.report.brickCount).toBe(inspection.report.expanded.brickCount)
+    expect(preview).not.toHaveProperty('scene')
+    expect(preview.spec).toMatchObject({ edition: 'expanded', additions: [{ id: 'port', intent: 'gate' }] })
+    expect(preview.project).toEqual({ format: 'brick-flow-scene-spec/v1', spec: preview.spec })
+    expect(JSON.stringify(preview.project).length).toBeLessThan(512)
+    expect(preview.report.brickCount).toBeGreaterThan(untouched.report.brickCount)
+    expect(preview.report.routes).toContainEqual(expect.objectContaining({ expected: 'open', passes: true }))
+    const { scene, ...summary } = exported
+    expect(summary).toEqual(preview)
+    expect(scene.plan.structures).toContainEqual(expect.objectContaining({ id: 'scene-add-port' }))
+    expect(west.report).toMatchObject({ scene: 'journey-west', edition: 'classic' })
+    expect(west.report.routes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ expected: 'locked', passes: true }),
+      expect.objectContaining({ expected: 'open', passes: true }),
+    ]))
+    for (const result of [exported, west]) {
+      expect(result.scene.plan.bricks).toHaveLength(result.report.brickCount)
+      expect(result.scene.world.planId).toBe(result.scene.plan.id)
+      expect(result.scene.world.entities.length).toBeGreaterThan(0)
+      expect(result.scene.scenario.graph.nodes.length).toBeGreaterThan(0)
+      expect(result.scene.additionalScenarios.length).toBeGreaterThan(0)
+    }
+  }, 25_000)
+
+  it('rejects extra parameters, unsupported scenes, and conflicts without returning a partial scene', () => {
+    const replies = run(initialize, initialized,
+      call(1, 'list_scene_architecture', { path: 'unused' }),
+      call(2, 'inspect_scene_architecture', { scene: 'unlisted' }),
+      call(3, 'compile_scene_architecture', { scene: 'journey-west', edition: 'other' }),
+      call(4, 'preview_scene_architecture', { scene: 'odyssey', additions: [
+        { id: 'port', intent: 'gate', scale: 'compact', x: -54, z: -40 },
+      ] }),
+      call(5, 'compile_scene_architecture', { scene: 'journey-west', additions: [
+        { id: 'tea', intent: 'pavilion', scale: 'compact', x: -64, z: -48 },
+        { id: 'overlap', intent: 'pavilion', scale: 'compact', x: -64, z: -48 },
+      ] }),
+      request(6, 'ping'))
+    expect(replies.map(r => r.id)).toEqual([0, 1, 2, 3, 4, 5, 6])
+    expect(replies[4].result.structuredContent.error).toMatch(/protected plot point/)
+    expect(replies[5].result.structuredContent.error).toContain('scene-add-tea')
+    for (const { result } of replies.slice(1, -1)) {
+      expect(result).toMatchObject({ isError: true, structuredContent: { valid: false, error: expect.any(String) } })
+      expect(result.structuredContent).not.toHaveProperty('scene')
+      expect(result.structuredContent).not.toHaveProperty('project')
+    }
+    expect(replies.at(-1).result).toEqual({})
   }, 25_000)
 
   it('keeps the stream usable after malformed frames, unknown tools and bad specs', () => {
