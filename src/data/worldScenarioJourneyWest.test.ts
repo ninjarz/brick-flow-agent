@@ -312,6 +312,16 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     }
   })
 
+  it('opens a level south path from the shrine to the Banana-Leaf gate and back', () => {
+    const walk = createSceneRouteValidator(plan.bricks)
+    const path = [{ id: 'shrine', x: 12, z: 0 }, { id: 'banana-road', x: 12, z: 13 }]
+    for (const points of [path, [...path].reverse()]) {
+      expect(walk(points)).toMatchObject({ valid: true, maxStepStuds: 0, minHeadroomStuds: 5.6 })
+    }
+    const classic = buildJourneyWestMapPlan('zh-CN', 'classic')
+    expect(createSceneRouteValidator(classic.bricks)(path).valid).toBe(false)
+  })
+
   it('links the guarded hall and the orchard detour to the well even with the cell locked', () => {
     const walk = createSceneRouteValidator(plan.bricks)
     const orchard = [{ id: 'brook', x: 58, z: 15 }, { id: 'bend', x: 58, z: 42 }, { id: 'well', x: 41, z: 42 }]

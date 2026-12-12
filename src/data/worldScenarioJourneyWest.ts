@@ -239,6 +239,13 @@ const classicStructureSpecs: readonly JourneyWestStructureSpec[] = [
 
 export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] = [
   ...classicStructureSpecs.map(spec => {
+    if (spec.id === 'struct-earth-god-temple') {
+      return {
+        ...spec,
+        descriptionZh: '土地金像坐北朝南，东西拱券贯通官道。穿过南门，循灰石路便到芭蕉洞。',
+        descriptionEn: 'East and west arches carry the pilgrim road past the gilded shrine. Follow the grey slabs through the south arch to Banana-Leaf Cave.',
+      }
+    }
     if (spec.id === 'struct-moyun-cave') {
       return {
         ...spec,
@@ -1040,7 +1047,7 @@ const buildHuaguoMountain = () => {
 }
 
 /** ⑤ 火焰山土地庙: X[4,18] Z[-7,7] (14x14), full double-eaved pitched roof (12.8H), twin 4-stud E/W arched doors. */
-const buildEarthGodTemple = () => {
+const buildEarthGodTemple = (expanded = false) => {
   const s = createBrickSink('earthgod')
   // Full studded floor across X[4,18] Z[-2,2] (main road) + north/south temple wings
   s.plateStripX(4, 18, -2, 2, 0, 'tan')
@@ -1054,7 +1061,18 @@ const buildEarthGodTemple = () => {
   }
   // North & South walls (6 courses = 7.2 studs)
   s.wallX1(4, 18, -7, 0, 6, shrineWall)
-  s.wallX1(4, 18, 6, 0, 6, shrineWall)
+  if (expanded) {
+    // Align a third arch with the existing four-stud road to Banana-Leaf
+    // Cave. A solid wall here forced the escort around a crowded west flank.
+    s.wallX1(4, 10, 6, 0, 5, shrineWall)
+    s.wallX1(14, 18, 6, 0, 5, shrineWall)
+    s.wallX1(4, 9, 6, 6, 1, std1('red'))
+    s.wallX1(15, 18, 6, 6, 1, std1('red'))
+    s.place('hogwarts-ldraw-92950', 'lego-19', 9, 6, 6)
+    s.place('plate-1x4', 'gray', 10, 0, 6)
+  } else {
+    s.wallX1(4, 18, 6, 0, 6, shrineWall)
+  }
   // West & East wall flanks leaving 4-stud doors at Z[-2,2] (5 courses = 6.0 studs; top layer bridged by 6-stud arch)
   s.wallZ1(4, -6, -2, 0, 5, tan1)
   s.wallZ1(4, 2, 6, 0, 5, tan1)
@@ -1713,7 +1731,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
     'struct-baihu-ridge': () => buildBaihuRidge(expanded),
     'struct-bowl-cave': () => buildBowlCave(expanded),
     'struct-huaguo-mountain': buildHuaguoMountain,
-    'struct-earth-god-temple': buildEarthGodTemple,
+    'struct-earth-god-temple': () => buildEarthGodTemple(expanded),
     'struct-banana-cave': buildBananaCave,
     'struct-moyun-cave': expanded ? buildMoyunChamber : buildMoyunCave,
     'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6, expanded),
@@ -2675,6 +2693,20 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       },
     }, { title: zh ? '火焰山终局判定' : 'Flaming Mountain Finale' })
 
+    // Dialogue clears commands for the whole cast. Start the walk only after
+    // the last line of each ending. Send Wukong ahead to a separate patch of
+    // road, or Tang's party-follow rule turns him straight back at the pass.
+    const crossPass = (id: string) => [
+      g.act(id, {
+        type: 'issue-command', entityId: E.tang,
+        command: { type: 'move', target: { kind: 'waypoint', id: 'point:-35,0.4,5' } },
+      }),
+      g.act(`${id}-escort`, {
+        type: 'issue-command', entityId: E.wukong,
+        command: { type: 'move', target: { kind: 'waypoint', id: 'point:-32,0.4,2' } },
+      }),
+    ]
+
     g.chain(
       g.port(m12, 'extinguish'),
       g.act('xy-m12-hide-fire', hide({ kind: 'structure', id: 'struct-fire-wall' })),
@@ -2682,17 +2714,10 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         [E.wukong, zh ? '一扇熄火，二扇生风，三扇下雨——火焰山通了！' : 'One wave quenches the blaze, two raise the wind, three summon rain—Flaming Mountain is open!'],
         [E.tang, zh ? '善哉善哉，多亏悟空与众徒弟齐心协力，咱们踏上西去大道吧！' : 'Praise be—thanks to Wukong and all my disciples, the road west lies clear!'],
       ]),
-      // The structure centroid is at ground level, below the road plate.
-      // Keep its X/Z, but target the walkable deck after crossing the breach.
-      g.act('xy-m12-march', {
+      ...(edition === 'classic' ? [g.act('xy-m12-march', {
         type: 'issue-command', entityId: E.tang,
-        command: {
-          type: 'move',
-          target: edition === 'expanded'
-            ? { kind: 'waypoint', id: 'point:-35,0.4,5' }
-            : { kind: 'structure', id: 'struct-west-road' },
-        },
-      }),
+        command: { type: 'move', target: { kind: 'structure', id: 'struct-west-road' } },
+      })] : []),
       m12Check,
     )
 
@@ -2702,6 +2727,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         [E.wukong, zh ? '老孙再连扇四十九扇，断绝火根，教这八百里从此风调雨顺！' : 'Forty-nine waves more to extinguish the root of flame forever—let rain bless these eight hundred li!'],
         [E.bullKing, zh ? '大圣高义，老牛与夫人既知孩儿平安，愿就此皈依向善。' : 'Great Sage, knowing our son is at peace, my wife and I lay down arms and turn toward virtue.'],
       ]),
+      ...(edition === 'expanded' ? crossPass('xy-m12-root-march') : []),
       g.act('xy-m12-root-story', story(
         zh ? '结局 · 断绝火根·师徒圆满' : 'Ending · Flame Root Extinguished',
         zh ? '孙悟空连扇四十九扇断绝火焰山火根，牛魔王夫妇释怀皈依，师徒五人全员齐整，迎着甘霖踏上西去大道。' : 'Forty-nine sweeps extinguish the root of flame forever. The Bull King and Iron Fan make peace, and all five pilgrims walk west beneath gentle rain.',
@@ -2715,6 +2741,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
 
     g.chain(
       g.port(m12Check, 'else'),
+      ...(edition === 'expanded' ? crossPass('xy-m12-march') : []),
       g.act('xy-m12-united-story', story(
         zh ? '结局 · 师徒齐心过火焰山' : 'Ending · Across Flaming Mountain Together',
         zh ? '火焰山烈焰熄灭，甘霖洒满山口。取经师徒整顿行囊，沿西去大道继续踏上求法征程。' : 'The flames subside beneath cooling rain, and the pilgrims step onto the Great Road West to continue their quest.',
