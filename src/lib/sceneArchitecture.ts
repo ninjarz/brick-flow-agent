@@ -1,4 +1,4 @@
-import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_FIRE_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
+import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_FIRE_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_MOYUN_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
 import { createOdysseyScenario, ODYSSEY_CIRCE_ROUTE, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldScenarioAsset } from '../types/worldScenario'
@@ -199,6 +199,7 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
     else routes.push(
       { id: 'journey-temple-district', title: '古寺至白虎岭', expected: 'open', checkpoints: JOURNEY_WEST_EXPANDED_ROUTE },
       { id: 'moonwell-gallery', title: '波月洞与照月井', expected: 'open', checkpoints: JOURNEY_WEST_MOONWELL_ROUTE },
+      { id: 'moyun-audience', title: '黑松岔口至摩云洞议事厅', expected: 'open', checkpoints: JOURNEY_WEST_MOYUN_ROUTE },
       {
         id: 'bowl-cell-locked', title: '波月洞牢门（上锁）', expected: 'locked', checkpoints: moonwellCellPassage,
         showBricks: [JOURNEY_WEST_CELL_DOOR.id], blockedByBrick: JOURNEY_WEST_CELL_DOOR.id,

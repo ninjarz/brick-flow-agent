@@ -58,5 +58,18 @@ describe('story landmark camera guides', () => {
     expect(frameSceneLandmark(started.plan, guided.id, new Set(), guided.canonicalId))
       .toMatchObject({ radius: 17, elevationDegrees: 47 })
   })
+  it('looks up the Moyun approach from a linked preview and keeps its entrance framed with the roof hidden', () => {
+    const asset = createJourneyWestScenario('en-US', 'expanded')
+    let next = 0
+    const { plan } = startWorldScenario(asset, tag => `${tag}-${++next}`)!
+    const guide = getSceneLandmarks(asset.id, plan.structures, asset.plan.structures, new Set())
+      .find(item => item.canonicalId === 'struct-moyun-cave')!
+    expect(guide.azimuthDegrees).toBe(16)
+    const cave = plan.structures!.find(s => s.id === guide.id)!
+    expect(cave.roofBrickIds?.length).toBeGreaterThan(0)
+    const shot = frameSceneLandmark(plan, guide.id, new Set(), guide.canonicalId)!
+    expect(shot).toMatchObject({ radius: 12, elevationDegrees: 37 })
+    expect(frameSceneLandmark(plan, guide.id, new Set(cave.roofBrickIds), guide.canonicalId)).toEqual(shot)
+  })
 })
 const makeFixture = () => ({ id: 'remapped', name: 'Palace', description: '', brickIds: ['roof'] })

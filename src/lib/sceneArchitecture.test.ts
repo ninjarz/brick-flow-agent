@@ -56,6 +56,9 @@ describe('story scene authoring', () => {
       expect(fire?.brickIds).toContain(sealed.failure?.brickId)
       expect(crossing).toMatchObject({ expected: 'open', passes: true, lengthStuds: 72 })
       expect(crossing.checkpoints.find(mark => mark.id === 'fan-lookout')?.y).toBe(4)
+      expect(classic.report.routes.some(route => route.id === 'moyun-audience')).toBe(false)
+      expect(expanded.report.routes.find(route => route.id === 'moyun-audience'))
+        .toMatchObject({ expected: 'open', passes: true, lengthStuds: 30 })
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
         expect(expandedStory.areas).toEqual(expect.arrayContaining((classicStory.areas ?? []).map(area => expect.objectContaining(area))))

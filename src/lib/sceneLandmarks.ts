@@ -23,6 +23,7 @@ const approachAzimuth = new Map<string, number>([
   ['struct-ancient-temple', 52],
   ['struct-bowl-cave', 166],
   ['struct-xy-moonwell', 167],
+  ['struct-moyun-cave', 16],
   ['struct-flaming-mountain-north', 67],
   ['struct-ithaca-palace', -27],
   ['struct-ithaca-agora', -32],
@@ -51,7 +52,7 @@ export function getSceneLandmarks(
   })
 }
 
-const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>, framePass = false): BattleFocusShot | undefined => {
+const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>, landmarkId?: string): BattleFocusShot | undefined => {
   let x0 = Infinity, y0 = Infinity, z0 = Infinity
   let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
   for (const brick of bricks) {
@@ -66,7 +67,11 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
   // The pass lies just beyond the north ridge's southern edge. Deriving the
   // shot from this always-visible ridge works before and after the fire falls,
   // even when scene import moves the canonical geometry to new coordinates.
-  if (framePass) return { x: (x0 + x1) / 2, y: y0 + 6, z: z1 + 6, radius: 17, elevationDegrees: 47 }
+  if (landmarkId === 'struct-flaming-mountain-north') return { x: (x0 + x1) / 2, y: y0 + 6, z: z1 + 6, radius: 17, elevationDegrees: 47 }
+  // Keep the tall entrance and its approach framed even when Play peels the roof.
+  if (landmarkId === 'struct-moyun-cave') return {
+    x: (x0 + x1) / 2 - 1, y: y0 + 5.6, z: (z0 + z1) / 2, radius: 12, elevationDegrees: 37,
+  }
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
     radius: Math.max(4, Math.hypot(x1 - x0, y1 - y0, z1 - z0) * .5) }
 }
@@ -79,7 +84,7 @@ export function frameSceneLandmark(
 ): BattleFocusShot | undefined {
   if (id === 'overview') return frame(plan.bricks, hiddenBricks)
   const structure = plan.structures?.find(item => item.id === id)
-  return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds), canonicalId === 'struct-flaming-mountain-north') : undefined
+  return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds), canonicalId) : undefined
 }
 
 /** Reveal the stage of an explicitly chosen travel action, never a live follow. */
