@@ -4151,7 +4151,7 @@ function App() {
               </select>
             </label>
           )}
-          <div className="scene-display-toolbar" role="group" aria-label={t('top.displayEffects')}>
+          <div className="scene-display-toolbar" role="group" lang={locale} aria-label={t('top.displayEffects')}>
             <button
               type="button"
               className="scene-view-mode"
@@ -4172,13 +4172,18 @@ function App() {
                   : sceneViewMode === 'xray'
                     ? <ScanLine size={15} />
                     : <Boxes size={15} />}
-              <span>{t(`top.viewMode.${sceneViewMode}`)}</span>
+              <span>{t(sceneViewMode === 'xray' ? 'top.viewMode.xrayShort' : `top.viewMode.${sceneViewMode}`)}</span>
             </button>
             <button type="button" className="scene-lighting-toggle"
+              aria-label={t('top.lighting')}
               aria-pressed={cinematicLighting && !diagnosticView} disabled={diagnosticView}
-              title={t(diagnosticView ? 'top.lightingDiagnostic' : 'top.lightingHint')}
+              title={t(diagnosticView ? 'top.lightingDiagnostic' : cinematicLighting ? 'top.lightingRestore' : 'top.lightingHint')}
               onClick={() => setCinematicLighting(active => !active)}>
-              <Sun size={15} />{t('top.lighting')}
+              <Sun size={15} aria-hidden="true" />
+              <span className="scene-lighting-label">{t('top.lighting')}</span>
+              <span className="scene-lighting-state" aria-hidden="true">
+                {t(diagnosticView ? 'top.lightingPaused' : cinematicLighting ? 'top.lightingOn' : 'top.lightingOff')}
+              </span>
             </button>
           </div>
           {(world.entities.length > 0 || world.hiddenTargets.length > 0) && (
