@@ -45,9 +45,11 @@ import type {
 } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { buildFirePassVerge, buildVolcanicRidge } from './journeyWestFirePass'
+import { buildMoyunApproach, buildMoyunChamber } from './journeyWestMoyunCave'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 
 export { JOURNEY_WEST_FIRE_ROUTE } from './journeyWestFirePass'
+export { JOURNEY_WEST_MOYUN_ROUTE } from './journeyWestMoyunCave'
 
 const BRICK_H = 1.2
 const PLATE_H = 0.4
@@ -237,6 +239,13 @@ const classicStructureSpecs: readonly JourneyWestStructureSpec[] = [
 
 export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] = [
   ...classicStructureSpecs.map(spec => {
+    if (spec.id === 'struct-moyun-cave') {
+      return {
+        ...spec,
+        descriptionZh: '从黑松林北行，循铜灯穿过双角门。火塘前是牛王会客的地方，西壁玉屏下是玉面公主的妆台。',
+        descriptionEn: 'Follow the bronze lamps north from Black Pine Grove. Beyond the horned gate the Bull King receives guests by the hearth, opposite Jade’s green glass screen.',
+      }
+    }
     if (spec.id === 'struct-flaming-mountain-north') {
       // Keep the barrier sealed to the new north edge; no way around the quest gate.
       return {
@@ -1706,7 +1715,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
     'struct-huaguo-mountain': buildHuaguoMountain,
     'struct-earth-god-temple': buildEarthGodTemple,
     'struct-banana-cave': buildBananaCave,
-    'struct-moyun-cave': buildMoyunCave,
+    'struct-moyun-cave': expanded ? buildMoyunChamber : buildMoyunCave,
     'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6, expanded),
     'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, bounds.maxZ, expanded),
     'struct-fire-wall': buildFireWall,
@@ -1747,7 +1756,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
   }
 
   const roadBricks = buildRoadsAndLandmarks(expanded)
-  if (expanded) roadBricks.push(...buildTempleGardens(), ...buildFirePassVerge())
+  if (expanded) roadBricks.push(...buildTempleGardens(), ...buildFirePassVerge(), ...buildMoyunApproach())
   allBricks.push(...roadBricks)
   steps.push({
     id: 'step-xy-roads',
