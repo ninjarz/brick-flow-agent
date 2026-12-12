@@ -36,6 +36,8 @@ export const AdaptiveCameraControls = ({
   const { camera, controls, gl, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
   const zoomGoalRef = useRef<{ position: Vector3; target: Vector3 } | undefined>(undefined)
+  const boundsRef = useRef(bounds)
+  boundsRef.current = bounds
 
   useEffect(() => {
     if (!enabled || !orbit || !(camera instanceof PerspectiveCamera)) {
@@ -92,7 +94,7 @@ export const AdaptiveCameraControls = ({
       scratchCam.position.copy(basePos)
       scratchCam.updateMatrixWorld()
 
-      const next = computeDepthZoomStep(scratchCam, baseTarget, pointerNdc, deltaY, bounds)
+      const next = computeDepthZoomStep(scratchCam, baseTarget, pointerNdc, deltaY, boundsRef.current)
       if (!wasGliding) orbit.dispatchEvent({ type: 'start', target: orbit })
       zoomGoalRef.current = next
       invalidate()
@@ -107,7 +109,7 @@ export const AdaptiveCameraControls = ({
       // Take over pan from OrbitControls so it does not double-pan at orbit.target distance.
       event.stopImmediatePropagation()
       const currentDist = camera.position.distanceTo(orbit.target)
-      const depth = sampleViewportFocusDepth(camera, pointerNdc, bounds, currentDist)
+      const depth = sampleViewportFocusDepth(camera, pointerNdc, boundsRef.current, currentDist)
       panSession = {
         pointerId: event.pointerId,
         lastX: event.clientX,
@@ -184,7 +186,7 @@ export const AdaptiveCameraControls = ({
       window.removeEventListener('blur', onBlur)
       canvas.removeEventListener('contextmenu', onContextMenu)
     }
-  }, [bounds, camera, enabled, gl, invalidate, orbit])
+  }, [camera, enabled, gl, invalidate, orbit])
 
   useFrame((_state, delta) => {
     const goal = zoomGoalRef.current

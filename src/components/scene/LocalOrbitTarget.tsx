@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useThree } from '@react-three/fiber'
 import { Box3, PerspectiveCamera, Vector2 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
@@ -7,6 +7,8 @@ import { getLocalOrbitTarget } from '../../lib/localOrbitTarget'
 export const LocalOrbitTarget = ({ bounds, enabled }: { bounds: readonly Box3[]; enabled: boolean }) => {
   const { camera, controls, gl } = useThree()
   const orbit = controls as OrbitControls | undefined
+  const boundsRef = useRef(bounds)
+  boundsRef.current = bounds
   useEffect(() => {
     if (!enabled || !orbit || !(camera instanceof PerspectiveCamera)) return
     const canvas = gl.domElement
@@ -24,7 +26,7 @@ export const LocalOrbitTarget = ({ bounds, enabled }: { bounds: readonly Box3[];
       const rect = canvas.getBoundingClientRect()
       if (!rect.width || !rect.height) return
       const pointer = new Vector2((start.x - rect.left) / rect.width * 2 - 1, 1 - (start.y - rect.top) / rect.height * 2)
-      const target = getLocalOrbitTarget(camera, pointer, bounds)
+      const target = getLocalOrbitTarget(camera, pointer, boundsRef.current)
       if (target) orbit.target.copy(target)
     }
     const release = () => { press = undefined }
@@ -41,6 +43,6 @@ export const LocalOrbitTarget = ({ bounds, enabled }: { bounds: readonly Box3[];
       window.removeEventListener('pointercancel', release)
       window.removeEventListener('blur', release)
     }
-  }, [bounds, camera, enabled, gl, orbit])
+  }, [camera, enabled, gl, orbit])
   return null
 }
