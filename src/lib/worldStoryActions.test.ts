@@ -1,6 +1,6 @@
 import type { WorldEvent, WorldState } from '../types/world'
 import { stepWorldSimulation } from './worldSimulation'
-import { parseStoredWorldState } from './worldEntity'
+import { issueWorldEntityCommand, parseStoredWorldState } from './worldEntity'
 import { describe, expect, it } from 'vitest'
 import { createDefaultWorldScenarios } from '../data/worldScenarios'
 import { startWorldScenario } from './worldScenarioImport'
@@ -418,13 +418,33 @@ describe('player-facing story actions', () => {
     // The peaceful route is actionable only after arriving at the well. A
     // save between reading the reflection and speaking preserves the clue.
     {
-      const atWell = clickAction(w, '绕到后洞照月井')
+      // Unlike the fast-forward driver, leave other actors active: the
+      // guards must actually break pursuit before Bajie crosses the ridge.
+      const playToNextChoice = (state: WorldState, label: string, nextLabel: string) => {
+        const action = actionsOf(state).find(a => a.label === label)!
+        const issued = issueWorldEntityCommand(state, action.actorId, action.command, target =>
+          target.kind === 'structure'
+            ? started.plan.structures!.some(s => s.id === target.id)
+            : target.kind === 'entity' && state.entities.some(e => e.id === target.id), 'replace')
+        expect(issued.ok).toBe(true)
+        let current: WorldState = { ...issued.world, paused: false }
+        for (let i = 0; i < 360; i++) {
+          const step = stepWorldSimulation(current, started.plan.bricks, 0.16, started.plan.structures)
+          current = settle(step, step.elapsedSeconds)
+          if (actionsOf(current).some(a => a.label === nextLabel)) return current
+        }
+        throw new Error(`Failed to reach ${nextLabel} from ${label}`)
+      }
+      const diverted = playToNextChoice(w, '绕到后洞照月井', '沿青灯走到照月井')
+      expect(actionsOf(diverted).map(a => a.label)).toEqual(['沿青灯走到照月井'])
+      const atWell = playToNextChoice(diverted, '沿青灯走到照月井', '唤出奎木狼真名')
+      expect(byKey(atWell, 'xy-bajie').areaIds).toContain('xy-area-moonwell')
       expect(atWell.hiddenTargets).not.toContainEqual(door)
-      const restored = parseStoredWorldState(atWell, atWell.planId)!
+      const restored = parseStoredWorldState(JSON.parse(JSON.stringify(atWell)), atWell.planId)!
       expect(findLine(restored, 'xy-s2-1')?.graphState?.tokens.some(t => t.nodeId === 'xy-s2-2-summon')).toBe(true)
       expect(restored.narrative.cluesByEntityId[byKey(restored, 'xy-tang').id]).toContainEqual(expect.objectContaining({ id: 'xy-clue-moonwell' }))
       expect(actionsOf(restored).map(a => a.label)).toEqual(['唤出奎木狼真名'])
-      const freed = clickAction(restored, '唤出奎木狼真名')
+      const freed = playToNextChoice(restored, '唤出奎木狼真名', '抵达土地庙')
       expect(freed.hiddenTargets).toContainEqual(door)
       expect(byKey(freed, 'xy-yellow-robe').health).toBe(byKey(w, 'xy-yellow-robe').health)
       expect(findLine(freed, 'xy-s2-1')?.outcomeId).toBe('xy-bowl-without-monkey')
@@ -483,7 +503,7 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '三扇熄火过山')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.outcomeId).toBe('xy-ending-united')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.graphState?.ended).toBe(true)
-  })
+  }, 30_000)
 
   it('plays King Arthur continuously from Sword Square to ar-ending-golden-age using only one-click story actions and timer waits', () => {
     const { started, mainScenarioId, settle, actionsOf, clickAction, waitTimer } = createOneClickStoryDriver('scenario-arthur-holy-grail')

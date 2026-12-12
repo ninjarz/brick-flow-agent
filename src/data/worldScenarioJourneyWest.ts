@@ -2739,7 +2739,14 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
   const buildBowlCaveGraph = () => {
     const g = scenarioGraph()
     const expanded = edition === 'expanded'
-    const unlockCell = expanded ? [hide(JOURNEY_WEST_CELL_DOOR)] : []
+    const unlockCell: WorldScenarioAction[] = expanded ? [
+      hide(JOURNEY_WEST_CELL_DOOR),
+      { type: 'issue-command', entityId: E.tang, command: { type: 'stop' } },
+    ] : []
+    const captive: WorldScenarioCondition[] = [
+      { type: 'visibility', target: JOURNEY_WEST_CELL_DOOR, visible: true },
+      { type: 'in-area', entityId: E.tang, areaId: 'xy-area-bowl-cell' },
+    ]
     const s21 = g.wait('xy-s2-1', {
       ambush: {
         label: zh ? '黑松林遇妖' : 'Ambush in Black Pine Forest',
@@ -2776,10 +2783,11 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         moonwell: {
           label: zh ? '绕到后洞照月井' : 'Slip around to the Moonwell',
           value: enters(E.bajie, 'xy-area-moonwell', {
-            conditions: { mode: 'all', conditions: [
-              { type: 'visibility', target: JOURNEY_WEST_CELL_DOOR, visible: true },
-              { type: 'in-area', entityId: E.tang, areaId: 'xy-area-bowl-cell' },
-            ] },
+            conditions: { mode: 'all', conditions: captive },
+            alternatives: [{
+              eventType: 'command-issued', commandType: 'move', actorId: E.bajie, targetId: 'struct-xy-moonwell',
+              conditions: { mode: 'all', conditions: captive },
+            }],
           }),
         },
       } : {}),
@@ -2847,6 +2855,35 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     )
 
     if (expanded) {
+      // Only a deliberate detour draws the guards away. Walking into the
+      // gallery by hand also works, but issuing a move never grants the clue.
+      const atWell = g.check('xy-s2-2-at-well', {
+        inside: [{ type: 'in-area', entityId: E.bajie, areaId: 'xy-area-moonwell' }],
+      })
+      const approach = g.wait('xy-s2-2-approach', {
+        arrive: {
+          label: zh ? '沿青灯走到照月井' : 'Follow the blue lamps to the Moonwell',
+          value: enters(E.bajie, 'xy-area-moonwell'),
+        },
+      }, { title: zh ? '悟净引开守卫' : 'Wujing Draws the Guards Away' })
+      g.chain(
+        g.port(s22, 'moonwell'),
+        g.acts('xy-s2-2-diversion', [
+          setFaction(E.yellowRobe, 'neutral'),
+          { type: 'issue-command', entityId: E.yellowRobe, command: { type: 'stop' } },
+          hide({ kind: 'entity', id: E.yellowRobe }),
+          hide({ kind: 'entity', id: E.bowlImp1 }),
+          hide({ kind: 'entity', id: E.bowlImp2 }),
+        ]),
+        atWell,
+      )
+      g.chain(
+        g.port(atWell, 'else'),
+        g.say('xy-s2-2-divert-say', [
+          [E.wujing, zh ? '二师兄，我去引开守卫。你认准青灯，听见水声就是后洞了！' : 'I’ll draw them away. Follow the blue lights, Brother. When you hear water, you’re there!'],
+        ]),
+        approach,
+      )
       const summon = g.wait('xy-s2-2-summon', {
         name: {
           label: zh ? '唤出奎木狼真名' : 'Call the Star Wolf by name',
@@ -2858,15 +2895,14 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         title: zh ? '井里少了一颗星' : 'A Missing Star',
         description: zh ? '借天庭点卯的钟声，对井边的黄袍怪喊出星名。' : 'Echo the heavenly roll call and call Yellow Robe by his celestial name.',
       })
+      const reveal = g.acts('xy-s2-2-moonlight', [
+        teleportPoint(E.yellowRobe, 44, 42),
+        show({ kind: 'entity', id: E.yellowRobe }),
+      ])
+      g.link(g.port(atWell, 'inside'), reveal[0])
       g.chain(
-        g.port(s22, 'moonwell'),
-        g.acts('xy-s2-2-moonlight', [
-          setFaction(E.yellowRobe, 'neutral'),
-          { type: 'issue-command', entityId: E.yellowRobe, command: { type: 'stop' } },
-          teleportPoint(E.yellowRobe, 44, 42),
-          hide({ kind: 'entity', id: E.bowlImp1 }),
-          hide({ kind: 'entity', id: E.bowlImp2 }),
-        ]),
+        g.port(approach, 'arrive'),
+        reveal,
         g.say('xy-s2-2-reflection', [
           [E.bajie, zh ? '怪了，井里照出二十七颗星。空的那一格，怎么站着头黄毛狼？' : 'Twenty-seven stars in the water. Why is a yellow wolf standing where the last one should be?'],
           [E.yellowRobe, zh ? '天庭点卯的钟声……十几年了，这口井怎还在替我听着？' : 'The bell for Heaven’s roll call… All these years, has the well been listening for me?'],
