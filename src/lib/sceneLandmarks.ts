@@ -1,0 +1,64 @@
+import type { BrickStructure, BuildPlan, PlacedBrick } from '../types/bricks'
+import { getBrickBounds } from './planUtils'
+import type { BattleFocusShot } from './worldBattleFocus'
+
+/** Canonical IDs; a linked scene remaps them when installed in the workspace. */
+const featured = new Map<string, readonly string[]>([
+  ['scenario-journey-west-flaming-mountain', [
+    'struct-ancient-temple', 'struct-xy-lotus-court', 'struct-xy-sutra-hall',
+    'struct-baihu-ridge', 'struct-bowl-cave', 'struct-xy-moonwell', 'struct-banana-cave', 'struct-moyun-cave',
+  ]],
+  ['scenario-odyssey-nostos', [
+    'struct-troy-shore', 'struct-cyclops-island', 'struct-aeaea',
+    'struct-ithaca-agora', 'struct-ithaca-court', 'struct-ithaca-palace', 'struct-ithaca-stoa', 'struct-ithaca-port',
+  ]],
+])
+
+export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'>
+
+export function getSceneLandmarks(
+  assetId: string | undefined,
+  installed: readonly BrickStructure[] | undefined,
+  canonical: readonly BrickStructure[] | undefined,
+  hidden: ReadonlySet<string>,
+): SceneLandmark[] {
+  const order = assetId && featured.get(assetId)
+  if (!order || !installed?.length) return []
+  return order.flatMap(id => {
+    let match = installed.find(structure => structure.id === id)
+    if (!match) {
+      // Import remaps IDs but keeps the original localized name. If another
+      // scene has since introduced ambiguity, do not move the camera to a guess.
+      const sourceName = canonical?.find(structure => structure.id === id)?.name
+      const matches = sourceName ? installed.filter(structure => structure.name === sourceName) : []
+      if (matches.length === 1) match = matches[0]
+    }
+    return match?.brickIds.length && !hidden.has(match.id) ? [{ id: match.id, name: match.name }] : []
+  })
+}
+
+const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>): BattleFocusShot | undefined => {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity
+  let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
+  for (const brick of bricks) {
+    if ((ids && !ids.has(brick.id)) || hiddenBricks.has(brick.id)) continue
+    const b = getBrickBounds(brick)
+    if (!b) continue
+    x0 = Math.min(x0, b.minX); x1 = Math.max(x1, b.maxX)
+    y0 = Math.min(y0, b.minY); y1 = Math.max(y1, b.maxY)
+    z0 = Math.min(z0, b.minZ); z1 = Math.max(z1, b.maxZ)
+  }
+  if (!Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1)) return undefined
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
+    radius: Math.max(4, Math.hypot(x1 - x0, y1 - y0, z1 - z0) * .5) }
+}
+
+export function frameSceneLandmark(
+  plan: Pick<BuildPlan, 'structures' | 'bricks'>,
+  id: string,
+  hiddenBricks: ReadonlySet<string>,
+): BattleFocusShot | undefined {
+  if (id === 'overview') return frame(plan.bricks, hiddenBricks)
+  const structure = plan.structures?.find(item => item.id === id)
+  return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds)) : undefined
+}

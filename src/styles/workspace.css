@@ -411,3 +411,26 @@ button.status-pill:hover {
   color: #fff;
   background: #0e7490;
 }
+
+.scene-landmark-picker {
+  position: absolute;
+  z-index: 17;
+  left: 12px;
+  bottom: 12px;
+  display: flex;
+  max-width: min(210px, calc(50% - 20px));
+  pointer-events: auto;
+}
+.scene-landmark-picker select {
+  width: 100%;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 8px;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fffffff2;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 3px 10px #33415512;
+}

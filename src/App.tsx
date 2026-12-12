@@ -35,6 +35,7 @@ import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import { createDefaultWorldScenario, createDefaultWorldScenarios } from './data/worldScenarios'
 import { DeferBrickGlyphs } from './lib/deferBrickGlyphs'
+import { frameSceneLandmark, getSceneLandmarks } from './lib/sceneLandmarks'
 import { Sun } from 'lucide-react'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
 import { copyBrickGroupToClipboard, findClipboardInventoryViolation, instantiateBrickClipboard, type BrickClipboardPayload } from './lib/brickClipboard'
@@ -950,6 +951,18 @@ function App() {
     prevHiddenScenarioBrickIdsRef.current = next
     return next
   }, [activeControlledWorldEntityId, isPlayMode, plan.bricks, plan.structures, selectedWorldEntityId, world, worldHiddenTargets])
+  const scenarioLandmarks = useMemo(() => {
+    const asset = worldScenarios.find(scenario => scenario.id === world.scenarioAssetId)
+    return getSceneLandmarks(world.scenarioAssetId, plan.structures, asset?.plan.structures, worldHiddenTargets.hiddenStructureIds)
+  }, [plan.structures, world.scenarioAssetId, worldHiddenTargets.hiddenStructureIds, worldScenarios])
+  const focusSceneLandmark = (id: string) => {
+    if (!id || activeControlledWorldEntityId || placementSession || generationPreview) return
+    if (id !== 'overview' && !scenarioLandmarks.some(point => point.id === id)) return
+    const shot = frameSceneLandmark(plan, id, new Set(hiddenScenarioBrickIds))
+    if (!shot) return
+    setBattleFocus(undefined)
+    setScenarioCameraFocus({ requestId: id, planId: plan.id, shot })
+  }
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
   useEffect(() => {
     setEditorAnalysisActive(plan.bricks.length >= backgroundAnalysisThreshold || (manualSourcePlan?.bricks.length ?? 0) >= backgroundAnalysisThreshold || isManualPreparing)
@@ -4108,6 +4121,20 @@ function App() {
           className={`viewer${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
           ref={viewerRef}
         >
+          {scenarioLandmarks.length > 0 && !activeControlledWorldEntityId && !placementSession && !generationPreview && !openingLink && (
+            <label className="scene-landmark-picker">
+              <select
+                aria-label={locale === 'zh-CN' ? '地标导览' : 'Landmark tour'}
+                title={locale === 'zh-CN' ? '只移动镜头，不移动角色或推进剧情' : 'Moves the camera without moving characters or advancing the story'}
+                value=""
+                onChange={event => focusSceneLandmark(event.currentTarget.value)}
+              >
+                <option value="" disabled>{locale === 'zh-CN' ? '地标导览' : 'Landmark tour'}</option>
+                <option value="overview">{locale === 'zh-CN' ? '返回全景' : 'Return to overview'}</option>
+                {scenarioLandmarks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          )}
           <div className="scene-display-toolbar" role="group" aria-label={t('top.displayEffects')}>
             <button
               type="button"

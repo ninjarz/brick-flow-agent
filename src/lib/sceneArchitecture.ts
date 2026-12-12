@@ -157,6 +157,7 @@ type AuthoredRoute = {
   checkpoints: readonly SceneCheckpoint[]
   hideStructures?: readonly string[]
   showStructures?: readonly string[]
+  blockedBy?: string
 }
 const bananaPassage = [
   { id: 'banana-front', x: 12, z: 13, nameZh: '芭蕉洞外' },
@@ -166,7 +167,7 @@ const bananaPassage = [
 function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] {
   const routes: AuthoredRoute[] = []
   if (scene === 'journey-west') routes.push(
-    { id: 'banana-sealed', title: '芭蕉洞（门未开）', expected: 'locked', checkpoints: bananaPassage },
+    { id: 'banana-sealed', title: '芭蕉洞（门未开）', expected: 'locked', checkpoints: bananaPassage, blockedBy: 'struct-banana-gate' },
     { id: 'banana-open', title: '芭蕉洞（门已开）', expected: 'open', checkpoints: bananaPassage, hideStructures: ['struct-banana-gate'] },
   )
   if (edition === 'expanded') {
@@ -187,7 +188,7 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
 function checkRoutes(asset: WorldScenarioAsset, scene: SceneId, edition: SceneEdition) {
   const routesByVisibility = new Map<string, ReturnType<typeof createSceneRouteValidator>>()
   const initiallyHidden = asset.world.hiddenTargets.filter(target => target.kind === 'structure').map(target => target.id)
-  return authoredRoutes(scene, edition).map(({ id, title, expected, checkpoints, hideStructures = [], showStructures = [] }) => {
+  return authoredRoutes(scene, edition).map(({ id, title, expected, checkpoints, hideStructures = [], showStructures = [], blockedBy }) => {
     const invisible = [...new Set([...initiallyHidden.filter(id => !showStructures.includes(id)), ...hideStructures])].sort()
     const key = invisible.join('|')
     let validator = routesByVisibility.get(key)
@@ -198,7 +199,12 @@ function checkRoutes(asset: WorldScenarioAsset, scene: SceneId, edition: SceneEd
       routesByVisibility.set(key, validator)
     }
     const result = validator(checkpoints)
-    const passes = expected === 'open' ? result.valid : !result.valid && result.failure?.reason === 'blocked'
+    const stoppedBy = result.failure?.brickId
+    const expectedBlock = !blockedBy || asset.plan.structures?.some(
+      structure => structure.id === blockedBy && stoppedBy !== undefined && structure.brickIds.includes(stoppedBy),
+    )
+    const passes = expected === 'open' ? result.valid
+      : Boolean(!result.valid && result.failure?.reason === 'blocked' && expectedBlock)
     return { id, title, expected, passes, ...result }
   })
 }
