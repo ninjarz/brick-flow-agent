@@ -585,7 +585,8 @@ const buildBaihuRidge = () => {
   s.wallX2(44, 52, -6, 0, 4, std2('tan'))
   s.wallX1(44, 52, -4, 0, 2, std1('gray'))
   s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, -12, 0) // 8x4 seated 100% on X[44,52] Z[-12,-8]!
-  s.place('hogwarts-ldraw-38317', 'lego-72', 46, 6.0, -8, 0)
+  s.place('slope-2x2', 'gray', 46, 6.0, -8, 0)
+  s.place('slope-2x2', 'tan', 48, 6.0, -8, 0)
   s.place('slope-2x2', 'gray', 44, 4.8, -6, 0)
   s.place('slope-2x2', 'tan', 48, 4.8, -6, 0)
 
@@ -867,13 +868,9 @@ const buildFlamingMountainRidge = (key: string, z0: number, z1: number) => {
   s.wallX2(-14, -10, z0 + 30, 0, 6, flame2)
   s.wallX2(-6, -2, z0 + 30, 0, 6, flame2)
 
-  // Tier 2 (y = 7.2..10.8): Core spine rises 3 more layers (X[-10,-6]), flanked by red/orange slopes on 6082 flat tops!
+  // Tier 2 (y = 7.2..10.8): Core spine rises 3 more layers (X[-10,-6]) flanked cleanly by 6082 rock panels!
   s.wallZ2(-10, z0 + 2, z1 - 2, 7.2, 3, (z, layer, len) => flame2(z, layer + 2, len))
   s.wallZ2(-8, z0 + 2, z1 - 2, 7.2, 3, (z, layer, len) => flame2(z + 1, layer + 3, len))
-  for (let z = z0 + 2; z + 2 <= z1 - 2; z += 4) {
-    s.place('slope-2x2', z % 8 === 0 ? 'red' : 'orange', -12, 7.2, z, 3)
-    s.place('slope-2x2', z % 8 === 0 ? 'orange' : 'red', -6, 7.2, z, 1)
-  }
 
   // Tier 3 (y = 10.8..14.4): Centered 2x2 volcanic peaks & cones seated 100% on flat brick tops (ZERO slope collisions!)
   for (let z = z0 + 2; z + 2 <= z1 - 2; z += 4) {
@@ -882,7 +879,7 @@ const buildFlamingMountainRidge = (key: string, z0: number, z1: number) => {
     s.place('round-1x1-plate', 'yellow', -10, 10.8, z + 2, 0)
     s.place('round-1x1-plate', 'red', -7, 10.8, z + 2, 0)
     if (z + 4 <= z1 - 2) {
-      s.place('hogwarts-ldraw-64647', 'lego-57', -8, 10.8, z + 2, 0)
+      s.place('round-1x1-plate', 'orange', -8, 10.8, z + 2, 0)
     }
   }
 
@@ -1906,7 +1903,11 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         zh ? '结局 · 师徒离散' : 'Ending · Fellowship Scattered',
         zh ? '失了孙悟空同行，八戒与沙僧虽护着唐僧走到火焰山脚，却面对烈焰高墙束手无策，西行之路就此止步。' : 'Without Sun Wukong, the pilgrims reach the foot of Flaming Mountain only to find the blazing pass insurmountable.',
       )),
-      g.outcome('xy-m7-outcome', 'xy-ending-scattered', { lock: true, haltCampaign: true }),
+      g.outcome('xy-m7-outcome', 'xy-ending-scattered', {
+        title: zh ? '结局 · 师徒离散' : 'Ending · Fellowship Scattered',
+        lock: true,
+        haltCampaign: true,
+      }),
     )
     g.link(g.port(m7Check, 'else'), m8)
 
@@ -2036,7 +2037,11 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         zh ? '结局 · 断绝火根·师徒圆满' : 'Ending · Flame Root Extinguished',
         zh ? '孙悟空连扇四十九扇断绝火焰山火根，牛魔王夫妇释怀皈依，师徒五人全员齐整，迎着甘霖踏上西去大道。' : 'Forty-nine sweeps extinguish the root of flame forever. The Bull King and Iron Fan make peace, and all five pilgrims walk west beneath gentle rain.',
       )),
-      g.outcome('xy-m12-root-end', 'xy-ending-root-extinguished', { lock: true, haltCampaign: true }),
+      g.outcome('xy-m12-root-end', 'xy-ending-root-extinguished', {
+        title: zh ? '结局 · 断绝火根·师徒圆满' : 'Ending · Flame Root Extinguished',
+        lock: true,
+        haltCampaign: true,
+      }),
     )
 
     g.chain(
@@ -2045,7 +2050,11 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         zh ? '结局 · 师徒齐心过火焰山' : 'Ending · Across Flaming Mountain Together',
         zh ? '火焰山烈焰熄灭，甘霖洒满山口。取经师徒整顿行囊，沿西去大道继续踏上求法征程。' : 'The flames subside beneath cooling rain, and the pilgrims step onto the Great Road West to continue their quest.',
       )),
-      g.outcome('xy-m12-united-end', 'xy-ending-united', { lock: true, haltCampaign: true }),
+      g.outcome('xy-m12-united-end', 'xy-ending-united', {
+        title: zh ? '结局 · 师徒齐心过火焰山' : 'Ending · Across Flaming Mountain Together',
+        lock: true,
+        haltCampaign: true,
+      }),
     )
 
     return g.build()
@@ -2074,7 +2083,11 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         zh ? '结局 · 取经中断' : 'Ending · Pilgrimage Halted',
         zh ? '暗中护法的神力已经耗尽，唐三藏力竭倒地，西天取经之路就此中断。' : 'With the hidden guardians’ strength exhausted, Tang Sanzang can go no further and the pilgrimage ends.',
       )),
-      g.outcome('xy-g1-halted', 'xy-ending-halted', { lock: true, haltCampaign: true }),
+      g.outcome('xy-g1-halted', 'xy-ending-halted', {
+        title: zh ? '结局 · 取经中断' : 'Ending · Pilgrimage Halted',
+        lock: true,
+        haltCampaign: true,
+      }),
     )
     const protect = g.chain(
       g.port(spent, 'else'),

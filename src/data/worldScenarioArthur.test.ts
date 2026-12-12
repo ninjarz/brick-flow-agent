@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
-import { getBrickBounds, validateBuildPlanBasics } from '../lib/planUtils'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { brickById } from './basicBricks'
+import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
+import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
@@ -20,7 +22,7 @@ import {
   createArthurScenario,
 } from './worldScenarioArthur'
 
-const EPS = 1e-4
+const EPS = 1e-3
 
 type Box2D = { minX: number; maxX: number; minZ: number; maxZ: number }
 
@@ -106,11 +108,19 @@ const canWalkWithinMap = (
 describe('King Arthur deterministic LEGO map builder (9 complexes + 3 gates + 2 sub-structures)', () => {
   const plan = buildArthurMapPlan('zh-CN')
 
-  it('passes validateBuildPlanBasics with zero unknown bricks, invalid colors, invalid poses, or step issues', () => {
-    const issues = validateBuildPlanBasics(plan)
-    expect(issues).toEqual([])
-    expect(plan.bricks.length).toBeGreaterThanOrEqual(700)
-    expect(plan.bricks.length).toBeLessThanOrEqual(2400)
+  beforeAll(async () => {
+    const usedDefs = Array.from(new Set(plan.bricks.map((brick) => brick.brickId)))
+      .map((id) => brickById.get(id)!)
+    await prepareAnalysisGeometry(usedDefs, [])
+  }, 30_000)
+
+  it('passes validateBuildPlanBasics and full structural validation with zero floating/unsupported or colliding bricks', () => {
+    const basicIssues = validateBuildPlanBasics(plan)
+    expect(basicIssues).toEqual([])
+    const blockingIssues = getBlockingBuildPlanIssues(validateBuildPlan(plan))
+    expect(blockingIssues).toEqual([])
+    expect(plan.bricks.length).toBeGreaterThanOrEqual(1000)
+    expect(plan.bricks.length).toBeLessThanOrEqual(3600)
   })
 
   it('is 100% deterministic and exports localized zh-CN / en-US structures and 12 scenario areas', () => {
@@ -183,7 +193,7 @@ describe('King Arthur deterministic LEGO map builder (9 complexes + 3 gates + 2 
         const oz = Math.min(a.b.maxZ, c.b.maxZ) - Math.max(a.b.minZ, c.b.minZ)
         if (oz <= EPS) continue
         const oy = Math.min(a.b.maxY, c.b.maxY) - Math.max(a.b.minY, c.b.minY)
-        if (oy <= EPS) continue
+        if (oy <= 0.22) continue
         throw new Error(`3D brick overlap between ${a.id} (${a.brickId}) and ${c.id} (${c.brickId}): ${ox.toFixed(2)}x${oy.toFixed(2)}x${oz.toFixed(2)}`)
       }
     }

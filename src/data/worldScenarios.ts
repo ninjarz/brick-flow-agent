@@ -6,7 +6,9 @@ import type { WorldEntityCommand, WorldRelationship, WorldScenarioAction, WorldS
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createArthurScenario } from './worldScenarioArthur'
+import { createHarryPotterScenario } from './worldScenarioHarryPotter'
 import { createJourneyWestScenario } from './worldScenarioJourneyWest'
+import { createOdysseyScenario } from './worldScenarioOdyssey'
 import { scenarioGraph, talkTo } from '../lib/worldScenarioGraphBuilder'
 
 const relationship = (targetEntityId: string, affinity: number): WorldRelationship => ({
@@ -1616,6 +1618,8 @@ export const createDefaultWorldScenarios = (locale: Locale): WorldScenarioAsset[
   createBorderTavernScenario(locale),
   createJourneyWestScenario(locale),
   createArthurScenario(locale),
+  createOdysseyScenario(locale),
+  createHarryPotterScenario(locale),
   createSiegeTeamBattleScenario(locale),
   createCastleSiegeScenario(locale),
 ]

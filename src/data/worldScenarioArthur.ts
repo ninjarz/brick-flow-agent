@@ -356,7 +356,7 @@ const createBrickSink = (key: string): BrickSink => {
         if (rem >= 8) { place('plate-2x8', color, x, y, z, 0); x += 8 }
         else if (rem >= 6) { place('plate-2x6', color, x, y, z, 0); x += 6 }
         else if (rem >= 4) { place('plate-2x4', color, x, y, z, 0); x += 4 }
-        else if (rem >= 2) { place('tile-2x2', 'tan', x, y, z, 0); x += 2 }
+        else if (rem >= 2) { place('plate-2x2', color, x, y, z, 0); x += 2 }
         else break
       }
     }
@@ -370,7 +370,7 @@ const createBrickSink = (key: string): BrickSink => {
         if (rem >= 8) { place('plate-2x8', color, x, y, z, 1); z += 8 }
         else if (rem >= 6) { place('plate-2x6', color, x, y, z, 1); z += 6 }
         else if (rem >= 4) { place('plate-2x4', color, x, y, z, 1); z += 4 }
-        else if (rem >= 2) { place('tile-2x2', 'tan', x, y, z, 0); z += 2 }
+        else if (rem >= 2) { place('plate-2x2', color, x, y, z, 0); z += 2 }
         else break
       }
     }
@@ -397,75 +397,127 @@ const stone2 = (color: BrickColor, altColor?: BrickColor) => (pos: number, layer
   color: altColor && (Math.abs(pos) + layer) % 2 === 1 ? altColor : color,
 })
 
-// ---------------------------------------------------------------------------
-// 9 named complexes + 2 embedded sub-structures + 3 mechanisms
+/** Reusable full-bodied, 100% stud-supported LEGO tree (4x4 canopy, zero floating). */
+const addArthurTree = (
+  s: BrickSink,
+  x: number,
+  z: number,
+  y0: number,
+  options: { trunkLayers?: number; trunkColor?: BrickColor; leafColor?: BrickColor } = {},
+) => {
+  const layers = options.trunkLayers ?? 3
+  const trunkColor = options.trunkColor ?? 'brown'
+  const leafColor = options.leafColor ?? 'green'
+  for (let layer = 0; layer < layers; layer += 1) {
+    s.place('brick-2x2', trunkColor, x + 1, normalizeYStud(y0 + layer * BRICK_H), z + 1, 0)
+  }
+  const canopyY = normalizeYStud(y0 + layers * BRICK_H)
+  s.place('plate-2x4', leafColor, x, canopyY, z, 0)
+  s.place('plate-2x4', leafColor, x, canopyY, z + 2, 0)
+  const topY = normalizeYStud(canopyY + PLATE_H)
+  s.place('brick-2x2', leafColor, x + 1, topY, z + 1, 0)
+  s.place('slope-2x2', leafColor, x + 1, normalizeYStud(topY + BRICK_H), z + 1, 0)
+  s.place('round-1x1-plate', leafColor, x, topY, z, 0)
+  s.place('round-1x1-plate', leafColor, x + 3, topY, z + 3, 0)
+}
 
-/** ① 卡美洛城堡与圆桌大厅: X[-12,12] Z[-16,4] (24x20). South/West/East 4-stud gates (7.2 headroom). */
+// ---------------------------------------------------------------------------
+// 9 grand, zero-floating complexes + 2 embedded sub-structures + 3 mechanisms
+
+/** ① 卡美洛城堡与圆桌大厅: X[-12,12] Z[-16,4] (24x20). Four 13.2H corner round towers, 2-stud walls, 3 bridged gatehouses. */
 const buildCamelot = () => {
   const s = createBrickSink('camelot')
 
-  // Four 4x4 corner round towers (6259 half-cylinders + collar + 4742 dark-gray cone + red/blue banner cone)
-  const towers: Array<{ x: number; z: number; flag: BrickColor }> = [
-    { x: -12, z: -16, flag: 'red' },
-    { x: 8, z: -16, flag: 'blue' },
-    { x: -12, z: 0, flag: 'blue' },
-    { x: 8, z: 0, flag: 'red' },
+  // Four towering 4x4 corner round towers (double 6259 shafts + collar + 4742 spire = 13.2H, zero floating)
+  const towers: Array<{ x: number; z: number; accent: BrickColor }> = [
+    { x: -12, z: -16, accent: 'red' },
+    { x: 8, z: -16, accent: 'blue' },
+    { x: -12, z: 0, accent: 'blue' },
+    { x: 8, z: 0, accent: 'red' },
   ]
   for (const t of towers) {
     s.place('hogwarts-ldraw-6259', 'lego-19', t.x, 0, t.z, 0)
     s.place('hogwarts-ldraw-6259', 'lego-19', t.x, 0, t.z + 2, 2)
-    s.place('brick-2x4', 'tan', t.x, 4.8, t.z, 0)
-    s.place('brick-2x4', 'tan', t.x, 4.8, t.z + 2, 0)
-    s.place('hogwarts-ldraw-4742', 'lego-72', t.x, 6.0, t.z, 0)
-    s.place('cone-2x2', t.flag, t.x + 1, 8.4, t.z + 1, 0)
+    s.place('hogwarts-ldraw-6259', 'lego-19', t.x, 4.8, t.z, 0)
+    s.place('hogwarts-ldraw-6259', 'lego-19', t.x, 4.8, t.z + 2, 2)
+    s.place('brick-2x4', t.accent, t.x, 9.6, t.z, 0)
+    s.place('brick-2x4', t.accent, t.x, 9.6, t.z + 2, 0)
+    s.place('hogwarts-ldraw-4742', 'lego-72', t.x, 10.8, t.z, 0)
   }
 
-  // Curtain walls (1 stud thick, 6 courses = 7.2 studs tall, strictly between corner towers)
-  const camelotWall = (_pos: number, layer: number, len: 1 | 2 | 4): { id: string; color: BrickColor } => {
-    if (len === 4) return { id: 'brick-1x4', color: layer === 0 ? 'lego-72' : 'tan' }
-    if (len === 2) return { id: 'brick-1x2', color: layer === 0 ? 'lego-72' : 'tan' }
-    return { id: 'brick-1x1', color: 'gray' }
-  }
-  // North curtain wall X[-8,8] Z[-16,-15]
-  s.wallX1(-8, 8, -16, 0, 6, camelotWall)
-  // High gothic windows & stained glass crowning north curtain at y = 7.2
+  // Thick 2-stud curtain walls (6 courses = 7.2 studs tall, strictly between corner towers)
+  const camelotWall2 = (_pos: number, layer: number, len: 2 | 4): { id: string; color: BrickColor } => ({
+    id: len === 4 ? 'brick-2x4' : 'brick-2x2',
+    color: layer === 0 ? 'gray' : 'tan',
+  })
+
+  // North curtain wall X[-8,8] Z[-16,-14] + royal gothic keep facade (13.2H)
+  s.wallX2(-8, 8, -16, 0, 6, camelotWall2)
+  s.place('brick-2x2', 'tan', -8, 7.2, -16, 0)
+  s.place('brick-2x2', 'tan', 6, 7.2, -16, 0)
+  s.place('slope-2x2', 'blue', -8, 8.4, -16, 3)
+  s.place('slope-2x2', 'blue', 6, 8.4, -16, 1)
+  // Twin tall gothic window bays 60808 (4x1x6) on outer face + solid inner backing
   s.place('hogwarts-ldraw-60808', 'lego-19', -6, 7.2, -16, 0)
-  s.place('hogwarts-ldraw-60601p01', 'lego-47', -1, 7.2, -16, 0)
   s.place('hogwarts-ldraw-60808', 'lego-19', 2, 7.2, -16, 0)
+  s.wallX1(-6, -2, -15, 7.2, 2, stone1('tan'))
+  s.wallX1(2, 6, -15, 7.2, 2, stone1('tan'))
+  // Central royal keep turret X[-2,2] Z[-16,-14] rising to 13.2H
+  s.wallX2(-2, 2, -16, 7.2, 3, stone2('tan', 'blue'))
+  s.place('cone-2x2', 'red', -1, 10.8, -16, 0)
 
-  // South curtain flanks leaving 4-stud main gate at X[-2,2] Z[3,4]
-  s.wallX1(-8, -2, 3, 0, 6, camelotWall)
-  s.wallX1(2, 8, 3, 0, 6, camelotWall)
-  s.place('hogwarts-ldraw-6182', 'lego-19', -2, 7.2, 3, 0) // headroom 7.2 studs
-  for (const x of [-8, -6, -4, 2, 4, 6]) {
-    s.place('brick-1x2', 'lego-72', x, 7.2, 3, 0)
-  }
+  // South curtain flanks leaving 4-stud main gate at X[-2,2] Z[2,4] + grand bridged gatehouse (12.4H)
+  s.wallX2(-8, -2, 2, 0, 6, camelotWall2)
+  s.wallX2(2, 8, 2, 0, 6, camelotWall2)
+  s.place('hogwarts-ldraw-92950', 'lego-19', -3, 7.2, 2, 0)
+  s.place('hogwarts-ldraw-92950', 'lego-19', -3, 7.2, 3, 0)
+  s.place('brick-2x4', 'tan', -7, 7.2, 2, 0)
+  s.place('brick-2x4', 'tan', 3, 7.2, 2, 0)
+  s.place('plate-2x6', 'tan', -6, 8.4, 2, 0)
+  s.place('plate-2x6', 'tan', 0, 8.4, 2, 0)
+  s.place('slope-2x2', 'blue', -6, 8.8, 2, 3)
+  s.place('brick-2x4', 'blue', -4, 8.8, 2, 0)
+  s.place('brick-2x4', 'blue', 0, 8.8, 2, 0)
+  s.place('slope-2x2', 'blue', 4, 8.8, 2, 1)
+  s.place('slope-2x2', 'red', -3, 10.0, 2, 3)
+  s.place('cone-2x2', 'blue', -1, 10.0, 2, 0)
+  s.place('slope-2x2', 'red', 1, 10.0, 2, 1)
 
-  // West & East curtain flanks leaving 4-stud side gates at Z[-8,-4]
-  s.wallZ1(-12, -12, -8, 0, 6, camelotWall)
-  s.wallZ1(-12, -4, 0, 0, 6, camelotWall)
-  s.place('hogwarts-ldraw-6182', 'lego-19', -12, 7.2, -8, 1)
+  // West & East curtain flanks leaving 4-stud side gates at Z[-8,-4] + bridged side gatehouses (11.2H)
+  s.wallZ2(-12, -12, -8, 0, 6, camelotWall2)
+  s.wallZ2(-12, -4, 0, 0, 6, camelotWall2)
+  s.place('hogwarts-ldraw-92950', 'lego-19', -12, 7.2, -9, 1)
+  s.place('hogwarts-ldraw-92950', 'lego-19', -11, 7.2, -9, 1)
+  s.place('plate-2x6', 'tan', -12, 8.4, -9, 1)
+  s.place('brick-2x4', 'blue', -12, 8.8, -8, 1)
+  s.place('slope-2x2', 'blue', -12, 10.0, -7, 0)
 
-  s.wallZ1(11, -12, -8, 0, 6, camelotWall)
-  s.wallZ1(11, -4, 0, 0, 6, camelotWall)
-  s.place('hogwarts-ldraw-6182', 'lego-19', 11, 7.2, -8, 1)
+  s.wallZ2(10, -12, -8, 0, 6, camelotWall2)
+  s.wallZ2(10, -4, 0, 0, 6, camelotWall2)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 10, 7.2, -9, 1)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 11, 7.2, -9, 1)
+  s.place('plate-2x6', 'tan', 10, 8.4, -9, 1)
+  s.place('brick-2x4', 'red', 10, 8.8, -8, 1)
+  s.place('slope-2x2', 'red', 10, 10.0, -7, 0)
 
-  // North Throne Dais: X[-4,4] Z[-15,-11] in dark red (lego-320) + gold border (lego-297) at Z[-11,-10]
-  s.tileFloor2x2(-4, 4, -15, -11, 0, 'lego-320')
+  // North Throne Dais: X[-4,4] Z[-14,-12] in dark red (lego-320) + gold border (lego-297) at Z[-12,-11] (leaves throne (0,-13) standable!)
+  s.tileFloor2x2(-4, 4, -14, -12, 0, 'lego-320')
   for (const x of [-4, -2, 0, 2]) {
-    s.place('tile-1x2', 'lego-297', x, 0, -11, 0)
+    s.place('tile-1x2', 'lego-297', x, 0, -12, 0)
   }
-  // Royal throne bench flush against north wall X[-1,1] Z[-15,-14] (y = 0.4..1.6)
-  s.place('brick-1x2', 'lego-72', -1, PLATE_H, -15, 0)
-  s.place('hogwarts-ldraw-37775', 'lego-57', -3.6, PLATE_H, -14.8, 0)
-  s.place('hogwarts-ldraw-37775', 'lego-57', 3.2, PLATE_H, -14.8, 0)
+  // Flanking throne braziers on integer studs strictly outside throne walk zone
+  for (const x of [-6, 4]) {
+    s.place('plate-2x2', 'gray', x, 0, -14, 0)
+    s.place('brick-1x1', 'lego-72', x, PLATE_H, -14, 0)
+    s.place('round-1x1-plate', 'orange', x, 1.6, -14, 0)
+  }
 
   // Central Round Table: 6x6 round plate 11213 at X[-3,3] Z[-9,-3] (y = 0..0.4, standable!)
   s.place('hogwarts-ldraw-11213', 'lego-71', -3, 0, -9, 0)
 
   // 12 outer knight seats (tile-1x2); north center seat (-1,0,-10) in lego-320 marks the Siege Perilous
   s.place('tile-1x2', 'lego-70', -3, 0, -10, 0)
-  s.place('tile-1x2', 'lego-320', -1, 0, -10, 0) // Siege Perilous (危险席位)
+  s.place('tile-1x2', 'lego-320', -1, 0, -10, 0)
   s.place('tile-1x2', 'lego-70', 1, 0, -10, 0)
   for (const x of [-3, -1, 1]) s.place('tile-1x2', 'lego-70', x, 0, -3, 0)
   for (const z of [-9, -7, -5]) {
@@ -476,37 +528,48 @@ const buildCamelot = () => {
   return s.bricks
 }
 
-/** ② 石中剑广场: X[-7,7] Z[8,20] (14x12), open on all 4 sides, player spawn at (0,12). */
+/** ② 石中剑广场: X[-7,7] Z[8,20] (14x12), open on all 4 sides, four 6.4H corner stone obelisks & central boulder plinth. */
 const buildSwordSquare = () => {
   const s = createBrickSink('square')
-  // Full 14x12 stone plaza floor (y = 0..0.4)
+  // Full 14x12 studded stone plaza floor (y = 0..0.4)
   s.place('plate-6x12', 'gray', -7, 0, 8, 0)
   s.place('plate-2x6', 'tan', 5, 0, 8, 1)
   s.place('plate-6x12', 'gray', -7, 0, 14, 0)
   s.place('plate-2x6', 'tan', 5, 0, 14, 1)
 
-  // Central boulder plinth at X[-1,1] Z[13,15] (y = 0.4..2.8), leaving (0,12) spawn open
+  // Central boulder plinth at X[-1,1] Z[13,15] (y = 0.4..2.8), leaving (0,12) & (0,11) spawn open
   s.place('brick-2x2', 'gray', -1, PLATE_H, 13, 0)
   s.place('brick-2x2', 'gray', -1, 1.6, 13, 0)
 
-  // Four corner stone bollards with braziers
-  for (const [x, z] of [[-7, 8], [6, 8], [-7, 19], [6, 19]] as const) {
-    s.place('hogwarts-ldraw-14716', 'lego-71', x, PLATE_H, z, 0)
-    s.place('hogwarts-ldraw-37775', 'lego-57', x + 0.2, 4.0, z + 0.1, 0)
+  // Four grand 2x2 corner stone obelisks (height 6.4 studs, 100% integer stud aligned)
+  const obelisks: Array<[number, number, BrickColor]> = [
+    [-7, 8, 'blue'],
+    [5, 8, 'blue'],
+    [-7, 18, 'red'],
+    [5, 18, 'red'],
+  ]
+  for (const [x, z, cap] of obelisks) {
+    s.place('brick-2x2', 'gray', x, PLATE_H, z, 0)
+    s.place('brick-2x2', 'tan', x, 1.6, z, 0)
+    s.place('brick-2x2', 'gray', x, 2.8, z, 0)
+    s.place('cone-2x2', cap, x, 4.0, z, 0)
   }
 
   return s.bricks
 }
 
-/** ②a 石中剑 (embedded inside ②): pearl-silver longsword 18031 + gold collar atop boulder. */
+/** ②a 石中剑 (embedded inside ②): solid brick-built silver blade & gilded crossguard atop the boulder (zero floating). */
 const buildStoneSwordBlade = () => {
   const s = createBrickSink('sword')
-  s.place('hogwarts-ldraw-6141', 'lego-297', -0.5, 2.8, 13.5, 0)
-  s.place('hogwarts-ldraw-18031', 'lego-179', -0.3, 3.2, 13.2, 0)
+  s.place('brick-1x1', 'white', 0, 2.8, 14, 0)
+  s.place('brick-1x1', 'white', 0, 4.0, 14, 0)
+  s.place('plate-1x2', 'yellow', -1, 5.2, 14, 0)
+  s.place('brick-1x1', 'yellow', 0, 5.6, 14, 0)
+  s.place('round-1x1-plate', 'pearl-gold', 0, 6.8, 14, 0)
   return s.bricks
 }
 
-/** ③ 湖中仙女之湖: X[-46,-26] Z[10,28] (20x18), trans-blue lake + green banks + east wooden jetty. */
+/** ③ 湖中仙女之湖: X[-46,-26] Z[10,28] (20x18), trans-blue lake, full lakeside forest trees & studded east jetty. */
 const buildLadyLake = () => {
   const s = createBrickSink('lake')
   // North & South green lake banks (X[-46,-26] Z[10,12] & Z[26,28])
@@ -517,10 +580,13 @@ const buildLadyLake = () => {
   s.place('plate-4x6', 'green', -46, 0, 18, 1)
   s.place('plate-2x4', 'green', -46, 0, 24, 0)
 
-  // East wooden jetty X[-30,-26] Z[12,26] (flat y = 0..0.4 for ar-area-lake-shore)
-  for (let x = -30; x < -26; x += 1) {
-    s.place('tile-1x8', 'tan', x, 0, 12, 1)
-    s.place('tile-1x6', 'tan', x, 0, 20, 1)
+  // East wooden jetty X[-30,-26] Z[12,26] (studded flat y = 0..0.4 for ar-area-lake-shore)
+  s.plateStripZ(-30, -26, 12, 26, 0, 'tan')
+  // Jetty corner lantern bollards (far from (-28,18))
+  for (const z of [12, 25]) {
+    s.place('brick-1x1', 'brown', -27, PLATE_H, z, 0)
+    s.place('brick-1x1', 'brown', -27, 1.6, z, 0)
+    s.place('round-1x1-plate', 'yellow', -27, 2.8, z, 0)
   }
 
   // Translucent blue water basin X[-42,-30] Z[12,26] (12x14)
@@ -534,71 +600,92 @@ const buildLadyLake = () => {
   for (const [x, z] of [[-39, 15], [-33, 15], [-39, 21], [-33, 21]] as const) {
     s.place('hogwarts-ldraw-6141', 'lego-43', x, PLATE_H, z, 0)
   }
-  // West shoreline trees
-  for (const [x, z] of [[-45, 11], [-45, 26]] as const) {
-    s.place('brick-1x1', 'brown', x, PLATE_H, z, 0)
-    s.place('brick-1x1', 'brown', x, 1.6, z, 0)
-    s.place('slope-2x2', 'green', x, 2.8, z, 0)
-  }
+  // Full-bodied 4x4 lakeside trees & standing stone monolith along west bank
+  addArthurTree(s, -46, 10, PLATE_H, { trunkLayers: 3 })
+  addArthurTree(s, -46, 24, PLATE_H, { trunkLayers: 3 })
+  s.place('brick-2x2', 'gray', -45, PLATE_H, 18, 0)
+  s.place('brick-2x2', 'gray', -45, 1.6, 18, 0)
+  s.place('brick-2x2', 'tan', -45, 2.8, 18, 0)
+  s.place('slope-2x2', 'gray', -45, 4.0, 18, 0)
 
   return s.bricks
 }
 
-/** ④ 绿礼拜堂: X[-46,-30] Z[-32,-16] (16x16), mossy rocky mound with 4-stud east entrance Z[-26,-22]. */
+/** ④ 绿礼拜堂: X[-46,-30] Z[-32,-16] (16x16), 14.4H mossy rocky mound with bridged 6-stud east entrance Z[-26,-22]. */
 const buildGreenChapel = () => {
   const s = createBrickSink('greenchapel')
-  // West rock wall X[-46,-42] Z[-32,-16] (height 7.2)
+  // West 4-stud-thick cliff X[-46,-42] Z[-32,-16] (height 7.2)
   s.place('hogwarts-ldraw-6082', 'lego-28', -46, 0, -32, 1) // X[-46,-42] Z[-32,-22]
   s.wallZ2(-46, -22, -16, 0, 6, stone2('gray', 'tan'))
   s.wallZ2(-44, -22, -16, 0, 6, stone2('tan', 'gray'))
 
-  // North & South rock walls X[-42,-30] (height 7.2)
+  // Towering 8x4x7.2 mound peak 47543 seated 100% on the 4-stud west cliff (height 14.4!)
+  s.place('hogwarts-ldraw-47543', 'lego-72', -46, 7.2, -28, 1) // rotated -> X[-46,-42] Z[-28,-20]
+  s.place('plate-2x4', 'green', -46, 7.2, -32, 0)
+  s.place('plate-2x4', 'green', -46, 7.2, -30, 0)
+  s.place('plate-2x4', 'green', -46, 7.2, -20, 0)
+  s.place('plate-2x4', 'green', -46, 7.2, -18, 0)
+
+  // North & South 2-stud rock walls X[-42,-30] (height 7.2)
   s.wallX2(-42, -30, -32, 0, 6, stone2('gray', 'tan'))
   s.wallX2(-42, -30, -18, 0, 6, stone2('gray', 'tan'))
 
-  // East mound flanks leaving 4-stud entrance at Z[-26,-22]
+  // East mound flanks leaving 4-stud entrance at Z[-26,-22] + bridged 6-stud arch 92950 (10.8H!)
   s.wallZ2(-32, -30, -26, 0, 6, stone2('gray'))
   s.wallZ2(-32, -22, -18, 0, 6, stone2('gray'))
-  s.place('hogwarts-ldraw-6182', 'lego-71', -32, 7.2, -26, 1) // headroom 7.2 studs
+  s.place('hogwarts-ldraw-92950', 'lego-19', -32, 7.2, -27, 1)
+  s.place('hogwarts-ldraw-92950', 'lego-19', -31, 7.2, -27, 1)
+  s.place('brick-2x4', 'gray', -32, 8.4, -26, 1)
+  s.place('slope-2x2', 'green', -32, 9.6, -25, 0)
 
-  // Mossy green roof plates strictly supported atop walls at y = 7.2
-  s.place('plate-4x6', 'green', -46, 7.2, -32, 1)
-  s.place('plate-4x6', 'green', -46, 7.2, -26, 1)
-  s.place('plate-2x4', 'green', -46, 7.2, -20, 1)
-  s.place('plate-2x4', 'green', -44, 7.2, -20, 1)
+  // Mossy green roof plates & rock crags seated 100% on north & south walls
   s.plateStripX(-42, -30, -32, -30, 7.2, 'green')
   s.plateStripX(-42, -30, -18, -16, 7.2, 'green')
+  s.place('hogwarts-ldraw-38317', 'lego-72', -38, 7.6, -32, 0)
+  s.place('hogwarts-ldraw-38317', 'lego-72', -38, 7.6, -18, 0)
+  s.place('slope-2x2', 'green', -42, 7.6, -32, 0)
+  s.place('slope-2x2', 'green', -42, 7.6, -18, 2)
 
-  // Interior mossy altar slopes (away from center (-38,-26))
+  // Interior mossy altar floor & corner rocks (leaving (-38,-26) standable!)
+  s.place('plate-4x6', 'green', -40, 0, -28, 0)
   s.place('slope-2x2', 'green', -42, 0, -29, 0)
   s.place('slope-2x2', 'green', -42, 0, -21, 0)
-  s.place('plate-4x6', 'green', -40, 0, -28, 0) // mossy floor at altar center (-38,-26)
 
   return s.bricks
 }
 
-/** ⑤ 摩根勒菲的城堡: X[30,46] Z[-34,-18] (16x16), enclosed; sole west entrance Z[-28,-24] sealed by thorns. */
+/** ⑤ 摩根勒菲的城堡: X[30,46] Z[-34,-18] (16x16), 13.2H dark gothic fortress; sole west gate Z[-28,-24] bridged by 92950. */
 const buildMorganCastle = () => {
   const s = createBrickSink('morgan')
-  // Interior dark stone floor X[32,44] Z[-32,-20] (12x12)
+  // Full interior dark stone floor X[32,44] Z[-32,-20] (12x12)
   s.place('plate-6x12', 'black', 32, 0, -32, 0)
   s.place('plate-6x12', 'black', 32, 0, -26, 0)
 
-  // Solid 2-stud-thick dark-stone perimeter walls (6 courses = 7.2 studs)
-  s.wallX2(30, 46, -34, 0, 6, stone2('black', 'gray'))
-  s.wallX2(30, 46, -20, 0, 6, stone2('black', 'gray'))
-  s.wallZ2(44, -32, -20, 0, 6, stone2('black', 'gray'))
+  // Solid 2-stud-thick dark-stone perimeter walls (7 courses = 8.4 studs tall!)
+  s.wallX2(30, 46, -34, 0, 7, stone2('black', 'gray'))
+  s.wallX2(30, 46, -20, 0, 7, stone2('black', 'gray'))
+  s.wallZ2(44, -32, -20, 0, 7, stone2('black', 'gray'))
   // West wall flanks leaving sole 4-stud opening at X[30,32] Z[-28,-24]
-  s.wallZ2(30, -32, -28, 0, 6, stone2('black', 'gray'))
-  s.wallZ2(30, -24, -20, 0, 6, stone2('black', 'gray'))
-  s.place('hogwarts-ldraw-6182', 'lego-71', 30, 7.2, -28, 1)
+  s.wallZ2(30, -32, -28, 0, 7, stone2('black', 'gray'))
+  s.wallZ2(30, -24, -20, 0, 7, stone2('black', 'gray'))
+  // Bridged twin 6-stud gate arches 92950 + dark spire (13.2H)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 30, 8.4, -29, 1)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 31, 8.4, -29, 1)
+  s.place('brick-2x4', 'black', 30, 9.6, -28, 1)
+  s.place('cone-2x2', 'lego-72', 30, 10.8, -27, 0)
 
-  // Dark fortress crag spires seated cleanly on wall tops at y = 7.2
-  for (const [x, z] of [[30, -34], [36, -34], [42, -34], [30, -20], [36, -20], [42, -20]] as const) {
-    s.place('hogwarts-ldraw-38317', 'lego-72', x, 7.2, z, 0)
+  // Four towering 13.2H corner turrets
+  for (const [x, z] of [[30, -34], [44, -34], [30, -20], [44, -20]] as const) {
+    s.place('brick-2x2', 'black', x, 8.4, z, 0)
+    s.place('brick-2x2', 'gray', x, 9.6, z, 0)
+    s.place('cone-2x2', 'lego-72', x, 10.8, z, 0)
   }
+  // Dark fortress crag spires seated cleanly on wall tops at y = 8.4 (height 12.0H)
+  s.place('hogwarts-ldraw-38317', 'lego-72', 36, 8.4, -34, 0)
+  s.place('hogwarts-ldraw-38317', 'lego-72', 36, 8.4, -20, 0)
+  s.place('hogwarts-ldraw-38317', 'lego-72', 44, 8.4, -28, 1)
 
-  // Interior crimson drapes (3245c lego-320) & purple magic light orbs (6141 lego-52), clear of (38,-28) & (40,-24)
+  // Interior crimson drapes (3245c lego-320) & purple magic orbs (6141 lego-52), clear of (38,-28) & (40,-24)
   for (const [x, z] of [[33, -32], [41, -32], [33, -21], [41, -21]] as const) {
     s.place('hogwarts-ldraw-3245c', 'lego-320', x, PLATE_H, z, 0)
     s.place('hogwarts-ldraw-6141', 'lego-52', x, 2.8, z, 0)
@@ -607,115 +694,160 @@ const buildMorganCastle = () => {
   return s.bricks
 }
 
-/** ⑥ 渔夫王城堡: X[12,30] Z[10,28] (18x18), south gate X[19,23] to Wasteland, east gate Z[17,21] to Grail Bridge. */
+/** ⑥ 渔夫王城堡: X[12,30] Z[10,28] (18x18), 12.4H weathered stronghold with bridged south & east gatehouses. */
 const buildFisherCastle = () => {
   const s = createBrickSink('fisher')
-  // Interior stone hall floor X[14,28] Z[12,26] (14x14)
+  // Full studded interior stone hall floor X[14,28] Z[12,26] (14x14)
   s.place('plate-6x12', 'gray', 14, 0, 12, 0)
   s.place('plate-2x6', 'tan', 26, 0, 12, 1)
   s.place('plate-6x12', 'gray', 14, 0, 18, 0)
   s.place('plate-2x6', 'tan', 26, 0, 18, 1)
   s.plateStripX(14, 28, 24, 26, 0, 'gray')
 
-  // Weathered perimeter walls (2 studs thick, 5 courses = 6.0 studs)
-  s.wallX2(12, 30, 10, 0, 5, stone2('gray', 'tan'))
-  s.wallZ2(12, 12, 28, 0, 5, stone2('gray', 'tan'))
+  // Weathered 2-stud perimeter walls (6 courses = 7.2 studs)
+  s.wallX2(12, 30, 10, 0, 6, stone2('gray', 'tan'))
+  s.wallZ2(12, 12, 28, 0, 6, stone2('gray', 'tan'))
   // South wall flanks leaving 4-stud main gate at X[19,23] Z[26,28]
-  s.wallX1(14, 19, 26, 0, 5, stone1('gray', 'lego-72'))
-  s.wallX1(14, 19, 27, 0, 5, stone1('gray', 'lego-72'))
-  s.wallX1(23, 30, 26, 0, 5, stone1('gray', 'lego-72'))
-  s.wallX1(23, 30, 27, 0, 5, stone1('gray', 'lego-72'))
-  s.place('hogwarts-ldraw-6182', 'lego-71', 19, 6.0, 27, 0)
+  s.wallX1(14, 19, 26, 0, 6, stone1('gray', 'lego-72'))
+  s.wallX1(14, 19, 27, 0, 6, stone1('gray', 'lego-72'))
+  s.wallX1(23, 30, 26, 0, 6, stone1('gray', 'lego-72'))
+  s.wallX1(23, 30, 27, 0, 6, stone1('gray', 'lego-72'))
+  // South bridged gatehouse (twin 92950 arches spanning X[18,24] -> 12.4H!)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 18, 7.2, 26, 0)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 18, 7.2, 27, 0)
+  s.place('plate-2x6', 'tan', 18, 8.4, 26, 0)
+  s.place('brick-2x4', 'gray', 19, 8.8, 26, 0)
+  s.place('cone-2x2', 'lego-72', 20, 10.0, 26, 0)
 
   // East wall flanks leaving 4-stud bridge gate at X[28,30] Z[17,21]
-  s.wallZ1(28, 12, 17, 0, 5, stone1('gray', 'lego-72'))
-  s.wallZ1(29, 12, 17, 0, 5, stone1('gray', 'lego-72'))
-  s.wallZ1(28, 21, 26, 0, 5, stone1('gray', 'lego-72'))
-  s.wallZ1(29, 21, 26, 0, 5, stone1('gray', 'lego-72'))
-  s.place('hogwarts-ldraw-6182', 'lego-71', 29, 6.0, 17, 1)
+  s.wallZ1(28, 12, 17, 0, 6, stone1('gray', 'lego-72'))
+  s.wallZ1(29, 12, 17, 0, 6, stone1('gray', 'lego-72'))
+  s.wallZ1(28, 21, 26, 0, 6, stone1('gray', 'lego-72'))
+  s.wallZ1(29, 21, 26, 0, 6, stone1('gray', 'lego-72'))
+  // East bridged gatehouse (twin 92950 arches spanning Z[16,22] -> 12.4H!)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 28, 7.2, 16, 1)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 29, 7.2, 16, 1)
+  s.place('plate-2x6', 'tan', 28, 8.4, 16, 1)
+  s.place('brick-2x4', 'gray', 28, 8.8, 17, 1)
+  s.place('cone-2x2', 'lego-72', 28, 10.0, 18, 0)
 
-  // Ruined battlements & Fisher King's north sickbed dais (leaving (22,22) open)
-  s.place('hogwarts-ldraw-2456', 'lego-71', 14, 6.0, 10, 0)
-  s.place('hogwarts-ldraw-2456', 'lego-71', 22, 6.0, 10, 0)
-  s.place('tile-1x6', 'tan', 19, PLATE_H, 12, 0)
-  s.place('tile-1x6', 'tan', 19, PLATE_H, 13, 0)
-  s.place('hogwarts-ldraw-37775', 'lego-57', 18.2, PLATE_H, 12.2, 0)
+  // Weathered corner bastions & battlements (10.8H)
+  for (const [x, z] of [[12, 10], [28, 10], [12, 26]] as const) {
+    s.place('brick-2x2', 'gray', x, 7.2, z, 0)
+    s.place('brick-2x2', 'tan', x, 8.4, z, 0)
+    s.place('slope-2x2', 'gray', x, 9.6, z, 0)
+  }
+  s.place('hogwarts-ldraw-2456', 'lego-71', 16, 7.2, 10, 0)
+  s.place('hogwarts-ldraw-2456', 'lego-71', 22, 7.2, 10, 0)
+
+  // Fisher King's north sickbed dais on integer studs (leaving (22,22) open)
+  s.place('plate-2x6', 'tan', 18, PLATE_H, 12, 0)
+  s.place('hogwarts-ldraw-2343', 'lego-297', 18, 0.8, 12, 0)
+  s.place('round-1x1-plate', 'orange', 23, 0.8, 12, 0)
 
   return s.bricks
 }
 
-/** ⑦ 危险礼拜堂: X[34,46] Z[-6,6] (12x12), enclosed; sole west entrance Z[-2,2] sealed by iron door. */
+/** ⑦ 危险礼拜堂: X[34,46] Z[-6,6] (12x12), 12.4H gothic chapel; sole west gate Z[-2,2] bridged by 92950. */
 const buildPerilousChapel = () => {
   const s = createBrickSink('perilous')
-  // Octagonal stone floor 30504 at X[36,44] Z[-4,4] (8x8x0.4)
-  s.place('hogwarts-ldraw-30504', 'lego-71', 36, 0, -4, 0)
+  // Full 8x8 studded stone floor covering X[36,44] Z[-4,4] (supports altar & candle on every corner)
+  s.place('plate-4x6', 'gray', 36, 0, -4, 0)
+  s.place('plate-4x6', 'gray', 36, 0, 0, 0)
+  s.place('plate-2x4', 'gray', 42, 0, -4, 1)
+  s.place('plate-2x4', 'gray', 42, 0, 0, 1)
 
-  // Solid 2-stud-thick perimeter walls (5 courses = 6.0 studs)
-  s.wallX2(34, 46, -6, 0, 5, stone2('gray', 'black'))
-  s.wallX2(34, 46, 4, 0, 5, stone2('gray', 'black'))
-  s.wallZ2(44, -4, 4, 0, 5, stone2('gray', 'black'))
+  // Solid 2-stud-thick perimeter walls (6 courses = 7.2 studs)
+  s.wallX2(34, 46, -6, 0, 6, stone2('gray', 'black'))
+  s.wallX2(34, 46, 4, 0, 6, stone2('gray', 'black'))
+  s.wallZ2(44, -4, 4, 0, 6, stone2('gray', 'black'))
   // West wall flanks leaving sole 4-stud opening at X[34,36] Z[-2,2]
-  s.wallZ2(34, -4, -2, 0, 5, stone2('gray', 'black'))
-  s.wallZ2(34, 2, 4, 0, 5, stone2('gray', 'black'))
-  s.place('hogwarts-ldraw-6182', 'lego-19', 34, 6.0, -2, 1)
+  s.wallZ2(34, -4, -2, 0, 6, stone2('gray', 'black'))
+  s.wallZ2(34, 2, 4, 0, 6, stone2('gray', 'black'))
+  // West bridged gatehouse (twin 92950 arches spanning Z[-3,3] -> 12.4H)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 34, 7.2, -3, 1)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 35, 7.2, -3, 1)
+  s.place('plate-2x6', 'gray', 34, 8.4, -3, 1)
+  s.place('brick-2x4', 'black', 34, 8.8, -2, 1)
+  s.place('cone-2x2', 'lego-72', 34, 10.0, -1, 0)
 
-  // Gothic pointed arch windows (13965 lego-19) & roof spire
-  s.place('hogwarts-ldraw-13965', 'lego-19', 38, 6.0, -6, 1)
-  s.place('hogwarts-ldraw-13965', 'lego-19', 38, 6.0, 5, 1)
-  s.place('cone-2x2', 'lego-72', 44, 6.0, -1, 0)
+  // Gothic pointed arch windows (13965 lego-19), corner pinnacles & east bell-gable (12.0H)
+  s.place('hogwarts-ldraw-13965', 'lego-19', 38, 7.2, -6, 1)
+  s.place('hogwarts-ldraw-13965', 'lego-19', 38, 7.2, 5, 1)
+  for (const [x, z] of [[34, -6], [44, -6], [34, 4], [44, 4]] as const) {
+    s.place('brick-2x2', 'gray', x, 7.2, z, 0)
+    s.place('slope-2x2', 'gray', x, 8.4, z, 0)
+  }
+  s.place('brick-2x4', 'gray', 44, 7.2, -2, 1)
+  s.place('brick-2x2', 'black', 44, 8.4, -1, 0)
+  s.place('cone-2x2', 'lego-72', 44, 9.6, -1, 0)
 
-  // East altar & lone candle (clear of ar-hermit (41,0) and black knights (38,-2) / (38,3))
-  s.place('tile-1x2', 'lego-70', 43, PLATE_H, -1, 1)
-  s.place('hogwarts-ldraw-37775', 'lego-57', 43.2, 0.8, -0.5, 0)
+  // East altar & lone candle on integer studs (clear of ar-hermit (41,0) and black knights (38,-2) / (38,3))
+  s.place('plate-1x2', 'tan', 43, PLATE_H, -1, 1)
+  s.place('brick-1x1', 'white', 43, 0.8, -1, 0)
+  s.place('round-1x1-plate', 'orange', 43, 2.0, -1, 0)
 
   return s.bricks
 }
 
-/** ⑧ 卡博内克圣杯礼拜堂: X[36,48] Z[12,26] (12x14), enclosed; sole west entrance Z[17,21] sealed by Grail Bridge. */
+/** ⑧ 卡博内克圣杯礼拜堂: X[36,48] Z[12,26] (12x14), 13.2H gothic sanctuary; sole west entrance Z[17,21] bridged by 92950. */
 const buildCorbenic = () => {
   const s = createBrickSink('corbenic')
-  // Solid 2-stud-thick tan stone walls (5 courses = 6.0 studs)
-  s.wallX2(36, 48, 12, 0, 5, stone2('tan'))
-  s.wallX2(36, 48, 24, 0, 5, stone2('tan'))
-  s.wallZ2(46, 14, 24, 0, 5, stone2('tan'))
+  // Studded interior nave floor X[38,42] Z[14,24]
+  s.place('plate-4x10', 'tan', 38, 0, 14, 1)
+
+  // Solid 2-stud-thick tan stone walls (6 courses = 7.2 studs)
+  s.wallX2(36, 48, 12, 0, 6, stone2('tan'))
+  s.wallX2(36, 48, 24, 0, 6, stone2('tan'))
+  s.wallZ2(46, 14, 24, 0, 6, stone2('tan'))
   // West wall flanks leaving sole 4-stud opening at X[36,38] Z[17,21]
-  s.wallZ1(36, 14, 17, 0, 5, stone1('tan'))
-  s.wallZ1(37, 14, 17, 0, 5, stone1('tan'))
-  s.wallZ1(36, 21, 24, 0, 5, stone1('tan'))
-  s.wallZ1(37, 21, 24, 0, 5, stone1('tan'))
-  s.place('hogwarts-ldraw-6182', 'lego-19', 36, 6.0, 17, 1)
+  s.wallZ1(36, 14, 17, 0, 6, stone1('tan'))
+  s.wallZ1(37, 14, 17, 0, 6, stone1('tan'))
+  s.wallZ1(36, 21, 24, 0, 6, stone1('tan'))
+  s.wallZ1(37, 21, 24, 0, 6, stone1('tan'))
+  // West bridged gatehouse (twin 92950 arches spanning Z[16,22] -> 12.4H)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 36, 7.2, 16, 1)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 37, 7.2, 16, 1)
+  s.place('plate-2x6', 'tan', 36, 8.4, 16, 1)
+  s.place('brick-2x4', 'tan', 36, 8.8, 17, 1)
+  s.place('cone-2x2', 'blue', 36, 10.0, 18, 0)
 
-  // Tall gothic window panels (60808) & stained glass (60601p01) along N/S walls at y = 6.0
-  s.place('hogwarts-ldraw-60808', 'lego-19', 38, 6.0, 12, 0)
-  s.place('hogwarts-ldraw-60601p01', 'lego-47', 43, 6.0, 12, 0)
-  s.place('hogwarts-ldraw-60808', 'lego-19', 38, 6.0, 25, 0)
-  s.place('hogwarts-ldraw-60601p01', 'lego-47', 43, 6.0, 25, 0)
-  // East roof spire & side gables
-  s.place('hogwarts-ldraw-38317', 'lego-72', 46, 6.0, 14, 1)
-  s.place('cone-2x2', 'lego-72', 46, 6.0, 18, 0)
-  s.place('hogwarts-ldraw-38317', 'lego-72', 46, 6.0, 20, 1)
+  // Tall gothic window panels (60808, height 13.2!) & corner buttress pinnacles
+  s.place('hogwarts-ldraw-60808', 'lego-19', 39, 7.2, 12, 0)
+  s.place('hogwarts-ldraw-60808', 'lego-19', 39, 7.2, 25, 0)
+  for (const [x, z] of [[36, 12], [44, 12], [36, 24], [44, 24]] as const) {
+    s.place('brick-2x2', 'tan', x, 7.2, z, 0)
+    s.place('slope-2x2', 'blue', x, 8.4, z, 0)
+  }
+  // East cathedral apse crags & central belfry spire (13.2H)
+  s.place('hogwarts-ldraw-38317', 'lego-72', 46, 7.2, 14, 1)
+  s.place('hogwarts-ldraw-38317', 'lego-72', 46, 7.2, 20, 1)
+  s.place('brick-2x2', 'tan', 46, 7.2, 18, 0)
+  s.place('brick-2x2', 'tan', 46, 8.4, 18, 0)
+  s.place('brick-2x2', 'white', 46, 9.6, 18, 0)
+  s.place('cone-2x2', 'lego-72', 46, 10.8, 18, 0)
 
-  // Three-tier stone Grail Altar at east end X[42,46] Z[17,21] + twin gilded statuettes
+  // Three-tier studded stone Grail Altar at east end X[42,46] Z[17,21] + twin gilded statuettes (all integer studs!)
   s.place('plate-2x4', 'tan', 42, 0, 17, 1)
   s.place('plate-2x4', 'tan', 44, 0, 17, 1)
   s.place('plate-2x4', 'tan', 44, PLATE_H, 17, 1)
-  s.place('tile-2x2', 'white', 44, 0.8, 18, 0)
-  s.place('hogwarts-ldraw-90398', 'lego-297', 44.5, 0.8, 17.1, 0)
-  s.place('hogwarts-ldraw-90398', 'lego-297', 44.5, 0.8, 20.1, 0)
+  s.place('plate-2x2', 'white', 44, 0.8, 18, 0)
+  s.place('hogwarts-ldraw-90398', 'lego-297', 44, 0.8, 17, 0)
+  s.place('hogwarts-ldraw-90398', 'lego-297', 44, 0.8, 20, 0)
 
   return s.bricks
 }
 
-/** ⑧a 圣杯 (embedded inside ⑧, initially hidden): gilded goblet 2343 + twin radiant gems 6141. */
+/** ⑧a 圣杯 (embedded inside ⑧, initially hidden): gilded goblet 2343 + twin radiant gems 6141 on exact integer studs. */
 const buildGrailRelic = () => {
   const s = createBrickSink('grail')
-  s.place('hogwarts-ldraw-2343', 'lego-297', 44.5, 1.2, 18.5, 0)
-  s.place('hogwarts-ldraw-6141', 'lego-46', 42.5, PLATE_H, 17.5, 0)
-  s.place('hogwarts-ldraw-6141', 'lego-46', 42.5, PLATE_H, 19.5, 0)
+  s.place('hogwarts-ldraw-2343', 'lego-297', 44, 1.2, 18, 0)
+  s.place('hogwarts-ldraw-6141', 'lego-46', 42, PLATE_H, 17, 0)
+  s.place('hogwarts-ldraw-6141', 'lego-46', 42, PLATE_H, 20, 0)
   return s.bricks
 }
 
-/** ⑨ 卡姆兰战场: X[-22,2] Z[26,36] (24x10), open plain for full-party formation with corner cairns & broken spears. */
+/** ⑨ 卡姆兰战场: X[-22,2] Z[26,36] (24x10), open plain for full-party formation with corner war cairns & battle standards. */
 const buildCamlannField = () => {
   const s = createBrickSink('camlann')
   // Four perimeter turf patches anchoring exact X[-22,2] Z[26,36], leaving central formation X[-20,0] Z[27,35] open
@@ -724,76 +856,78 @@ const buildCamlannField = () => {
   s.place('plate-4x6', 'green', -4, 0, 26, 0)
   s.place('plate-4x6', 'tan', -4, 0, 32, 0)
 
-  // Scattered dark-tan stone cairns & broken spears at the four outer corners
-  for (const [x, z, spearColor] of [
-    [-22, 26, 'tan'],
-    [-22, 34, 'black'],
-    [0, 26, 'tan'],
-    [0, 34, 'black'],
+  // Solid brick-built war cairns & battle standards at the four outer corners (zero floating)
+  for (const [x, z, bannerColor] of [
+    [-22, 26, 'blue'],
+    [-22, 34, 'red'],
+    [0, 26, 'red'],
+    [0, 34, 'blue'],
   ] as const) {
     s.place('brick-2x2', 'lego-28', x, PLATE_H, z, 0)
-    s.place('bar-4l', spearColor, x + 0.8, 1.6, z + 0.8, 0)
+    s.place('brick-1x1', 'brown', x, 1.6, z, 0)
+    s.place('brick-1x1', 'brown', x, 2.8, z, 0)
+    s.place('brick-1x1', 'brown', x, 4.0, z, 0)
+    s.place('slope-cheese-1x1', bannerColor, x, 5.2, z, 0)
   }
 
   return s.bricks
 }
 
-/** 机关① 荆棘结界: X[26,30] Z[-28,-24] (4x4), blocks Morgan Castle west gate until hidden. */
+/** 机关① 荆棘结界: X[26,30] Z[-28,-24] (4x4), 7.2H dense bramble barrier sealing Morgan Castle until hidden. */
 const buildMorganThorns = () => {
   const s = createBrickSink('thorns')
-  // Solid 4x4 bramble base (3 courses = 3.6 studs)
-  s.wallX2(26, 30, -28, 0, 3, stone2('black', 'gray'))
-  s.wallX2(26, 30, -26, 0, 3, stone2('gray', 'black'))
-  // Dark green foliage, bone-tan thorn spikes & black bramble bars atop (y = 3.6)
-  for (const x of [26, 28]) {
-    s.place('slope-cheese-1x1', 'lego-288', x, 3.6, -28, 0)
-    s.place('hogwarts-ldraw-15070', 'lego-19', x + 1, 3.6, -28, 0)
-    s.place('hogwarts-ldraw-15070', 'lego-19', x, 3.6, -25, 2)
-    s.place('slope-cheese-1x1', 'lego-288', x + 1, 3.6, -25, 2)
-    s.place('bar-3l', 'black', x + 0.3, 3.6, -26.7, 0)
-    s.place('bar-3l', 'black', x + 1.3, 3.6, -26.7, 0)
+  // Solid 4x4 bramble base (5 courses = 6.0 studs)
+  s.wallX2(26, 30, -28, 0, 5, stone2('black', 'gray'))
+  s.wallX2(26, 30, -26, 0, 5, stone2('gray', 'black'))
+  // Dark green thorn foliage & jagged spikes atop (y = 6.0..7.2, all integer studs!)
+  s.place('slope-2x2', 'green', 26, 6.0, -28, 0)
+  s.place('slope-2x2', 'green', 28, 6.0, -26, 2)
+  for (const [x, z] of [[28, -28], [29, -28], [26, -25], [27, -25]] as const) {
+    s.place('brick-1x1', 'black', x, 6.0, z, 0)
+    s.place('slope-cheese-1x1', 'lego-288', x, 7.2, z, 0)
   }
   return s.bricks
 }
 
-/** 机关② 危险礼拜堂铁门: X[32,34] Z[-2,2] (2x4), blocks Perilous Chapel west gate until hidden. */
+/** 机关② 危险礼拜堂铁门: X[32,34] Z[-2,2] (2x4), 7.2H iron portcullis sealing Perilous Chapel until hidden. */
 const buildPerilousDoor = () => {
   const s = createBrickSink('perilousdoor')
-  // Solid 2x4 iron-barred stone doorway (4 courses = 4.8 studs)
-  s.wallZ1(32, -2, 2, 0, 4, stone1('lego-72', 'black'))
-  s.wallZ1(33, -2, 2, 0, 4, stone1('black', 'lego-72'))
-  // Vertical black portcullis bars crowning the gate
-  for (const z of [-1.7, -0.7, 0.3, 1.3]) {
-    s.place('bar-4l', 'black', 32.3, 4.8, z, 0)
-  }
+  // Solid 2x4 iron-barred stone doorway (5 courses = 6.0 studs)
+  s.wallZ1(32, -2, 2, 0, 5, stone1('lego-72', 'black'))
+  s.wallZ1(33, -2, 2, 0, 5, stone1('black', 'lego-72'))
+  // Crenellated iron spikes crowning the gate on integer studs (y = 6.0..7.2)
+  s.place('brick-1x1', 'black', 32, 6.0, -2, 0)
+  s.place('brick-1x1', 'black', 32, 6.0, 1, 0)
+  s.place('slope-2x2', 'black', 32, 6.0, -1, 3)
   return s.bricks
 }
 
-/** 机关③ 圣杯剑桥封印: X[30,36] Z[17,21] (6x4), blocks Grail Bridge until hidden (revealing deck at y=0..0.4). */
+/** 机关③ 圣杯剑桥封印: X[30,36] Z[17,21] (6x4), 6.4H radiant barrier locked onto bridge deck until hidden. */
 const buildGrailBridgeSeal = () => {
   const s = createBrickSink('grailbridge')
-  // Three courses of dark bluish gray 2x6 beams seated cleanly atop y = 0.4 bridge deck
-  for (let layer = 0; layer < 3; layer += 1) {
+  // Four courses of dark bluish gray 2x6 beams seated cleanly atop y = 0.4 studded bridge deck
+  for (let layer = 0; layer < 4; layer += 1) {
     const y = normalizeYStud(PLATE_H + layer * BRICK_H)
     s.place('hogwarts-ldraw-2456', 'lego-72', 30, y, 17, 0)
     s.place('hogwarts-ldraw-2456', 'lego-72', 30, y, 19, 0)
   }
-  // Golden magical light barrier studs atop the beams (y = 4.0)
+  // Golden magical light barrier studs & center beacon atop the beams (y = 5.2..6.4)
+  s.place('brick-2x2', 'yellow', 32, 5.2, 18, 0)
   for (let x = 30; x < 36; x += 1) {
-    s.place('hogwarts-ldraw-6141', 'lego-46', x, 4.0, 17, 0)
-    s.place('hogwarts-ldraw-6141', 'lego-46', x, 4.0, 20, 0)
+    s.place('hogwarts-ldraw-6141', 'lego-46', x, 5.2, 17, 0)
+    s.place('hogwarts-ldraw-6141', 'lego-46', x, 5.2, 20, 0)
   }
   return s.bricks
 }
 
-/** Main kingdom road network, Grail Bridge underlying deck, and sparse Wasteland features (zero overlap with structures). */
+/** Main kingdom road network, studded Grail Bridge deck, and forest/Wasteland landmarks (zero overlap). */
 const buildArthurRoadsAndWasteland = () => {
   const s = createBrickSink('road')
   // 1. Camelot south gate -> Sword Square north edge: X[-2,2] Z[4,8]
   s.plateStripZ(-2, 2, 4, 8, 0, 'tan')
   // 2. Sword Square south edge -> Camlann north edge: X[-2,2] Z[20,26]
   s.plateStripZ(-2, 2, 20, 26, 0, 'tan')
-  // 3. Sword Square west edge -> Lake east jetty: X[-26,-7] Z[12,16]
+  // 3. Sword Square west edge -> Lake east jetty: X[-26,-8] Z[12,16]
   s.plateStripX(-26, -8, 12, 16, 0, 'tan')
   // 4. Camelot west gate -> Green Chapel east entrance: X[-26,-12] Z[-8,-4] + X[-30,-26] Z[-26,-4]
   s.plateStripX(-26, -12, -8, -4, 0, 'tan')
@@ -803,19 +937,21 @@ const buildArthurRoadsAndWasteland = () => {
   s.plateStripZ(22, 26, -28, -8, 0, 'tan')
   s.plateStripZ(22, 26, -4, 2, 0, 'tan')
   s.plateStripX(26, 32, -2, 2, 0, 'tan')
-  // 6. South-east highway (strictly between Sword Square X<=7 and Fisher Castle X>=12) -> Wasteland -> Fisher South Gate
+  // 6. South-east highway -> Wasteland -> Fisher South Gate
   s.plateStripZ(8, 12, 4, 32, 0, 'tan')
   s.plateStripX(12, 24, 28, 32, 0, 'tan')
-  // 7. Walkable Grail Bridge stone deck (y = 0..0.4) directly underneath struct-grail-bridge seal (y = 0.4..4.4)
-  for (const z of [17, 18, 19, 20]) {
-    s.place('tile-1x6', 'tan', 30, 0, z, 0)
-  }
+  // 7. Studded walkable Grail Bridge stone deck (y = 0..0.4) directly underneath struct-grail-bridge seal
+  s.place('plate-2x6', 'tan', 30, 0, 17, 0)
+  s.place('plate-2x6', 'tan', 30, 0, 19, 0)
 
-  // Wasteland dark-tan patches & barren dead trees south of Fisher Castle (avoiding wraith spawns (8,30),(14,34),(20,32))
+  // Lush kingdom woodland trees strictly outside all roads, structures, and roster spawn points
+  addArthurTree(s, -22, -16, 0, { trunkLayers: 3 })
+  addArthurTree(s, -22, 18, 0, { trunkLayers: 3 })
+  addArthurTree(s, 16, -22, 0, { trunkLayers: 3 })
+
+  // Wasteland dark-tan patches & barren gnarled tree south of Fisher Castle (avoiding wraith spawns)
   s.place('plate-4x6', 'lego-28', 24, 0, 32, 0)
-  s.place('brick-1x1', 'lego-72', 27, PLATE_H, 34, 0)
-  s.place('brick-1x1', 'lego-72', 27, 1.6, 34, 0)
-  s.place('brick-1x1', 'lego-72', 27, 2.8, 34, 0)
+  addArthurTree(s, 25, 32, PLATE_H, { trunkLayers: 3, trunkColor: 'gray', leafColor: 'black' })
 
   return s.bricks
 }
@@ -1722,7 +1858,10 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.say('ar-m10-golden-say', [
         [E.galahad, zh ? '圣杯的光辉照遍卡美洛与荒原——圆桌同心，王国永固。' : 'The light of the Grail blesses Camelot and the healed land alike.'],
       ]),
-      g.outcome('ar-m10-golden-end', 'ar-ending-golden-age', { lock: true }),
+      g.outcome('ar-m10-golden-end', 'ar-ending-golden-age', {
+        title: zh ? '结局 · 圆桌永固' : 'Ending · Golden Age of Camelot',
+        lock: true,
+      }),
     )
     g.chain(
       g.port(m10, 'galahad'),
@@ -1738,7 +1877,10 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.say('ar-m10-galahad-say', [
         [E.galahad, zh ? '圣杯已经显现，我辈此行无憾。' : 'The Holy Grail stands revealed; our quest is fulfilled.'],
       ]),
-      g.outcome('ar-m10-galahad-end', 'ar-ending-galahad-grail', { lock: true }),
+      g.outcome('ar-m10-galahad-end', 'ar-ending-galahad-grail', {
+        title: zh ? '结局 · 加拉哈德取得圣杯' : 'Ending · Galahad Achieves the Grail',
+        lock: true,
+      }),
     )
     g.chain(
       g.port(m10, 'percival'),
@@ -1753,7 +1895,10 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.say('ar-m10-percival-say', [
         [E.percival, zh ? '加拉哈德的精神仍在，看啊，圣杯之光正洒向枯萎的大地！' : 'Galahad’s spirit endures—behold the Grail’s grace restoring the earth!'],
       ]),
-      g.outcome('ar-m10-percival-end', 'ar-ending-wasteland-renewed', { lock: true }),
+      g.outcome('ar-m10-percival-end', 'ar-ending-wasteland-renewed', {
+        title: zh ? '结局 · 荒原复苏' : 'Ending · The Wasteland Renewed',
+        lock: true,
+      }),
     )
     g.chain(
       g.port(m10, 'default'),
@@ -1767,7 +1912,10 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.say('ar-m10-veiled-say', [
         [E.arthur, zh ? '圣杯隐去了……纵然如此，我们仍要守住尚存的骑士之道。' : 'The Grail has veiled itself… Yet we must still guard what remains of our oath.'],
       ]),
-      g.outcome('ar-m10-veiled-end', 'ar-ending-grail-veiled', { lock: true }),
+      g.outcome('ar-m10-veiled-end', 'ar-ending-grail-veiled', {
+        title: zh ? '结局 · 圣杯隐去' : 'Ending · The Grail Veiled',
+        lock: true,
+      }),
     )
 
     // m11 -> 3 Camlann endings (all lock + haltCampaign: true)
@@ -1787,7 +1935,11 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.ladyLake, zh ? '尘世之战已尽，陛下随我回湖畔登舟，前往阿瓦隆疗伤吧。' : 'Your mortal battle ends here, Majesty. Come to the shore—the barge to Avalon awaits.'],
       ]),
       g.act('ar-m11-avalon-tp', teleportPoint(E.arthur, -28, 18, { suppressAreaEvents: true })),
-      g.outcome('ar-m11-avalon-end', 'ar-ending-camlann-avalon', { lock: true, haltCampaign: true }),
+      g.outcome('ar-m11-avalon-end', 'ar-ending-camlann-avalon', {
+        title: zh ? '结局 · 卡姆兰·提前离场' : 'Ending · Camlann · Borne to Avalon',
+        lock: true,
+        haltCampaign: true,
+      }),
     )
     g.chain(
       g.port(m11, 'scabbard'),
@@ -1802,7 +1954,11 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.say('ar-m11-scabbard-say', [
         [E.arthur, zh ? '叛乱已平，多亏夺回的剑鞘护体，卡美洛终究守住了。' : 'The rebellion is over. Thanks to the recovered scabbard, Camelot endures.'],
       ]),
-      g.outcome('ar-m11-scabbard-end', 'ar-ending-camlann-survived', { lock: true, haltCampaign: true }),
+      g.outcome('ar-m11-scabbard-end', 'ar-ending-camlann-survived', {
+        title: zh ? '结局 · 卡姆兰·剑鞘护王' : 'Ending · Camlann · Saved by the Scabbard',
+        lock: true,
+        haltCampaign: true,
+      }),
     )
     g.chain(
       g.port(m11, 'default'),
@@ -1820,7 +1976,11 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.arthur, zh ? '叛贼已除……请把王者之剑还回湖中，我的时代落幕了。' : 'The traitor falls… Return Excalibur to the lake; my reign closes.'],
         [E.ladyLake, zh ? '雾中扁舟已备，陛下安息，阿瓦隆会守护您的归来。' : 'The barge waits in the mist. Rest now—Avalon shall keep you until Britain’s need.'],
       ]),
-      g.outcome('ar-m11-tragedy-end', 'ar-ending-camlann', { lock: true, haltCampaign: true }),
+      g.outcome('ar-m11-tragedy-end', 'ar-ending-camlann', {
+        title: zh ? '结局 · 卡姆兰悲剧' : 'Ending · Tragedy of Camlann',
+        lock: true,
+        haltCampaign: true,
+      }),
     )
 
     return g.build()

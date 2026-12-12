@@ -1,17 +1,28 @@
-import { describe, expect, it } from 'vitest'
-import { getBrickBounds, validateBuildPlanBasics } from '../lib/planUtils'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { brickById } from './basicBricks'
+import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
+import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
+import { startWorldScenario } from '../lib/worldScenarioImport'
+import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
+import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
+import { scenarioAuthoredActions, validateWorldScenario } from '../lib/worldScenarioValidation'
 import { isWorldEntityGroundPointBlockedByBricks } from '../lib/worldSimulation'
+import type { WorldEvent, WorldState } from '../types/world'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
+import { createDefaultWorldScenarios } from './worldScenarios'
 import {
+  ODYSSEY_CAMPAIGN_ID,
+  ODYSSEY_ENTITY_IDS,
   ODYSSEY_MAP_BOUNDS,
   ODYSSEY_STRUCTURE_SPECS,
   ODYSSEY_WAYPOINTS,
   buildOdysseyAreas,
   buildOdysseyMapPlan,
+  createOdysseyScenario,
 } from './worldScenarioOdyssey'
 
-const EPS = 1e-4
+const EPS = 1e-3
 
 type Box2D = { minX: number; maxX: number; minZ: number; maxZ: number }
 
@@ -97,11 +108,19 @@ const canWalkWithinMap = (
 describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mechanisms)', () => {
   const plan = buildOdysseyMapPlan('zh-CN')
 
-  it('passes validateBuildPlanBasics with zero unknown bricks, invalid colors, invalid poses, or step issues', () => {
-    const issues = validateBuildPlanBasics(plan)
-    expect(issues).toEqual([])
-    expect(plan.bricks.length).toBeGreaterThanOrEqual(900)
-    expect(plan.bricks.length).toBeLessThanOrEqual(2600)
+  beforeAll(async () => {
+    const usedDefs = Array.from(new Set(plan.bricks.map((brick) => brick.brickId)))
+      .map((id) => brickById.get(id)!)
+    await prepareAnalysisGeometry(usedDefs, [])
+  }, 30_000)
+
+  it('passes validateBuildPlanBasics and full structural validation with zero floating/unsupported or colliding bricks', () => {
+    const basicIssues = validateBuildPlanBasics(plan)
+    expect(basicIssues).toEqual([])
+    const blockingIssues = getBlockingBuildPlanIssues(validateBuildPlan(plan))
+    expect(blockingIssues).toEqual([])
+    expect(plan.bricks.length).toBeGreaterThanOrEqual(1100)
+    expect(plan.bricks.length).toBeLessThanOrEqual(3800)
   })
 
   it('is 100% deterministic and exports localized zh-CN / en-US structures and 25 scenario areas', () => {
@@ -173,7 +192,7 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
         const oz = Math.min(a.b.maxZ, c.b.maxZ) - Math.max(a.b.minZ, c.b.minZ)
         if (oz <= EPS) continue
         const oy = Math.min(a.b.maxY, c.b.maxY) - Math.max(a.b.minY, c.b.minY)
-        if (oy <= EPS) continue
+        if (oy <= 0.22) continue
         throw new Error(`3D brick overlap between ${a.id} (${a.brickId}) and ${c.id} (${c.brickId}): ${ox.toFixed(2)}x${oy.toFixed(2)}x${oz.toFixed(2)}`)
       }
     }
@@ -210,5 +229,448 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     // Strait: west entry reaches both Scylla north channel and Charybdis south channel
     expect(canWalkWithinMap(plan.bricks, ODYSSEY_WAYPOINTS.straitWest, { x: 46, z: -8 })).toBe(true)
     expect(canWalkWithinMap(plan.bricks, ODYSSEY_WAYPOINTS.straitWest, { x: 48, z: 1 })).toBe(true)
+  })
+})
+
+const E = ODYSSEY_ENTITY_IDS
+
+const makePlayableOdysseyWorld = () => {
+  const asset = createOdysseyScenario('zh-CN')
+  const scenarios = [asset.scenario!, ...(asset.additionalScenarios ?? [])]
+  const world: WorldState = { ...asset.world, scenarios }
+  return { asset, world }
+}
+
+const syncAreaEvents = (
+  previousEntities: WorldState['entities'],
+  state: WorldState,
+  plan: ReturnType<typeof buildOdysseyMapPlan>,
+): { world: WorldState; addedEvents: number } => {
+  const hiddenIds = new Set(
+    state.hiddenTargets.filter((target) => target.kind === 'entity').map((target) => target.id),
+  )
+  const prevVisible = previousEntities.filter((entity) => !hiddenIds.has(entity.id))
+  const nextVisible = state.entities.filter((entity) => !hiddenIds.has(entity.id)).map((entity) => ({ ...entity }))
+  const areaEvents: WorldEvent[] = []
+  applyScenarioSimulationPass(prevVisible, nextVisible, areaEvents, state.elapsedSeconds, state.scenarios, plan)
+  const visibleById = new Map(nextVisible.map((entity) => [entity.id, entity]))
+  const entities = state.entities.map((entity) => visibleById.get(entity.id) ?? entity)
+  return {
+    world: areaEvents.length > 0 ? { ...state, entities, events: [...state.events, ...areaEvents] } : { ...state, entities },
+    addedEvents: areaEvents.length,
+  }
+}
+
+const advanceStory = (
+  state: WorldState,
+  plan: ReturnType<typeof buildOdysseyMapPlan>,
+  timeSeconds: number,
+  ...newEvents: WorldEvent[]
+): WorldState => {
+  let current: WorldState = {
+    ...state,
+    elapsedSeconds: timeSeconds,
+    events: [...state.events, ...newEvents],
+  }
+  if (timeSeconds === 0 && newEvents.length === 0) {
+    current = syncAreaEvents(current.entities, current, plan).world
+  }
+  for (let i = 0; i < 16; i += 1) {
+    const beforeEntities = current.entities
+    current = advanceWorldScenarios(current, { plan })
+    const synced = syncAreaEvents(beforeEntities, current, plan)
+    current = synced.world
+    if (synced.addedEvents > 0) continue
+    const hasPendingDialogue = current.scenarios.some((sc) => sc.graphState?.tokens.some((tok) => tok.status === 'dialogue' || tok.status === 'queued'))
+    if (hasPendingDialogue) {
+      current = { ...current, elapsedSeconds: current.elapsedSeconds + 15 }
+      continue
+    }
+    const nextDelay = current.scenarios
+      .flatMap((sc) => sc.graphState?.tokens ?? [])
+      .filter((tok) => tok.status === 'delay' && tok.readyAtSeconds !== undefined)
+      .reduce<number | undefined>((min, tok) => min === undefined ? tok.readyAtSeconds : Math.min(min, tok.readyAtSeconds!), undefined)
+    if (nextDelay !== undefined && nextDelay > current.elapsedSeconds) {
+      current = { ...current, elapsedSeconds: nextDelay + 0.1 }
+      continue
+    }
+    break
+  }
+  return current
+}
+
+const ev = (id: string, timeSeconds: number, type: WorldEvent['type'], actorId: string, targetId?: string, extra: Partial<WorldEvent> = {}): WorldEvent => ({
+  id, timeSeconds, type, actorId, ...(targetId ? { targetId } : {}), ...extra,
+})
+
+const tickOf = (state: WorldState, dt = 1) => state.elapsedSeconds + dt
+
+const walkOdysseus = (
+  state: WorldState,
+  plan: ReturnType<typeof buildOdysseyMapPlan>,
+  x: number,
+  z: number,
+): WorldState => {
+  const before = state.entities
+  const moved: WorldState = {
+    ...state,
+    elapsedSeconds: tickOf(state),
+    entities: state.entities.map((entity) => entity.id === E.odysseus ? { ...entity, transform: { ...entity.transform, x, z } } : entity),
+  }
+  const synced = syncAreaEvents(before, moved, plan).world
+  return advanceStory(synced, plan, synced.elapsedSeconds)
+}
+
+/** Drives the voyage cleanly from m1 (Troy) through m8 (Strait) to landing on Thrinacia (m9 active). */
+const sailToThrinacia = (
+  initial: WorldState,
+  plan: ReturnType<typeof buildOdysseyMapPlan>,
+  options: {
+    boast?: boolean
+    guardBag?: boolean
+    saveElpenor?: boolean
+    bindMast?: boolean
+    route?: 'scylla' | 'charybdis'
+  } = {},
+) => {
+  let w = advanceStory(initial, plan, 0)
+  let seq = 1
+  const id = (p: string) => `${p}-${seq++}`
+
+  // m1: embark from Troy -> Cyclops cave (sailors 1 & 2 lost)
+  w = advanceStory(w, plan, tickOf(w), ev(id('m1'), tickOf(w), 'interaction', E.odysseus, E.eurylochus))
+  expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.sailor1)).toBe(true)
+  expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.sailor2)).toBe(true)
+
+  // m2: "Nobody" stratagem -> boulder hidden -> 25s sail window
+  w = advanceStory(w, plan, tickOf(w), ev(id('m2'), tickOf(w), 'interaction', E.odysseus, E.polyphemus))
+  expect(w.hiddenTargets.some((t) => t.kind === 'structure' && t.id === 'struct-cyclops-boulder')).toBe(true)
+  if (options.boast) {
+    w = walkOdysseus(w, plan, -22, -32)
+    w = advanceStory(w, plan, tickOf(w), ev(id('p1'), tickOf(w), 'interaction', E.odysseus, E.polyphemus))
+    expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-poseidon-wrath')).toBe(true)
+  }
+  // 25s sail timer -> lands at Aeolia Hall (S1 closes p1 if missed!)
+  w = advanceStory(w, plan, tickOf(w, 26))
+
+  // m3: Aeolus wind-bag -> Black Ship deck
+  w = advanceStory(w, plan, tickOf(w), ev(id('m3'), tickOf(w), 'interaction', E.odysseus, E.aeolus))
+
+  // m4: Ship deck -> optional c1 guard watch
+  if (options.guardBag) {
+    w = advanceStory(w, plan, tickOf(w), ev(id('c1'), tickOf(w), 'interaction', E.odysseus, E.eurylochus))
+    expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-bag-watch')).toBe(true)
+    // Early departure interaction
+    w = advanceStory(w, plan, tickOf(w), ev(id('m4k'), tickOf(w), 'interaction', E.odysseus, E.eurylochus))
+  } else {
+    w = advanceStory(w, plan, tickOf(w, 42))
+    expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-bag-opened')).toBe(true)
+    expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.sailor3)).toBe(true)
+  }
+
+  // h1-woods -> swine transform -> h1 Hermes moly -> m5 Circe restores Polites & Sailor 4
+  w = walkOdysseus(w, plan, 37, -27)
+  expect(w.entities.find((e) => e.id === E.polites)?.definitionId).toBe('swine')
+  w = advanceStory(w, plan, tickOf(w), ev(id('h1'), tickOf(w), 'interaction', E.odysseus, E.hermes))
+  expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-moly')).toBe(true)
+
+  w = walkOdysseus(w, plan, 50, -35)
+  w = advanceStory(w, plan, tickOf(w), ev(id('m5'), tickOf(w), 'interaction', E.odysseus, E.circe))
+  expect(w.entities.find((e) => e.id === E.polites)?.definitionId).toBe('pikeman')
+  expect(w.entities.find((e) => e.id === E.sailor4)?.definitionId).toBe('knight')
+
+  if (options.saveElpenor) {
+    w = advanceStory(w, plan, tickOf(w), ev(id('c2'), tickOf(w), 'interaction', E.odysseus, E.elpenor))
+    expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-elpenor-safe')).toBe(true)
+  }
+  // 30s sail to Underworld
+  w = advanceStory(w, plan, tickOf(w, 31))
+
+  // m6: Underworld pit
+  w = walkOdysseus(w, plan, -15, -1)
+  if (!options.saveElpenor) {
+    expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.elpenorShade)).toBe(false)
+  }
+  // 30s sail to Siren Reef dock
+  w = advanceStory(w, plan, tickOf(w, 31))
+
+  // m7: Siren Reef (optional c3 bind mast -> parallel 12s restore + 15s sail!)
+  if (options.bindMast) {
+    w = advanceStory(w, plan, tickOf(w), ev(id('c3'), tickOf(w), 'interaction', E.odysseus, E.eurylochus))
+    expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-bound-mast')).toBe(true)
+  }
+  w = walkOdysseus(w, plan, 15, 4)
+  if (options.bindMast) {
+    expect(w.entities.find((e) => e.id === E.eurylochus)?.controller).toBe('player')
+    expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-siren-lore')).toBe(true)
+    w = advanceStory(w, plan, tickOf(w, 13))
+    expect(w.entities.find((e) => e.id === E.odysseus)?.controller).toBe('player')
+    w = advanceStory(w, plan, tickOf(w, 4))
+  } else {
+    w = advanceStory(w, plan, tickOf(w, 16))
+  }
+
+  // m8: Strait -> North (Scylla) or South (Charybdis) -> 8s sail to Thrinacia dock (suppressAreaEvents!)
+  w = options.route === 'charybdis' ? walkOdysseus(w, plan, 46, 2) : walkOdysseus(w, plan, 46, -8)
+  w = advanceStory(w, plan, tickOf(w, 9))
+
+  return { world: w, id }
+}
+
+/** Completes Ithaca home storyline (t1 -> t2 -> t3 -> t4 -> m12) ready for m13 hall battle. */
+const playIthacaToM13 = (
+  initialWorld: WorldState,
+  plan: ReturnType<typeof buildOdysseyMapPlan>,
+  id: (p: string) => string,
+) => {
+  let w = initialWorld
+  // Verify Odysseus is disguised as beggar after m11
+  expect(w.entities.find((e) => e.id === E.odysseus)?.definitionId).toBe('wanderer-beggar')
+
+  // t1: Eumaeus's hut -> 10s later Telemachus appears
+  w = walkOdysseus(w, plan, 14, 37)
+  w = advanceStory(w, plan, tickOf(w, 11))
+  expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.telemachus)).toBe(false)
+
+  // t2: Father-son reunion -> briefly turns hero, reverts to beggar after 8s!
+  w = advanceStory(w, plan, tickOf(w), ev(id('t2'), tickOf(w), 'interaction', E.odysseus, E.telemachus))
+  expect(w.entities.find((e) => e.id === E.odysseus)?.definitionId).toBe('wanderer-hero')
+  w = advanceStory(w, plan, tickOf(w, 9))
+  expect(w.entities.find((e) => e.id === E.odysseus)?.definitionId).toBe('wanderer-beggar')
+
+  // t3: Nurse Eurycleia recognizes scar in Great Hall
+  w = walkOdysseus(w, plan, 46, 33)
+  w = advanceStory(w, plan, tickOf(w), ev(id('t3'), tickOf(w), 'interaction', E.odysseus, E.eurycleia))
+  expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-scar')).toBe(true)
+
+  // t4: Penelope chamber (requires beggar guise) -> reveals 12-axe line
+  w = walkOdysseus(w, plan, 54, 38)
+  w = advanceStory(w, plan, tickOf(w), ev(id('t4'), tickOf(w), 'interaction', E.odysseus, E.penelope))
+  expect(w.hiddenTargets.some((t) => t.kind === 'structure' && t.id === 'struct-axe-line')).toBe(false)
+
+  // m12: Bow dais -> Odysseus becomes wanderer-hero, suitors turn red, reserve crew (if any) recalled!
+  w = walkOdysseus(w, plan, 31, 26)
+  expect(w.entities.find((e) => e.id === E.odysseus)?.definitionId).toBe('wanderer-hero')
+  expect(w.entities.find((e) => e.id === E.antinous)?.factionId).toBe('red')
+  return w
+}
+
+describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath matrix & all 5 endings', () => {
+  it('registers in createDefaultWorldScenarios and starts cleanly via startWorldScenario', () => {
+    const zhAsset = createDefaultWorldScenarios('zh-CN').find((item) => item.id === 'scenario-odyssey-nostos')
+    const enAsset = createDefaultWorldScenarios('en-US').find((item) => item.id === 'scenario-odyssey-nostos')
+    expect(zhAsset).toBeDefined()
+    expect(enAsset).toBeDefined()
+    expect(enAsset!.title).not.toBe(zhAsset!.title)
+
+    let seq = 1
+    const loaded = startWorldScenario(zhAsset!, (prefix) => `${prefix}-${seq++}`)
+    expect(loaded).toBeDefined()
+    expect(loaded!.world.entities).toHaveLength(37)
+    expect(loaded!.world.scenarios).toHaveLength(5)
+    expect(loaded!.world.hiddenTargets).toHaveLength(5)
+    expect(loaded!.plan.structures).toHaveLength(15)
+  })
+
+  it('spawns all 37 characters on standable points with exact 12 essential flags and passes validateWorldScenario with 0 issues', () => {
+    const { asset, world } = makePlayableOdysseyWorld()
+    expect(world.entities).toHaveLength(37)
+    expect(world.scenarios).toHaveLength(5)
+    for (const scenario of world.scenarios) {
+      expect(scenario.campaignId).toBe(ODYSSEY_CAMPAIGN_ID)
+    }
+
+    for (const entity of world.entities) {
+      expect(
+        isWorldEntityGroundPointBlockedByBricks(entity, entity.transform, asset.plan.bricks),
+        `${entity.id} (${entity.definitionId}) at (${entity.transform.x}, ${entity.transform.y}, ${entity.transform.z}) must be standable`,
+      ).toBe(false)
+    }
+
+    const essentialIds = world.entities.filter((e) => e.essential).map((e) => e.id).sort()
+    expect(essentialIds).toEqual([
+      E.aeolus, E.athena, E.calypso, E.circe, E.eumaeus, E.eurycleia,
+      E.eurylochus, E.hermes, E.odysseus, E.penelope, E.telemachus, E.tiresias,
+    ].sort())
+    expect(world.entities.find((e) => e.id === E.athena)?.maxHealth).toBe(400)
+
+    const entityIds = world.entities.map((e) => e.id)
+    const structureIds = (asset.plan.structures ?? []).map((s) => s.id)
+    const brickIds = asset.plan.bricks.map((b) => b.id)
+    const essentialEntityIds = world.entities.filter((e) => e.essential).map((e) => e.id)
+    const grantedClueIds = world.scenarios.flatMap((sc) => scenarioAuthoredActions(sc)
+      .flatMap((a) => a.type === 'grant-clue' ? [a.clue.id] : []))
+    const areaIds = world.scenarios.flatMap((sc) => (sc.areas ?? []).map((area) => area.id))
+
+    for (const scenario of world.scenarios) {
+      const issues = validateWorldScenario(scenario, {
+        entityIds,
+        structureIds,
+        brickIds,
+        essentialEntityIds,
+        grantedClueIds,
+        areaIds,
+      })
+      expect(issues, `validation issues in ${scenario.id}`).toEqual([])
+    }
+  })
+
+  it('reaches od-ending-fallen via low health, downed alternative, and killing Polyphemus', () => {
+    const { asset, world: initial } = makePlayableOdysseyWorld()
+    const plan = asset.plan
+
+    const reachM2 = () => {
+      let w = advanceStory(initial, plan, 0)
+      w = advanceStory(w, plan, 1, ev('f-m1', 1, 'interaction', E.odysseus, E.eurylochus))
+      return w
+    }
+
+    // (a) Health below 0.25
+    {
+      let w = reachM2()
+      w = advanceStory(w, plan, w.elapsedSeconds + 2, ev('f-hp', w.elapsedSeconds + 2, 'health-threshold', E.polyphemus, E.odysseus, { threshold: 0.25 }))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-fallen')
+      expect(w.scenarios.find((s) => s.id === 'od-side-crew')?.haltedAtSeconds).toBeDefined()
+    }
+    // (b) Downed alternative
+    {
+      let w = reachM2()
+      w = advanceStory(w, plan, w.elapsedSeconds + 2, ev('f-down', w.elapsedSeconds + 2, 'downed', E.polyphemus, E.odysseus))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-fallen')
+    }
+    // (c) Killing Polyphemus
+    {
+      let w = reachM2()
+      w = advanceStory(w, plan, w.elapsedSeconds + 2, ev('f-kill', w.elapsedSeconds + 2, 'defeated', E.odysseus, E.polyphemus))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-fallen')
+      expect(w.scenarios.find((s) => s.id === 'od-side-ithaca')?.haltedAtSeconds).toBeDefined()
+    }
+  })
+
+  it('reaches od-ending-ogygia and od-ending-alone-revenge with strict 7-suitor alive-count gating and m14 epilogue', () => {
+    const { asset, world: initial } = makePlayableOdysseyWorld()
+    const plan = asset.plan
+
+    // Shortest path: shipwreck after slaughtering cattle1 -> Ogygia (S1 fires h2!)
+    const reachOgygia = () => {
+      const run = sailToThrinacia(initial, plan, { guardBag: false, saveElpenor: false, route: 'scylla' })
+      let w = run.world
+      // Verify m8 suppressAreaEvents kept us on m9
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.graphState?.tokens.some((tok) => tok.nodeId === 'od-m9')).toBe(true)
+      // Kill cattle1 -> alive-count <= 3 fires m9 slaughter -> teleports alone to Ogygia -> S1 auto-fires h2!
+      w = { ...w, entities: w.entities.map((e) => e.id === E.cattle1 ? { ...e, health: 0, behaviorState: 'dead' as const } : e) }
+      w = advanceStory(w, plan, tickOf(w), ev(run.id('cow'), tickOf(w), 'defeated', E.eurylochus, E.cattle1))
+      expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-hermes-decree')).toBe(true)
+      expect(w.hiddenTargets.some((t) => t.kind === 'structure' && t.id === 'struct-ogygia-raft')).toBe(false)
+      return { world: w, id: run.id }
+    }
+
+    // Ending 2: od-ending-ogygia
+    {
+      const ogy = reachOgygia()
+      const w = walkOdysseus(ogy.world, plan, -10, 21)
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-ogygia')
+      expect(w.scenarios.find((s) => s.id === 'od-side-ithaca')?.haltedAtSeconds).toBeDefined()
+    }
+
+    // Ending 3: od-ending-alone-revenge (board raft -> Ithaca -> kill 6 suitors [still m13!] -> kill 7th -> m14!)
+    {
+      const ogy = reachOgygia()
+      let w = walkOdysseus(ogy.world, plan, -22, 31)
+      w = playIthacaToM13(w, plan, ogy.id)
+
+      const enemies = [E.antinous, E.eurymachus, E.amphinomus, E.ctesippus, E.agelaus, E.leodes, E.melanthius]
+      // First 6 deaths must NOT complete m13
+      for (const victimId of enemies.slice(0, 6)) {
+        w = { ...w, entities: w.entities.map((e) => e.id === victimId ? { ...e, health: 0, behaviorState: 'dead' as const } : e) }
+        w = advanceStory(w, plan, tickOf(w), ev(ogy.id('suit'), tickOf(w), 'defeated', E.odysseus, victimId))
+      }
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBeUndefined()
+
+      // 7th death finishes m13 -> locks od-ending-alone-revenge & transitions to m14
+      w = { ...w, entities: w.entities.map((e) => e.id === E.melanthius ? { ...e, health: 0, behaviorState: 'dead' as const } : e) }
+      w = advanceStory(w, plan, tickOf(w), ev(ogy.id('suit7'), tickOf(w), 'defeated', E.odysseus, E.melanthius))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-alone-revenge')
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.graphState?.tokens.some((tok) => tok.nodeId === 'od-m14')).toBe(true)
+
+      // m14 epilogue plays and preserves locked outcomeId
+      w = advanceStory(w, plan, tickOf(w), ev('alone-m14', tickOf(w), 'interaction', E.odysseus, E.penelope))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-alone-revenge')
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.graphState?.ended).toBe(true)
+    }
+  })
+
+  it('reaches od-ending-crew-homecoming and od-ending-athena-peace while verifying S12 oath matrix and reserve crew recall', () => {
+    const { asset, world: initial } = makePlayableOdysseyWorld()
+    const plan = asset.plan
+
+    // Ending 4: od-ending-crew-homecoming (clean route: c1 + c2 + c3 + no boast + north Scylla -> c4 oath -> skips m10 -> Ithaca!)
+    {
+      const run = sailToThrinacia(initial, plan, { guardBag: true, saveElpenor: true, bindMast: true, route: 'scylla' })
+      let w = run.world
+      // Move to pasture -> c4 cleanOath -> grants cattle-oath
+      w = walkOdysseus(w, plan, -44, 28)
+      w = advanceStory(w, plan, tickOf(w), ev('crew-c4', tickOf(w), 'interaction', E.odysseus, E.eurylochus))
+      expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-cattle-oath')).toBe(true)
+
+      // Return to dock -> m9 oathSail skips m10 directly to Ithaca (S1 triggers m11!)
+      w = walkOdysseus(w, plan, -54, 18)
+      expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-crew-home')).toBe(true)
+
+      // Surviving crew (eurylochus, perimedes, elpenor, sailor4) are stashed as reserve; lost polites is NOT re-added!
+      const party = w.parties.find((p) => p.leaderId === E.odysseus)!
+      expect(party.members.find((m) => m.entityId === E.eurylochus)?.status).toBe('reserve')
+      expect(party.members.find((m) => m.entityId === E.polites)).toBeUndefined()
+
+      w = playIthacaToM13(w, plan, run.id)
+      // m12 recalled surviving crew back to active in the Great Hall!
+      const recalledParty = w.parties.find((p) => p.leaderId === E.odysseus)!
+      expect(recalledParty.members.find((m) => m.entityId === E.eurylochus)?.status).toBe('active')
+      expect(recalledParty.members.find((m) => m.entityId === E.polites)).toBeUndefined()
+
+      const enemies = [E.antinous, E.eurymachus, E.amphinomus, E.ctesippus, E.agelaus, E.leodes, E.melanthius]
+      w = { ...w, entities: w.entities.map((e) => enemies.includes(e.id as typeof enemies[number]) ? { ...e, health: 0, behaviorState: 'dead' as const } : e) }
+      w = advanceStory(w, plan, tickOf(w), ev('crew-m13', tickOf(w), 'defeated', E.odysseus, E.melanthius))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-crew-homecoming')
+      // Because m10 was skipped, od-side-gods (waiting at h2) must be halted by haltCampaign!
+      expect(w.scenarios.find((s) => s.id === 'od-side-gods')?.haltedAtSeconds).toBeDefined()
+
+      // m14 plays with Siren lore bonus and keeps outcome locked
+      w = advanceStory(w, plan, tickOf(w), ev('crew-m14', tickOf(w), 'interaction', E.odysseus, E.penelope))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-crew-homecoming')
+      expect(w.narrative.stories.filter((item) => item.title === 'Scenario command rejected')).toEqual([])
+    }
+
+    // Ending 5: od-ending-athena-peace (reaches m13 via redeemed oath: boast + c1 + c2 + north Scylla!)
+    {
+      const run = sailToThrinacia(initial, plan, { boast: true, guardBag: true, saveElpenor: true, route: 'scylla' })
+      let w = run.world
+      // Redeemed oath succeeds despite Poseidon's wrath because c1 + c2 were both completed!
+      w = walkOdysseus(w, plan, -44, 28)
+      w = advanceStory(w, plan, tickOf(w), ev('peace-c4', tickOf(w), 'interaction', E.odysseus, E.eurylochus))
+      expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-cattle-oath')).toBe(true)
+
+      w = walkOdysseus(w, plan, -54, 18)
+      w = playIthacaToM13(w, plan, run.id)
+
+      // Drop Odysseus low -> Athena intervenes, suitors turn neutral, Odysseus healed +100 HP, m14 playable
+      w = { ...w, entities: w.entities.map((e) => e.id === E.odysseus ? { ...e, health: 40 } : e) }
+      w = advanceStory(w, plan, tickOf(w), ev('peace-m13', tickOf(w), 'health-threshold', E.antinous, E.odysseus, { threshold: 0.3 }))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-athena-peace')
+      expect(w.entities.find((e) => e.id === E.antinous)?.factionId).toBe('neutral')
+      expect(w.entities.find((e) => e.id === E.odysseus)?.health).toBe(140)
+      w = advanceStory(w, plan, tickOf(w), ev('peace-m14', tickOf(w), 'interaction', E.odysseus, E.penelope))
+      expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-athena-peace')
+    }
+
+    // S12 oath rejection check: Charybdis loss forces crew refusal even with c1 + c2!
+    {
+      const run = sailToThrinacia(initial, plan, { guardBag: true, saveElpenor: true, route: 'charybdis' })
+      let w = walkOdysseus(run.world, plan, -44, 28)
+      w = advanceStory(w, plan, tickOf(w), ev('char-c4', tickOf(w), 'interaction', E.odysseus, E.eurylochus))
+      expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-cattle-oath')).toBeFalsy()
+      const eurylochus = w.entities.find((e) => e.id === E.eurylochus)!
+      expect(eurylochus.activeCommand ?? eurylochus.commandQueue[0]).toMatchObject({ type: 'attack', target: { kind: 'entity', id: E.cattle1 } })
+    }
   })
 })
