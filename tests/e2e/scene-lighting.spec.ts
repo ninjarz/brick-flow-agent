@@ -2,13 +2,26 @@ import { expect, test } from '@playwright/test'
 
 test('display controls stay in the viewer across Edit and Play without saving the display settings', async ({ page }) => {
   test.setTimeout(120_000)
-  await page.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN'))
-  const errors: string[] = []
-  page.on('pageerror', e => {
-    // The optional NPC label font CDN can be unreachable on offline runners.
-    if (e.message === 'Failed to fetch' && e.stack?.includes('getFontsForString')) return
-    errors.push(e.message)
+  await page.addInitScript(() => {
+    localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
+    const ctx = CanvasRenderingContext2D.prototype
+    const draw = ctx.fillText
+    ctx.fillText = function (value, x, y, width?) {
+      if (this.font.includes('PingFang') && /\p{Script=Han}/u.test(value)) {
+        const state = window as Window & { localSceneLabelCount?: number }
+        state.localSceneLabelCount = (state.localSceneLabelCount ?? 0) + 1
+      }
+      if (width === undefined) draw.call(this, value, x, y)
+      else draw.call(this, value, x, y, width)
+    }
   })
+  const errors: string[] = []
+  const externalFonts: string[] = []
+  await page.route(/https:\/\/(?:cdn\.jsdelivr\.net|fonts\.gstatic\.com)\//, route => {
+    externalFonts.push(route.request().url())
+    return route.abort()
+  })
+  page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (/Shader Error|VALIDATE_STATUS.*false/.test(m.text())) errors.push(m.text()) })
   await page.goto('./?scenario=scenario-border-tavern')
   const group = page.getByRole('group', { name: '显示效果' })
@@ -16,6 +29,7 @@ test('display controls stay in the viewer across Edit and Play without saving th
   const mode = group.locator('.scene-view-mode')
   const canvas = page.locator('.viewer [data-lighting]')
   await expect(canvas).toHaveAttribute('data-lighting', 'studio', { timeout: 30_000 })
+  await expect.poll(() => page.evaluate(() => (window as Window & { localSceneLabelCount?: number }).localSceneLabelCount ?? 0)).toBeGreaterThan(0)
   await expect(page.locator('.topbar .scene-view-mode')).toHaveCount(0)
   await mode.click()
   await expect(mode).toContainText('无边框')
@@ -37,6 +51,7 @@ test('display controls stay in the viewer across Edit and Play without saving th
   await page.reload()
   await expect(canvas).toHaveAttribute('data-lighting', 'studio', { timeout: 30_000 })
   expect(errors).toEqual([])
+  expect(externalFonts).toEqual([])
 })
 
 test('streaming detail does not cover the story, display effects or X-ray legend on a narrow viewer', async ({ page }) => {

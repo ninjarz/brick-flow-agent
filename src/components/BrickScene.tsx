@@ -20,6 +20,7 @@ import { useSceneCallbacks } from './scene/useSceneCallbacks'
 import { getEditorSupport, getEditorStability, backgroundAnalysisThreshold } from '../lib/editorAnalysisClient'
 import { SceneGround } from './scene/SceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
+import { SceneLabel } from './scene/SceneLabel'
 import { getLightMode, sunDirection } from '../lib/sceneLighting'
 import { useSceneCanvasGesture } from './scene/useSceneCanvasGesture'
 import { useBrickInteractionHandlers } from './scene/useBrickInteractionHandlers'
@@ -28,10 +29,10 @@ import { LargePlacementGhosts } from './scene/LargePlacementGhosts'
 import { PreparedSceneUpload, type SceneUploadRequest } from './scene/PreparedSceneUpload'
 import { prepareLDrawResources, releasePreparedLDrawResources, type PreparedLDrawResources } from '../lib/prepareLDrawResources'
 import { buildLDrawSceneBatches, clearPreparedLDrawScenes, prepareLDrawSceneBatches, type LDrawSceneBatches } from '../lib/ldrawSceneBatches'
-import { Edges, Html, Line, OrbitControls, Text } from '@react-three/drei'
+import { Edges, Html, Line, OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
-import { Suspense, memo, type ReactNode, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
 import { brickById, colorHex, colorOpacity } from '../data/basicBricks'
 import { createRound2x2AxleBodyGeometry, createRound2x2AxleGrilleBodyGeometry } from '../lib/csgBrickGeometry'
@@ -2443,17 +2444,7 @@ const StabilityOverlay = ({ analysis }: { analysis: StabilityAnalysis }) => {
           <meshBasicMaterial color={markerColor} transparent opacity={0.68} depthTest={false} />
         </mesh>
       )}
-      <Suspense fallback={null}>
-      <Text
-        position={[center.x, center.y + 0.34, center.z]}
-        fontSize={0.2}
-        color={markerColor}
-        anchorX="center"
-        anchorY="bottom"
-      >
-        COM
-      </Text>
-      </Suspense>
+      <SceneLabel position={[center.x, center.y + 0.34, center.z]} size={0.2} color={markerColor} text="COM" />
     </group>
   )
 }
@@ -3008,13 +2999,7 @@ export const BrickScene = ({
           onSelect={sceneCallbacks.onSelectWorldEntity}
         />
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}
-        {bricks.length === 0 && (
-          <Suspense fallback={null}>
-          <Text position={[0, 1.2, 0]} fontSize={0.35} color="#475569">
-            {t('scene.empty')}
-          </Text>
-          </Suspense>
-        )}
+        {bricks.length === 0 && <SceneLabel position={[0, 1.2, 0]} size={0.35} color="#475569" text={t('scene.empty')} />}
       </group>
       {!placementActive && !controlledWorldEntityId && keyboardEnabled && (
         <KeyboardShortcuts

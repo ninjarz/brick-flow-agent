@@ -1,6 +1,6 @@
-import { Billboard, Html, Text } from '@react-three/drei'
+import { Html } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefCallback } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefCallback } from 'react'
 import { Color, DoubleSide, Object3D, Vector3, type Group, type InstancedMesh } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { useI18n } from '../../lib/i18n'
@@ -13,6 +13,7 @@ import { WorldCombatNumbersLayer } from './WorldCombatNumbersLayer'
 import { WorldCombatSkillVfx } from './WorldCombatSkillVfx'
 import { WorldEntityModel } from './WorldEntityModel'
 import { WorldEntityModelBatch } from './WorldEntityModelBatch'
+import { SceneLabel } from './SceneLabel'
 import type { WorldEntityFrame, WorldEntityFrameReader, WorldEntityModelRegistry } from '../../lib/worldEntityRig'
 
 const HIT_RECOIL_AXIS = new Vector3(1, 0, 0)
@@ -178,13 +179,8 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
         </group>
       </group>
       {!ghost && showNameplate && (entity.health > 0 || selected || hovered) && (
-        <Billboard position={[0, definition.visual.heightStuds + 0.9, 0]} follow>
-          <Suspense fallback={null}>
-            <Text position={[0, 0, 0]} fontSize={0.3} color={faction.nameplate} anchorY="bottom">
-              {entity.name}
-            </Text>
-          </Suspense>
-        </Billboard>
+        <SceneLabel name="world-entity-nameplate" position={[0, definition.visual.heightStuds + 0.9, 0]}
+          text={entity.name} size={0.3} color={faction.nameplate} />
       )}
     </group>
   )
