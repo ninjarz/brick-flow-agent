@@ -193,6 +193,10 @@ const applyScenarioAction = (
         if (target.kind === 'entity') return world.entities.some((entity) => entity.id === target.id)
         if (target.kind === 'brick') return Boolean(plan?.bricks.some((brick) => brick.id === target.id))
         if (target.kind === 'structure') return Boolean(plan?.structures?.some((structure) => structure.id === target.id))
+        if (target.kind === 'waypoint' && target.id.startsWith('point:')) {
+          const coords = target.id.slice('point:'.length).split(',').map(Number)
+          return coords.length === 3 && coords.every(Number.isFinite)
+        }
         return false
       },
       'replace',

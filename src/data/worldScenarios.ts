@@ -5,6 +5,8 @@ import type { Locale } from '../lib/i18n'
 import type { WorldEntityCommand, WorldRelationship, WorldScenarioAction, WorldState } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
+import { createArthurScenario } from './worldScenarioArthur'
+import { createJourneyWestScenario } from './worldScenarioJourneyWest'
 import { scenarioGraph, talkTo } from '../lib/worldScenarioGraphBuilder'
 
 const relationship = (targetEntityId: string, affinity: number): WorldRelationship => ({
@@ -1612,6 +1614,8 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
 
 export const createDefaultWorldScenarios = (locale: Locale): WorldScenarioAsset[] => [
   createBorderTavernScenario(locale),
+  createJourneyWestScenario(locale),
+  createArthurScenario(locale),
   createSiegeTeamBattleScenario(locale),
   createCastleSiegeScenario(locale),
 ]
