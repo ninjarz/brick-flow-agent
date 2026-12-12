@@ -7,6 +7,7 @@ import { createLDrawPrintBatchMesh, type LDrawPrintBatch } from '../../lib/ldraw
 import { attachCameraPeekToLineMaterial } from '../../lib/cameraPeekShader'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { useBrickInteractionHandlers } from './useBrickInteractionHandlers'
+import { useLitBrickBatch } from './useBrickLighting'
 
 const SCORCH_COLOR = new Color('#26211d')
 const tempWearColor = new Color()
@@ -26,6 +27,7 @@ export const LDrawBatch = ({ batch, mesh, selectedId, highlightedIdSet, placemen
   onCancelPlacement?: () => void
 }) => {
   const invalidate = useThree(state => state.invalidate)
+  useLitBrickBatch(mesh, batch.print)
   useLayoutEffect(() => {
     if (batch.print || batch.instances.length === 0) return
     const indexByBrickId = new Map<string, number>()

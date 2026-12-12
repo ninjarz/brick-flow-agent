@@ -20,6 +20,7 @@ import { useSceneCallbacks } from './scene/useSceneCallbacks'
 import { getEditorSupport, getEditorStability, backgroundAnalysisThreshold } from '../lib/editorAnalysisClient'
 import { SceneGround } from './scene/SceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
+import { BrickLighting, useBrickLighting } from './scene/useBrickLighting'
 import { SceneLabel } from './scene/SceneLabel'
 import { getLightMode, sunDirection } from '../lib/sceneLighting'
 import { useSceneCanvasGesture } from './scene/useSceneCanvasGesture'
@@ -32,7 +33,7 @@ import { buildLDrawSceneBatches, clearPreparedLDrawScenes, prepareLDrawSceneBatc
 import { Edges, Html, Line, OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
-import { memo, type ReactNode, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
 import { brickById, colorHex, colorOpacity } from '../data/basicBricks'
 import { createRound2x2AxleBodyGeometry, createRound2x2AxleGrilleBodyGeometry } from '../lib/csgBrickGeometry'
@@ -1760,6 +1761,7 @@ const SimplifiedBrickInstances = memo(function SimplifiedBrickInstances({ group,
 }) {
   const fillRef = useRef<InstancedMesh>(null)
   const wireRef = useRef<InstancedMesh>(null)
+  const lighting = useContext(BrickLighting)
   const previousInstancesRef = useRef<SimplifiedBrickInstance[]>()
   const previousTransformsRef = useRef<Map<string, BrickSceneTransform>>()
   const matrixObject = useMemo(() => new Object3D(), [])
@@ -1843,6 +1845,8 @@ const SimplifiedBrickInstances = memo(function SimplifiedBrickInstances({ group,
       >
         <boxGeometry args={[1, 1, 1]} />
         <meshStandardMaterial
+          key={lighting ? 'lit' : 'studio'}
+          {...lighting?.hooks}
           color={group.color}
           roughness={0.52}
           metalness={0.02}
@@ -1915,16 +1919,16 @@ const SimplifiedBrickScene = ({ bricks, selectedId, highlightedIdSet, showEdges,
     }
 
     return {
-      groups: [...nextGroups.values()],
+      groups: [...nextGroups.entries()],
       boundsByBrickId: nextBoundsByBrickId,
     }
   }, [bricks, displayColorByBrickId])
 
   return (
     <>
-      {groups.map((group) => (
+      {groups.map(([sourceColor, group]) => (
         <SimplifiedBrickInstances
-          key={`${group.color}-${group.opacity}`}
+          key={sourceColor}
           group={group}
           showEdges={showEdges}
           transformsByBrickId={transformsByBrickId}
@@ -2622,6 +2626,7 @@ export const BrickScene = ({
   // Do not advance displayedSceneRef until the upload is actually complete.
   const refiningPreview = progressivePreview && !preferDetailedGeometry && Boolean(renderLDrawDefinitionIdsKey)
   const displayedBricks = scenePreparationBricks && !refiningPreview ? displayedSceneRef.current.bricks : visibleBricks
+  const brickLighting = useBrickLighting(sunlit ? displayedBricks : undefined, lightMode === 'projected')
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry }
   const useSimplifiedInteractionView = refiningPreview || performanceSettings.useSimplifiedView
@@ -2923,6 +2928,7 @@ export const BrickScene = ({
       >
         <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit}
           shadowBricks={lightMode === 'projected' ? visibleBricks : undefined} onBackgroundClick={clearBackgroundSelection} />
+        <BrickLighting.Provider value={brickLighting}>
         {structuralDebug ? (
           <StructuralVoxelScene
             bricks={visibleBricks}
@@ -2973,6 +2979,7 @@ export const BrickScene = ({
             onCancelPlacement={sceneCallbacks.onCancelPlacement}
           />
         )}
+        </BrickLighting.Provider>
         {(placementActive || (Boolean(controlledWorldEntityId) && placementPreviewBricks.length > 0)) && (
           <PlacementGhosts
             bricks={placementPreviewBricks}
