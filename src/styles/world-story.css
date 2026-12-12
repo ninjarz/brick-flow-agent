@@ -119,6 +119,28 @@
   font-weight: 700;
 }
 
+.world-story-dock.collapsed > header > div { min-width: 0; }
+.world-story-dock.collapsed > header > div > strong,
+.world-story-dock.collapsed > header > span { flex: none; }
+.world-story-dock.collapsed > header > div > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.world-story-compact-timer {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: #7c2d12;
+  background: #ffedd5;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .world-story-header-control {
   display: inline-flex;
   align-items: center;

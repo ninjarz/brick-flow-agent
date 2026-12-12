@@ -1,6 +1,6 @@
 import { getWorldStoryActions, getWorldStoryDelay, getWorldStoryEnding, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
 import { graphActiveDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
-import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, TrendingUp, X } from 'lucide-react'
+import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, Timer, TrendingUp, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { resizeBottomDockHeight, resizeBottomDockWidth } from '../lib/bottomDockResize'
 import { isDebugModeEnabled } from '../lib/debugMode'
@@ -784,6 +784,10 @@ export const WorldStoryDock = ({
     if (activityHost === 'ai') await onPlayAiActivity(activity, focusEntityId)
     else onPlayActivity(activity, focusEntityId)
   }
+  const compactTimer = collapsed ? pendingTimer ?? pendingDelay : undefined
+  const compactTimerLabel = compactTimer && (locale === 'zh-CN'
+    ? `${compactTimer.remainingSeconds} 秒后 · ${compactTimer.label ?? '剧情继续'}`
+    : `${compactTimer.label ?? 'Story continues'} in ${compactTimer.remainingSeconds}s`)
 
   return (
     <section
@@ -817,6 +821,9 @@ export const WorldStoryDock = ({
         <div>
           <BookOpen size={14} />
           <strong>{locale === 'zh-CN' ? '剧情对话' : 'Story dialogue'}</strong>
+          {compactTimer && <span className="world-story-compact-timer" role="timer" aria-label={compactTimerLabel} title={compactTimerLabel}>
+            <Timer size={12} aria-hidden="true" />{compactTimer.remainingSeconds}s
+          </span>}
           <small>{collapsed && feed.at(-1)?.title ? feed.at(-1)?.title : (locale === 'zh-CN' ? `${feed.length} 段` : `${feed.length} passages`)}</small>
           {collapsed && (thirdPersonEntity || playerEntities.length > 0) && (
             <em className="world-story-header-control">
