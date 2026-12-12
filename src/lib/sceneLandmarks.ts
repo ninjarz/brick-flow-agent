@@ -26,7 +26,7 @@ const approachAzimuth = new Map<string, number>([
   ['struct-ithaca-palace', -27],
   ['struct-ithaca-agora', -32],
 ])
-export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'> & { azimuthDegrees?: number }
+export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'> & { canonicalId: string; azimuthDegrees?: number }
 
 export function getSceneLandmarks(
   assetId: string | undefined,
@@ -46,7 +46,7 @@ export function getSceneLandmarks(
       if (matches.length === 1) match = matches[0]
     }
     return match?.brickIds.length && !hidden.has(match.id)
-      ? [{ id: match.id, name: match.name, azimuthDegrees: approachAzimuth.get(id) }] : []
+      ? [{ id: match.id, name: match.name, canonicalId: id, azimuthDegrees: approachAzimuth.get(id) }] : []
   })
 }
 

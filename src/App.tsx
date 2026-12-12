@@ -1095,6 +1095,17 @@ function App() {
       world: original.world, plan: original.plan, scenarioTitle: linkedScenario.title,
       stageTitle: locale === 'zh-CN' ? '场景预览' : 'Scene preview', linked: true,
     })
+    const landmarkId = launchParams.get('landmark')
+    if (landmarkId) {
+      const hidden = createWorldHiddenTargetIndex(result.world.hiddenTargets, result.plan.structures ?? [])
+      const landmark = getSceneLandmarks(linkedScenario.id, result.plan.structures, linkedScenario.plan.structures, hidden.hiddenStructureIds)
+        .find(item => item.canonicalId === landmarkId)
+      const shot = landmark && frameSceneLandmark(result.plan, landmark.id, hidden.hiddenBrickIds)
+      if (shot) setScenarioCameraFocus({
+        requestId: `preview:${landmarkId}`, planId: result.plan.id,
+        shot: { ...shot, azimuthDegrees: landmark.azimuthDegrees },
+      })
+    }
     worldResetSnapshotRef.current = {
       planId: result.plan.id,
       plan: JSON.parse(JSON.stringify(result.plan)) as BuildPlan,
@@ -1108,7 +1119,7 @@ function App() {
     } else {
       setIsWorldStoryDockOpen(false)
     }
-  }, [clearDestructionHistory, isPlayMode, linkedScenario, locale, openingLink, workspaceSession, workspaceStorage.hydrated])
+  }, [clearDestructionHistory, isPlayMode, launchParams, linkedScenario, locale, openingLink, workspaceSession, workspaceStorage.hydrated])
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
     if (!query) return worldScenarios
