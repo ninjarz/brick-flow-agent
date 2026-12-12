@@ -1013,7 +1013,7 @@ const buildAxeLine = () => {
 }
 
 /** Harbor water markers and the 2-pillar airtight gate jambs linking Ithaca Shore (X=25) & Palace (X=26). */
-const buildOdysseySeaMarkersAndGateJambs = (expanded: boolean) => {
+const buildOdysseySeaMarkersAndGateJambs = (expanded: boolean, expandedTroy: boolean) => {
   const s = createBrickSink('sea')
   // Seal the 1-stud gap X[25,26] on north & south flanks of the Ithaca palace gate Z[26,30]
   for (let layer = 0; layer < 4; layer += 1) {
@@ -1023,7 +1023,7 @@ const buildOdysseySeaMarkersAndGateJambs = (expanded: boolean) => {
   }
   // Sparse harbor water tiles outside island walls (strictly zero overlap with all 12 islands)
   const dockWaters: Array<[number, number]> = [
-    [-58, expanded ? -12 : -22], [-31, expanded ? -14 : -20], [4, -25], [30, -45], [-56, 7], [-26, 9],
+    [-58, expandedTroy ? -12 : -22], [-31, expanded ? -14 : -20], [4, -25], [30, -45], [-56, 7], [-26, 9],
     [2, 8], [32, 7], [-58, 37], [-26, 35], [-4, 16],
   ]
   for (const [x, z] of dockWaters) {
@@ -1036,12 +1036,15 @@ const buildOdysseySeaMarkersAndGateJambs = (expanded: boolean) => {
 // ---------------------------------------------------------------------------
 // Public deterministic BuildPlan entry point
 
-export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded'): BuildPlan => {
+export const buildOdysseyMapPlan = (
+  locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded', troy: OdysseyEdition = edition,
+): BuildPlan => {
   const expanded = edition === 'expanded'
+  const expandedTroy = troy === 'expanded'
   const zh = locale === 'zh-CN'
 
   const builders: Record<OdysseyStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds: string[] }> = {
-    'struct-troy-shore': expanded ? buildTroySlipway : buildTroyShore,
+    'struct-troy-shore': expandedTroy ? buildTroySlipway : buildTroyShore,
     'struct-cyclops-island': expanded ? buildCyclopsCove : buildCyclopsIsland,
     'struct-cyclops-boulder': buildCyclopsBoulder,
     'struct-aeolia': buildAeolia,
@@ -1063,7 +1066,9 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN', edition: OdysseyEd
   const structures: BrickStructure[] = []
   const steps: BuildStep[] = []
 
-  for (const spec of expanded ? ODYSSEY_STRUCTURE_SPECS : ODYSSEY_CLASSIC_STRUCTURE_SPECS) {
+  const troySpec = expandedTroy ? TROY_SLIPWAY : ODYSSEY_CLASSIC_STRUCTURE_SPECS.find(s => s.id === TROY_SLIPWAY.id)!
+  for (const base of expanded ? ODYSSEY_STRUCTURE_SPECS : ODYSSEY_CLASSIC_STRUCTURE_SPECS) {
+    const spec = base.id === TROY_SLIPWAY.id ? troySpec : base
     const built = builders[spec.id]()
     const pieceList = Array.isArray(built) ? built : built.bricks
     const brickIds = pieceList.map((brick) => brick.id)
@@ -1083,7 +1088,7 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN', edition: OdysseyEd
     })
   }
 
-  const seaBricks = buildOdysseySeaMarkersAndGateJambs(expanded)
+  const seaBricks = buildOdysseySeaMarkersAndGateJambs(expanded, expandedTroy)
   allBricks.push(...seaBricks)
   steps.push({
     id: 'step-od-sea',
@@ -1095,7 +1100,8 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN', edition: OdysseyEd
   return {
     id: 'scenario-odyssey-nostos-plan',
     title: zh ? '奥德赛：归乡群岛' : 'The Odyssey: Aegean Archipelago',
-    prompt: zh ? '奥德赛：归乡之路十二座群岛与伊萨卡王宫' : 'The Odyssey archipelago world map with 12 islands and the Palace of Ithaca',
+    prompt: (zh ? '奥德赛：归乡之路十二座群岛与伊萨卡王宫' : 'The Odyssey archipelago world map with 12 islands and the Palace of Ithaca')
+      + (troy === edition ? '' : zh ? `。特洛伊海岸：${troySpec.descriptionZh}` : `. Shore of Troy: ${troySpec.descriptionEn}`),
     source: 'template-local',
     bricks: allBricks,
     steps,
@@ -2892,9 +2898,11 @@ const groundOdysseyEntitiesOnFloorPlates = (entities: WorldEntity[], bricks: Pla
   })
 }
 
-export const createOdysseyScenario = (locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded'): WorldScenarioAsset => {
+export const createOdysseyScenario = (
+  locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded', troy: OdysseyEdition = edition,
+): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
-  const plan = buildOdysseyMapPlan(locale, edition)
+  const plan = buildOdysseyMapPlan(locale, edition, troy)
   const entities = groundOdysseyEntitiesOnFloorPlates(buildOdysseyCast(locale), plan.bricks)
   const E = ODYSSEY_ENTITY_IDS
   const [mainScenario, ...additionalScenarios] = buildOdysseyStorylines(locale, edition)

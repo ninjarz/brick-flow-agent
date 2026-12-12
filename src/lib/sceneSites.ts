@@ -9,7 +9,7 @@ const buildingFields = {
   rotation: { type: 'integer', enum: rotation.enum, description: 'Quarter turns from +Z. Omit to orient toward the target.' },
 }
 export const sceneSitesSchema = {
-  type: 'object',
+  ...sceneCompileSchema,
   properties: {
     ...sceneFields, additions: { ...additions, maxItems: additions.maxItems - 1 },
     building: { type: 'object', properties: buildingFields, required: ['intent'], additionalProperties: false },
@@ -26,7 +26,7 @@ export const sceneSitesSchema = {
       ],
     },
   },
-  required: ['scene', 'building'], additionalProperties: false,
+  required: ['scene', 'building'],
 } as const
 
 type Prepared = ReturnType<typeof prepareSceneArchitecture>

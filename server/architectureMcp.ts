@@ -17,9 +17,9 @@ type Fields = Record<string, unknown>
 const isObject = (value: unknown): value is Fields =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const serverInfo = { name: 'brick-flow-architecture', version: '1.2.0' }
+const serverInfo = { name: 'brick-flow-architecture', version: '1.3.0' }
 const capabilities = { tools: {} }
-const instructions = 'Search the catalog for individual buildings. For built-in stories, inspect the scene, use suggest_scene_sites to find space, then preview one spec before exporting. No tool reads or changes your active scene.'
+const instructions = 'Search the catalog for individual buildings. For stories, inspect rebuildTargets for local geometry variants, or use suggest_scene_sites for additions. Preview one spec before export. Expanded is the default; classic retains legacy gameplay. No tool reads or changes your active scene.'
 const tools = [
   {
     name: 'search_architecture',
@@ -43,7 +43,7 @@ const tools = [
   },
   {
     name: 'inspect_scene_architecture',
-    description: 'Compare classic and expanded layouts. Check structures, protected plot points and routes before choosing space for additions.',
+    description: 'Compare classic and expanded layouts. Read report.rebuildTargets for the permitted local geometry swap. Check protected plot points and routes before choosing sites.',
     inputSchema: sceneInspectSchema,
   },
   {
@@ -53,7 +53,7 @@ const tools = [
   },
   {
     name: 'preview_scene_architecture',
-    description: 'Check an edition, additions and story routes. Save structuredContent.project as small JSON to import into the same editor version. Starts from the built-in map, not your active project.',
+    description: 'Check a campaign edition, optional rebuild {target,variant}, additions and static routes. Remove rebuild to restore the original geometry. Save structuredContent.project for import into this editor version. Does not read the active project.',
     inputSchema: sceneCompileSchema,
   },
   {

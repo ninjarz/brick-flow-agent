@@ -25,6 +25,42 @@ const descriptors = {
   'journey-west': { title: '西游记：白虎岭与火焰山', titleEn: 'Journey to the West: White Bone Ridge & Flaming Mountain', focus: '古寺与洞府', focusEn: 'Mountain temple and caves' },
 } satisfies Record<SceneId, { title: string; titleEn: string; focus: string; focusEn: string }>
 
+// Only these two assemblies can change independently of campaign staging.
+// Each includes its own exterior details; neither owns the shared road/sea step.
+const rebuildTargets = {
+  odyssey: {
+    target: 'struct-troy-shore', exteriorStepId: 'step-od-sea', exterior: '特洛伊外海的一对水面标记',
+    expanded: { id: 'troy-slipway', title: '特洛伊海滩：残城门、下水道至甲板', checkpoints: ODYSSEY_TROY_ROUTE },
+    classic: {
+      id: 'troy-muster', title: '特洛伊海岸（经典几何）：整军沙滩至搁浅黑船旁',
+      checkpoints: [
+        { id: 'muster', x: -46, y: 0.4, z: -32, nameZh: '整军海滩' },
+        { id: 'ruins', x: -46, y: 0.4, z: -38, nameZh: '残垣' },
+        { id: 'old-wall', x: -52, y: 0.4, z: -38, nameZh: '城墙下' },
+        { id: 'beached-hull', x: -52, y: 0.4, z: -30, nameZh: '黑船旁' },
+      ],
+    },
+  },
+  'journey-west': {
+    target: 'struct-moyun-cave', exteriorStepId: 'step-xy-roads', exterior: '摩云洞外的两盏铜灯和接路板',
+    expanded: { id: 'moyun-audience', title: '黑松岔口至摩云洞议事厅', checkpoints: JOURNEY_WEST_MOYUN_ROUTE },
+    classic: {
+      id: 'moyun-porch', title: '摩云洞（经典几何）：黑松岔口经木门到洞内',
+      checkpoints: [
+        { id: 'black-pine', x: 22, y: 0.4, z: 0, nameZh: '黑松林' },
+        { id: 'pine-fork', x: 20, y: 0.4, z: 0, nameZh: '北行岔路' },
+        { id: 'timber-gate', x: 20, y: 0, z: -10, nameZh: '木门' },
+        { id: 'old-cave', x: 20, y: 0.4, z: -12, nameZh: '摩云洞内' },
+      ],
+    },
+  },
+} as const
+type Rebuild = { target: typeof rebuildTargets[SceneId]['target']; variant: SceneEdition }
+const classicCampaignWarning = 'Classic keeps legacy gameplay, including known traversal issues. A local geometry swap does not upgrade the story. Use expanded for the updated campaign.'
+const rebuildConstraint = (field: keyof Rebuild, value: string) => ({
+  properties: { rebuild: { properties: { [field]: { const: value } } } },
+})
+
 export const listSceneArchitecture = () => scenes.map(id => ({ id, ...descriptors[id], editions }))
 const sceneField = { type: 'string', enum: scenes } as const
 const coordinateField = { type: 'integer', minimum: -maxCoordinate, maximum: maxCoordinate } as const
@@ -36,6 +72,15 @@ export const sceneCompileSchema = {
   properties: {
     scene: sceneField,
     edition: { type: 'string', enum: editions, default: 'expanded' },
+    rebuild: {
+      description: 'Switch just the inspected target to the other geometry variant. Omit to restore the campaign default. No story edits.',
+      type: 'object',
+      properties: {
+        target: { type: 'string', enum: scenes.map(scene => rebuildTargets[scene].target) },
+        variant: { type: 'string', enum: editions },
+      },
+      required: ['target', 'variant'], additionalProperties: false,
+    },
     additions: {
       description: 'Optional ground-level modules on empty land. x/z are the lower-left world-axis bounds after rotation, in studs. 0 faces +Z.',
       type: 'array', maxItems: maxAdditions,
@@ -48,6 +93,20 @@ export const sceneCompileSchema = {
         },
         required: ['id', 'intent', 'x', 'z'], additionalProperties: false,
       },
+    },
+  },
+  dependentSchemas: {
+    rebuild: {
+      allOf: [
+        ...scenes.map(scene => ({
+          if: { properties: { scene: { const: scene } } },
+          then: rebuildConstraint('target', rebuildTargets[scene].target),
+        })),
+        {
+          if: { required: ['edition'], properties: { edition: { const: 'classic' } } },
+          then: rebuildConstraint('variant', 'expanded'), else: rebuildConstraint('variant', 'classic'),
+        },
+      ],
     },
   },
   required: ['scene'], additionalProperties: false,
@@ -75,18 +134,29 @@ function readAddition(value: unknown): Addition {
   if (rotation !== 0 && rotation !== 1 && rotation !== 2 && rotation !== 3) throw new Error('Rotation must be 0, 1, 2, or 3 quarter turns.')
   return { ...parseSemanticSpec({ intent, scale, palette }), id, x: readCoordinate(x), z: readCoordinate(z), rotation }
 }
-export function parseSceneArchitectureSpec(input: unknown) {
-  const { scene, edition = 'expanded', additions = [] } = readObject(input, Object.keys(sceneCompileSchema.properties))
+function readRebuild(scene: SceneId, edition: SceneEdition, value: unknown): Rebuild {
+  const { target, variant } = readObject(value, Object.keys(sceneCompileSchema.properties.rebuild.properties))
+  const allowed = rebuildTargets[scene].target
+  if (target !== allowed) throw new Error(`Only ${allowed} can be rebuilt in ${scene}. See inspect_scene_architecture.`)
+  if (variant !== 'classic' && variant !== 'expanded') throw new Error('Rebuild variant must be classic or expanded.')
+  if (variant === edition) throw new Error(`${target} already uses ${edition} geometry. Remove rebuild to use the campaign default.`)
+  return { target: allowed, variant }
+}
+type SceneSpec = { scene: SceneId; edition: SceneEdition; additions: Addition[]; rebuild?: Rebuild }
+export function parseSceneArchitectureSpec(input: unknown): SceneSpec {
+  const { scene, edition = 'expanded', additions = [], rebuild } = readObject(input, Object.keys(sceneCompileSchema.properties))
   if (edition !== 'classic' && edition !== 'expanded') throw new Error('Edition must be classic or expanded.')
   if (!Array.isArray(additions) || additions.length > maxAdditions) throw new Error(`Provide no more than ${maxAdditions} additions.`)
   const parsed = additions.map(readAddition)
   if (new Set(parsed.map(entry => entry.id)).size !== parsed.length) throw new Error('Addition IDs must be unique.')
-  return { scene: readScene(scene), edition, additions: parsed } as { scene: SceneId; edition: SceneEdition; additions: Addition[] }
+  const spec: SceneSpec = { scene: readScene(scene), edition, additions: parsed }
+  if (rebuild !== undefined) spec.rebuild = readRebuild(spec.scene, edition, rebuild)
+  return spec
 }
 
-const buildScene = (scene: SceneId, edition: SceneEdition) => scene === 'odyssey'
-  ? createOdysseyScenario('zh-CN', edition)
-  : createJourneyWestScenario('zh-CN', edition)
+const buildScene = (scene: SceneId, edition: SceneEdition, rebuild?: Rebuild) => scene === 'odyssey'
+  ? createOdysseyScenario('zh-CN', edition, rebuild?.variant)
+  : createJourneyWestScenario('zh-CN', edition, rebuild?.variant)
 
 const overlapXZ = (a: Bounds, b: Bounds) => (
   a.minX < b.maxX - EPS && a.maxX > b.minX + EPS &&
@@ -173,15 +243,17 @@ const moonwellCellPassage = [
   { id: 'bowl-cell-interior', x: 43, z: 29, nameZh: '牢门内' },
 ] as const
 
-function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] {
+function authoredRoutes(scene: SceneId, edition: SceneEdition, rebuild?: Rebuild): AuthoredRoute[] {
   const routes: AuthoredRoute[] = []
+  const { id, title, checkpoints } = rebuildTargets[scene][rebuild?.variant ?? edition]
+  const local: AuthoredRoute = { id, title, expected: 'open', checkpoints }
   if (scene === 'journey-west') routes.push(
     { id: 'banana-sealed', title: '芭蕉洞（门未开）', expected: 'locked', checkpoints: bananaPassage, blockedBy: 'struct-banana-gate' },
     { id: 'banana-open', title: '芭蕉洞（门已开）', expected: 'open', checkpoints: bananaPassage, hideStructures: ['struct-banana-gate'] },
   )
   if (edition === 'expanded') {
     if (scene === 'odyssey') routes.push(
-      { id: 'troy-slipway', title: '特洛伊海滩：残城门、下水道至甲板', expected: 'open', checkpoints: ODYSSEY_TROY_ROUTE },
+      local,
       {
         id: 'cyclops-sealed', title: '独眼巨人岛（巨石封住洞口）', expected: 'locked',
         checkpoints: ODYSSEY_CYCLOPS_ROUTE, blockedBy: 'struct-cyclops-boulder',
@@ -200,7 +272,7 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
     else routes.push(
       { id: 'journey-temple-district', title: '古寺至白虎岭', expected: 'open', checkpoints: JOURNEY_WEST_EXPANDED_ROUTE },
       { id: 'moonwell-gallery', title: '波月洞与照月井', expected: 'open', checkpoints: JOURNEY_WEST_MOONWELL_ROUTE },
-      { id: 'moyun-audience', title: '黑松岔口至摩云洞议事厅', expected: 'open', checkpoints: JOURNEY_WEST_MOYUN_ROUTE },
+      local,
       {
         id: 'bowl-cell-locked', title: '波月洞牢门（上锁）', expected: 'locked', checkpoints: moonwellCellPassage,
         showBricks: [JOURNEY_WEST_CELL_DOOR.id], blockedByBrick: JOURNEY_WEST_CELL_DOOR.id,
@@ -218,15 +290,15 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition): AuthoredRoute[] 
         checkpoints: JOURNEY_WEST_FIRE_ROUTE, hideStructures: ['struct-fire-wall'],
       },
     )
-  }
+  } else if (rebuild) routes.push(local)
   return routes
 }
 
-function checkRoutes(asset: WorldScenarioAsset, scene: SceneId, edition: SceneEdition) {
+function checkRoutes(asset: WorldScenarioAsset, scene: SceneId, edition: SceneEdition, rebuild?: Rebuild) {
   const routesByVisibility = new Map<string, ReturnType<typeof createSceneRouteValidator>>()
   const initiallyHidden = asset.world.hiddenTargets.filter(target => target.kind === 'structure').map(target => target.id)
   const initiallyHiddenBricks = asset.world.hiddenTargets.filter(target => target.kind === 'brick').map(target => target.id)
-  return authoredRoutes(scene, edition).map(({ id, title, expected, checkpoints, hideStructures = [], hideBricks = [], showBricks = [], showStructures = [], blockedBy, blockedByBrick }) => {
+  return authoredRoutes(scene, edition, rebuild).map(({ id, title, expected, checkpoints, hideStructures = [], hideBricks = [], showBricks = [], showStructures = [], blockedBy, blockedByBrick }) => {
     const invisible = [...new Set([...initiallyHidden.filter(id => !showStructures.includes(id)), ...hideStructures])].sort()
     const invisibleBricks = [...new Set([...initiallyHiddenBricks.filter(id => !showBricks.includes(id)), ...hideBricks])].sort()
     const key = JSON.stringify([invisible, invisibleBricks])
@@ -249,6 +321,19 @@ function checkRoutes(asset: WorldScenarioAsset, scene: SceneId, edition: SceneEd
   })
 }
 
+function rebuildScope(scene: SceneId) {
+  const { target, exterior, exteriorStepId } = rebuildTargets[scene]
+  return { target, structureStepId: `step-${target}`, exterior, exteriorStepId }
+}
+function describeGeometry(scene: SceneId, variant: SceneEdition, plan: BuildPlan) {
+  const assembly = rebuildTargets[scene]
+  const structure = plan.structures!.find(item => item.id === assembly.target)!
+  return {
+    variant, title: structure.name, description: structure.description, routeId: assembly[variant].id,
+    brickCount: structure.brickIds.length, roofBrickCount: structure.roofBrickIds?.length ?? 0,
+  }
+}
+
 export function inspectSceneArchitecture(input: unknown) {
   const scene = readScene(readObject(input, ['scene']).scene)
   const classic = buildScene(scene, 'classic')
@@ -257,6 +342,11 @@ export function inspectSceneArchitecture(input: unknown) {
     scene, ...descriptors[scene],
     classic: summarize(classic.plan), expanded: summarize(expanded.plan),
     classicRoutes: checkRoutes(classic, scene, 'classic'), expandedRoutes: checkRoutes(expanded, scene, 'expanded'),
+    rebuildTargets: [{
+      ...rebuildScope(scene),
+      variants: [describeGeometry(scene, 'classic', classic.plan), describeGeometry(scene, 'expanded', expanded.plan)],
+    }],
+    classicCampaignWarning,
     protectedPoints: anchorPoints(scene, expanded), protectedAreas: protectedAreas(expanded),
     routeCheck: 'Static corridor and clearance check, not a full story playthrough or live NPC simulation.',
   }
@@ -266,7 +356,7 @@ export function inspectSceneArchitecture(input: unknown) {
  * share this exact snapshot, including the *original* expansion boundary. */
 export function prepareSceneArchitecture(input: unknown) {
   const spec = parseSceneArchitectureSpec(input)
-  const scene = buildScene(spec.scene, spec.edition)
+  const scene = buildScene(spec.scene, spec.edition, spec.rebuild)
   const points = anchorPoints(spec.scene, scene)
   const areas = protectedAreas(scene)
   const reservations = scene.plan.bricks.map(brick => ({ id: brick.id, bounds: boundsOf(brick) }))
@@ -295,7 +385,7 @@ export function prepareSceneArchitecture(input: unknown) {
     plan.structures.push(module.structure)
     reservations.push({ id: module.structure.id, bounds: module.bounds })
   }
-  const routes = checkRoutes(scene, spec.scene, spec.edition)
+  const routes = checkRoutes(scene, spec.scene, spec.edition, spec.rebuild)
   const failed = routes.find(route => !route.passes)
   if (failed) {
     const point = failed.failure
@@ -305,6 +395,14 @@ export function prepareSceneArchitecture(input: unknown) {
   const report = {
     scene: spec.scene, edition: spec.edition, ...descriptors[spec.scene],
     ...summarize(plan), protectedPoints: points, protectedAreas: areas, additions: spec.additions, routes,
+    ...(spec.edition === 'classic' && { classicCampaignWarning }),
+    ...(spec.rebuild && {
+      rebuild: {
+        campaignEdition: spec.edition, ...rebuildScope(spec.scene),
+        ...describeGeometry(spec.scene, spec.rebuild.variant, plan),
+        undo: 'Remove rebuild and preview again. Recheck additions against the restored geometry.',
+      },
+    }),
   }
 
   function tryAddition(input: unknown) {
@@ -316,7 +414,7 @@ export function prepareSceneArchitecture(input: unknown) {
       ...plan, bricks: [...plan.bricks, ...module.bricks], steps: [...plan.steps, ...module.steps],
       structures: [...(plan.structures ?? []), module.structure],
     }
-    const trialRoutes = checkRoutes({ ...scene, plan: trialPlan }, spec.scene, spec.edition)
+    const trialRoutes = checkRoutes({ ...scene, plan: trialPlan }, spec.scene, spec.edition, spec.rebuild)
     if (trialRoutes.every(route => route.passes)) return trial
   }
   return { compiled: { spec, scene, report }, originalBounds, reservations, tryAddition }

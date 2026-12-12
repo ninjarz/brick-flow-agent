@@ -1721,9 +1721,12 @@ const buildTempleGardens = () => {
 // ---------------------------------------------------------------------------
 // Public deterministic BuildPlan entry point
 
-export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded'): BuildPlan => {
+export const buildJourneyWestMapPlan = (
+  locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded', moyun: JourneyWestEdition = edition,
+): BuildPlan => {
   const zh = locale === 'zh-CN'
   const expanded = edition === 'expanded'
+  const expandedMoyun = moyun === 'expanded'
   const bounds = expanded ? JOURNEY_WEST_MAP_BOUNDS : JOURNEY_WEST_CLASSIC_MAP_BOUNDS
 
   const builders: Record<JourneyWestStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds?: string[] }> = {
@@ -1733,7 +1736,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
     'struct-huaguo-mountain': buildHuaguoMountain,
     'struct-earth-god-temple': () => buildEarthGodTemple(expanded),
     'struct-banana-cave': buildBananaCave,
-    'struct-moyun-cave': expanded ? buildMoyunChamber : buildMoyunCave,
+    'struct-moyun-cave': expandedMoyun ? buildMoyunChamber : buildMoyunCave,
     'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6, expanded),
     'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, bounds.maxZ, expanded),
     'struct-fire-wall': buildFireWall,
@@ -1752,7 +1755,9 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
   const structures: BrickStructure[] = []
   const steps: BuildStep[] = []
 
-  for (const spec of expanded ? JOURNEY_WEST_STRUCTURE_SPECS : classicStructureSpecs) {
+  const moyunSpec = (expandedMoyun ? JOURNEY_WEST_STRUCTURE_SPECS : classicStructureSpecs).find(s => s.id === 'struct-moyun-cave')!
+  for (const base of expanded ? JOURNEY_WEST_STRUCTURE_SPECS : classicStructureSpecs) {
+    const spec = base.id === moyunSpec.id ? moyunSpec : base
     const built = builders[spec.id]()
     const pieceList = Array.isArray(built) ? built : built.bricks
     const roofBrickIds = Array.isArray(built) ? undefined : built.roofBrickIds
@@ -1774,7 +1779,9 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
   }
 
   const roadBricks = buildRoadsAndLandmarks(expanded)
-  if (expanded) roadBricks.push(...buildTempleGardens(), ...buildFirePassVerge(), ...buildMoyunApproach())
+  if (expanded) roadBricks.push(...buildTempleGardens(), ...buildFirePassVerge())
+  // The lamps and connecting plate travel with the cave, not its area trigger.
+  if (expandedMoyun) roadBricks.push(...buildMoyunApproach())
   allBricks.push(...roadBricks)
   steps.push({
     id: 'step-xy-roads',
@@ -1786,7 +1793,8 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
   return {
     id: 'scenario-journey-west-flaming-mountain-plan',
     title: zh ? '西游记：白虎岭与火焰山' : 'Journey to the West: White Bone Ridge & Flaming Mountain',
-    prompt: zh ? '西游记：三打白骨精与三借芭蕉扇世界地图' : 'Journey to the West world map: White Bone Ridge and Flaming Mountain',
+    prompt: (zh ? '西游记：三打白骨精与三借芭蕉扇世界地图' : 'Journey to the West world map: White Bone Ridge and Flaming Mountain')
+      + (moyun === edition ? '' : zh ? `。摩云洞：${moyunSpec.descriptionZh}` : `. Cloud-Touching Cave: ${moyunSpec.descriptionEn}`),
     source: 'template-local',
     bricks: allBricks,
     steps,
@@ -3548,9 +3556,11 @@ const groundEntitiesOnFloorPlates = (entities: WorldEntity[], bricks: PlacedBric
   })
 }
 
-export const createJourneyWestScenario = (locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded'): WorldScenarioAsset => {
+export const createJourneyWestScenario = (
+  locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded', moyun: JourneyWestEdition = edition,
+): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
-  const plan = buildJourneyWestMapPlan(locale, edition)
+  const plan = buildJourneyWestMapPlan(locale, edition, moyun)
   const entities = groundEntitiesOnFloorPlates(buildJourneyWestCast(locale), plan.bricks)
   const E = JOURNEY_WEST_ENTITY_IDS
   const [mainScenario, ...additionalScenarios] = buildJourneyWestStorylines(locale, edition)
