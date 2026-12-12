@@ -94,6 +94,40 @@ describe('workspace transactions', () => {
     expect(session.getSnapshot()).toEqual(saved)
   })
 
+  it('preserves original undo and redo when exiting play in an imported scene', () => {
+    const saved = initial()
+    const session = createWorkspaceSession(saved)
+    const imported = { ...saved, plan: { ...plan, id: 'import', title: 'Mixed scene' } }
+    session.replace(imported)
+    session.setPlan({ ...imported.plan, title: 'Future edit' })
+    session.undo()
+    const previous = session.getHistory()
+    session.applyBattleDamage(current => ({ ...current, bricks: [] }))
+    session.setWorld(world => ({ ...world, elapsedSeconds: 42 }))
+    session.restoreEditingSnapshot(imported, previous)
+    expect(session.getHistory()).toBe(previous)
+    session.undo()
+    expect(session.getSnapshot()).toEqual(saved)
+    session.redo()
+    expect(session.getSnapshot()).toEqual(imported)
+    session.redo()
+    expect(session.getSnapshot().plan.title).toBe('Future edit')
+  })
+
+  it('keeps the outer saved project checkpoint when leaving play inside a linked preview', () => {
+    const saved = initial()
+    const session = createWorkspaceSession(saved)
+    const preview = { ...saved, plan: { ...plan, id: 'preview', title: 'Linked scene' } }
+    session.beginPlaytest(preview.world, preview)
+    const history = session.getHistory()
+    session.applyBattleDamage(current => ({ ...current, bricks: [] }))
+    session.restoreEditingSnapshot(preview, history)
+    expect(session.getSnapshot()).toEqual(preview)
+    expect(session.getPersistentSnapshot()).toEqual(saved)
+    session.restorePlaytest()
+    expect(session.getSnapshot()).toEqual(saved)
+  })
+
   it('persists object toggles and their consumption marker in the same snapshot', () => {
     const session = createWorkspaceSession(initial())
     const targetId = plan.bricks[0].id

@@ -91,6 +91,7 @@ import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenar
 import { getWorldScenarioObjectives, scenarioTriggerActorIds } from './lib/worldScenarioObjectives'
 import { beginWorldScenarioPlaytest } from './lib/worldScenarioPlaytest'
 import { clearWorkspaceDraft, loadWorkspaceDraft } from './lib/workspaceDraft'
+import type { WorkspaceHistory } from './lib/workspaceSession'
 import { applyVoxelPlacementSurface, isVoxelDoorStateClear, isVoxelPlantSupported, synchronizePlanVoxelBlockStates, synchronizeVoxelBlockStates, type VoxelPlacementSurface } from './lib/voxelBlockState'
 import { createWorldHiddenTargetIndex } from './lib/worldVisibility'
 import { createFeedbackUrl } from './lib/appDiagnostics'
@@ -366,7 +367,7 @@ function App() {
   const [isStabilityLabOpen, setIsStabilityLabOpen] = useState(false)
   const { worldSettings, updateWorldSettings, gravityCollapseEnabled } = useWorldSettings(world, editWorld)
   const [workspaceMode, setWorkspaceMode] = useState<'edit' | 'play'>('edit')
-  const playModeSnapshotRef = useRef<{ plan: BuildPlan; world: WorldState; prompt: string } | undefined>(undefined)
+  const playModeSnapshotRef = useRef<{ plan: BuildPlan; world: WorldState; prompt: string; history: WorkspaceHistory } | undefined>(undefined)
   const isPlayMode = workspaceMode === 'play'
   const isImmersivePlayLocked = isPlayMode
   const [isTavernOpen, setIsTavernOpen] = useState(false)
@@ -531,11 +532,11 @@ function App() {
       const restoredWorld = JSON.parse(JSON.stringify(snap.world)) as WorldState
       restoredWorld.paused = true
       restoredWorld.elapsedSeconds = 0
-      workspaceSession.replace({
+      workspaceSession.restoreEditingSnapshot({
         plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
         world: restoredWorld,
         prompt: snap.prompt,
-      })
+      }, snap.history)
       return
     }
 
@@ -3918,6 +3919,7 @@ function App() {
       plan: JSON.parse(JSON.stringify(planRef.current)) as BuildPlan,
       world: JSON.parse(JSON.stringify(worldRef.current)) as WorldState,
       prompt: promptRef.current,
+      history: workspaceSession.getHistory(),
     }
     setPlacementSession(undefined)
     setWorldEntityPlacement(undefined)
@@ -3933,7 +3935,7 @@ function App() {
     } else {
       setIsWorldStoryDockOpen(false)
     }
-  }, [planRef, promptRef, setPlacementSession, setWorld, workspaceMode, worldRef])
+  }, [planRef, promptRef, setPlacementSession, setWorld, workspaceMode, workspaceSession, worldRef])
 
   const exitPlayMode = useCallback(() => {
     if (workspaceMode !== 'play') return
@@ -3951,14 +3953,14 @@ function App() {
     const snapshot = playModeSnapshotRef.current
     playModeSnapshotRef.current = undefined
     if (snapshot) {
-      workspaceSession.replace({
+      workspaceSession.restoreEditingSnapshot({
         plan: JSON.parse(JSON.stringify(snapshot.plan)) as BuildPlan,
         world: {
           ...(JSON.parse(JSON.stringify(snapshot.world)) as WorldState),
           paused: true,
         },
         prompt: snapshot.prompt,
-      })
+      }, snapshot.history)
     } else {
       setWorld((current) => ({ ...current, paused: true }))
     }

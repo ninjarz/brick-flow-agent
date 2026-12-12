@@ -77,6 +77,13 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
     onInvalidate: (listener: () => void) => { invalidationListeners.add(listener); return () => { invalidationListeners.delete(listener) } },
     invalidate,
     replace,
+    // Play-mode restores are not edits. Preserve both pre-play history branches
+    // and any outer linked-preview checkpoint, without recording battle state.
+    restoreEditingSnapshot: (next: WorkspaceSnapshot, previousHistory: WorkspaceHistory) => {
+      history = previousHistory
+      invalidate()
+      commit(next)
+    },
     switchProject: (next: WorkspaceSnapshot, nextHistory: WorkspaceHistory = { past: [], future: [] }) => {
       checkpoint = undefined
       history = nextHistory

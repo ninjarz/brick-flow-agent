@@ -103,3 +103,36 @@ test('a direct scenario preview does not replace the project in another tab', as
     await preview.close()
   }
 })
+
+test('a selective MCP rebuild imports only the named landmark and can be undone', async ({ page }) => {
+  test.setTimeout(150_000)
+  await page.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN'))
+  // The precise models are tested separately; the rebuilt scene must be usable without them.
+  await page.route(/\/chunk-\d+\.bin(?:-[\w-]+)?\.gz(?:\?|$)/, route => route.abort())
+  await page.goto('./?preset=robot')
+  await expect(page.locator('main[data-workspace-storage="saved"]')).toBeVisible({ timeout: 30_000 })
+  const title = page.getByLabel('当前作品名称', { exact: true })
+  const original = await readDraft(page)
+  expect(original?.plan).toBeDefined()
+  const recipe = {
+    format: 'brick-flow-scene-spec/v1',
+    spec: { scene: 'odyssey', edition: 'expanded', rebuild: { target: 'struct-troy-shore', variant: 'classic' } },
+  }
+  await importScene(page, recipe, false)
+  await expect(title).toHaveText(original!.plan.title)
+  await expect.poll(async () => (await readDraft(page))?.plan.id).toBe(original!.plan.id)
+  await importScene(page, recipe, true)
+  await expect(title).toContainText('奥德赛', { timeout: 60_000 })
+  await expect.poll(async () => (await readDraft(page))?.world?.scenarios?.length, { timeout: 40_000 }).toBe(5)
+  const loaded = (await readDraft(page))!
+  const counts = new Map(loaded.plan.structures?.map(s => [s.id, s.brickIds.length]))
+  // Classic Troy's 161-part geometry, but the expansion around it remains installed.
+  expect(counts.get('struct-troy-shore')).toBe(161)
+  expect(counts.get('struct-aeaea')).toBe(276)
+  expect(counts.has('struct-ithaca-port')).toBe(true)
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
+  await expect(page.locator('.world-story-actions')).toContainText('特洛伊整军出航', { timeout: 30_000 })
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(title).toHaveText(original!.plan.title, { timeout: 30_000 })
+})
