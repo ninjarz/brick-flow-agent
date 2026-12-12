@@ -11,11 +11,11 @@ export const structuralHotGroups = [
     'plate-4x4', 'plate-6x8', 'plate-4x8', 'brick-round-2x2-axle', 'slope-2x4',
     'brick-1x6', 'brick-2x8', 'hogwarts-ldraw-2343', 'hogwarts-ldraw-30136',
     'hogwarts-ldraw-38317', 'hogwarts-ldraw-6082', 'hogwarts-ldraw-6143',
-    'hogwarts-ldraw-90398', 'hogwarts-ldraw-92950',
+    'hogwarts-ldraw-90398', 'hogwarts-ldraw-92950', 'plate-2x3', 'hogwarts-ldraw-2445',
   ],
   // Journey
   [
-    'plate-2x3', 'slope-2x2x3', 'hogwarts-ldraw-15082', 'hogwarts-ldraw-2445',
+    'slope-2x2x3', 'hogwarts-ldraw-15082',
     'hogwarts-ldraw-2456', 'hogwarts-ldraw-2877', 'hogwarts-ldraw-3062b',
     'hogwarts-ldraw-3678b', 'hogwarts-ldraw-4742', 'hogwarts-ldraw-47543',
   ],
@@ -26,5 +26,6 @@ export const structuralHotGroups = [
     'hogwarts-ldraw-2453b', 'hogwarts-ldraw-2454b', 'hogwarts-ldraw-3008',
     'hogwarts-ldraw-3023b', 'hogwarts-ldraw-3068b', 'hogwarts-ldraw-4282',
     'hogwarts-ldraw-59349', 'hogwarts-ldraw-60808', 'hogwarts-ldraw-6112',
+    'tile-1x4', 'hogwarts-ldraw-6111', 'hogwarts-ldraw-18838', 'hogwarts-ldraw-22886', 'plate-1x10',
   ],
 ]

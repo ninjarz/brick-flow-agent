@@ -3,6 +3,8 @@ import { resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import type { ResolvedConfig } from 'vite'
 import { describe, expect, it, vi } from 'vitest'
+import { createJourneyWestScenario } from '../src/data/worldScenarioJourneyWest'
+import { createOdysseyScenario } from '../src/data/worldScenarioOdyssey'
 import { createStructuralCachePlugin, packStructuralCache } from './structuralCachePackaging'
 import { structuralHotGroups } from './structuralCacheProfile'
 
@@ -49,6 +51,19 @@ describe('production structural cache packaging', () => {
     const after = budget(packed.manifest, packed.chunks)
     expect(after.count).toBe(3)
     expect(after.gzip).toBeLessThan(before.gzip / 2)
+  })
+
+  it.each([createJourneyWestScenario, createOdysseyScenario])('covers each expanded scene’s initial visible moulds with three chunks', make => {
+    const { plan, world } = make('zh-CN', 'expanded')
+    const structures = new Set(world.hiddenTargets.filter(target => target.kind === 'structure').map(target => target.id))
+    const hidden = new Set(world.hiddenTargets.filter(target => target.kind === 'brick').map(target => target.id))
+    for (const structure of plan.structures ?? []) {
+      if (structures.has(structure.id)) for (const id of structure.brickIds) hidden.add(id)
+    }
+    const loaders = rows(packed.manifest)
+    const loaded = new Set(plan.bricks.filter(brick => !hidden.has(brick.id)).map(brick => loaders.get(brick.brickId)))
+    loaded.delete(undefined)
+    expect(loaded.size).toBe(3)
   })
 
   it('keeps unprofiled records addressable and rejects mismatched or noncanonical inputs', () => {
