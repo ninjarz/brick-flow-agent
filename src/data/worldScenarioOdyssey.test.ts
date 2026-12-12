@@ -9,13 +9,15 @@ import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
 import { scenarioAuthoredActions, validateWorldScenario } from '../lib/worldScenarioValidation'
-import { isWorldEntityGroundPointBlockedByBricks } from '../lib/worldSimulation'
+import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
+import { isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from '../lib/worldSimulation'
 import type { WorldEvent, WorldState } from '../types/world'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './worldScenarios'
 import {
   ODYSSEY_CAMPAIGN_ID,
   ODYSSEY_CLASSIC_STRUCTURE_SPECS,
+  ODYSSEY_CYCLOPS_ROUTE,
   ODYSSEY_ITHACA_ROUTE,
   ODYSSEY_ENTITY_IDS,
   ODYSSEY_MAP_BOUNDS,
@@ -287,6 +289,36 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     const end = ODYSSEY_ITHACA_ROUTE.at(-1)!
     expect(canWalkWithinMap(plan.bricks, end, { x: 67, z: 70 })).toBe(false)
     expect(canWalkWithinMap(plan.bricks, end, ODYSSEY_WAYPOINTS.sirenWest)).toBe(false)
+  })
+
+  it('opens the sheepfold and hearth to a reversible no-jump escape via the lookout and black ship', () => {
+    const boulder = new Set(plan.structures!.find(s => s.id === 'struct-cyclops-boulder')!.brickIds)
+    const sealed = validateSceneRoute(plan.bricks, ODYSSEY_CYCLOPS_ROUTE)
+    expect(sealed.failure).toMatchObject({ reason: 'blocked', to: 'boulder' })
+    expect(boulder.has(sealed.failure!.brickId!)).toBe(true)
+    const visible = plan.bricks.filter(brick => !boulder.has(brick.id))
+    const collider = createThirdPersonCollider(visible)
+    for (const path of [ODYSSEY_CYCLOPS_ROUTE, [...ODYSSEY_CYCLOPS_ROUTE].reverse()]) {
+      const route = validateSceneRoute(visible, path)
+      expect(route.failure).toBeUndefined()
+      expect(route.maxStepStuds).toBeLessThanOrEqual(.4)
+      const { x, y, z } = route.checkpoints[0]
+      let player = { x, y, z, rotationRadians: 0, vy: 0, grounded: true, moving: false }
+      for (const next of route.checkpoints.slice(1)) {
+        const dx = next.x - player.x, dz = next.z - player.z
+        const move = {
+          forward: true, backward: false, left: false, right: false, sprint: false, jump: false,
+          cameraForwardX: Math.sign(dx), cameraForwardZ: Math.sign(dz),
+        }
+        for (let i = 0; i < 8 * (Math.abs(dx) + Math.abs(dz)); i++) {
+          player = stepThirdPersonPhysics(player, move, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), 5.5)
+        }
+        expect(player, next.id).toMatchObject({ x: next.x, z: next.z })
+      }
+    }
+    const end = ODYSSEY_CYCLOPS_ROUTE.at(-1)!
+    expect(canWalkWithinMap(visible, end, { x: -30, z: -26 })).toBe(false)
+    expect(canWalkWithinMap(visible, end, ODYSSEY_WAYPOINTS.underworld)).toBe(false)
   })
 
   it('keeps all 17 waypoints standable, enforces strict island walking isolation, and tests Cyclops boulder & Ithaca gate connectivity', () => {
@@ -575,6 +607,31 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     const inside = { ...world, entities: [{ ...hero, transform: nurse.transform }] }
     expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside)).toEqual(palace.roofBrickIds)
     expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside, hero.id)).toEqual([])
+  })
+
+  it('lets Polyphemus carry out his authored shore order only after Nobody opens the arch', () => {
+    const { world, asset: { plan } } = makePlayableOdysseyWorld()
+    const start = advanceStory(world, plan, 0)
+    const cave = advanceStory(start, plan, tickOf(start), ev('sail', tickOf(start), 'interaction', E.odysseus, E.eurylochus))
+    const opened = advanceStory(cave, plan, tickOf(cave), ev('escape', tickOf(cave), 'interaction', E.odysseus, E.polyphemus))
+    const giant = opened.entities.find(entity => entity.id === E.polyphemus)!
+    const island = plan.structures!.find(s => s.id === 'struct-cyclops-island')!
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, cave)).toEqual(island.roofBrickIds)
+    const roof = new Set(island.roofBrickIds)
+    expect(createBuildGraph(plan.bricks.filter(brick => roof.has(brick.id))).components).toHaveLength(1)
+    // Replay the real movement order through visibility and NPC navigation.
+    // Leave 3 seconds with the stone in place, then remove only the mechanism.
+    let replay: WorldState = { ...opened, paused: false, hiddenTargets: cave.hiddenTargets, entities: [giant] }
+    for (let t = 0; t < 30; t++) replay = stepWorldSimulation(replay, plan.bricks, .1, plan.structures)
+    expect(replay.entities[0].transform.x).toBeGreaterThan(-15)
+    replay = { ...replay, hiddenTargets: opened.hiddenTargets }
+    for (let t = 0; t < 150 && replay.entities[0].activeCommand; t++) {
+      replay = stepWorldSimulation(replay, plan.bricks, .1, plan.structures)
+    }
+    expect(replay.entities[0].transform).toMatchObject(ODYSSEY_WAYPOINTS.cyclopsShore)
+    expect(replay.events).toContainEqual(expect.objectContaining({
+      actorId: E.polyphemus, type: 'command-complete', commandType: 'move',
+    }))
   })
 
   it('spawns all 37 characters on standable points with exact 12 essential flags and passes validateWorldScenario with 0 issues', () => {
