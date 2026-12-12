@@ -6,11 +6,14 @@ import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { createBuildGraph, getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import { startWorldScenario } from '../lib/worldScenarioImport'
-import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
+import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
+import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
+import { getWorldStoryActions } from '../lib/worldStoryActions'
+import { issueWorldEntityCommand } from '../lib/worldEntity'
 import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
 import { scenarioAuthoredActions, validateWorldScenario } from '../lib/worldScenarioValidation'
 import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
-import { isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from '../lib/worldSimulation'
+import { isWorldEntityGroundPointBlockedByBricks } from '../lib/worldSimulation'
 import type { WorldEvent, WorldState } from '../types/world'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './worldScenarios'
@@ -273,7 +276,12 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     expect(expanded.plan).toEqual(plan)
     expect(expanded.world.entities.map(e => e.transform)).toEqual(classic.world.entities.map(e => e.transform))
     expect(expanded.world.hiddenTargets).toEqual(classic.world.hiddenTargets)
-    expect(expanded.scenario).toEqual(classic.scenario)
+    const staging = ['od-m1-hearth', 'od-m1-guard', 'od-m1-hold']
+    const content = (asset: typeof classic) => asset.scenario!.graph.nodes
+      .filter(node => !staging.includes(node.id)).map(node => ({ ...node, position: undefined }))
+    expect(content(expanded)).toEqual(content(classic))
+    expect(classic.scenario!.graph.nodes.some(node => staging.includes(node.id))).toBe(false)
+    expect(expanded.scenario!.graph.nodes.filter(node => staging.includes(node.id)).map(node => node.id)).toEqual(staging)
     expect(expanded.additionalScenarios).toEqual(classic.additionalScenarios)
   })
 
@@ -609,30 +617,58 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside, hero.id)).toEqual([])
   })
 
-  it('lets Polyphemus carry out his authored shore order only after Nobody opens the arch', () => {
-    const { world, asset: { plan } } = makePlayableOdysseyWorld()
-    const start = advanceStory(world, plan, 0)
-    const cave = advanceStory(start, plan, tickOf(start), ev('sail', tickOf(start), 'interaction', E.odysseus, E.eurylochus))
-    const opened = advanceStory(cave, plan, tickOf(cave), ev('escape', tickOf(cave), 'interaction', E.odysseus, E.polyphemus))
-    const giant = (state: WorldState) => state.entities.find(entity => entity.id === E.polyphemus)!
-    const island = plan.structures!.find(s => s.id === 'struct-cyclops-island')!
-    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, cave)).toEqual(island.roofBrickIds)
+  it('plays departure and the wine interaction with the full crew, then walks the giant through the opened arch', () => {
+    const asset = createOdysseyScenario()
+    let seq = 1
+    const { plan, world } = startWorldScenario(asset, prefix => `${prefix}-${seq++}`)!
+    const options = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false }
+    let state = advanceWorldScenarios({ ...world, paused: false }, { enableAi: false, plan })
+    const actor = (key: string) => state.entities.find(entity => entity.autonomy.decisionKey === key)!
+    const hero = actor(E.odysseus)
+    const origin = asset.world.entities.find(entity => entity.id === E.odysseus)!.transform
+    const dx = hero.transform.x - origin.x, dz = hero.transform.z - origin.z
+    const giant = () => actor(E.polyphemus)
+    const island = plan.structures!.find(s => s.name === asset.plan.structures!.find(t => t.id === 'struct-cyclops-island')!.name)!
+    const stone = plan.structures!.find(s => s.name === asset.plan.structures!.find(t => t.id === 'struct-cyclops-boulder')!.name)!
+    const opened = () => state.hiddenTargets.some(target => target.id === stone.id)
+    const actions = () => getWorldStoryActions(state, plan.structures)
+    const interact = (label: string) => {
+      const action = actions().find(option => option.label.includes(label))!
+      expect(action.command.type).toBe('interact')
+      const issued = issueWorldEntityCommand(state, action.actorId, action.command, undefined, 'replace')
+      expect(issued.ok).toBe(true)
+      state = advanceWorldScenarios(issued.world, { enableAi: false, plan })
+    }
+    const tick = (n: number) => { state = advanceWorldSimulationSteps({ ...state, paused: false }, plan, n, options) }
+    const until = (condition: () => boolean, seconds: number) => {
+      const deadline = state.elapsedSeconds + seconds
+      while (!condition() && state.elapsedSeconds < deadline) {
+        const speaking = state.scenarios.find(s => s.graphState?.tokens.some(token => token.status === 'dialogue'))
+        // Allow NPC rule movement and the dialogue lock to run, just like the player UI.
+        tick(speaking ? 8 : 1)
+        if (speaking) state = advanceWorldScenarioDialogue(state, speaking.id, { enableAi: false, plan })
+      }
+      expect(condition()).toBe(true)
+    }
+
+    interact('特洛伊')
+    until(() => actions().some(action => action.label.includes('献酒')), 30)
+    tick(50) // A late click must not strand the giant behind the crew.
+    expect(opened()).toBe(false)
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, state)).toEqual(island.roofBrickIds)
     const roof = new Set(island.roofBrickIds)
     expect(createBuildGraph(plan.bricks.filter(brick => roof.has(brick.id))).components).toHaveLength(1)
-    // Keep the full cast: the crew occupies the direct line to the door.
-    // Leave 3 seconds with the stone in place, then remove only the mechanism.
-    let replay: WorldState = { ...opened, paused: false, hiddenTargets: cave.hiddenTargets }
-    for (let t = 0; t < 30; t++) replay = stepWorldSimulation(replay, plan.bricks, .1, plan.structures)
-    expect(giant(replay).transform.x).toBeGreaterThan(-15)
-    replay = { ...replay, hiddenTargets: opened.hiddenTargets }
-    // The ship departs 25 seconds after the stone is removed.
-    for (let t = 0; t < 250 && giant(replay).activeCommand; t++) {
-      replay = stepWorldSimulation(replay, plan.bricks, .1, plan.structures)
-    }
-    expect(giant(replay).transform).toMatchObject(ODYSSEY_WAYPOINTS.cyclopsShore)
-    expect(replay.events).toContainEqual(expect.objectContaining({
-      actorId: E.polyphemus, type: 'command-complete', commandType: 'move',
+    interact('献酒')
+    until(opened, 8)
+    expect(state.events).toContainEqual(expect.objectContaining({
+      actorId: hero.id, targetId: giant().id, type: 'interaction',
     }))
+    expect(giant().transform.x).toBeGreaterThan(dx - 15)
+    // No event injection, forced visibility or actor relocation: finish before sailing.
+    until(() => state.events.some(event => event.actorId === giant().id
+      && event.type === 'command-complete' && event.commandType === 'move'), 25)
+    const shore = ODYSSEY_WAYPOINTS.cyclopsShore
+    expect(giant().transform).toMatchObject({ x: shore.x + dx, y: shore.y, z: shore.z + dz })
   })
 
   it('spawns all 37 characters on standable points with exact 12 essential flags and passes validateWorldScenario with 0 issues', () => {

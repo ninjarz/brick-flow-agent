@@ -20,7 +20,7 @@ const approachAzimuth = new Map<string, number>([
   ['struct-cyclops-island', -66],
   ['struct-ancient-temple', 52],
   ['struct-bowl-cave', 166],
-  ['struct-xy-moonwell', 24],
+  ['struct-xy-moonwell', 167],
   ['struct-ithaca-palace', -27],
   ['struct-ithaca-agora', -32],
 ])

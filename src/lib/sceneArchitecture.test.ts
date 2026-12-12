@@ -17,8 +17,34 @@ describe('story scene authoring', () => {
     const before = story(classic.scene)
     const after = story(expanded.scene)
     expect(after.map(s => s.id)).toEqual(before.map(s => s.id))
-    if (scene === 'odyssey') expect(after).toEqual(before)
-    else {
+    if (scene === 'odyssey') {
+      const inserted = new Set(['od-m1-hearth', 'od-m1-guard', 'od-m1-hold'])
+      for (const [i, classicStory] of before.entries()) {
+        const expandedStory = after[i]
+        expect(expandedStory.areas).toEqual(classicStory.areas)
+        const extra = expandedStory.nodes?.filter(node => !classicStory.nodes?.some(old => old.id === node.id)) ?? []
+        expect(extra.map(node => node.id).sort()).toEqual(i === 0 ? [...inserted].sort() : [])
+        expect(extra.every(node => node.kind === 'action')).toBe(true)
+        const normalized = (nodes?: typeof classicStory.nodes) =>
+          nodes?.filter(node => !inserted.has(node.id)).map(node => ({ ...node, position: undefined }))
+        expect(normalized(expandedStory.nodes)).toEqual(normalized(classicStory.nodes))
+        const collapsed = (edges?: typeof classicStory.edges) => {
+          const links = edges ?? []
+          return links.filter(edge => !inserted.has(edge.from.nodeId)).map(({ from, to }) => {
+            const seen = new Set<string>()
+            while (inserted.has(to) && !seen.has(to)) {
+              seen.add(to)
+              const next = links.filter(edge => edge.from.nodeId === to)
+              expect(next).toHaveLength(1)
+              to = next[0].to
+            }
+            expect(inserted.has(to)).toBe(false)
+            return `${from.nodeId}:${from.port}→${to}`
+          }).sort()
+        }
+        expect(collapsed(expandedStory.edges)).toEqual(collapsed(classicStory.edges))
+      }
+    } else {
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
         expect(expandedStory.areas).toEqual(expect.arrayContaining(classicStory.areas ?? []))

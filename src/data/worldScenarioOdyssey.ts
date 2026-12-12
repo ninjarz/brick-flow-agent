@@ -1516,7 +1516,7 @@ const buildOdysseyCast = (locale: Locale): WorldEntity[] => {
   ]
 }
 
-const buildOdysseyStorylines = (locale: Locale): WorldScenarioRuntime[] => {
+const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldScenarioRuntime[] => {
   const zh = locale === 'zh-CN'
   const E = ODYSSEY_ENTITY_IDS
   const partyName = zh ? '伊萨卡船队' : 'Ithaca Fleet'
@@ -1833,6 +1833,15 @@ const buildOdysseyStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       description: zh ? '前往寝宫与佩涅罗珀交谈，道出活橄榄树婚床的秘密完成归乡。' : 'Speak with Penelope in her chamber and reveal the secret of the living olive-tree bed.',
     })
 
+    // The wider cave lets the giant wander out of reach before landfall.
+    // Stage him first so party placement respects his body. A dialogue lock
+    // clears NPC orders; resume guard until the real wine interaction.
+    const guardHearth = (): WorldScenarioAction => ({
+      type: 'issue-command',
+      entityId: E.polyphemus,
+      command: { type: 'guard', target: { kind: 'waypoint', id: 'point:-7,0.4,-32' } },
+    })
+
     // --- Wiring m1 ---
     g.chain(g.start('od-main-start'), m1)
     g.chain(
@@ -1849,11 +1858,14 @@ const buildOdysseyStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.eurylochus, zh ? '风帆已满，全船听候国王号令！' : 'Sails are set—the crew follows your helm, my king!'],
       ]),
       g.delay('od-m1-sail-d', 6),
+      ...(edition === 'expanded' ? [g.act('od-m1-hearth', teleportPoint(E.polyphemus, -7, -32, { suppressAreaEvents: true }))] : []),
       g.act('od-m1-tp', teleportPoint(E.odysseus, -8, -32, { includeParty: true })),
+      ...(edition === 'expanded' ? [g.act('od-m1-guard', guardHearth())] : []),
       g.delay('od-m1-cave-d', 4),
       g.say('od-m1-cyclops-say', [
         [E.polyphemus, zh ? '哪来的渺小异客竟敢擅闯我的洞窟？巨石已堵死洞口，谁也别想活着出去！' : 'Tiny strangers daring my cavern? My boulder seals the mouth—none of you shall leave!'],
       ]),
+      ...(edition === 'expanded' ? [g.act('od-m1-hold', guardHearth())] : []),
       g.delay('od-m1-eat1-d', 6),
       g.acts('od-m1-eat1', [
         { type: 'leave-party', entityId: E.sailor1 },
@@ -2865,7 +2877,7 @@ export const createOdysseyScenario = (locale: Locale = 'zh-CN', edition: Odyssey
   const plan = buildOdysseyMapPlan(locale, edition)
   const entities = groundOdysseyEntitiesOnFloorPlates(buildOdysseyCast(locale), plan.bricks)
   const E = ODYSSEY_ENTITY_IDS
-  const [mainScenario, ...additionalScenarios] = buildOdysseyStorylines(locale)
+  const [mainScenario, ...additionalScenarios] = buildOdysseyStorylines(locale, edition)
 
   const world: WorldState = {
     ...createEmptyWorldState(plan.id),
