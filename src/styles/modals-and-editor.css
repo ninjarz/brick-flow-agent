@@ -809,7 +809,7 @@
 
 .asset-kind-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 4px;
   border: 1px solid var(--line);
@@ -841,6 +841,66 @@
   color: #1d4ed8;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
+
+.architecture-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.architecture-figure {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  min-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: radial-gradient(#d8e0ea .75px, transparent .9px) center / 16px 16px, #f8fafc;
+  text-align: center;
+  font-size: 12px;
+}
+
+.architecture-figure svg {
+  display: block;
+  width: 100%;
+  height: clamp(180px, 31svh, 264px);
+}
+
+.architecture-figure figcaption,
+.architecture-figure label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+
+.architecture-figure label {
+  cursor: pointer;
+  gap: 6px;
+}
+
+.architecture-figure input { width: 15px; height: 15px; margin: 0; }
+.architecture-figure [role="alert"] p { color: #b91c1c; }
+
+.architecture-controls,
+.architecture-options {
+  display: grid;
+  gap: 12px;
+}
+
+.architecture-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.architecture-controls select { font-size: 14px; font-weight: 600; }
+.architecture-controls p { margin: 0; line-height: 1.5; }
+.architecture-controls summary { cursor: pointer; font-size: 13px; font-weight: 700; }
+.architecture-controls details p { margin: 8px 0; }
+.architecture-controls textarea { min-height: 66px; font: 12px/1.5 ui-monospace, monospace; }
+.architecture-controls textarea[aria-invalid="true"] { border-color: #b91c1c; }
+.architecture-controls .primary { margin-top: 2px; }
 
 .asset-create-fields {
   display: grid;
@@ -3271,8 +3331,12 @@ details.world-character-spark:not([open]) > summary::after {
   }
 
   .asset-kind-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
   }
+
+  .architecture-panel { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .architecture-figure svg { height: 160px; }
 
   .asset-kind-tabs button {
     padding: 0 6px;

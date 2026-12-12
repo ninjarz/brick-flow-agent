@@ -3534,7 +3534,7 @@ function App() {
     }
   }
 
-  const loadFinishedAsset = async (asset: LocalizedFinishedAsset) => {
+  const loadFinishedAsset = async (asset: LocalizedFinishedAsset | BuildPlan) => {
     if (isLoadingAssetRef.current) return
     const epoch = workspaceSession.getEpoch()
     setIsLoadingAsset(true)
@@ -3542,7 +3542,7 @@ function App() {
     try {
       await yieldToBrowser()
       let displayPlan: BuildPlan
-      try { displayPlan = await getAssetDisplayPlan(asset) } catch {
+      try { displayPlan = 'displayPlan' in asset ? await getAssetDisplayPlan(asset) : asset } catch {
         if (workspaceSession.getEpoch() === epoch) setGenerationFailure(t('error.assetLoad'))
         return
       }
@@ -3552,7 +3552,7 @@ function App() {
         return
       }
       if (workspaceSession.getEpoch() !== epoch) return
-      const issues = isDefaultFinishedAsset(asset.source) ? [] : validateBuildPlan(displayPlan)
+      const issues = 'displayPlan' in asset && isDefaultFinishedAsset(asset.source) ? [] : validateBuildPlan(displayPlan)
       if (getBlockingBuildPlanIssues(issues).length > 0) {
         setGenerationFailure(t('error.assetInvalid', { summary: summarizeBuildPlanIssues(issues, locale) }))
         return
@@ -3571,6 +3571,8 @@ function App() {
       setSelectedId(imported.importedBrickIds.at(-1) ?? '')
       setSelectedGroupIds(imported.importedBrickIds.length > 1 ? imported.importedBrickIds : [])
       setSelectedWorldEntityId('')
+      setPlacementSession(undefined)
+      setWorldEntityPlacement(undefined)
       setAssetImportFrameVersion((version) => version + 1)
       clearGenerationFeedback()
       if (issues.length > 0) {
@@ -4764,7 +4766,7 @@ function App() {
             assetCategories={assetCategories}
             finishedAssetsCount={finishedAssets.length}
             visibleFinishedAssets={visibleFinishedAssets}
-            isLoadingAsset={isLoadingAsset}
+            isLoadingAsset={isLoadingAsset || isGenerating || !workspaceStorage.hydrated}
             scenarioQuery={scenarioQuery}
             worldScenariosCount={worldScenarios.length}
             visibleWorldScenarios={visibleWorldScenarios}

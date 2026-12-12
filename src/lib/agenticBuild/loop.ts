@@ -10,6 +10,7 @@ import { modelReasonsWhenDisabled, requestLlmJsonContent } from '../llmGenerator
 import { applyAgentAction, createBuildState, formatAgentCatalogue, getPrimitiveColors, parseAgentAction, summarizeBuild, type ActionResult } from './executor'
 import { getComponentCompletionIssue, parseComponentCompletion, type ComponentCompletion } from './completion'
 import { tryRoofRecipe } from './roofRecipe'
+import { compileArchitecture, semanticCatalog, semanticPalettes, semanticScales } from '../semanticArchitecture'
 
 export type AgentComponent = {
   name: string
@@ -160,7 +161,12 @@ const describeResult = (result: ActionResult | undefined, parseError?: string) =
   return lines.join('\n')
 }
 
+const semanticPlanningHelp = () => `For a TEXT-ONLY request that explicitly matches a single supported architecture recipe, prefer one deterministic build. Return {"semanticArchitecture":{"intent":"<id>","scale":"<scale>","palette":"<palette>"}} INSTEAD of a manual. Here are the supported recipes:
+${semanticCatalog.map(entry => `- ${entry.id} / ${entry.name}: ${entry.descriptionEn}`).join('\n')}
+Scales: ${semanticScales.join(', ')}. Palettes: ${semanticPalettes.join(', ')}. Omit unspecified scale or palette. Only choose a recipe if it accommodates the important requested features. For unrelated, compound, image-reference, or more customized builds use the manual below. Do not silently substitute the closest recipe.`
+
 export const buildManualPrompt = (prompt: string, hasImage = false) => `User request: ${prompt}
+${hasImage ? '' : semanticPlanningHelp() + '\n'}
 ${hasImage ? 'A reference image is attached: reproduce its composition, proportions, colours and characteristic features as closely as the parts allow.\n' : ''}Write a build manual for a detailed LEGO model (MOC) of this request, built step by step with validated placements.
 Return JSON: {"title":"English title","subject":"building","size":[width,depth,height] in studs,"foundation":"deck","components":[{"name":"Baseplate","goal":"what it is, its shape, size and the visible features to reach","region":{"x":[x0,x1],"z":[z0,z1],"y":[y0,y1]},"colors":["green"],"approach":"which primitives or parts to use"}],"details":["specific finishing details to add at the end"]}.
 Use subject "building" for houses and other roofed buildings, or "other" for models without enclosed walls and a roof. For a building add a separate walls component with completion {"kind":"walls","x":2,"y":0.8,"z":2,"width":12,"depth":10,"courses":5,"openings":[{"side":"front","offset":4,"width":2,"bottom":0,"courses":3}]} and a later roof component with completion {"kind":"roof","x":2,"y":6.8,"z":2,"width":12,"depth":10,"recipe":{"style":"gable","ridge":"x","color":"tan","gableColor":"light-gray","supportDeck":true}}. Adapt both to the actual geometry. Coordinates are in world studs. Walls y is the course base; roof y is its bottom or supporting deck's bottom. List intentional open door and window gaps. Each target is tested against parts built for that component.
@@ -225,7 +231,34 @@ export const generateAgenticBuildPlan = async (input: AgenticBuildInput): Promis
   let manualError = ''
   for (let attempt = 0; attempt < 2 && !manual; attempt++) {
     const content = await request(`${buildManualPrompt(prompt, Boolean(imageDataUrl))}${manualError ? `\nYour previous reply was unusable: ${manualError}` : ''}`, imageDataUrl ? [imageDataUrl] : undefined)
-    try { manual = parseAgentManual(parseJson(content)) } catch (error) { manualError = error instanceof Error ? error.message : String(error) }
+    signal?.throwIfAborted()
+    let semanticCandidate: BuildPlan | undefined
+    let compileMs = 0
+    try {
+      const draft = parseJson(content)
+      if (record(draft) && Object.hasOwn(draft, 'semanticArchitecture')) {
+        if (imageDataUrl || Object.keys(draft).length !== 1) {
+          throw new Error('Use the regular build manual for image references, and do not mix a recipe with manual fields.')
+        }
+        const startedAt = performance.now()
+        const built = compileArchitecture(draft.semanticArchitecture)
+        semanticCandidate = { ...built, id: createId('plan'), prompt, source: 'llm' }
+        compileMs = performance.now() - startedAt
+      } else {
+        manual = parseAgentManual(draft)
+      }
+    } catch (error) {
+      manualError = error instanceof Error ? error.message : String(error)
+    }
+    if (semanticCandidate) {
+      signal?.throwIfAborted()
+      const { title, bricks } = semanticCandidate
+      input.onLog?.({ component: title, turn: 0, action: 'semantic-architecture', placed: bricks.length, rejected: 0, removed: 0, executionMs: compileMs })
+      input.onStatus?.({ phase: 'building', component: title, index: 0, total: 1, turn: 0, parts: bricks.length })
+      input.onComponentVerified?.(bricks.map(brick => brick.id))
+      input.onProgress?.(semanticCandidate)
+      return semanticCandidate
+    }
   }
   if (!manual) throw new Error(`Could not obtain a build manual: ${manualError}`)
 
