@@ -7,7 +7,7 @@ import type { BattleFocusShot } from './worldBattleFocus'
 const featured = new Map<string, readonly string[]>([
   ['scenario-journey-west-flaming-mountain', [
     'struct-ancient-temple', 'struct-xy-lotus-court', 'struct-xy-sutra-hall',
-    'struct-baihu-ridge', 'struct-bowl-cave', 'struct-xy-moonwell', 'struct-banana-cave', 'struct-moyun-cave',
+    'struct-baihu-ridge', 'struct-bowl-cave', 'struct-xy-moonwell', 'struct-banana-cave', 'struct-moyun-cave', 'struct-flaming-mountain-north',
   ]],
   ['scenario-odyssey-nostos', [
     'struct-troy-shore', 'struct-cyclops-island', 'struct-aeaea',
@@ -23,6 +23,7 @@ const approachAzimuth = new Map<string, number>([
   ['struct-ancient-temple', 52],
   ['struct-bowl-cave', 166],
   ['struct-xy-moonwell', 167],
+  ['struct-flaming-mountain-north', 64],
   ['struct-ithaca-palace', -27],
   ['struct-ithaca-agora', -32],
 ])
@@ -50,7 +51,7 @@ export function getSceneLandmarks(
   })
 }
 
-const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>): BattleFocusShot | undefined => {
+const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>, framePass = false): BattleFocusShot | undefined => {
   let x0 = Infinity, y0 = Infinity, z0 = Infinity
   let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
   for (const brick of bricks) {
@@ -62,6 +63,10 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
     z0 = Math.min(z0, b.minZ); z1 = Math.max(z1, b.maxZ)
   }
   if (!Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1)) return undefined
+  // The pass lies just beyond the north ridge's southern edge. Deriving the
+  // shot from this always-visible ridge works before and after the fire falls,
+  // even when scene import moves the canonical geometry to new coordinates.
+  if (framePass) return { x: (x0 + x1) / 2, y: y0 + 6, z: z1 + 6, radius: 24, elevationDegrees: 31 }
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
     radius: Math.max(4, Math.hypot(x1 - x0, y1 - y0, z1 - z0) * .5) }
 }
@@ -70,10 +75,11 @@ export function frameSceneLandmark(
   plan: Pick<BuildPlan, 'structures' | 'bricks'>,
   id: string,
   hiddenBricks: ReadonlySet<string>,
+  canonicalId = id,
 ): BattleFocusShot | undefined {
   if (id === 'overview') return frame(plan.bricks, hiddenBricks)
   const structure = plan.structures?.find(item => item.id === id)
-  return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds)) : undefined
+  return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds), canonicalId === 'struct-flaming-mountain-north') : undefined
 }
 
 /** Reveal the stage of an explicitly chosen travel action, never a live follow. */
@@ -90,7 +96,7 @@ export function frameStoryTravel(
   if (kind === 'structure') {
     const landmark = landmarks.find(item => item.id === id)
     if (!landmark) return undefined
-    const frame = frameSceneLandmark(plan, id, hiddenBricks)
+    const frame = frameSceneLandmark(plan, id, hiddenBricks, landmark.canonicalId)
     if (frame) shot = { ...frame, azimuthDegrees: landmark.azimuthDegrees }
   } else if (kind === 'waypoint' && id.startsWith('point:')) {
     const [x, y, z, ...rest] = id.slice(6).split(',').map(value => value.trim() ? Number(value) : NaN)

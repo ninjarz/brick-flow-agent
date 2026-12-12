@@ -25,7 +25,10 @@ export const BattleFocusCamera = ({ focus, onInterrupt }: { focus?: BattleFocusS
     // Look down over the nearest battlements while retaining the viewer's heading.
     if (focus.azimuthDegrees !== undefined && Number.isFinite(focus.azimuthDegrees)) {
       const angle = focus.azimuthDegrees * Math.PI / 180
-      offset.set(Math.sin(angle), 1.02, Math.cos(angle))
+      const pitch = focus.elevationDegrees
+      const rise = pitch !== undefined && Number.isFinite(pitch)
+        ? Math.tan(Math.max(15, Math.min(70, pitch)) * Math.PI / 180) : 1.02
+      offset.set(Math.sin(angle), rise, Math.cos(angle))
     } else if (horizontal > .01) offset.set(offset.x / horizontal, 1.16, offset.z / horizontal)
     else offset.set(Math.SQRT1_2, 1.16, Math.SQRT1_2)
     offset.setLength(getBattleShotDistance(focus.radius, camera.getEffectiveFOV(), aspect))

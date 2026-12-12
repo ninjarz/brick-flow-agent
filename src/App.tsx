@@ -963,7 +963,7 @@ function App() {
     if (!id || activeControlledWorldEntityId || placementSession || generationPreview) return
     const landmark = scenarioLandmarks.find(point => point.id === id)
     if (id !== 'overview' && !landmark) return
-    const shot = frameSceneLandmark(plan, id, new Set(hiddenScenarioBrickIds))
+    const shot = frameSceneLandmark(plan, id, new Set(hiddenScenarioBrickIds), landmark?.canonicalId)
     if (!shot) return
     setBattleFocus(undefined)
     setScenarioCameraFocus({ requestId: id, planId: plan.id, shot: { ...shot, azimuthDegrees: landmark?.azimuthDegrees } })
@@ -1100,7 +1100,7 @@ function App() {
       const hidden = createWorldHiddenTargetIndex(result.world.hiddenTargets, result.plan.structures ?? [])
       const landmark = getSceneLandmarks(linkedScenario.id, result.plan.structures, linkedScenario.plan.structures, hidden.hiddenStructureIds)
         .find(item => item.canonicalId === landmarkId)
-      const shot = landmark && frameSceneLandmark(result.plan, landmark.id, hidden.hiddenBrickIds)
+      const shot = landmark && frameSceneLandmark(result.plan, landmark.id, hidden.hiddenBrickIds, landmark.canonicalId)
       if (shot) setScenarioCameraFocus({
         requestId: `preview:${landmarkId}`, planId: result.plan.id,
         shot: { ...shot, azimuthDegrees: landmark.azimuthDegrees },
