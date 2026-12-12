@@ -10,6 +10,8 @@ describe('native minifigure actors', () => {
     'knight', 'pikeman', 'archer', 'mage', 'priest', 'catapult', 'skeleton', 'golem', 'dragon',
     'monkey-king', 'rake-warrior', 'white-horse', 'disguise-villager', 'bone-demon', 'bull-demon-king', 'fan-princess',
     'crowned-knight', 'court-wizard', 'enchantress', 'green-giant-knight', 'grail-knight', 'lake-spirit', 'heavy-knight',
+    'wanderer-hero', 'wanderer-beggar', 'cyclops', 'swine', 'sacred-cattle', 'six-headed-monster', 'shade',
+    'gryffindor-wizard', 'scholar-witch', 'archmage', 'potions-master', 'dark-wizard', 'cerberus', 'mountain-troll',
   ])('shares a lightweight, grounded %s silhouette', role => {
     const distant = getDistantWorldEntityVisual(role, 'blue')
     const detailed = createWorldEntityVisual(role, 'blue')
@@ -94,6 +96,8 @@ describe('native minifigure actors', () => {
     'knight', 'pikeman', 'archer', 'priest', 'mage', 'skeleton',
     'monkey-king', 'rake-warrior', 'disguise-villager', 'bone-demon', 'fan-princess',
     'crowned-knight', 'court-wizard', 'enchantress', 'grail-knight', 'lake-spirit', 'heavy-knight',
+    'wanderer-hero', 'wanderer-beggar', 'shade',
+    'gryffindor-wizard', 'scholar-witch', 'archmage', 'potions-master', 'dark-wizard',
   ])('anchors the %s hand and equipment to an articulated grip', id => {
     const model = createWorldEntityVisual(id)
     const grip = model.getObjectByName('right-grip')!
@@ -249,5 +253,151 @@ describe('native minifigure actors', () => {
     expect(heavyBlue.getObjectByName('shield')?.parent?.name).toBe('left-grip')
     expect(heavyRed.getObjectByName('shield')?.parent?.name).toBe('left-grip')
     expect(getDistantWorldEntityVisual('heavy-knight', 'blue')).not.toBe(getDistantWorldEntityVisual('heavy-knight', 'red'))
+  })
+
+  it('builds grounded bespoke brick models for all 7 Odyssey prototypes with expected props, scale, and translucency', () => {
+    const odysseyRoles = [
+      'wanderer-hero', 'wanderer-beggar', 'cyclops', 'swine', 'sacred-cattle', 'six-headed-monster', 'shade',
+    ] as const
+    for (const role of odysseyRoles) {
+      const model = createWorldEntityVisual(role, 'blue')
+      const bounds = new Box3().setFromObject(model, true)
+      expect(bounds.min.y).toBeCloseTo(0, 4)
+      for (const joint of ['left-leg', 'right-leg', 'left-arm', 'right-arm']) {
+        expect(model.getObjectByName(joint)).toBeDefined()
+      }
+      const ghost = createWorldEntityVisual(role, 'red', true)
+      ghost.traverse(object => {
+        if (object instanceof Mesh) {
+          expect((object.material as MeshStandardMaterial).transparent).toBe(true)
+          expect((object.material as MeshStandardMaterial).depthWrite).toBe(false)
+        }
+      })
+    }
+
+    // Odysseus (wanderer-hero): Great Bow slung across back + bronze sword in right grip
+    const hero = createWorldEntityVisual('wanderer-hero', 'blue')
+    expect(hero.getObjectByName('back-bow')).toBeDefined()
+    expect(hero.getObjectByName('right-grip')?.getObjectByName('weapon')).toBeDefined()
+    expect(hero.getObjectByName('shield')).toBeUndefined()
+
+    // Beggar guise (wanderer-beggar): bald top, sculpted long white beard & crooked wooden staff
+    const beggar = createWorldEntityVisual('wanderer-beggar', 'blue')
+    expect(beggar.getObjectByName('beard')).toBeDefined()
+    expect(beggar.getObjectByName('right-grip')?.getObjectByName('weapon')).toBeDefined()
+    expect(beggar.getObjectByName('shield')).toBeUndefined()
+
+    // Cyclops (Polyphemus): towering ~8.6-stud multi-brick giant with central forehead eye & rough club
+    const cyclops = createWorldEntityVisual('cyclops', 'neutral')
+    const cyclopsBounds = new Box3().setFromObject(cyclops, true)
+    expect(cyclopsBounds.max.y).toBeGreaterThan(8.2)
+    expect(cyclopsBounds.max.y).toBeLessThan(9.1)
+    expect(cyclops.getObjectByName('cyclops-eye')).toBeDefined()
+    expect(cyclops.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
+
+    // Enchanted Swine: compact pink brick quadruped (~2.2 studs tall) with snout
+    const swine = createWorldEntityVisual('swine', 'blue')
+    const swineBounds = new Box3().setFromObject(swine, true)
+    expect(swineBounds.max.y).toBeGreaterThan(1.9)
+    expect(swineBounds.max.y).toBeLessThan(2.5)
+    expect(swine.getObjectByName('pig-snout')).toBeDefined()
+
+    // Sacred Cattle of Helios: white brick-2x4 ox (~3.4 studs tall) with curved reddish-brown horns
+    const cattle = createWorldEntityVisual('sacred-cattle', 'neutral')
+    const cattleBounds = new Box3().setFromObject(cattle, true)
+    expect(cattleBounds.max.y).toBeGreaterThan(3.1)
+    expect(cattleBounds.max.y).toBeLessThan(3.8)
+    expect(cattle.getObjectByName('cattle-horns')).toBeDefined()
+
+    // Six-Headed Sea Monster (Scylla): tall rock lair (~7.4 studs) with all 6 named serpent heads
+    const scylla = createWorldEntityVisual('six-headed-monster', 'neutral')
+    const scyllaBounds = new Box3().setFromObject(scylla, true)
+    expect(scyllaBounds.max.y).toBeGreaterThan(6.8)
+    for (let i = 1; i <= 6; i += 1) {
+      expect(scylla.getObjectByName(`serpent-head-${i}`)).toBeDefined()
+    }
+
+    // Underworld Shade: fully translucent trans-clear figure + floating mist wisps + staff
+    const shade = createWorldEntityVisual('shade', 'neutral')
+    expect(shade.getObjectByName('shade-wisps')?.children.length).toBeGreaterThanOrEqual(4)
+    expect(shade.getObjectByName('beard')).toBeDefined()
+    shade.traverse(object => {
+      if (object instanceof Mesh) {
+        expect((object.material as MeshStandardMaterial).transparent).toBe(true)
+        expect((object.material as MeshStandardMaterial).depthWrite).toBe(false)
+      }
+    })
+  })
+
+  it('builds grounded bespoke brick models for all 7 Harry Potter prototypes and supports 1.3x Hagrid scaling', () => {
+    const hpRoles = [
+      'gryffindor-wizard', 'scholar-witch', 'archmage', 'potions-master', 'dark-wizard', 'cerberus', 'mountain-troll',
+    ] as const
+    for (const role of hpRoles) {
+      const model = createWorldEntityVisual(role, 'blue')
+      const bounds = new Box3().setFromObject(model, true)
+      expect(bounds.min.y).toBeCloseTo(0, 4)
+      for (const joint of ['left-leg', 'right-leg', 'left-arm', 'right-arm']) {
+        expect(model.getObjectByName(joint)).toBeDefined()
+      }
+      const ghost = createWorldEntityVisual(role, 'red', true)
+      ghost.traverse(object => {
+        if (object instanceof Mesh) {
+          expect((object.material as MeshStandardMaterial).transparent).toBe(true)
+          expect((object.material as MeshStandardMaterial).depthWrite).toBe(false)
+        }
+      })
+    }
+
+    // Gryffindor Wizard: crimson-gold scarf & wand, no shield
+    const harry = createWorldEntityVisual('gryffindor-wizard', 'blue')
+    expect(harry.getObjectByName('scarf')).toBeDefined()
+    expect(harry.getObjectByName('right-grip')?.getObjectByName('weapon')).toBeDefined()
+    expect(harry.getObjectByName('shield')).toBeUndefined()
+
+    // Scholar Witch: left-hand spellbook & right-hand wand
+    const hermione = createWorldEntityVisual('scholar-witch', 'blue')
+    expect(hermione.getObjectByName('left-grip')?.getObjectByName('spellbook')).toBeDefined()
+    expect(hermione.getObjectByName('right-grip')?.getObjectByName('weapon')).toBeDefined()
+
+    // Grand Archmage: purple-gold pointed hat, long white beard & tall golden-core staff
+    const dumbledore = createWorldEntityVisual('archmage', 'blue')
+    expect(dumbledore.getObjectByName('wizard-hat')).toBeDefined()
+    expect(dumbledore.getObjectByName('beard')).toBeDefined()
+    expect(new Box3().setFromObject(dumbledore, true).max.y).toBeGreaterThan(5.5)
+
+    // Potions Master: left-hand emerald potion flask & right-hand wand
+    const snape = createWorldEntityVisual('potions-master', 'neutral')
+    expect(snape.getObjectByName('left-grip')?.getObjectByName('potion-flask')).toBeDefined()
+    expect(snape.getObjectByName('right-grip')?.getObjectByName('weapon')).toBeDefined()
+
+    // Dark Wizard: double-cylinder purple turban & dark red wand
+    const quirrell = createWorldEntityVisual('dark-wizard', 'red')
+    expect(quirrell.getObjectByName('turban')).toBeDefined()
+    expect(quirrell.getObjectByName('right-grip')?.getObjectByName('weapon')).toBeDefined()
+
+    // Cerberus (Fluffy): 4-legged giant with three independent named hound heads
+    const fluffy = createWorldEntityVisual('cerberus', 'red')
+    const fluffyBounds = new Box3().setFromObject(fluffy, true)
+    expect(fluffyBounds.max.y).toBeGreaterThan(4.1)
+    expect(fluffyBounds.max.y).toBeLessThan(5.2)
+    expect(fluffy.getObjectByName('hound-head-left')).toBeDefined()
+    expect(fluffy.getObjectByName('hound-head-center')).toBeDefined()
+    expect(fluffy.getObjectByName('hound-head-right')).toBeDefined()
+
+    // Mountain Troll: ~6.8-stud gray-green giant wielding wooden club on right-arm
+    const troll = createWorldEntityVisual('mountain-troll', 'red')
+    const trollBounds = new Box3().setFromObject(troll, true)
+    expect(trollBounds.max.y).toBeGreaterThan(6.4)
+    expect(trollBounds.max.y).toBeLessThan(7.3)
+    expect(troll.getObjectByName('right-arm')?.getObjectByName('weapon')).toBeDefined()
+
+    // Hagrid 1.3x visualScale variant keeps grounded min.y === 0 and scales height proportionally
+    const normalKnight = createWorldEntityVisual('knight', 'blue', false, 1)
+    const hagrid = createWorldEntityVisual('knight', 'blue', false, 1.3)
+    const normalBounds = new Box3().setFromObject(normalKnight, true)
+    const hagridBounds = new Box3().setFromObject(hagrid, true)
+    expect(hagridBounds.min.y).toBeCloseTo(0, 4)
+    expect(hagridBounds.max.y / normalBounds.max.y).toBeCloseTo(1.3, 2)
   })
 })

@@ -544,3 +544,152 @@ describe('All 37 prototypes (HP, Arthur, Odyssey 21 additions) & declarative ski
     expect(afterPig.entities.find((e) => e.id === 'pig')!.transform.z).toBeLessThan(-0.5)
   })
 })
+
+describe('Harry Potter 7 prototypes & declarative magical combat skills', () => {
+  const hpIds = [
+    'gryffindor-wizard',
+    'scholar-witch',
+    'archmage',
+    'potions-master',
+    'dark-wizard',
+    'cerberus',
+    'mountain-troll',
+  ] as const
+
+  it('registers all 7 Harry Potter prototypes with zh-CN/en-US metadata, valid roles, and visualScale storage round-trip', () => {
+    for (const id of hpIds) {
+      const zhDef = def(id)
+      const enDef = localizeWorldEntityDefinition(zhDef, 'en-US')
+      expect(zhDef.displayName).toBeTruthy()
+      expect(enDef.displayName).not.toBe(zhDef.displayName)
+      expect(['melee', 'ranged', 'siege', 'civilian', 'utility']).toContain(zhDef.role)
+    }
+    expect(def('scholar-witch').role).toBe('utility')
+    expect(def('scholar-witch').support?.reviveRangeStuds).toBe(3)
+    expect(def('cerberus').perception.detectionRangeStuds).toBe(6)
+
+    // Verify Hagrid visualScale persists across storage round-trips
+    const hagrid = makeUnit('knight', 'hp-hagrid', 'blue', 0, 0, { visualScale: 1.3 })
+    const world = { ...createEmptyWorldState('hp-scale'), entities: [hagrid] }
+    const restored = parseStoredWorldState(JSON.parse(JSON.stringify(world)), world.planId)!
+    expect(restored.entities[0]?.visualScale).toBe(1.3)
+  })
+
+  it('gryffindor-wizard disarm-ray knocks back & extends cooldown; potions-master piercing-hex ignores frontal block', () => {
+    const harry = makeUnit('gryffindor-wizard', 'harry', 'blue', 0, 0, {
+      activeCommand: { type: 'attack', target: { kind: 'entity', id: 'foe' } },
+    })
+    const foe = makeUnit('knight', 'foe', 'red', 0, 6, {
+      combat: { cooldownRemainingSeconds: 0 },
+    })
+    let afterDisarm = {
+      ...createEmptyWorldState('hp-disarm'),
+      entities: [harry, foe],
+    }
+    let peakKnockbackVz = 0
+    for (let i = 0; i < 12; i += 1) {
+      afterDisarm = stepWorldSimulation(afterDisarm, [], 0.1, [])
+      const currentFoe = afterDisarm.entities.find((e) => e.id === 'foe')!
+      peakKnockbackVz = Math.max(peakKnockbackVz, currentFoe.physics?.vz ?? 0)
+    }
+    const foeAfter = afterDisarm.entities.find((e) => e.id === 'foe')!
+    expect(foeAfter.health).toBeLessThan(foe.maxHealth)
+    expect(foeAfter.combat.cooldownRemainingSeconds).toBeGreaterThan(0.5)
+    expect(peakKnockbackVz).toBeGreaterThan(0.8)
+
+    // Potions Master piercing-hex deals full 19 damage directly through Heavy Knight auto-block
+    const snape = makeUnit('potions-master', 'snape', 'blue', 0, 0, {
+      activeCommand: { type: 'attack', target: { kind: 'entity', id: 'blocker' } },
+    })
+    const blocker = makeUnit('heavy-knight', 'blocker', 'red', 0, 7, {
+      controller: 'player',
+      transform: { x: 0, y: 0, z: 7, rotationRadians: Math.PI },
+    })
+    const afterHex = advanceSteps({
+      ...createEmptyWorldState('hp-pierce-hex'),
+      entities: [snape, blocker],
+    }, 12)
+    expect(afterHex.entities.find((e) => e.id === 'blocker')!.health).toBe(blocker.maxHealth - 19)
+  })
+
+  it('scholar-witch prioritizes healing wounded allies and petrify-bolt slows enemies; archmage phoenix-nova splashes foes and heals allies', () => {
+    const hermione = makeUnit('scholar-witch', 'hermione', 'blue', 0, 0)
+    const woundedHarry = makeUnit('gryffindor-wizard', 'w-harry', 'blue', 0, 4, { health: 60, controller: 'player' })
+    const foe = makeUnit('knight', 'h-foe', 'red', 0, 7, { controller: 'player' })
+    const afterHeal = advanceSteps({
+      ...createEmptyWorldState('hp-witch-heal'),
+      entities: [hermione, woundedHarry, foe],
+    }, 10)
+    expect(afterHeal.entities.find((e) => e.id === 'w-harry')!.health).toBeGreaterThan(60)
+
+    const hermioneAtk = makeUnit('scholar-witch', 'hermione-a', 'blue', 0, 0, {
+      activeCommand: { type: 'attack', target: { kind: 'entity', id: 'pet-foe' } },
+    })
+    const petFoe = makeUnit('knight', 'pet-foe', 'red', 0, 6, {
+      controller: 'player',
+      combat: { cooldownRemainingSeconds: 0 },
+    })
+    const afterPetrify = advanceSteps({
+      ...createEmptyWorldState('hp-petrify'),
+      entities: [hermioneAtk, petFoe],
+    }, 12)
+    expect(afterPetrify.entities.find((e) => e.id === 'pet-foe')!.combat.cooldownRemainingSeconds).toBeGreaterThan(0.8)
+
+    // Archmage phoenix-nova blasts enemies in 3.8-stud radius AND heals nearby ally +14 HP
+    const dumbledore = makeUnit('archmage', 'dumbledore', 'blue', 0, 0, {
+      activeCommand: { type: 'attack', target: { kind: 'entity', id: 'dark1' } },
+    })
+    const dark1 = makeUnit('knight', 'dark1', 'red', 0, 8, { controller: 'player' })
+    const dark2 = makeUnit('knight', 'dark2', 'red', 2.2, 8, { controller: 'player' })
+    const ally = makeUnit('gryffindor-wizard', 'ally', 'blue', -2.0, 8, { health: 80, controller: 'player' })
+    const afterNova = advanceSteps({
+      ...createEmptyWorldState('hp-phoenix-nova'),
+      entities: [dumbledore, dark1, dark2, ally],
+    }, 16)
+    expect(afterNova.entities.find((e) => e.id === 'dark1')!.health).toBeLessThan(dark1.maxHealth)
+    expect(afterNova.entities.find((e) => e.id === 'dark2')!.health).toBeLessThan(dark2.maxHealth)
+    expect(afterNova.entities.find((e) => e.id === 'ally')!.health).toBe(94)
+  })
+
+  it('dark-wizard dark-curse splashes & lifesteals; cerberus cone-barks; mountain-troll deals double brick damage & knockback-immune', () => {
+    const quirrell = makeUnit('dark-wizard', 'quirrell', 'red', 0, 0, {
+      health: 180,
+      activeCommand: { type: 'attack', target: { kind: 'entity', id: 'v1' } },
+    })
+    const v1 = makeUnit('knight', 'v1', 'blue', 0, 7, { controller: 'player' })
+    const v2 = makeUnit('knight', 'v2', 'blue', 1.6, 7, { controller: 'player' })
+    const afterCurse = advanceSteps({
+      ...createEmptyWorldState('hp-dark-curse'),
+      entities: [quirrell, v1, v2],
+    }, 14)
+    expect(afterCurse.entities.find((e) => e.id === 'quirrell')!.health).toBe(186)
+    expect(afterCurse.entities.find((e) => e.id === 'v2')!.health).toBeLessThan(v2.maxHealth)
+
+    // Cerberus triple-bark hits forward cone & spares behind
+    const fluffy = makeUnit('cerberus', 'fluffy', 'red', 0, 0, {
+      activeCommand: { type: 'attack', target: { kind: 'entity', id: 'c1' } },
+    })
+    const c1 = makeUnit('knight', 'c1', 'blue', 0, 2.5, { controller: 'player' })
+    const c2 = makeUnit('knight', 'c2', 'blue', 1.5, 2.2, { controller: 'player' })
+    const behind = makeUnit('knight', 'c3', 'blue', 0, -2.5, { controller: 'player' })
+    const afterBark = advanceSteps({
+      ...createEmptyWorldState('hp-cerberus'),
+      entities: [fluffy, c1, c2, behind],
+    }, 10)
+    expect(afterBark.entities.find((e) => e.id === 'c1')!.health).toBeLessThan(c1.maxHealth)
+    expect(afterBark.entities.find((e) => e.id === 'c2')!.health).toBeLessThan(c2.maxHealth)
+    expect(afterBark.entities.find((e) => e.id === 'c3')!.health).toBe(behind.maxHealth)
+
+    // Mountain Troll deals double brick damage (28 * 2 = 56)
+    const wallBrick = makeBrick('brick-2x2', 'gray', 0, 0, 2)
+    const troll = makeUnit('mountain-troll', 'troll', 'red', 0, 0, {
+      activeCommand: { type: 'attack', target: { kind: 'brick', id: wallBrick.id } },
+    })
+    const afterTroll = advanceSteps({
+      ...createEmptyWorldState('hp-troll-brick'),
+      entities: [troll],
+    }, 14, [wallBrick])
+    const brickHit = afterTroll.events.find((e) => e.type === 'brick-hit' && e.actorId === 'troll')
+    expect(brickHit?.amount).toBe(def('mountain-troll').combat.damage * 2)
+  })
+})

@@ -86,8 +86,13 @@ export const getMinifigurePrint = (
     line([[256, 180], [283, 247], [256, 325], [229, 247], [256, 180]], gold, 12)
     dot(256, 244, 12, '#f3df9a')
   } else if (surface === 'face') {
-    const brow = role === 'priest' || role === 'court-wizard' ? '#cbd5e1' : role === 'monkey-king' ? '#7c2d12' : role === 'rake-warrior' ? '#18181b' : role === 'enchantress' ? '#1e1b4b' : '#553b2d'
-    const browW = role === 'priest' || role === 'rake-warrior' || role === 'court-wizard' ? 14 : 11
+    const brow = role === 'priest' || role === 'court-wizard' || role === 'wanderer-beggar' || role === 'shade' || role === 'archmage'
+      ? '#cbd5e1'
+      : role === 'monkey-king' ? '#7c2d12'
+        : role === 'rake-warrior' || role === 'potions-master' || role === 'gryffindor-wizard' ? '#18181b'
+          : role === 'enchantress' || role === 'dark-wizard' ? '#1e1b4b'
+            : '#553b2d'
+    const browW = role === 'priest' || role === 'rake-warrior' || role === 'court-wizard' || role === 'wanderer-beggar' || role === 'archmage' ? 14 : 11
 
     // Subtle role traits (freckles, lashes, stubble, priest beard, monkey mask, cinnabar mark)
     if (role === 'monkey-king') {
@@ -120,6 +125,42 @@ export const getMinifigurePrint = (
     } else if (role === 'crowned-knight') {
       // Noble trimmed royal beard
       line([[194, 368], [256, 394], [318, 368]], '#6b4226', 14)
+    } else if (role === 'wanderer-hero') {
+      // Short weathered Greek sea-king beard & mustache (短须)
+      line([[184, 344], [216, 386], [256, 400], [296, 386], [328, 344]], '#4a2e1b', 20)
+      line([[210, 294], [256, 286], [302, 294]], '#4a2e1b', 11)
+    } else if (role === 'wanderer-beggar') {
+      // Aged crow's-feet wrinkles & long white beard framing mouth (白须)
+      line([[114, 218], [134, 228]], '#a68263', 5)
+      line([[112, 246], [134, 244]], '#a68263', 5)
+      line([[398, 218], [378, 228]], '#a68263', 5)
+      line([[400, 246], [378, 244]], '#a68263', 5)
+      line([[172, 352], [256, 434], [340, 352]], '#f1f5f9', 34)
+      line([[202, 298], [256, 288], [310, 298]], '#e2e8f0', 14)
+    } else if (role === 'shade') {
+      // Spectral pale underworld mist backdrop & faint ancient beard wisps
+      ctx.fillStyle = 'rgba(219, 234, 254, 0.45)'
+      ctx.fillRect(0, 0, 512, 512)
+      line([[196, 362], [256, 412], [316, 362]], 'rgba(241, 245, 249, 0.85)', 22)
+    } else if (role === 'gryffindor-wizard') {
+      // Iconic round spectacles (圆框眼镜) & subtle forehead lightning mark
+      ctx.strokeStyle = '#18181b'; ctx.lineWidth = 10
+      ctx.beginPath(); ctx.arc(173, 232, 50, 0, Math.PI * 2); ctx.stroke()
+      ctx.beginPath(); ctx.arc(339, 232, 50, 0, Math.PI * 2); ctx.stroke()
+      line([[223, 232], [289, 232]], '#18181b', 9)
+      line([[298, 108], [284, 134], [302, 142], [286, 168]], '#b91c1c', 7)
+    } else if (role === 'archmage') {
+      // Half-moon spectacles & long silver-white wizard beard
+      ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 7
+      ctx.beginPath(); ctx.arc(173, 236, 42, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke()
+      ctx.beginPath(); ctx.arc(339, 236, 42, 0.1 * Math.PI, 0.9 * Math.PI); ctx.stroke()
+      line([[214, 242], [298, 242]], '#94a3b8', 6)
+      line([[168, 348], [256, 444], [344, 348]], '#f8fafc', 36)
+      line([[202, 300], [256, 288], [310, 300]], '#e2e8f0', 14)
+    } else if (role === 'potions-master') {
+      // Stern pale cheek contours & sharp gaze
+      line([[124, 282], [148, 336]], '#b08968', 5)
+      line([[388, 282], [364, 336]], '#b08968', 5)
     } else if (role === 'lake-spirit') {
       // Soft aqua cheek shimmer
       ctx.fillStyle = 'rgba(125, 211, 252, 0.35)'
@@ -341,7 +382,7 @@ export const getMinifigurePrint = (
       blush(0.34, 32, 18)
       sparklyEye(173, 232, 24)
       sparklyEye(339, 232, 24)
-      if (role === 'archer' || role === 'fan-princess' || role === 'enchantress' || role === 'lake-spirit') {
+      if (role === 'archer' || role === 'fan-princess' || role === 'enchantress' || role === 'lake-spirit' || role === 'scholar-witch') {
         line([[152, 224], [136, 212]], ink, 7)
         line([[360, 224], [376, 212]], ink, 7)
       }
@@ -532,6 +573,102 @@ export const getMinifigurePrint = (
       for (const [rx, ry] of [[126, 110], [386, 110], [126, 300], [386, 300]]) dot(rx, ry, 8, rivetColor)
       ctx.fillStyle = '#1e293b'; ctx.fillRect(0, 424, 512, 52)
       ctx.fillStyle = gold; ctx.fillRect(224, 428, 64, 44)
+    } else if (role === 'wanderer-hero') {
+      // Greek bronze cuirass with pearl-gold circular pectoral disc, shoulder straps & crimson-brown waist belt
+      line([[128, 0], [148, 134]], '#d4a24c', 28)
+      line([[384, 0], [364, 134]], '#d4a24c', 28)
+      // Sculpted muscle-cuirass rib contours
+      line([[122, 168], [256, 206], [390, 168]], '#7c4d1f', 10)
+      line([[154, 272], [256, 296], [358, 272]], '#7c4d1f', 8)
+      // Prominent pearl-gold circular chest medallion (pearl-gold 圆片)
+      dot(256, 210, 72, '#e2b857')
+      dot(256, 210, 54, '#b58342')
+      dot(256, 210, 32, '#facc15')
+      // Red-brown leather pteruges belt & bronze buckle
+      ctx.fillStyle = '#7c2d12'; ctx.fillRect(0, 392, 512, 64)
+      line([[0, 400], [512, 400]], '#e2b857', 7)
+      line([[0, 448], [512, 448]], '#e2b857', 7)
+      ctx.fillStyle = '#e2b857'; ctx.fillRect(224, 398, 64, 52)
+      for (const sx of [96, 176, 336, 416]) {
+        ctx.fillStyle = '#6b2814'; ctx.fillRect(sx - 18, 456, 36, 56)
+      }
+    } else if (role === 'wanderer-beggar') {
+      // Patched, worn gray-brown beggar cloak & rope belt
+      line([[132, 0], [296, 212]], '#4a3f37', 24)
+      line([[380, 0], [218, 186]], '#3f352e', 22)
+      // Stitched cloth patches
+      ctx.fillStyle = '#7c6a5a'; ctx.fillRect(98, 224, 114, 96)
+      ctx.strokeStyle = '#3f352e'; ctx.lineWidth = 5; ctx.strokeRect(98, 224, 114, 96)
+      ctx.fillStyle = '#5c4e43'; ctx.fillRect(306, 152, 92, 84)
+      ctx.strokeRect(306, 152, 92, 84)
+      // Frayed hem & knotted rope belt
+      ctx.fillStyle = '#8b7355'; ctx.fillRect(0, 398, 512, 44)
+      for (let x = 24; x < 500; x += 36) line([[x, 398], [x + 18, 442]], '#5c4a36', 6)
+      line([[256, 422], [232, 498]], '#8b7355', 14)
+      line([[256, 422], [282, 498]], '#8b7355', 14)
+    } else if (role === 'shade') {
+      // Translucent pale spectral Greek chiton folds
+      line([[148, 0], [256, 108], [364, 0]], 'rgba(248, 250, 252, 0.85)', 18)
+      for (const x of [156, 214, 256, 298, 356]) {
+        line([[x, 128], [x - 10, 492]], 'rgba(186, 230, 253, 0.65)', 10)
+      }
+      ctx.fillStyle = 'rgba(224, 242, 254, 0.72)'; ctx.fillRect(0, 396, 512, 36)
+    } else if (role === 'gryffindor-wizard') {
+      // Black school robe over gray jumper, crimson-gold striped scarf & house crest
+      ctx.fillStyle = '#e2e8f0'
+      ctx.beginPath(); ctx.moveTo(164, 0); ctx.lineTo(256, 132); ctx.lineTo(348, 0); ctx.closePath(); ctx.fill()
+      ctx.fillStyle = '#475569'; ctx.fillRect(172, 126, 168, 310)
+      // Crimson & gold striped scarf draped across collar and chest
+      ctx.fillStyle = '#b91c1c'; ctx.fillRect(108, 28, 296, 62)
+      ctx.fillStyle = '#eab308'; ctx.fillRect(108, 44, 296, 14); ctx.fillRect(108, 70, 296, 12)
+      ctx.fillStyle = '#b91c1c'; ctx.fillRect(284, 88, 66, 256)
+      for (const sy of [126, 186, 246, 306]) { ctx.fillStyle = '#eab308'; ctx.fillRect(284, sy, 66, 22) }
+      // Gryffindor house shield crest on left chest
+      dot(150, 198, 28, '#b91c1c'); dot(150, 198, 14, '#facc15')
+      line([[170, 0], [170, 512]], '#0f172a', 14)
+      line([[342, 0], [342, 512]], '#0f172a', 14)
+    } else if (role === 'scholar-witch') {
+      // Black school robe, crisp white blouse, crimson-gold tie & house emblem
+      ctx.fillStyle = '#f8fafc'
+      ctx.beginPath(); ctx.moveTo(160, 0); ctx.lineTo(256, 140); ctx.lineTo(352, 0); ctx.closePath(); ctx.fill()
+      ctx.fillStyle = '#475569'; ctx.fillRect(176, 134, 160, 300)
+      // Crimson & gold striped tie
+      ctx.fillStyle = '#b91c1c'
+      ctx.beginPath(); ctx.moveTo(234, 66); ctx.lineTo(278, 66); ctx.lineTo(286, 252); ctx.lineTo(256, 292); ctx.lineTo(226, 252); ctx.closePath(); ctx.fill()
+      for (const ty of [112, 168, 224]) line([[230, ty], [282, ty - 14]], '#eab308', 11)
+      // Robe lapels & silver clasp
+      line([[168, 0], [168, 512]], '#0f172a', 16)
+      line([[344, 0], [344, 512]], '#0f172a', 16)
+      dot(256, 62, 16, '#eab308')
+    } else if (role === 'archmage') {
+      // Silver-purple ceremonial robe with golden moon-and-star trim
+      line([[132, 0], [256, 128], [380, 0]], '#e2e8f0', 22)
+      line([[256, 128], [256, 512]], gold, 16)
+      for (const [sx, sy] of [[146, 210], [366, 210], [156, 338], [356, 338]]) {
+        dot(sx, sy, 18, '#facc15')
+        dot(sx, sy, 8, '#fef9c3')
+      }
+      ctx.fillStyle = '#4c1d95'; ctx.fillRect(0, 396, 512, 54)
+      line([[0, 404], [512, 404]], gold, 7)
+      line([[0, 442], [512, 442]], gold, 7)
+    } else if (role === 'potions-master') {
+      // High-collared jet-black frock coat with vertical silver buttons
+      line([[132, 0], [256, 98], [380, 0]], '#334155', 22)
+      line([[256, 98], [256, 512]], '#1e293b', 14)
+      for (let by = 132; by <= 440; by += 52) {
+        dot(256, by, 10, '#cbd5e1')
+      }
+      ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 412, 512, 44)
+      line([[0, 418], [512, 418]], '#10b981', 5)
+    } else if (role === 'dark-wizard') {
+      // Deep purple robe with dark crimson sash & arcane silver brooch
+      line([[134, 0], [256, 134], [378, 0]], '#9333ea', 18)
+      dot(256, 152, 24, '#7f1d1d')
+      dot(256, 152, 11, '#a855f7')
+      line([[186, 198], [164, 512]], '#1e1b4b', 12)
+      line([[326, 198], [348, 512]], '#1e1b4b', 12)
+      ctx.fillStyle = '#4c1d95'; ctx.fillRect(0, 398, 512, 52)
+      line([[0, 408], [512, 408]], '#c084fc', 6)
     } else {
     // Collar follows the mould's sloping shoulders.
     line([[148, 0], [256, 94], [364, 0]], '#282c30', 30)

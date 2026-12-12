@@ -19,6 +19,8 @@ const getSharedFaceMaterial = (role: string, faction: string, expression: Minifi
       transparent: true,
       alphaTest: .02,
       roughness: .42,
+      depthWrite: role !== 'shade',
+      opacity: role === 'shade' ? .62 : 1,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -35,13 +37,21 @@ const sharedGhostVertexColorMaterial = new MeshStandardMaterial({
   opacity: .38,
   depthWrite: false,
 })
+const sharedTranslucentVertexColorMaterial = new MeshStandardMaterial({
+  vertexColors: true,
+  roughness: .18,
+  metalness: .06,
+  transparent: true,
+  opacity: .48,
+  depthWrite: false,
+})
 
 /**
  * Merges multiple un-printed colored meshes (sharing identical roughness/metalness)
  * into a single vertex-colored BufferGeometry, cutting minifigure draw calls ~3x
  * without changing visual appearance or limb articulation.
  */
-const mergeColoredMeshes = (meshes: Mesh[], ghost: boolean): Mesh => {
+const mergeColoredMeshes = (meshes: Mesh[], ghost: boolean, translucent = false): Mesh => {
   const parts: Array<{ pos: Float32Array; norm: Float32Array; color: Color; count: number }> = []
   let totalVertices = 0
   const tempVec = new Vector3()
@@ -97,8 +107,11 @@ const mergeColoredMeshes = (meshes: Mesh[], ghost: boolean): Mesh => {
   geometry.setAttribute('position', new BufferAttribute(mergedPos, 3))
   geometry.setAttribute('normal', new BufferAttribute(mergedNorm, 3))
   geometry.setAttribute('color', new BufferAttribute(mergedColor, 3))
-  const merged = new Mesh(geometry, ghost ? sharedGhostVertexColorMaterial : sharedVertexColorMaterial)
-  merged.castShadow = !ghost
+  const merged = new Mesh(
+    geometry,
+    ghost ? sharedGhostVertexColorMaterial : translucent ? sharedTranslucentVertexColorMaterial : sharedVertexColorMaterial,
+  )
+  merged.castShadow = !ghost && !translucent
   return merged
 }
 
@@ -184,6 +197,72 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     box(1.38, 0.48, 1.32, '#166534', 0, 6.45, 0.08)
     for (const x of [-1.95, 1.95]) box(0.92, 2.7, 0.98, greenArmor, x, 3.45, 0.16)
     box(0.22, 4.1, 0.22, '#eab308', -2.02, 3.55, 0.92).rotation.x = 0.28
+  } else if (role === 'cyclops') {
+    const skin = '#c98f66'
+    const wool = '#ede9dd'
+    const hair = '#4a3222'
+    for (const x of [-0.9, 0.9]) box(1.12, 2.7, 1.24, skin, x, 1.35, 0)
+    box(3.1, 1.2, 1.85, wool, 0, 3.2, 0)
+    box(3.3, 2.7, 1.9, skin, 0, 5.15, 0)
+    box(1.8, 1.75, 1.6, skin, 0, 7.35, 0.12)
+    box(0.66, 0.48, 0.28, '#f8fafc', 0, 7.52, 0.96)
+    box(1.88, 0.42, 1.66, hair, 0, 8.38, 0.06)
+    for (const x of [-2.22, 2.22]) box(1.04, 3.1, 1.08, skin, x, 4.85, 0.18)
+    box(0.36, 4.5, 0.36, '#5c3a23', -2.28, 4.35, 0.96).rotation.x = 0.3
+  } else if (role === 'swine') {
+    const pink = '#f9a8d4'
+    const snout = '#f472b6'
+    for (const x of [-0.52, 0.52]) for (const z of [-0.68, 0.68]) {
+      box(0.36, 0.72, 0.36, pink, x, 0.36, z)
+    }
+    box(1.66, 1.08, 1.88, pink, 0, 1.24, 0)
+    box(1.06, 0.88, 0.76, pink, 0, 1.44, 1.12)
+    box(0.54, 0.42, 0.32, snout, 0, 1.32, 1.64)
+  } else if (role === 'sacred-cattle') {
+    const white = '#f8fafc'
+    const horn = '#6b3f23'
+    for (const x of [-0.56, 0.56]) for (const z of [-1.1, 1.08]) {
+      box(0.4, 1.28, 0.42, white, x, 0.64, z)
+    }
+    box(1.78, 1.28, 2.9, white, 0, 1.88, 0)
+    box(1.26, 1.04, 1.06, white, 0, 2.52, 1.66)
+    for (const side of [-1, 1]) {
+      const h = box(0.24, 0.88, 0.24, horn, side * 0.78, 3.08, 1.72)
+      h.rotation.z = -side * 0.68
+    }
+  } else if (role === 'six-headed-monster') {
+    const rock = '#475569'
+    const neck = '#1e293b'
+    const head = '#64748b'
+    box(3.8, 2.0, 3.6, rock, 0, 1.0, 0)
+    for (const [nx, ny, nz] of [
+      [-1.35, 5.2, 0.95], [1.35, 5.2, 0.95],
+      [-0.68, 6.2, 1.25], [0.68, 6.2, 1.25],
+      [-1.55, 4.4, -0.55], [1.55, 4.4, -0.55],
+    ] as const) {
+      box(0.32, ny - 1.6, 0.32, neck, nx * 0.82, 1.8 + (ny - 1.6) / 2, nz * 0.8)
+      box(0.74, 0.62, 1.06, head, nx, ny, nz)
+    }
+  } else if (role === 'cerberus') {
+    const fur = '#5c3a21'
+    const furDark = '#3f2614'
+    for (const x of [-0.88, 0.88]) for (const z of [-1.25, 1.18]) {
+      box(0.48, 1.6, 0.52, furDark, x, 0.8, z)
+    }
+    box(2.2, 1.38, 3.15, fur, 0, 2.18, 0)
+    for (const [hx, hy, hz] of [[-0.92, 3.35, 1.75], [0, 3.65, 2.05], [0.92, 3.35, 1.75]] as const) {
+      box(0.76, 0.72, 1.08, fur, hx, hy, hz)
+    }
+  } else if (role === 'mountain-troll') {
+    const trollSkin = '#6b7f6e'
+    const trollDark = '#4e5f52'
+    const leather = '#6b4226'
+    for (const x of [-0.82, 0.82]) box(0.98, 2.2, 1.1, trollDark, x, 1.1, 0)
+    box(2.55, 1.05, 1.55, leather, 0, 2.65, 0)
+    box(3.15, 2.35, 1.75, trollSkin, 0, 4.3, 0)
+    box(1.38, 1.22, 1.28, trollSkin, 0, 6.0, 0.14)
+    for (const x of [-1.98, 1.98]) box(0.96, 2.65, 1.0, trollSkin, x, 4.05, 0.18)
+    box(0.38, 4.1, 0.38, '#784b2a', -2.05, 3.6, 0.92).rotation.x = 0.3
   } else {
     const archer = role === 'archer'
     const mage = role === 'mage'
@@ -201,6 +280,14 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     const grailKnight = role === 'grail-knight'
     const lakeSpirit = role === 'lake-spirit'
     const heavyKnight = role === 'heavy-knight'
+    const wandererHero = role === 'wanderer-hero'
+    const wandererBeggar = role === 'wanderer-beggar'
+    const shade = role === 'shade'
+    const gryffindorWizard = role === 'gryffindor-wizard'
+    const scholarWitch = role === 'scholar-witch'
+    const archmage = role === 'archmage'
+    const potionsMaster = role === 'potions-master'
+    const darkWizard = role === 'dark-wizard'
     const heavyBlack = heavyKnight && faction === 'red'
     const shirt = skeleton ? '#e8e4d8'
       : boneDemon ? '#e2e8f0'
@@ -214,10 +301,17 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
                       : grailKnight ? '#f8fafc'
                         : lakeSpirit ? '#e0f2fe'
                           : heavyKnight ? (heavyBlack ? '#1f2937' : '#cbd5e1')
-                            : mage ? '#413361'
-                              : priest ? '#e7ddc1'
-                                : pikeman ? '#3b4856'
-                                  : archer ? palette.archerTunic : palette.knightTunic
+                            : wandererHero ? '#b58342'
+                              : wandererBeggar ? '#6b5a4d'
+                                : shade ? '#dbeafe'
+                                  : gryffindorWizard || scholarWitch ? '#1f2937'
+                                    : archmage ? '#6d5a8a'
+                                      : potionsMaster ? '#111827'
+                                        : darkWizard ? '#4c1d95'
+                                          : mage ? '#413361'
+                                            : priest ? '#e7ddc1'
+                                              : pikeman ? '#3b4856'
+                                                : archer ? palette.archerTunic : palette.knightTunic
     const trousers = skeleton ? '#ded9cb'
       : boneDemon ? '#cbd5e1'
         : monkeyKing ? '#f59e0b'
@@ -230,13 +324,20 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
                       : grailKnight ? '#94a3b8'
                         : lakeSpirit ? '#bae6fd'
                           : heavyKnight ? (heavyBlack ? '#111827' : '#64748b')
-                            : archer ? '#55402d' : '#293443'
+                            : wandererHero ? '#7c3a21'
+                              : wandererBeggar ? '#4a3f37'
+                                : shade ? '#cbd5e1'
+                                  : gryffindorWizard || scholarWitch || potionsMaster ? '#111827'
+                                    : archmage ? '#584874'
+                                      : darkWizard ? '#3b0764'
+                                        : archer ? '#55402d' : '#293443'
     const headColor = skeleton ? '#e8e4d8'
       : boneDemon ? '#e5e7eb'
         : monkeyKing ? '#c6894b'
           : rakeWarrior ? '#4b4952'
             : heavyKnight ? (heavyBlack ? '#1f2937' : '#cbd5e1')
-              : '#efc59c'
+              : shade ? '#e2eef8'
+                : '#efc59c'
     for (const x of [-.43, .43]) box(.76, 1.94, .85, trousers, x, .97, 0)
     box(1.67, 1.65, .97, shirt, 0, 2.7, 0)
     for (const x of [-1, 1]) box(.42, 1.3, .49, shirt, x, 2.73, .18)
@@ -250,11 +351,19 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
                   : grailKnight ? '#b91c1c'
                     : lakeSpirit ? '#7dd3fc'
                       : heavyKnight ? (heavyBlack ? '#7f1d1d' : faction === 'blue' ? '#1e3a8a' : '#475569')
-                        : palette.cape
-      box(archer ? 1.81 : 2.13, archer ? 1.72 : 2.45, .16, capeHex, 0, archer ? 2.42 : 2.05, -.55)
+                        : wandererHero ? (faction === 'red' ? '#991b1b' : '#8c3222')
+                          : wandererBeggar ? '#5a4638'
+                            : shade ? '#dbeafe'
+                              : gryffindorWizard || scholarWitch ? '#18181b'
+                                : archmage ? '#7e6ca0'
+                                  : potionsMaster ? '#0f172a'
+                                    : darkWizard ? '#3b0764'
+                                      : palette.cape
+      const shortCape = archer || monkeyKing || wandererHero
+      box(shortCape ? 1.81 : 2.13, shortCape ? 1.72 : 2.45, .16, capeHex, 0, shortCape ? 2.42 : 2.05, -.55)
     }
     piece(new CylinderGeometry(.66, .66, .98, 8), headColor, 0, 4.1, 0)
-    if (!skeleton) {
+    if (!skeleton && !wandererBeggar && !darkWizard) {
       const hairColor = boneDemon ? '#e2e8f0'
         : monkeyKing ? '#eab308'
           : rakeWarrior ? '#27272a'
@@ -262,14 +371,18 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
               : fanPrincess ? '#be123c'
                 : crownedKnight ? '#eab308'
                   : courtWizard ? '#3b526b'
-                    : enchantress ? '#18181b'
-                      : grailKnight ? '#94a3b8'
-                        : lakeSpirit ? '#dbeafe'
-                          : heavyKnight ? (heavyBlack ? '#111827' : '#94a3b8')
-                            : archer ? '#456445'
-                              : mage ? '#423361'
-                                : priest ? '#d1ccc0'
-                                  : pikeman ? '#64748b' : '#47332b'
+                    : enchantress || gryffindorWizard || potionsMaster ? '#18181b'
+                      : scholarWitch ? '#6b4226'
+                        : archmage ? '#f1f5f9'
+                          : grailKnight ? '#94a3b8'
+                            : lakeSpirit ? '#dbeafe'
+                              : heavyKnight ? (heavyBlack ? '#111827' : '#94a3b8')
+                                : wandererHero ? '#4a2e1b'
+                                  : shade ? '#f1f5f9'
+                                    : archer ? '#456445'
+                                      : mage ? '#423361'
+                                        : priest ? '#d1ccc0'
+                                          : pikeman ? '#64748b' : '#47332b'
       piece(new CylinderGeometry(.67, .76, .37, 8), hairColor, 0, 4.8, -.06)
     }
     if (monkeyKing) {
@@ -299,6 +412,30 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     } else if (heavyKnight) {
       box(.18, 1.48, .1, '#e2e8f0', -1.08, 3.12, .48).rotation.z = .22
       box(1.12, 1.88, .14, heavyBlack ? '#1f2937' : '#cbd5e1', .98, 2.48, .45)
+    } else if (wandererHero) {
+      box(.16, 1.38, .09, '#d4a24c', -1.06, 3.08, .48).rotation.z = .22
+      piece(new TorusGeometry(.72, .085, 4, 8, Math.PI), '#6e3c1e', .16, 3.0, -.76).rotation.z = -Math.PI * .36
+    } else if (wandererBeggar) {
+      box(.13, 2.7, .13, '#6b4423', -1.02, 2.55, .45)
+      box(.58, .72, .22, '#f1f5f9', 0, 3.32, .62)
+    } else if (shade) {
+      box(.12, 2.8, .12, '#e2eef8', -1.0, 2.6, .45)
+    } else if (gryffindorWizard) {
+      box(.09, 1.25, .09, '#6b4226', -1.04, 2.95, .52).rotation.x = .35
+      box(1.1, .28, .92, '#b91c1c', 0, 3.52, .08)
+    } else if (scholarWitch) {
+      box(.09, 1.25, .09, '#784b2a', -1.04, 2.95, .52).rotation.x = .35
+      box(.48, .62, .22, '#92400e', .98, 2.52, .45)
+    } else if (archmage) {
+      box(.14, 3.1, .14, '#5c3a23', -.98, 2.65, .45)
+      piece(new OctahedronGeometry(.24), '#facc15', -.98, 4.25, .45)
+      piece(new CylinderGeometry(.08, .78, .86, 8), '#581c87', 0, 5.15, -.04)
+    } else if (potionsMaster) {
+      box(.09, 1.25, .09, '#18181b', -1.04, 2.95, .52).rotation.x = .35
+      piece(new CylinderGeometry(.16, .2, .42, 8), '#10b981', .98, 2.48, .44)
+    } else if (darkWizard) {
+      box(.09, 1.25, .09, '#7f1d1d', -1.04, 2.95, .52).rotation.x = .35
+      piece(new CylinderGeometry(.76, .74, .68, 8), '#581c87', 0, 4.78, 0)
     } else if (archer) {
       piece(new TorusGeometry(.68, .085, 4, 8, Math.PI), '#73492b', -1.03, 2.65, .34).rotation.z = -Math.PI / 2
       box(.29, 1.67, .41, '#73492b', .7, 3.1, -.72).rotation.z = -.23
@@ -359,18 +496,32 @@ export const loadMinifigureMoulds = () => {
 }
 
 /** Shared mould geometry and materials, independent articulated groups per actor. */
-export const createWorldEntityVisual = (definitionId: string, factionId = 'blue', ghost = false) => {
+export const createWorldEntityVisual = (definitionId: string, factionId = 'blue', ghost = false, scale = 1) => {
   const crewReady = moulds.size === parts.length
   if (definitionId !== 'catapult' && !crewReady) throw new Error('Minifigure moulds are not ready')
+  const finish = (template: Group) => {
+    const instance = template.clone(true)
+    if (scale !== 1) instance.scale.setScalar(scale)
+    return instance
+  }
   const key = `${definitionId}:${factionId}:${ghost}:${crewReady}`
   const cached = templates.get(key)
-  if (cached) return cached.clone(true)
+  if (cached) return finish(cached)
   const root = new Group()
+  const isTranslucentActor = definitionId === 'shade'
   const materials = new Map<string, MeshStandardMaterial>()
   const material = (color: string) => {
     let value = materials.get(color)
     if (!value) {
-      value = new MeshStandardMaterial({ color: ghost ? '#22d3ee' : color, roughness: .32, metalness: .02, transparent: ghost, opacity: ghost ? .38 : 1, depthWrite: !ghost })
+      const transparent = ghost || isTranslucentActor
+      value = new MeshStandardMaterial({
+        color: ghost ? '#22d3ee' : color,
+        roughness: isTranslucentActor ? .18 : .32,
+        metalness: isTranslucentActor ? .06 : .02,
+        transparent,
+        opacity: ghost ? .38 : isTranslucentActor ? .48 : 1,
+        depthWrite: !transparent,
+      })
       materials.set(color, value)
     }
     return value
@@ -378,7 +529,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const add = (parent: Group, geometry: BufferGeometry, color: string, x: number, y: number, z: number) => {
     const mesh = new Mesh(geometry, material(color))
     mesh.position.set(x, y, z)
-    mesh.castShadow = !ghost
+    mesh.castShadow = !ghost && !isTranslucentActor
     parent.add(mesh)
     return mesh
   }
@@ -957,6 +1108,547 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     templates.set(key, root)
     return root.clone(true)
   }
+  if (definitionId === 'cyclops') {
+    // Polyphemus: ~8.6-stud multi-brick giant, single central forehead eye, sheepskin kilt, barefoot & rough wooden club
+    const skin = '#c98f66'
+    const skinShade = '#b07850'
+    const wool = '#ede9dd'
+    const woolShade = '#d6cfc0'
+    const belt = '#5c3a23'
+    const hair = '#4a3222'
+    const clubWood = '#6b4226'
+    const clubDark = '#4a2c18'
+
+    for (const [side, x] of [['left', -.92], ['right', .92]] as const) {
+      const leg = new Group()
+      leg.name = `${side}-leg`
+      leg.position.set(x, 2.8, 0)
+      const legParts: Mesh[] = [
+        // Barefoot giant feet grounded cleanly at y = 0 (2.8 - 2.52 - 0.28 = 0)
+        add(leg, new RoundedBoxGeometry(1.18, .56, 1.54, 3, .1), skinShade, 0, -2.52, .18),
+        // Sculpted bare toes protruding slightly forward
+        add(leg, new RoundedBoxGeometry(.36, .26, .34, 2, .06), skin, -.32, -2.66, .92),
+        add(leg, new RoundedBoxGeometry(.26, .24, .3, 2, .05), skin, .04, -2.68, .9),
+        add(leg, new RoundedBoxGeometry(.24, .22, .26, 2, .05), skin, .34, -2.69, .86),
+        // Muscular bare shins & knees
+        add(leg, new RoundedBoxGeometry(1.06, 2.08, 1.18, 3, .12), skin, 0, -1.24, 0),
+        add(leg, new RoundedBoxGeometry(1.12, .42, 1.24, 2, .06), skinShade, 0, -.52, .06),
+      ]
+      for (const m of legParts) m.removeFromParent()
+      leg.add(mergeColoredMeshes(legParts, ghost))
+      root.add(leg)
+    }
+
+    const bodyParts: Mesh[] = [
+      // Ragged sheepskin kilt (羊皮短裙) & thick leather waist belt
+      add(root, new RoundedBoxGeometry(2.88, 1.18, 1.82, 3, .12), wool, 0, 3.06, 0),
+      add(root, new RoundedBoxGeometry(3.04, .32, 1.94, 2, .06), belt, 0, 3.64, .04),
+      add(root, new RoundedBoxGeometry(.54, .46, .24, 2, .04), '#b45309', 0, 3.64, .98),
+      add(root, new RoundedBoxGeometry(.72, .56, .32, 2, .06), woolShade, -.86, 2.58, .86),
+      add(root, new RoundedBoxGeometry(.76, .62, .32, 2, .06), wool, .12, 2.54, .88),
+      add(root, new RoundedBoxGeometry(.68, .52, .32, 2, .06), woolShade, .94, 2.6, .84),
+      // Massive bare-chested muscular torso & diagonal sheepskin shoulder strap
+      add(root, new RoundedBoxGeometry(3.42, 2.56, 1.92, 3, .16), skin, 0, 5.04, 0),
+      add(root, new RoundedBoxGeometry(2.74, 1.18, 2.06, 3, .12), skinShade, 0, 5.42, .08),
+      add(root, new RoundedBoxGeometry(1.24, .54, 1.72, 3, .1), skin, -1.46, 6.26, 0),
+      add(root, new RoundedBoxGeometry(1.24, .54, 1.72, 3, .1), skin, 1.46, 6.26, 0),
+      // Sheepskin sling across chest & back
+      add(root, new RoundedBoxGeometry(1.06, .42, 2.1, 3, .08), wool, -1.04, 6.32, 0),
+      add(root, new RoundedBoxGeometry(.84, 2.58, 2.08, 3, .08), woolShade, -.26, 5.06, .02),
+      // Rugged Cyclops head, heavy brow ridge, wide jaw & shaggy beard/hair
+      add(root, new RoundedBoxGeometry(1.86, 1.66, 1.64, 3, .14), skin, 0, 7.36, .12),
+      add(root, new RoundedBoxGeometry(1.94, .34, 1.78, 3, .08), skinShade, 0, 7.98, .22),
+      add(root, new RoundedBoxGeometry(1.56, .66, .46, 3, .08), hair, 0, 6.56, .82),
+      add(root, new RoundedBoxGeometry(1.12, .52, .38, 2, .06), hair, 0, 6.08, .92),
+      add(root, new RoundedBoxGeometry(1.96, .58, 1.76, 3, .1), hair, 0, 8.32, .04),
+      add(root, new RoundedBoxGeometry(1.82, 1.24, .54, 3, .08), hair, 0, 7.46, -.66),
+      // Classic LEGO studs crowning the giant's shaggy head
+      add(root, new CylinderGeometry(.22, .22, .14, 14), hair, -.42, 8.66, .04),
+      add(root, new CylinderGeometry(.22, .22, .14, 14), hair, .42, 8.66, .04),
+    ]
+    for (const m of bodyParts) m.removeFromParent()
+    root.add(mergeColoredMeshes(bodyParts, ghost))
+
+    // Signature single central forehead eye (tile-eye-1x1 + round-1x1-plate white)
+    const eyeGroup = new Group()
+    eyeGroup.name = 'cyclops-eye'
+    eyeGroup.position.set(0, 7.56, .96)
+    const eyeParts: Mesh[] = [
+      add(eyeGroup, new CylinderGeometry(.44, .44, .18, 18), '#f8fafc', 0, 0, 0),
+      add(eyeGroup, new CylinderGeometry(.28, .28, .22, 16), '#d97706', 0, 0, .02),
+      add(eyeGroup, new CylinderGeometry(.15, .15, .25, 14), '#0f172a', 0, 0, .03),
+      add(eyeGroup, new SphereGeometry(.07, 8, 6), '#ffffff', -.1, .1, .14),
+    ]
+    for (const ep of eyeParts) {
+      if (ep.geometry instanceof CylinderGeometry) ep.rotation.x = Math.PI / 2
+      ep.removeFromParent()
+    }
+    eyeGroup.add(mergeColoredMeshes(eyeParts, ghost))
+    root.add(eyeGroup)
+
+    for (const [side, x] of [['left', 2.24], ['right', -2.24]] as const) {
+      const arm = new Group()
+      arm.name = `${side}-arm`
+      arm.position.set(x, 5.95, 0)
+      const armParts: Mesh[] = [
+        add(arm, new RoundedBoxGeometry(1.12, 1.48, 1.12, 3, .12), skin, 0, -.46, 0),
+        add(arm, new RoundedBoxGeometry(1.24, 1.72, 1.24, 3, .14), skinShade, 0, -1.88, .16),
+        add(arm, new RoundedBoxGeometry(1.14, .74, 1.14, 3, .12), skin, 0, -2.92, .26),
+      ]
+      for (const m of armParts) m.removeFromParent()
+      arm.add(mergeColoredMeshes(armParts, ghost))
+      if (side === 'right') {
+        // Rough olive-wood giant shepherd club
+        const weapon = new Group()
+        weapon.name = 'weapon'
+        weapon.position.set(0, -2.86, .54)
+        weapon.rotation.x = Math.PI * 0.34
+        const clubParts: Mesh[] = [
+          add(weapon, new CylinderGeometry(.28, .16, 4.4, 12), clubWood, 0, .62, 0),
+          add(weapon, new RoundedBoxGeometry(.72, 1.18, .72, 3, .12), clubDark, 0, 2.38, 0),
+          add(weapon, new CylinderGeometry(.22, .22, .26, 10), belt, 0, -.95, 0),
+        ]
+        for (const m of clubParts) m.removeFromParent()
+        weapon.add(mergeColoredMeshes(clubParts, ghost))
+        arm.add(weapon)
+      }
+      root.add(arm)
+    }
+    templates.set(key, root)
+    return root.clone(true)
+  }
+  if (definitionId === 'swine') {
+    // Enchanted Swine: brick-2x2 pink quadruped, slope-cheese-1x1 pink ears, round-1x1-plate snout
+    const pink = '#f9a8d4'
+    const pinkDark = '#f472b6'
+    const earPink = '#ec4899'
+    const hoof = '#52525b'
+
+    for (const [name, x, z] of [
+      ['left-leg', -.52, -.68],
+      ['right-leg', .52, -.68],
+      ['left-arm', -.52, .68],
+      ['right-arm', .52, .68],
+    ] as const) {
+      const leg = new Group()
+      leg.name = name
+      leg.position.set(x, .72, z)
+      const legParts: Mesh[] = [
+        add(leg, new RoundedBoxGeometry(.42, .48, .44, 3, .08), pink, 0, -.2, 0),
+        // Dark trotter hoof grounded cleanly at y = 0 (0.72 - 0.58 - 0.14 = 0)
+        add(leg, new RoundedBoxGeometry(.38, .28, .42, 3, .06), hoof, 0, -.58, .02),
+      ]
+      for (const m of legParts) m.removeFromParent()
+      leg.add(mergeColoredMeshes(legParts, ghost))
+      root.add(leg)
+    }
+
+    const bodyParts: Mesh[] = [
+      // Plump brick-2x2 pink body + 4 classic LEGO studs on back
+      add(root, new RoundedBoxGeometry(1.68, 1.08, 1.88, 3, .14), pink, 0, 1.24, 0),
+      add(root, new RoundedBoxGeometry(1.52, .88, .36, 3, .1), pinkDark, 0, 1.24, -.86),
+      // Round pig head (+Z) & expressive dark eyes
+      add(root, new RoundedBoxGeometry(1.16, .92, .82, 3, .12), pink, 0, 1.44, 1.12),
+      add(root, new RoundedBoxGeometry(.14, .16, .12, 2, .03), '#1e293b', -.34, 1.6, 1.52),
+      add(root, new RoundedBoxGeometry(.14, .16, .12, 2, .03), '#1e293b', .34, 1.6, 1.52),
+      // Curly little tail at rear (-Z)
+      add(root, new TorusGeometry(.16, .06, 8, 14, Math.PI * 1.5), pinkDark, 0, 1.48, -1.04),
+    ]
+    // Twin angled slope-cheese-1x1 pink ears
+    for (const side of [-1, 1]) {
+      const ear = add(root, new ConeGeometry(.24, .44, 4), earPink, side * .46, 2.02, 1.08)
+      ear.rotation.z = -side * .38
+      ear.rotation.x = .22
+      bodyParts.push(ear)
+    }
+    for (const sx of [-.4, .4]) for (const sz of [-.42, .42]) {
+      bodyParts.push(add(root, new CylinderGeometry(.18, .18, .12, 12), pink, sx, 1.84, sz))
+    }
+    for (const m of bodyParts) m.removeFromParent()
+    root.add(mergeColoredMeshes(bodyParts, ghost))
+
+    // Signature round-1x1-plate pink snout with twin nostrils
+    const snoutGroup = new Group()
+    snoutGroup.name = 'pig-snout'
+    snoutGroup.position.set(0, 1.32, 1.64)
+    const snoutDisc = add(snoutGroup, new CylinderGeometry(.32, .34, .28, 16), pinkDark, 0, 0, 0)
+    snoutDisc.rotation.x = Math.PI / 2
+    const nostrilL = add(snoutGroup, new CylinderGeometry(.055, .055, .08, 8), '#4c1d3d', -.11, .02, .14)
+    nostrilL.rotation.x = Math.PI / 2
+    const nostrilR = add(snoutGroup, new CylinderGeometry(.055, .055, .08, 8), '#4c1d3d', .11, .02, .14)
+    nostrilR.rotation.x = Math.PI / 2
+    const snoutParts = [snoutDisc, nostrilL, nostrilR]
+    for (const sp of snoutParts) sp.removeFromParent()
+    snoutGroup.add(mergeColoredMeshes(snoutParts, ghost))
+    root.add(snoutGroup)
+
+    templates.set(key, root)
+    return root.clone(true)
+  }
+  if (definitionId === 'sacred-cattle') {
+    // Cattle of Helios: brick-2x4 white broad-browed ox with curved reddish-brown (lego-70) horns & solar garland
+    const coat = '#f8fafc'
+    const coatShade = '#e2e8f0'
+    const muzzle = '#e7d5c0'
+    const hoof = '#3f3f46'
+    const hornBrown = '#6b3f23'
+    const gold = '#eab308'
+
+    for (const [name, x, z] of [
+      ['left-leg', -.56, -1.12],
+      ['right-leg', .56, -1.12],
+      ['left-arm', -.56, 1.08],
+      ['right-arm', .56, 1.08],
+    ] as const) {
+      const leg = new Group()
+      leg.name = name
+      leg.position.set(x, 1.28, z)
+      const legParts: Mesh[] = [
+        add(leg, new RoundedBoxGeometry(.48, .96, .52, 3, .08), coat, 0, -.48, 0),
+        // Dark cloven hoof grounded cleanly at y = 0 (1.28 - 1.12 - 0.16 = 0)
+        add(leg, new RoundedBoxGeometry(.44, .32, .52, 3, .06), hoof, 0, -1.12, .03),
+      ]
+      for (const m of legParts) m.removeFromParent()
+      leg.add(mergeColoredMeshes(legParts, ghost))
+      root.add(leg)
+    }
+
+    const bodyParts: Mesh[] = [
+      // Broad brick-2x4 white ox body with Helios golden ribbon garland
+      add(root, new RoundedBoxGeometry(1.78, 1.28, 2.92, 3, .14), coat, 0, 1.88, 0),
+      add(root, new RoundedBoxGeometry(1.56, 1.08, .54, 3, .1), coatShade, 0, 1.94, 1.32),
+      add(root, new RoundedBoxGeometry(1.86, .34, .68, 2, .05), gold, 0, 2.38, .48),
+      // Wide Homeric brow & white ox head (+Z)
+      add(root, new RoundedBoxGeometry(1.32, 1.04, 1.06, 3, .12), coat, 0, 2.52, 1.68),
+      add(root, new RoundedBoxGeometry(.96, .56, .52, 3, .1), muzzle, 0, 2.22, 2.26),
+      // Gentle dark eyes & nostrils
+      add(root, new RoundedBoxGeometry(.14, .16, .12, 2, .03), '#1e293b', -.54, 2.66, 2.18),
+      add(root, new RoundedBoxGeometry(.14, .16, .12, 2, .03), '#1e293b', .54, 2.66, 2.18),
+      add(root, new RoundedBoxGeometry(.1, .1, .08, 1, .02), '#5c4033', -.22, 2.22, 2.52),
+      add(root, new RoundedBoxGeometry(.1, .1, .08, 1, .02), '#5c4033', .22, 2.22, 2.52),
+      // White ears under horns
+      add(root, new RoundedBoxGeometry(.36, .22, .26, 2, .05), coatShade, -.78, 2.68, 1.56),
+      add(root, new RoundedBoxGeometry(.36, .22, .26, 2, .05), coatShade, .78, 2.68, 1.56),
+    ]
+    // Tufted white tail (-Z)
+    const tail = add(root, new RoundedBoxGeometry(.22, 1.18, .22, 2, .05), coatShade, 0, 1.48, -1.56)
+    tail.rotation.x = -.18
+    bodyParts.push(tail)
+    // Classic LEGO studs along white 2x4 back
+    for (const sx of [-.42, .42]) for (const sz of [-1.02, -.34, .34, 1.02]) {
+      bodyParts.push(add(root, new CylinderGeometry(.18, .18, .12, 12), sz === .34 ? gold : coat, sx, 2.58, sz))
+    }
+    for (const m of bodyParts) m.removeFromParent()
+    root.add(mergeColoredMeshes(bodyParts, ghost))
+
+    // Signature curved reddish-brown (lego-70) horns (宽额弯角)
+    const hornsGroup = new Group()
+    hornsGroup.name = 'cattle-horns'
+    const hornParts: Mesh[] = []
+    for (const side of [-1, 1]) {
+      const base = add(hornsGroup, new CylinderGeometry(.11, .16, .62, 10), hornBrown, side * .84, 2.94, 1.66)
+      base.rotation.z = -side * 1.18
+      const tip = add(hornsGroup, new ConeGeometry(.11, .72, 10), hornBrown, side * 1.18, 3.24, 1.78)
+      tip.rotation.z = -side * .28
+      tip.rotation.x = .24
+      hornParts.push(base, tip)
+    }
+    for (const hp of hornParts) hp.removeFromParent()
+    hornsGroup.add(mergeColoredMeshes(hornParts, ghost))
+    root.add(hornsGroup)
+
+    templates.set(key, root)
+    return root.clone(true)
+  }
+  if (definitionId === 'six-headed-monster') {
+    // Scylla: stationary sea-cave horror with 6 long black necks (bar-4l + 38801 collars) & 6 dark-gray serpent heads (28588 lego-72)
+    const rockDark = '#334155'
+    const rockMid = '#475569'
+    const rockLight = '#64748b'
+    const neckBlack = '#1e293b'
+    const collarGray = '#334155'
+    const seaTeal = '#0d9488'
+    const fangWhite = '#f8fafc'
+    const eyeGlow = factionId === 'red' ? '#f97316' : '#2dd4bf'
+
+    const buildSerpentNeck = (
+      parent: Group,
+      headName: string,
+      opts: { baseX: number; baseY: number; baseZ: number; tipX: number; tipY: number; tipZ: number; yaw: number },
+    ) => {
+      const neckParts: Mesh[] = []
+      const segments = 4
+      for (let i = 0; i < segments; i += 1) {
+        const t0 = i / segments
+        const t1 = (i + 1) / segments
+        const p0 = new Vector3(
+          opts.baseX + (opts.tipX - opts.baseX) * t0,
+          opts.baseY + (opts.tipY - opts.baseY) * t0 + Math.sin(t0 * Math.PI) * .35,
+          opts.baseZ + (opts.tipZ - opts.baseZ) * t0 + Math.sin(t0 * Math.PI) * .25,
+        )
+        const p1 = new Vector3(
+          opts.baseX + (opts.tipX - opts.baseX) * t1,
+          opts.baseY + (opts.tipY - opts.baseY) * t1 + Math.sin(t1 * Math.PI) * .35,
+          opts.baseZ + (opts.tipZ - opts.baseZ) * t1 + Math.sin(t1 * Math.PI) * .25,
+        )
+        const delta = p1.clone().sub(p0)
+        const len = delta.length()
+        const mid = p0.clone().add(p1).multiplyScalar(.5)
+        const seg = add(parent, new CylinderGeometry(.16, .2, len + .08, 12), neckBlack, mid.x, mid.y, mid.z)
+        seg.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), delta.normalize())
+        const collar = add(parent, new CylinderGeometry(.24, .24, .18, 12), collarGray, p1.x, p1.y, p1.z)
+        collar.quaternion.copy(seg.quaternion)
+        neckParts.push(seg, collar)
+      }
+      for (const np of neckParts) np.removeFromParent()
+      parent.add(mergeColoredMeshes(neckParts, ghost))
+
+      const head = new Group()
+      head.name = headName
+      head.position.set(opts.tipX, opts.tipY, opts.tipZ)
+      head.rotation.y = opts.yaw
+      const headParts: Mesh[] = [
+        // Sculpted dark-gray serpent skull (28588 lego-72) & gaping fanged jaws
+        add(head, new RoundedBoxGeometry(.76, .48, 1.04, 3, .1), rockMid, 0, .14, .22),
+        add(head, new RoundedBoxGeometry(.64, .24, .88, 3, .06), rockLight, 0, -.2, .26),
+        // Horned dorsal ridge
+        add(head, new ConeGeometry(.14, .42, 6), rockDark, -.24, .46, -.12),
+        add(head, new ConeGeometry(.14, .42, 6), rockDark, .24, .46, -.12),
+        // Glowing sea-serpent eyes
+        add(head, new SphereGeometry(.1, 8, 6), eyeGlow, -.34, .22, .44),
+        add(head, new SphereGeometry(.1, 8, 6), eyeGlow, .34, .22, .44),
+        // Twin white fangs
+        add(head, new ConeGeometry(.06, .24, 6), fangWhite, -.2, -.05, .66),
+        add(head, new ConeGeometry(.06, .24, 6), fangWhite, .2, -.05, .66),
+      ]
+      for (const f of headParts.slice(-2)) f.rotation.x = Math.PI
+      for (const hp of headParts) hp.removeFromParent()
+      head.add(mergeColoredMeshes(headParts, ghost))
+      parent.add(head)
+    }
+
+    // Grounded sea-cave rock lair & writhing tentacles (bottom slab exact y = 0: 0.3 - 0.3 = 0)
+    const lairParts: Mesh[] = [
+      add(root, new RoundedBoxGeometry(4.1, .6, 3.9, 3, .1), rockDark, 0, .3, 0),
+      add(root, new RoundedBoxGeometry(3.4, 1.18, 3.2, 3, .14), rockMid, 0, 1.12, -.12),
+      add(root, new RoundedBoxGeometry(2.5, .94, 2.3, 3, .12), rockDark, 0, 2.02, -.24),
+      // Sea-foam crevices & base tentacle coils
+      add(root, new RoundedBoxGeometry(1.1, .34, .9, 2, .06), seaTeal, -1.55, .42, 1.25),
+      add(root, new RoundedBoxGeometry(1.1, .34, .9, 2, .06), seaTeal, 1.55, .42, 1.25),
+      add(root, new RoundedBoxGeometry(1.2, .38, .85, 2, .06), neckBlack, 0, .54, 1.55),
+    ]
+    for (const m of lairParts) m.removeFromParent()
+    root.add(mergeColoredMeshes(lairParts, ghost))
+
+    // Map all 6 serpent necks across the 4 standard rig joints so Scylla sways & lunges cleanly on attack!
+    const leftFront = new Group()
+    leftFront.name = 'left-arm'
+    leftFront.position.set(1.0, 2.0, .4)
+    buildSerpentNeck(leftFront, 'serpent-head-1', { baseX: 0, baseY: 0, baseZ: 0, tipX: .62, tipY: 3.55, tipZ: 1.05, yaw: .34 })
+    buildSerpentNeck(leftFront, 'serpent-head-3', { baseX: -.42, baseY: .25, baseZ: -.12, tipX: -.12, tipY: 4.95, tipZ: .92, yaw: .12 })
+    root.add(leftFront)
+
+    const rightFront = new Group()
+    rightFront.name = 'right-arm'
+    rightFront.position.set(-1.0, 2.0, .4)
+    buildSerpentNeck(rightFront, 'serpent-head-2', { baseX: 0, baseY: 0, baseZ: 0, tipX: -.62, tipY: 3.55, tipZ: 1.05, yaw: -.34 })
+    buildSerpentNeck(rightFront, 'serpent-head-4', { baseX: .42, baseY: .25, baseZ: -.12, tipX: .12, tipY: 4.95, tipZ: .92, yaw: -.12 })
+    root.add(rightFront)
+
+    const leftRear = new Group()
+    leftRear.name = 'left-leg'
+    leftRear.position.set(1.18, 1.75, -.58)
+    buildSerpentNeck(leftRear, 'serpent-head-5', { baseX: 0, baseY: 0, baseZ: 0, tipX: .82, tipY: 2.95, tipZ: .22, yaw: .68 })
+    root.add(leftRear)
+
+    const rightRear = new Group()
+    rightRear.name = 'right-leg'
+    rightRear.position.set(-1.18, 1.75, -.58)
+    buildSerpentNeck(rightRear, 'serpent-head-6', { baseX: 0, baseY: 0, baseZ: 0, tipX: -.82, tipY: 2.95, tipZ: .22, yaw: -.68 })
+    root.add(rightRear)
+
+    templates.set(key, root)
+    return finish(root)
+  }
+  if (definitionId === 'cerberus') {
+    // Fluffy (Three-Headed Hound): quadruped giant (~4.8H) with deep brown torso & 3 independent dog heads
+    const fur = '#5c3a21'
+    const furDark = '#3f2614'
+    const furLight = '#7c5030'
+    const collar = '#991b1b'
+    const gold = '#eab308'
+    const claw = '#1e293b'
+    const eyeGlow = factionId === 'red' ? '#facc15' : '#38bdf8'
+
+    for (const [name, x, z] of [
+      ['left-leg', -.88, -1.25],
+      ['right-leg', .88, -1.25],
+      ['left-arm', -.88, 1.18],
+      ['right-arm', .88, 1.18],
+    ] as const) {
+      const leg = new Group()
+      leg.name = name
+      leg.position.set(x, 1.6, z)
+      const legParts: Mesh[] = [
+        add(leg, new RoundedBoxGeometry(.66, 1.18, .72, 3, .1), fur, 0, -.56, 0),
+        // Grounded giant paws exact at y = 0 (1.6 - 1.42 - 0.18 = 0)
+        add(leg, new RoundedBoxGeometry(.68, .36, .88, 3, .08), furDark, 0, -1.42, .12),
+        add(leg, new ConeGeometry(.08, .22, 6), claw, -.2, -1.5, .56),
+        add(leg, new ConeGeometry(.08, .22, 6), claw, 0, -1.5, .58),
+        add(leg, new ConeGeometry(.08, .22, 6), claw, .2, -1.5, .56),
+      ]
+      for (const c of legParts.slice(-3)) c.rotation.x = Math.PI / 2
+      for (const m of legParts) m.removeFromParent()
+      leg.add(mergeColoredMeshes(legParts, ghost))
+      root.add(leg)
+    }
+
+    const bodyParts: Mesh[] = [
+      // Muscular deep brown hound torso & chest ruff
+      add(root, new RoundedBoxGeometry(2.24, 1.44, 3.18, 3, .16), fur, 0, 2.22, 0),
+      add(root, new RoundedBoxGeometry(2.42, 1.32, 1.18, 3, .14), furDark, 0, 2.38, 1.08),
+      add(root, new RoundedBoxGeometry(1.88, 1.16, .68, 3, .12), furLight, 0, 2.18, -1.48),
+      // Studded crimson guardian collar across shoulders
+      add(root, new RoundedBoxGeometry(2.54, .34, .42, 2, .06), collar, 0, 2.86, 1.46),
+      add(root, new CylinderGeometry(.14, .14, .16, 10), gold, -.82, 2.86, 1.68),
+      add(root, new CylinderGeometry(.14, .14, .16, 10), gold, 0, 2.86, 1.7),
+      add(root, new CylinderGeometry(.14, .14, .16, 10), gold, .82, 2.86, 1.68),
+    ]
+    for (const s of bodyParts.slice(-3)) s.rotation.x = Math.PI / 2
+    // Wagging / upright hound tail at rear (-Z)
+    const tail = add(root, new RoundedBoxGeometry(.32, 1.18, .32, 2, .06), furDark, 0, 2.88, -1.92)
+    tail.rotation.x = -.42
+    bodyParts.push(tail)
+    for (const sx of [-.55, .55]) for (const sz of [-.9, -.2, .5]) {
+      bodyParts.push(add(root, new CylinderGeometry(.2, .2, .12, 12), fur, sx, 2.98, sz))
+    }
+    for (const m of bodyParts) m.removeFromParent()
+    root.add(mergeColoredMeshes(bodyParts, ghost))
+
+    // Three independent sculpted hound heads (left, center, right)
+    const buildHoundHead = (headName: string, hx: number, hy: number, hz: number, yaw: number) => {
+      const head = new Group()
+      head.name = headName
+      head.position.set(hx, hy, hz)
+      head.rotation.y = yaw
+      const headParts: Mesh[] = [
+        // Neck & crimson collar ring
+        add(head, new CylinderGeometry(.34, .42, .82, 12), furDark, 0, -.42, -.32),
+        add(head, new CylinderGeometry(.44, .46, .2, 12), collar, 0, -.58, -.32),
+        // Skull & broad snout
+        add(head, new RoundedBoxGeometry(.88, .78, .92, 3, .12), fur, 0, .24, .06),
+        add(head, new RoundedBoxGeometry(.62, .44, .74, 3, .1), furLight, 0, .06, .74),
+        // Black nose & glaring eyes
+        add(head, new RoundedBoxGeometry(.26, .18, .16, 2, .04), '#0f172a', 0, .2, 1.12),
+        add(head, new SphereGeometry(.11, 8, 6), eyeGlow, -.26, .38, .5),
+        add(head, new SphereGeometry(.11, 8, 6), eyeGlow, .26, .38, .5),
+        // Twin white canine fangs
+        add(head, new ConeGeometry(.065, .24, 6), '#f8fafc', -.18, -.16, .96),
+        add(head, new ConeGeometry(.065, .24, 6), '#f8fafc', .18, -.16, .96),
+        // Floppy triangular hound ears
+        add(head, new RoundedBoxGeometry(.22, .54, .34, 2, .05), furDark, -.48, .54, -.1),
+        add(head, new RoundedBoxGeometry(.22, .54, .34, 2, .05), furDark, .48, .54, -.1),
+      ]
+      for (const f of headParts.slice(7, 9)) f.rotation.x = Math.PI
+      headParts[9].rotation.z = .28
+      headParts[10].rotation.z = -.28
+      for (const hp of headParts) hp.removeFromParent()
+      head.add(mergeColoredMeshes(headParts, ghost))
+      root.add(head)
+    }
+    buildHoundHead('hound-head-left', -1.04, 3.45, 1.72, -.28)
+    buildHoundHead('hound-head-center', 0, 3.82, 2.02, 0)
+    buildHoundHead('hound-head-right', 1.04, 3.45, 1.72, .28)
+
+    templates.set(key, root)
+    return finish(root)
+  }
+  if (definitionId === 'mountain-troll') {
+    // Mountain Troll: gray-green (#6b7f6e) giant (~6.8H), broad shoulders, brown leather waist armor & rough wooden club
+    const skin = '#6b7f6e'
+    const skinDark = '#526355'
+    const skinLight = '#839887'
+    const leather = '#6b4226'
+    const leatherDark = '#4a2c18'
+    const clubWood = '#784b2a'
+    const clubBand = '#475569'
+
+    for (const [side, x] of [['left', -.84], ['right', .84]] as const) {
+      const leg = new Group()
+      leg.name = `${side}-leg`
+      leg.position.set(x, 2.25, 0)
+      const legParts: Mesh[] = [
+        // Stumpy gray-green troll feet grounded cleanly at y = 0 (2.25 - 1.97 - 0.28 = 0)
+        add(leg, new RoundedBoxGeometry(1.16, .56, 1.48, 3, .1), skinDark, 0, -1.97, .16),
+        add(leg, new RoundedBoxGeometry(1.02, 1.66, 1.12, 3, .12), skin, 0, -.92, 0),
+        add(leg, new RoundedBoxGeometry(1.08, .38, 1.18, 2, .06), leather, 0, -.28, .04),
+      ]
+      for (const m of legParts) m.removeFromParent()
+      leg.add(mergeColoredMeshes(legParts, ghost))
+      root.add(leg)
+    }
+
+    const bodyParts: Mesh[] = [
+      // Brown leather loincloth & waist armor (棕皮腰甲)
+      add(root, new RoundedBoxGeometry(2.58, .96, 1.62, 3, .1), leather, 0, 2.52, 0),
+      add(root, new RoundedBoxGeometry(2.72, .28, 1.72, 2, .05), leatherDark, 0, 2.94, .04),
+      add(root, new RoundedBoxGeometry(.74, .68, .26, 2, .05), leatherDark, 0, 2.24, .82),
+      // Massive hunched gray-green chest & broad shoulders
+      add(root, new RoundedBoxGeometry(3.26, 2.28, 1.84, 3, .16), skin, 0, 4.18, 0),
+      add(root, new RoundedBoxGeometry(2.58, 1.24, 1.96, 3, .14), skinLight, 0, 4.38, .08),
+      add(root, new RoundedBoxGeometry(1.28, .66, 1.68, 3, .12), skinDark, -1.42, 5.26, 0),
+      add(root, new RoundedBoxGeometry(1.28, .66, 1.68, 3, .12), skinDark, 1.42, 5.26, 0),
+      // Leather cross-strap
+      add(root, new RoundedBoxGeometry(.64, 2.32, 1.98, 2, .06), leather, -.48, 4.18, .02),
+      // Small brutish troll head, heavy brow, big nose, pointed ears & lower tusks
+      add(root, new RoundedBoxGeometry(1.44, 1.24, 1.32, 3, .14), skin, 0, 5.96, .18),
+      add(root, new RoundedBoxGeometry(1.52, .32, 1.44, 3, .08), skinDark, 0, 6.46, .26),
+      add(root, new RoundedBoxGeometry(.36, .34, .34, 2, .08), skinLight, 0, 5.92, .9),
+      add(root, new RoundedBoxGeometry(.22, .16, .12, 2, .03), '#facc15', -.32, 6.14, .84),
+      add(root, new RoundedBoxGeometry(.22, .16, .12, 2, .03), '#facc15', .32, 6.14, .84),
+      add(root, new ConeGeometry(.1, .28, 6), '#f8fafc', -.28, 5.66, .88),
+      add(root, new ConeGeometry(.1, .28, 6), '#f8fafc', .28, 5.66, .88),
+      add(root, new RoundedBoxGeometry(.24, .44, .3, 2, .05), skinDark, -.82, 6.06, .12),
+      add(root, new RoundedBoxGeometry(.24, .44, .3, 2, .05), skinDark, .82, 6.06, .12),
+      // Classic LEGO studs on bald troll skull
+      add(root, new CylinderGeometry(.2, .2, .14, 14), skin, -.34, 6.68, .18),
+      add(root, new CylinderGeometry(.2, .2, .14, 14), skin, .34, 6.68, .18),
+    ]
+    for (const m of bodyParts) m.removeFromParent()
+    root.add(mergeColoredMeshes(bodyParts, ghost))
+
+    for (const [side, x] of [['left', 2.04], ['right', -2.04]] as const) {
+      const arm = new Group()
+      arm.name = `${side}-arm`
+      arm.position.set(x, 4.95, 0)
+      const armParts: Mesh[] = [
+        add(arm, new RoundedBoxGeometry(1.06, 1.38, 1.06, 3, .12), skin, 0, -.42, 0),
+        add(arm, new RoundedBoxGeometry(1.16, 1.62, 1.16, 3, .14), skinDark, 0, -1.72, .16),
+        add(arm, new RoundedBoxGeometry(1.08, .68, 1.08, 3, .12), skin, 0, -2.66, .24),
+      ]
+      for (const m of armParts) m.removeFromParent()
+      arm.add(mergeColoredMeshes(armParts, ghost))
+      if (side === 'right') {
+        // Massive rough wooden troll club (原木棒槌)
+        const weapon = new Group()
+        weapon.name = 'weapon'
+        weapon.position.set(0, -2.58, .5)
+        weapon.rotation.x = Math.PI * 0.34
+        const clubParts: Mesh[] = [
+          add(weapon, new CylinderGeometry(.26, .16, 4.15, 12), clubWood, 0, .58, 0),
+          add(weapon, new RoundedBoxGeometry(.74, 1.24, .74, 3, .14), leatherDark, 0, 2.24, 0),
+          add(weapon, new CylinderGeometry(.38, .38, .18, 12), clubBand, 0, 1.72, 0),
+          add(weapon, new CylinderGeometry(.22, .22, .24, 10), leather, 0, -.88, 0),
+        ]
+        for (const m of clubParts) m.removeFromParent()
+        weapon.add(mergeColoredMeshes(clubParts, ghost))
+        arm.add(weapon)
+      }
+      root.add(arm)
+    }
+    templates.set(key, root)
+    return finish(root)
+  }
   const native = (parent: Group, part: string, color: string, x: number, y: number, z = 0) => {
     const mesh = add(parent, moulds.get(part)!, color, x, y, z)
     mesh.rotation.y = Math.PI // LDraw minifigures face -Z; actors move toward +Z.
@@ -979,6 +1671,14 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const grailKnight = definitionId === 'grail-knight'
   const lakeSpirit = definitionId === 'lake-spirit'
   const heavyKnight = definitionId === 'heavy-knight'
+  const wandererHero = definitionId === 'wanderer-hero'
+  const wandererBeggar = definitionId === 'wanderer-beggar'
+  const shade = definitionId === 'shade'
+  const gryffindorWizard = definitionId === 'gryffindor-wizard'
+  const scholarWitch = definitionId === 'scholar-witch'
+  const archmage = definitionId === 'archmage'
+  const potionsMaster = definitionId === 'potions-master'
+  const darkWizard = definitionId === 'dark-wizard'
   const heavyBlack = heavyKnight && factionId === 'red'
   const palette = getWorldFactionPalette(factionId)
   const faction = palette.printAccent
@@ -994,11 +1694,18 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
                     : grailKnight ? '#f8fafc'
                       : lakeSpirit ? '#e0f2fe'
                         : heavyKnight ? (heavyBlack ? '#1f2937' : '#cbd5e1')
-                          : engineer ? '#b89566'
-                            : mage ? '#413361'
-                              : priest ? '#e7ddc1'
-                                : pikeman ? '#3b4856'
-                                  : archer ? palette.archerTunic : palette.knightTunic
+                          : wandererHero ? '#b58342'
+                            : wandererBeggar ? '#6b5a4d'
+                              : shade ? '#e2eef8'
+                                : gryffindorWizard || scholarWitch ? '#1f2937'
+                                  : archmage ? '#6d5a8a'
+                                    : potionsMaster ? '#111827'
+                                      : darkWizard ? '#4c1d95'
+                                        : engineer ? '#b89566'
+                                          : mage ? '#413361'
+                                            : priest ? '#e7ddc1'
+                                              : pikeman ? '#3b4856'
+                                                : archer ? palette.archerTunic : palette.knightTunic
   const capeColor = boneDemon ? '#e2e8f0'
     : monkeyKing ? '#dc2626'
       : fanPrincess ? '#115e59'
@@ -1008,9 +1715,16 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
               : grailKnight ? '#b91c1c'
                 : lakeSpirit ? '#7dd3fc'
                   : heavyKnight ? (heavyBlack ? '#7f1d1d' : factionId === 'blue' ? '#1e3a8a' : '#475569')
-                    : factionId === 'red' || factionId === 'blue'
-                      ? palette.cape
-                      : (skeleton ? '#4b5563' : priest ? '#243952' : archer ? '#344f42' : palette.cape)
+                    : wandererHero ? (factionId === 'red' ? '#991b1b' : '#8c3222')
+                      : wandererBeggar ? '#5a4638'
+                        : shade ? '#dbeafe'
+                          : gryffindorWizard || scholarWitch ? '#18181b'
+                            : archmage ? '#7e6ca0'
+                              : potionsMaster ? '#0f172a'
+                                : darkWizard ? '#3b0764'
+                                  : factionId === 'red' || factionId === 'blue'
+                                    ? palette.cape
+                                    : (skeleton ? '#4b5563' : priest ? '#243952' : archer ? '#344f42' : palette.cape)
   const trousers = skeleton ? '#ded9cb'
     : boneDemon ? '#cbd5e1'
       : monkeyKing ? '#b45309'
@@ -1023,14 +1737,22 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
                     : grailKnight ? '#94a3b8'
                       : lakeSpirit ? '#bae6fd'
                         : heavyKnight ? (heavyBlack ? '#111827' : '#64748b')
-                          : engineer ? '#3d332a'
-                            : mage ? '#272237'
-                              : archer ? '#55402d' : '#293443'
+                          : wandererHero ? '#7c3a21'
+                            : wandererBeggar ? '#4a3f37'
+                              : shade ? '#cbd5e1'
+                                : gryffindorWizard || scholarWitch || potionsMaster ? '#111827'
+                                  : archmage ? '#584874'
+                                    : darkWizard ? '#3b0764'
+                                      : engineer ? '#3d332a'
+                                        : mage ? '#272237'
+                                          : archer ? '#55402d' : '#293443'
   const skinColor = skeleton ? '#e8e4d8'
     : boneDemon ? '#e5e7eb'
       : monkeyKing ? '#c6894b'
         : rakeWarrior ? '#4b4952'
-          : '#efc59c'
+          : shade ? '#f1f5f9'
+            : wandererBeggar ? '#e5bc96'
+              : '#efc59c'
   const handColor = engineer ? '#4a3525'
     : heavyKnight ? (heavyBlack ? '#111827' : '#64748b')
       : crownedKnight || grailKnight ? '#94a3b8'
@@ -1060,7 +1782,17 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     torso.computeVertexNormals()
     const torsoMap = getMinifigurePrint(definitionId, 'torso', faction)
     if (torsoMap) {
-      const print = new Mesh(torso, new MeshStandardMaterial({ map: torsoMap, transparent: true, alphaTest: .02, roughness: .42, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }))
+      const print = new Mesh(torso, new MeshStandardMaterial({
+        map: torsoMap,
+        transparent: true,
+        opacity: shade ? .62 : 1,
+        depthWrite: !shade,
+        alphaTest: .02,
+        roughness: .42,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }))
       root.add(print)
     }
     const faceGroup = new Group()
@@ -1076,19 +1808,24 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     }
     if (faceGroup.children.length > 0) root.add(faceGroup)
   }
-  if (!skeleton && !engineer && !monkeyKing && !rakeWarrior && !disguiseVillager && !courtWizard && !grailKnight && !heavyKnight) {
-    const hair = (archer || fanPrincess || enchantress || lakeSpirit) ? '64807' : (priest || mage || boneDemon) ? '95225' : '21269'
+  if (!skeleton && !engineer && !monkeyKing && !rakeWarrior && !disguiseVillager && !courtWizard && !grailKnight && !heavyKnight && !wandererBeggar && !darkWizard) {
+    const hair = (archer || fanPrincess || enchantress || lakeSpirit || scholarWitch) ? '64807'
+      : (priest || mage || boneDemon || shade || archmage || potionsMaster) ? '95225'
+        : '21269'
     const hairGeometry = moulds.get(hair)!
     hairGeometry.computeBoundingBox()
     const hairHeight = hairGeometry.boundingBox!.max.y - hairGeometry.boundingBox!.min.y
     const hairColor = boneDemon ? '#e2e8f0'
-      : fanPrincess || enchantress ? '#18181b'
-        : lakeSpirit ? '#dbeafe'
-          : crownedKnight ? '#5c3d28'
-            : archer ? '#83472b'
-              : (priest || mage) ? '#d1ccc0' : '#47332b'
+      : fanPrincess || enchantress || gryffindorWizard || potionsMaster ? '#18181b'
+        : scholarWitch ? '#6b4226'
+          : archmage || shade ? '#f1f5f9'
+            : lakeSpirit ? '#dbeafe'
+              : wandererHero ? '#4a2e1b'
+                : crownedKnight ? '#5c3d28'
+                  : archer ? '#83472b'
+                    : (priest || mage) ? '#d1ccc0' : '#47332b'
     staticBodyMeshes.push(native(root, hair, hairColor, 0,
-      ((archer || fanPrincess || enchantress || lakeSpirit) ? 4.96 : 5.08) - hairHeight / 2, -.025))
+      ((archer || fanPrincess || enchantress || lakeSpirit || scholarWitch) ? 4.96 : 5.08) - hairHeight / 2, -.025))
   }
   if (monkeyKing) {
     // Russet monkey fur crown, gleaming golden headband (金箍) & tiger-skin waist skirt (虎皮裙)
@@ -1258,6 +1995,149 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
       add(root, new RoundedBoxGeometry(.52, .3, .92, 2, .05), helmMain, -.98, 3.56, 0),
       add(root, new RoundedBoxGeometry(.52, .3, .92, 2, .05), helmMain, .98, 3.56, 0),
     )
+  } else if (wandererHero) {
+    // Greek bronze chest medallion (pearl-gold 圆片), short beard & curved Great Bow slung on back (背弓)
+    const chestDisc = add(root, new CylinderGeometry(.32, .32, .12, 16), '#e2b857', 0, 2.96, .52)
+    chestDisc.rotation.x = Math.PI / 2
+    const shortBeard = add(root, new RoundedBoxGeometry(.76, .34, .24, 2, .06), '#4a2e1b', 0, 3.68, .58)
+    staticBodyMeshes.push(
+      chestDisc,
+      shortBeard,
+      add(root, new RoundedBoxGeometry(.36, .18, .82, 2, .04), '#d4a24c', -.78, 3.52, 0),
+      add(root, new RoundedBoxGeometry(.36, .18, .82, 2, .04), '#d4a24c', .78, 3.52, 0),
+    )
+    const backBow = new Group()
+    backBow.name = 'back-bow'
+    backBow.position.set(.12, 2.94, -.78)
+    backBow.rotation.z = -.38
+    const bowArc = add(backBow, new TorusGeometry(.88, .068, 8, 22, Math.PI), '#6e3c1e', 0, 0, 0)
+    bowArc.rotation.z = -Math.PI / 2
+    const bowString = add(backBow, new CylinderGeometry(.016, .016, 1.76, 6), '#e6d6b0', 0, 0, 0)
+    const tipTop = add(backBow, new SphereGeometry(.09, 8, 6), '#e2b857', 0, .88, 0)
+    const tipBot = add(backBow, new SphereGeometry(.09, 8, 6), '#e2b857', 0, -.88, 0)
+    const quiver = add(backBow, new CylinderGeometry(.22, .18, 1.38, 10), '#7c3a21', .36, -.08, -.08)
+    const quiverRim = add(backBow, new CylinderGeometry(.24, .24, .1, 10), '#e2b857', .36, .58, -.08)
+    const bowParts = [bowArc, bowString, tipTop, tipBot, quiver, quiverRim]
+    for (const bp of bowParts) bp.removeFromParent()
+    backBow.add(mergeColoredMeshes(bowParts, ghost))
+    root.add(backBow)
+  } else if (wandererBeggar) {
+    // Bald crown (秃顶) with thin white hair fringe at sides/nape, tattered cowl shoulders & long white 3-point beard (93069)
+    const fringeBack = add(root, new RoundedBoxGeometry(1.16, .34, .34, 2, .06), '#e2e8f0', 0, 4.18, -.54)
+    const fringeL = add(root, new RoundedBoxGeometry(.22, .32, .56, 2, .05), '#e2e8f0', -.64, 4.18, -.16)
+    const fringeR = add(root, new RoundedBoxGeometry(.22, .32, .56, 2, .05), '#e2e8f0', .64, 4.18, -.16)
+    const shawl = add(root, new RoundedBoxGeometry(2.04, .38, 1.18, 2, .08), '#5a4638', 0, 3.48, -.08)
+    staticBodyMeshes.push(fringeBack, fringeL, fringeR, shawl)
+
+    const beardGroup = new Group()
+    beardGroup.name = 'beard'
+    const beardParts: Mesh[] = [
+      add(beardGroup, new RoundedBoxGeometry(.84, .56, .3, 2, .08), '#f1f5f9', 0, 3.5, .6),
+      add(beardGroup, new ConeGeometry(.24, .58, 6), '#f1f5f9', 0, 2.96, .64),
+      add(beardGroup, new ConeGeometry(.16, .42, 6), '#e2e8f0', -.24, 3.06, .62),
+      add(beardGroup, new ConeGeometry(.16, .42, 6), '#e2e8f0', .24, 3.06, .62),
+    ]
+    for (const bp of beardParts.slice(1)) bp.rotation.x = Math.PI
+    for (const bp of beardParts) bp.removeFromParent()
+    beardGroup.add(mergeColoredMeshes(beardParts, ghost))
+    root.add(beardGroup)
+  } else if (shade) {
+    // Translucent Underworld Shade: spectral trans-clear beard & floating trans-clear mist wisps (周身浮出 trans-clear 粒子)
+    const spectralBeard = new Group()
+    spectralBeard.name = 'beard'
+    const sbParts: Mesh[] = [
+      add(spectralBeard, new RoundedBoxGeometry(.72, .52, .26, 2, .08), '#f1f5f9', 0, 3.52, .6),
+      add(spectralBeard, new RoundedBoxGeometry(.46, .52, .22, 2, .06), '#dbeafe', 0, 3.06, .63),
+    ]
+    for (const sp of sbParts) sp.removeFromParent()
+    spectralBeard.add(mergeColoredMeshes(sbParts, ghost, true))
+    root.add(spectralBeard)
+
+    const wispMat = new MeshStandardMaterial({
+      color: ghost ? '#22d3ee' : '#e2eef8',
+      roughness: .12,
+      metalness: .08,
+      transparent: true,
+      opacity: ghost ? .38 : .52,
+      depthWrite: false,
+    })
+    const wisps = new Group()
+    wisps.name = 'shade-wisps'
+    for (const [wx, wy, wz, s] of [
+      [-1.12, 2.1, .42, .14],
+      [1.16, 2.75, -.38, .13],
+      [-.88, 3.85, -.66, .12],
+      [1.02, 4.18, .48, .14],
+      [.34, 1.55, 1.04, .11],
+      [-.46, 3.25, .94, .12],
+    ] as const) {
+      const wisp = new Mesh(new OctahedronGeometry(s, 0), wispMat)
+      wisp.position.set(wx, wy, wz)
+      wisp.scale.y = 1.4
+      wisps.add(wisp)
+    }
+    root.add(wisps)
+  } else if (gryffindorWizard) {
+    // Crimson-gold striped Hogwarts house scarf wrapped around neck (红金条纹围巾)
+    const scarfGroup = new Group()
+    scarfGroup.name = 'scarf'
+    const scarfParts: Mesh[] = [
+      add(scarfGroup, new CylinderGeometry(.64, .74, .28, 16), '#b91c1c', 0, 3.54, .02),
+      add(scarfGroup, new CylinderGeometry(.68, .72, .08, 16), '#eab308', 0, 3.56, .02),
+      add(scarfGroup, new RoundedBoxGeometry(.34, .88, .14, 2, .03), '#b91c1c', .36, 3.04, .56),
+      add(scarfGroup, new RoundedBoxGeometry(.36, .16, .16, 1, .02), '#eab308', .36, 3.18, .56),
+      add(scarfGroup, new RoundedBoxGeometry(.36, .16, .16, 1, .02), '#eab308', .36, 2.76, .56),
+    ]
+    for (const sp of scarfParts) sp.removeFromParent()
+    scarfGroup.add(mergeColoredMeshes(scarfParts, ghost))
+    root.add(scarfGroup)
+  } else if (archmage) {
+    // Grand Archmage: long silver-white beard (白色长胡须) & purple-gold pointed wizard hat (紫金尖顶帽)
+    const beardGroup = new Group()
+    beardGroup.name = 'beard'
+    const beardParts: Mesh[] = [
+      add(beardGroup, new RoundedBoxGeometry(.84, .64, .3, 2, .08), '#f8fafc', 0, 3.48, .6),
+      add(beardGroup, new RoundedBoxGeometry(.64, .86, .26, 2, .08), '#f1f5f9', 0, 2.86, .64),
+      add(beardGroup, new RoundedBoxGeometry(.42, .48, .22, 2, .06), '#e2e8f0', 0, 2.28, .65),
+      add(beardGroup, new CylinderGeometry(.24, .24, .1, 10), '#eab308', 0, 2.52, .66),
+    ]
+    for (const bp of beardParts) bp.removeFromParent()
+    beardGroup.add(mergeColoredMeshes(beardParts, ghost))
+    root.add(beardGroup)
+
+    const hatGroup = new Group()
+    hatGroup.name = 'wizard-hat'
+    const hatCrown = add(hatGroup, new CylinderGeometry(.06, .7, .88, 20), '#581c87', -.08, 5.34, -.06)
+    hatCrown.rotation.z = .2
+    const hatParts: Mesh[] = [
+      add(hatGroup, new CylinderGeometry(1.02, 1.1, .14, 24), '#4c1d95', 0, 4.82, .02),
+      add(hatGroup, new CylinderGeometry(.69, .74, .16, 24), '#eab308', 0, 4.95, -.02),
+      hatCrown,
+      add(hatGroup, new OctahedronGeometry(.14), '#facc15', 0, 4.96, .7),
+    ]
+    for (const hp of hatParts) hp.removeFromParent()
+    hatGroup.add(mergeColoredMeshes(hatParts, ghost))
+    root.add(hatGroup)
+  } else if (potionsMaster) {
+    // High dark-slate Victorian collar framing neck (高领漆黑长袍)
+    staticBodyMeshes.push(
+      add(root, new CylinderGeometry(.64, .72, .32, 16), '#111827', 0, 3.56, -.06),
+      add(root, new RoundedBoxGeometry(1.16, .34, .22, 2, .04), '#1e293b', 0, 3.68, -.52),
+    )
+  } else if (darkWizard) {
+    // Double-cylinder purple wrapped turban (紫色缠头巾·双层圆柱)
+    const turbanGroup = new Group()
+    turbanGroup.name = 'turban'
+    const turbanParts: Mesh[] = [
+      add(turbanGroup, new CylinderGeometry(.8, .76, .48, 20), '#581c87', 0, 4.64, 0),
+      add(turbanGroup, new CylinderGeometry(.7, .78, .42, 20), '#6b21a8', 0, 5.04, -.02),
+      add(turbanGroup, new TorusGeometry(.76, .09, 8, 22), '#4c1d95', 0, 4.78, 0),
+      add(turbanGroup, new OctahedronGeometry(.16), '#a855f7', 0, 4.78, .78),
+    ]
+    turbanParts[2].rotation.x = Math.PI / 2
+    for (const tp of turbanParts) tp.removeFromParent()
+    turbanGroup.add(mergeColoredMeshes(turbanParts, ghost))
+    root.add(turbanGroup)
   }
   if (engineer) {
     // Siege engineer leather aviator cap, side earflaps, goggle strap & twin brass goggles
@@ -1309,7 +2189,8 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     capeGeometry.computeBoundingBox()
     const capeSize = capeGeometry.boundingBox!.getSize(new Vector3())
     const cape = native(root, '50231c01', capeColor, 0, 2.2, -.48)
-    cape.scale.set((archer || monkeyKing ? 1.98 : 2.45) / capeSize.x, (archer || monkeyKing ? 1.88 : 2.55) / capeSize.y, 1)
+    const shortCape = archer || monkeyKing || wandererHero
+    cape.scale.set((shortCape ? 1.98 : 2.45) / capeSize.x, (shortCape ? 1.88 : 2.55) / capeSize.y, 1)
     staticBodyMeshes.push(cape)
   }
   // Minifigure faces +Z: character's right side is -X (holds weapon), left side is +X (holds shield).
@@ -1467,6 +2348,46 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
           add(weapon, new CylinderGeometry(.1, .1, .56, 8), '#1e293b', 0, 0, 0),
           add(weapon, new SphereGeometry(.13, 8, 6), '#eab308', 0, -.32, 0),
         )
+      } else if (wandererHero) {
+        // Bronze Greek xiphos short sword (paired with Great Bow slung across back)
+        weaponParts.push(
+          add(weapon, new BoxGeometry(.16, 1.38, .08), '#d4a24c', 0, 1.02, 0),
+          add(weapon, new BoxGeometry(.52, .12, .18), '#b58342', 0, .34, 0),
+          add(weapon, new CylinderGeometry(.088, .088, .54, 8), '#5c3a23', 0, 0, 0),
+          add(weapon, new SphereGeometry(.12, 8, 6), '#e2b857', 0, -.3, 0),
+        )
+      } else if (wandererBeggar) {
+        // Crooked wooden beggar's walking cane (36752a lego-70)
+        weaponParts.push(
+          add(weapon, new CylinderGeometry(.068, .058, 2.65, 8), '#6b4423', 0, .02, 0),
+          add(weapon, new TorusGeometry(.19, .058, 6, 12, Math.PI), '#6b4423', 0, 1.34, .19),
+        )
+      } else if (shade) {
+        // Translucent spectral prophet's staff (手杖, trans-clear)
+        weaponParts.push(
+          add(weapon, new CylinderGeometry(.062, .062, 2.95, 8), '#e2eef8', 0, .18, 0),
+          add(weapon, new SphereGeometry(.18, 10, 8), '#bae6fd', 0, 1.72, 0),
+        )
+      } else if (gryffindorWizard || scholarWitch || potionsMaster || darkWizard) {
+        // Tapered wooden wizard wand (魔杖) with tailored core color
+        const wandWood = darkWizard ? '#7f1d1d' : potionsMaster ? '#18181b' : scholarWitch ? '#854d0e' : '#6b4226'
+        const tipGlow = gryffindorWizard ? '#ef4444' : scholarWitch ? '#38bdf8' : potionsMaster ? '#10b981' : '#a855f7'
+        weaponParts.push(
+          add(weapon, new CylinderGeometry(.042, .072, 1.48, 8), wandWood, 0, .62, 0),
+          add(weapon, new CylinderGeometry(.088, .088, .38, 8), '#3f2614', 0, -.04, 0),
+          add(weapon, new SphereGeometry(.075, 8, 6), tipGlow, 0, 1.38, 0),
+        )
+      } else if (archmage) {
+        // Grand Archmage long staff crowned with golden phoenix crystal core (长杖顶嵌金色晶核)
+        const ring = add(weapon, new TorusGeometry(.3, .055, 8, 18), '#eab308', 0, 1.98, 0)
+        const core = add(weapon, new OctahedronGeometry(.24), '#facc15', 0, 1.98, 0)
+        core.scale.y = 1.45
+        weaponParts.push(
+          add(weapon, new CylinderGeometry(.074, .098, 3.15, 10), '#5c3a23', 0, .24, 0),
+          add(weapon, new CylinderGeometry(.15, .12, .34, 10), '#eab308', 0, 1.64, 0),
+          ring,
+          core,
+        )
       } else if (skeleton) {
         // Curved dark-iron undead scimitar
         weaponParts.push(
@@ -1483,7 +2404,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
         )
       }
       for (const wp of weaponParts) wp.removeFromParent()
-      weapon.add(mergeColoredMeshes(weaponParts, ghost))
+      weapon.add(mergeColoredMeshes(weaponParts, ghost, isTranslucentActor))
       grip.add(weapon)
     } else if (side === 'left' && disguiseVillager) {
       // Woven bamboo basket (竹篮) carried in left hand
@@ -1528,7 +2449,31 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
       for (const sp of shieldParts) sp.removeFromParent()
       shieldGroup.add(mergeColoredMeshes(shieldParts, ghost))
       grip.add(shieldGroup)
-    } else if (!archer && !priest && !mage && !pikeman && !engineer && !monkeyKing && !rakeWarrior && !boneDemon && !disguiseVillager && !fanPrincess && !crownedKnight && !courtWizard && !enchantress && !grailKnight && !lakeSpirit && !heavyKnight) {
+    } else if (side === 'left' && scholarWitch) {
+      // Leather-bound magic spellbook carried in left hand (左手魔法书)
+      const book = new Group()
+      book.name = 'spellbook'
+      const bookParts: Mesh[] = [
+        add(book, new RoundedBoxGeometry(.48, .66, .18, 2, .03), '#7c2d12', 0, .14, .12),
+        add(book, new RoundedBoxGeometry(.42, .58, .12, 1, .02), '#fef3c7', .04, .14, .12),
+        add(book, new RoundedBoxGeometry(.1, .68, .2, 1, .02), '#eab308', -.2, .14, .12),
+      ]
+      for (const bp of bookParts) bp.removeFromParent()
+      book.add(mergeColoredMeshes(bookParts, ghost))
+      grip.add(book)
+    } else if (side === 'left' && potionsMaster) {
+      // Emerald glowing potion flask carried in left hand (翠绿药瓶)
+      const flask = new Group()
+      flask.name = 'potion-flask'
+      const flaskParts: Mesh[] = [
+        add(flask, new SphereGeometry(.22, 10, 8), '#10b981', 0, .06, .08),
+        add(flask, new CylinderGeometry(.09, .11, .28, 10), '#a7f3d0', 0, .3, .08),
+        add(flask, new CylinderGeometry(.11, .1, .09, 8), '#784b2a', 0, .46, .08),
+      ]
+      for (const fp of flaskParts) fp.removeFromParent()
+      flask.add(mergeColoredMeshes(flaskParts, ghost))
+      grip.add(flask)
+    } else if (!archer && !priest && !mage && !pikeman && !engineer && !monkeyKing && !rakeWarrior && !boneDemon && !disguiseVillager && !fanPrincess && !crownedKnight && !courtWizard && !enchantress && !grailKnight && !lakeSpirit && !heavyKnight && !wandererHero && !wandererBeggar && !shade && !gryffindorWizard && !scholarWitch && !archmage && !potionsMaster && !darkWizard) {
       const shieldGroup = new Group()
       shieldGroup.name = 'shield'
       // A rear handle runs through the claw; two mounts attach it to the shield.
@@ -1561,7 +2506,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     }
   }
   for (const m of staticBodyMeshes) m.removeFromParent()
-  root.add(mergeColoredMeshes(staticBodyMeshes, ghost))
+  root.add(mergeColoredMeshes(staticBodyMeshes, ghost, isTranslucentActor))
   templates.set(key, root)
-  return root.clone(true)
+  return finish(root)
 }

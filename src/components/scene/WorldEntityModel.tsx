@@ -64,7 +64,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   selected?: boolean
   readFrame?: WorldEntityFrameReader
 }) {
-  const { id, definitionId, factionId } = entity
+  const { id, definitionId, factionId, visualScale = 1 } = entity
   const [ready, setReady] = useState(false)
   const invalidate = useThree(state => state.invalidate)
   const batchAnchor = useRef<Group>(null)
@@ -98,7 +98,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     }).catch(() => { /* Keep the placement silhouette if local mould loading fails. */ })
     return () => { canceled = true }
   }, [invalidate, definitionId])
-  const model = useMemo(() => ready || definitionId === 'catapult' ? createWorldEntityVisual(definitionId, factionId, ghost) : undefined, [ready, definitionId, factionId, ghost])
+  const model = useMemo(() => ready || definitionId === 'catapult' ? createWorldEntityVisual(definitionId, factionId, ghost, visualScale) : undefined, [ready, definitionId, factionId, ghost, visualScale])
   const isCatapult = definitionId === 'catapult'
   const joints = useMemo(() => model && !isCatapult
     ? ['left-leg', 'right-leg', 'left-arm', 'right-arm'].map(name => model.getObjectByName(name) as Group)
@@ -116,15 +116,15 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     const animatedParts = cart ? [cart.arm, ...cart.wheels] : joints
     const pose = motionRoot.current && bodyPivot.current ? { root: motionRoot.current, pivot: bodyPivot.current } : undefined
     const visual = worldEntityDefinitionById.get(definitionId)?.visual
-    const height = visual?.heightStuds ?? 5
+    const height = (visual?.heightStuds ?? 5) * visualScale
     const unregister = registerWorldEntityRig(registry, id, model, batchAnchor.current, animatedParts, {
       role: definitionId, faction: factionId, height,
       // Include swung weapons and the catapult's moving arm around the model center.
-      visibilityRadius: .9 + Math.hypot(height, visual?.widthStuds ?? 2, visual?.depthStuds ?? 1.5) / 2,
+      visibilityRadius: .9 + Math.hypot(height, (visual?.widthStuds ?? 2) * visualScale, (visual?.depthStuds ?? 1.5) * visualScale) / 2,
     }, pose)
     invalidate()
     return unregister
-  }, [bodyPivot, cart, definitionId, factionId, id, invalidate, joints, model, motionRoot, registry])
+  }, [bodyPivot, cart, definitionId, factionId, id, invalidate, joints, model, motionRoot, registry, visualScale])
   const faceMeshes = useMemo(() => {
     if (!model || ghost) return undefined
     const faceGroup = model.getObjectByName('face-expressions')
@@ -341,7 +341,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
         leftArmAngle.current += (targetLeft - leftArmAngle.current) * smooth
         joints[3].rotation.x = rightArmAngle.current
         joints[2].rotation.x = leftArmAngle.current
-      } else if (definitionId === 'golem' || definitionId === 'bull-demon-king' || definitionId === 'green-giant-knight') {
+      } else if (definitionId === 'golem' || definitionId === 'bull-demon-king' || definitionId === 'green-giant-knight' || definitionId === 'cyclops' || definitionId === 'mountain-troll') {
         // Heavy boss two-handed overhead raise on windup -> thunderous ground slam on hit
         const heavyCombat = worldEntityDefinitionById.get(definitionId)?.combat ?? golemCombat
         const sinceSlam = heavyCombat.cooldownSeconds - cooldown
