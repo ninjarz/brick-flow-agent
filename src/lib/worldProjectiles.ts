@@ -1,4 +1,5 @@
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { getWorldProjectileProfile } from '../data/worldProjectileProfiles'
 import type { WorldEntity, WorldEvent, WorldProjectileKind } from '../types/world'
 
 export const worldSpellSpeedStudsPerSecond = 24
@@ -17,16 +18,18 @@ export type WorldProjectileVisual = {
 }
 
 export const getWorldProjectileFlightSeconds = (kind: WorldProjectileKind, distanceStuds: number) => {
-  if (kind === 'spell') return Math.max(0.16, distanceStuds / worldSpellSpeedStudsPerSecond)
-  if (kind === 'fireball') return Math.max(0.24, Math.min(0.9, distanceStuds / 16))
-  if (kind === 'arrow') return Math.max(0.22, Math.min(0.75, distanceStuds / 18))
-  return Math.max(0.55, Math.min(1.45, distanceStuds / 10))
+  const profile = getWorldProjectileProfile(kind)
+  const raw = Math.max(profile.minFlightSeconds, distanceStuds / profile.speedStudsPerSecond)
+  return profile.maxFlightSeconds !== undefined ? Math.min(profile.maxFlightSeconds, raw) : raw
 }
 
 export const getWorldProjectileArcHeight = (kind: WorldProjectileKind, distanceStuds: number) => {
-  if (kind === 'spell') return 0
-  if (kind === 'fireball') return Math.min(1.6, 0.55 + distanceStuds * 0.055)
-  return kind === 'stone' ? Math.max(4.8, distanceStuds * 0.36) : Math.min(0.45, distanceStuds * 0.03)
+  const profile = getWorldProjectileProfile(kind)
+  if (profile.arcFactor === 0 && !profile.arcBaseStuds && !profile.arcMinStuds) return 0
+  let height = (profile.arcBaseStuds ?? 0) + distanceStuds * profile.arcFactor
+  if (profile.arcMinStuds !== undefined) height = Math.max(profile.arcMinStuds, height)
+  if (profile.arcMaxStuds !== undefined) height = Math.min(profile.arcMaxStuds, height)
+  return height
 }
 
 export const sampleWorldProjectileArc = (
@@ -67,7 +70,7 @@ export const getWorldProjectileVisuals = (
       y: target.transform.y + (targetDefinition?.body.heightStuds ?? 2) * 0.55,
       z: target.transform.z,
     } : undefined)
-    if (!kind || kind === 'spell' || !start || !end) return []
+    if (!kind || getWorldProjectileProfile(kind).meshStyle === 'instant-beam' || !start || !end) return []
     const distance = Math.hypot(end.x - start.x, end.z - start.z)
     const lifetimeSeconds = getWorldProjectileFlightSeconds(kind, distance)
     if (elapsedSeconds - event.timeSeconds > lifetimeSeconds + 0.15) return []

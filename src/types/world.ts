@@ -1,7 +1,14 @@
 export type WorldEntityKind = 'actor' | 'vehicle' | 'projectile' | 'interactive' | 'effect'
 
 export type WorldEntityControllerKind = 'rule' | 'player' | 'ai'
-export type WorldProjectileKind = 'arrow' | 'stone' | 'spell' | 'fireball'
+export const WORLD_PROJECTILE_KINDS = [
+  'arrow', 'stone', 'spell', 'fireball',
+  'disarm-ray', 'petrify-bolt', 'phoenix-nova', 'piercing-hex', 'dark-curse',
+  'arcane-bolt', 'shadow-hex', 'water-orb',
+  'bone-shard', 'gale',
+  'great-arrow',
+] as const
+export type WorldProjectileKind = typeof WORLD_PROJECTILE_KINDS[number]
 
 export type WorldTargetKind = 'entity' | 'brick' | 'structure' | 'waypoint'
 
@@ -122,6 +129,8 @@ export type WorldEntity = {
     numbers?: WorldCombatNumber[]
     totals?: WorldCombatTotals
     isBlocking?: boolean
+    /** Incremented on each attack/cast for declarative every-N-casts skill triggers. */
+    castCount?: number
   }
   autonomy: {
     /** Authored identity for AI decisions that must survive imported ID remapping. */
@@ -584,6 +593,122 @@ export type WorldEntityBody =
       attackOriginHeightStuds: number
     }
 
+export type WorldAttackVfxKind =
+  | 'cleave' | 'necro-slash' | 'pike-thrust' | 'quake-slam'
+  | 'fire-blast' | 'blast' | 'arrow-hit' | 'lightning' | 'heal'
+
+export type WorldAttackVfxSpec = {
+  kind: WorldAttackVfxKind
+  color?: string
+  accentColor?: string
+  radiusStuds?: number
+  sound?: 'sword' | 'explosion' | 'spell' | 'arrow' | 'catapult' | 'heal'
+}
+
+export type WorldCombatSkillEffect = {
+  /** Area splash: circle around impact/target or forward cone from attacker. */
+  splash?: {
+    shape: 'circle' | 'cone'
+    radiusStuds: number
+    coneDegrees?: number
+    damageRatio: number
+    applyOnHitToSplash?: boolean
+    allyHealAmount?: number
+  }
+  /** Linear pierce hitting additional hostile(s) behind the primary target. */
+  pierce?: {
+    maxExtraTargets: number
+    rangeBehindStuds: number
+    widthStuds: number
+    damageRatio: number
+  }
+  /** Chain lightning / arc bounce between nearby enemies. */
+  chain?: {
+    jumpRangeStuds: number
+    damageFactors: readonly number[]
+  }
+  /** Flat HP restored to the attacker on landing a hit. */
+  lifestealHp?: number
+  /** Knockback / launch / knockdown / move-interrupt applied on hit. */
+  knockback?: {
+    horizontalSpeed: number
+    verticalSpeed?: number
+    knockdown?: boolean
+    interruptMove?: boolean
+  }
+  /** Extra cooldown seconds added to the struck target (slow / stagger / petrify). */
+  cooldownSlowSeconds?: number
+  /** Ignores shield block & frontal arrow damage reduction. */
+  ignoreBlock?: boolean
+  /** Heals nearby ally/allies on hit or every N casts. */
+  allyPulseHeal?: {
+    radiusStuds: number
+    amount: number
+    excludeSelf?: boolean
+    mode: 'lowest-single' | 'all-in-range'
+    everyNCasts?: number
+    replaceAttack?: boolean
+  }
+}
+
+export type WorldEntityCombatSpec = {
+  maxHealth: number
+  attackRangeStuds: number
+  minimumRangeStuds?: number
+  damage: number
+  windupSeconds: number
+  cooldownSeconds: number
+  projectileKind?: WorldProjectileKind
+  /** Damage multiplier against bricks and structures (e.g. 2 for siege/troll/rake). */
+  structureDamageMultiplier?: number
+  /** Maximum simultaneous hostile targets struck per attack (e.g. 6 for six-headed monster). */
+  maxSimultaneousTargets?: number
+  /** Immune to knockback, launch and shockwave knockdown. */
+  knockbackImmune?: boolean
+  /** Shield block / frontal arrow mitigation / charge behavior. */
+  defense?: {
+    frontalArrowDamageScale?: number
+    blockDamageScale?: number
+    autoBlock?: boolean
+    chargeRangeStuds?: number
+  }
+  /** Declarative on-hit / AoE / lifesteal / slow / pulse-heal effects. */
+  effects?: WorldCombatSkillEffect
+  /** Secondary attack mode chosen automatically when target distance falls inside [min, max]. */
+  alternateAttack?: {
+    minRangeStuds: number
+    maxRangeStuds: number
+    damage: number
+    projectileKind?: WorldProjectileKind
+    effects?: WorldCombatSkillEffect
+    vfx?: WorldAttackVfxSpec
+  }
+  /** Non-combatant / fleeing / untargetable / low-threat AI traits. */
+  behavior?: {
+    nonCombatant?: boolean
+    fleeWhenAttacked?: 'away' | 'leader'
+    untargetable?: boolean
+    lowThreatPriority?: boolean
+  }
+  /** Primary attack VFX & audio override. */
+  vfx?: WorldAttackVfxSpec
+}
+
+export type WorldEntitySupportSpec = {
+  reviveRangeStuds: number
+  reviveHealthRatio: number
+  reviveWindupSeconds: number
+  reviveCooldownSeconds: number
+  heal?: {
+    rangeStuds: number
+    amount: number
+    triggerHealthRatio?: number
+    interruptAttackRatio?: number
+    escortFrontline?: boolean
+    vfxColor?: string
+  }
+}
+
 export type WorldEntityDefinition = {
   id: string
   displayName: string
@@ -606,21 +731,8 @@ export type WorldEntityDefinition = {
   perception: {
     detectionRangeStuds: number
   }
-  combat: {
-    maxHealth: number
-    attackRangeStuds: number
-    minimumRangeStuds?: number
-    damage: number
-    windupSeconds: number
-    cooldownSeconds: number
-    projectileKind?: WorldProjectileKind
-  }
-  support?: {
-    reviveRangeStuds: number
-    reviveHealthRatio: number
-    reviveWindupSeconds: number
-    reviveCooldownSeconds: number
-  }
+  combat: WorldEntityCombatSpec
+  support?: WorldEntitySupportSpec
 }
 
 export type WorldCameraFocusRequest = {

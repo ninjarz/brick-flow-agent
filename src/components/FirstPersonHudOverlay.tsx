@@ -180,8 +180,8 @@ export const FirstPersonHudOverlay = memo(({
                 {localizeWorldEntityDefinition(controlledDef, locale).displayName}
               </span>
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>
-              {controlledEntity.definitionId === 'priest' && (
-                <span className="fp-stat-chip heal-chip">{locale === 'zh-CN' ? '治疗' : 'HEAL'} <strong>+12</strong></span>
+              {controlledDef.support?.heal && (
+                <span className="fp-stat-chip heal-chip">{locale === 'zh-CN' ? '治疗' : 'HEAL'} <strong>+{controlledDef.support.heal.amount}</strong></span>
               )}
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '射程' : 'RNG'} <strong>{controlledEntity.definitionId === 'priest' ? 11 : controlledDef.combat.attackRangeStuds}</strong></span>
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '冷却' : 'CD'} <strong>{controlledDef.combat.cooldownSeconds}s</strong></span>

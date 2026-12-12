@@ -1,0 +1,271 @@
+import { WORLD_PROJECTILE_KINDS, type WorldAttackVfxSpec, type WorldProjectileKind } from '../types/world'
+
+export type WorldProjectileMeshStyle = 'arrow' | 'boulder' | 'orb' | 'bolt' | 'instant-beam'
+
+export type WorldProjectileProfile = {
+  kind: WorldProjectileKind
+  meshStyle: WorldProjectileMeshStyle
+  speedStudsPerSecond: number
+  minFlightSeconds: number
+  maxFlightSeconds?: number
+  arcBaseStuds?: number
+  arcFactor: number
+  arcMinStuds?: number
+  arcMaxStuds?: number
+  hitRadiusBonus: number
+  color: string
+  coreColor?: string
+  trailColor: string
+  scale?: number
+  launchSound: 'arrow' | 'catapult' | 'spell'
+  impactVfx: WorldAttackVfxSpec
+  interceptedByBricks?: boolean
+  /** Optional arrow-like projectile that frontal shield defense can block. */
+  blockableAsArrow?: boolean
+}
+
+export const worldProjectileProfiles: Record<WorldProjectileKind, WorldProjectileProfile> = {
+  arrow: {
+    kind: 'arrow',
+    meshStyle: 'arrow',
+    speedStudsPerSecond: 18,
+    minFlightSeconds: 0.22,
+    maxFlightSeconds: 0.75,
+    arcFactor: 0.03,
+    arcMaxStuds: 0.45,
+    hitRadiusBonus: 0.45,
+    color: '#92400e',
+    coreColor: '#e2e8f0',
+    trailColor: '#6ee7b7',
+    launchSound: 'arrow',
+    impactVfx: { kind: 'arrow-hit', radiusStuds: 1.4, color: '#94a3b8' },
+    blockableAsArrow: true,
+  },
+  stone: {
+    kind: 'stone',
+    meshStyle: 'boulder',
+    speedStudsPerSecond: 10,
+    minFlightSeconds: 0.55,
+    maxFlightSeconds: 1.45,
+    arcFactor: 0.36,
+    arcMinStuds: 4.8,
+    hitRadiusBonus: 1.35,
+    color: '#57534e',
+    trailColor: '#94a3b8',
+    launchSound: 'catapult',
+    impactVfx: { kind: 'blast', radiusStuds: 3.8, color: '#f97316', accentColor: '#fef08a', sound: 'explosion' },
+    interceptedByBricks: true,
+  },
+  spell: {
+    kind: 'spell',
+    meshStyle: 'instant-beam',
+    speedStudsPerSecond: 24,
+    minFlightSeconds: 0.16,
+    arcFactor: 0,
+    hitRadiusBonus: 0.45,
+    color: '#2563eb',
+    coreColor: '#eefcff',
+    trailColor: '#bcecff',
+    launchSound: 'spell',
+    impactVfx: { kind: 'lightning', color: '#2563eb', accentColor: '#eefcff', sound: 'spell' },
+    interceptedByBricks: true,
+  },
+  fireball: {
+    kind: 'fireball',
+    meshStyle: 'orb',
+    speedStudsPerSecond: 16,
+    minFlightSeconds: 0.24,
+    maxFlightSeconds: 0.9,
+    arcBaseStuds: 0.55,
+    arcFactor: 0.055,
+    arcMaxStuds: 1.6,
+    hitRadiusBonus: 1.15,
+    color: '#f97316',
+    coreColor: '#fef08a',
+    trailColor: '#fb923c',
+    launchSound: 'spell',
+    impactVfx: { kind: 'fire-blast', radiusStuds: 3.4, color: '#ef4444', accentColor: '#fde047', sound: 'explosion' },
+  },
+  'disarm-ray': {
+    kind: 'disarm-ray',
+    meshStyle: 'bolt',
+    speedStudsPerSecond: 24,
+    minFlightSeconds: 0.16,
+    maxFlightSeconds: 0.6,
+    arcFactor: 0,
+    hitRadiusBonus: 0.65,
+    color: '#ef4444',
+    coreColor: '#fef08a',
+    trailColor: '#f87171',
+    launchSound: 'spell',
+    impactVfx: { kind: 'blast', radiusStuds: 1.8, color: '#ef4444', accentColor: '#fef08a', sound: 'spell' },
+  },
+  'petrify-bolt': {
+    kind: 'petrify-bolt',
+    meshStyle: 'bolt',
+    speedStudsPerSecond: 22,
+    minFlightSeconds: 0.18,
+    maxFlightSeconds: 0.65,
+    arcFactor: 0,
+    hitRadiusBonus: 0.6,
+    color: '#38bdf8',
+    coreColor: '#e0f2fe',
+    trailColor: '#7dd3fc',
+    launchSound: 'spell',
+    impactVfx: { kind: 'arrow-hit', radiusStuds: 1.6, color: '#38bdf8', accentColor: '#e0f2fe', sound: 'spell' },
+  },
+  'phoenix-nova': {
+    kind: 'phoenix-nova',
+    meshStyle: 'orb',
+    speedStudsPerSecond: 18,
+    minFlightSeconds: 0.22,
+    maxFlightSeconds: 0.85,
+    arcBaseStuds: 0.4,
+    arcFactor: 0.04,
+    arcMaxStuds: 1.4,
+    hitRadiusBonus: 1.2,
+    color: '#f59e0b',
+    coreColor: '#fef9c3',
+    trailColor: '#fbbf24',
+    scale: 1.15,
+    launchSound: 'spell',
+    impactVfx: { kind: 'fire-blast', radiusStuds: 3.8, color: '#f59e0b', accentColor: '#fef08a', sound: 'explosion' },
+  },
+  'piercing-hex': {
+    kind: 'piercing-hex',
+    meshStyle: 'bolt',
+    speedStudsPerSecond: 26,
+    minFlightSeconds: 0.15,
+    maxFlightSeconds: 0.55,
+    arcFactor: 0,
+    hitRadiusBonus: 0.65,
+    color: '#10b981',
+    coreColor: '#a855f7',
+    trailColor: '#34d399',
+    launchSound: 'spell',
+    impactVfx: { kind: 'necro-slash', radiusStuds: 2.0, color: '#10b981', accentColor: '#c084fc', sound: 'spell' },
+  },
+  'dark-curse': {
+    kind: 'dark-curse',
+    meshStyle: 'orb',
+    speedStudsPerSecond: 19,
+    minFlightSeconds: 0.2,
+    maxFlightSeconds: 0.75,
+    arcBaseStuds: 0.25,
+    arcFactor: 0.03,
+    arcMaxStuds: 0.9,
+    hitRadiusBonus: 0.95,
+    color: '#7c3aed',
+    coreColor: '#4ade80',
+    trailColor: '#a855f7',
+    scale: 0.9,
+    launchSound: 'spell',
+    impactVfx: { kind: 'fire-blast', radiusStuds: 2.6, color: '#7c3aed', accentColor: '#4ade80', sound: 'spell' },
+  },
+  'arcane-bolt': {
+    kind: 'arcane-bolt',
+    meshStyle: 'bolt',
+    speedStudsPerSecond: 22,
+    minFlightSeconds: 0.18,
+    maxFlightSeconds: 0.65,
+    arcFactor: 0,
+    hitRadiusBonus: 0.6,
+    color: '#60a5fa',
+    coreColor: '#f8fafc',
+    trailColor: '#93c5fd',
+    launchSound: 'spell',
+    impactVfx: { kind: 'arrow-hit', radiusStuds: 1.6, color: '#60a5fa', accentColor: '#eff6ff', sound: 'spell' },
+  },
+  'shadow-hex': {
+    kind: 'shadow-hex',
+    meshStyle: 'orb',
+    speedStudsPerSecond: 19,
+    minFlightSeconds: 0.2,
+    maxFlightSeconds: 0.75,
+    arcBaseStuds: 0.25,
+    arcFactor: 0.03,
+    arcMaxStuds: 0.9,
+    hitRadiusBonus: 0.95,
+    color: '#9333ea',
+    coreColor: '#f5d0fe',
+    trailColor: '#c084fc',
+    scale: 0.9,
+    launchSound: 'spell',
+    impactVfx: { kind: 'fire-blast', radiusStuds: 2.4, color: '#9333ea', accentColor: '#f5d0fe', sound: 'spell' },
+  },
+  'water-orb': {
+    kind: 'water-orb',
+    meshStyle: 'orb',
+    speedStudsPerSecond: 18,
+    minFlightSeconds: 0.2,
+    maxFlightSeconds: 0.75,
+    arcBaseStuds: 0.2,
+    arcFactor: 0.025,
+    arcMaxStuds: 0.8,
+    hitRadiusBonus: 0.75,
+    color: '#38bdf8',
+    coreColor: '#f0f9ff',
+    trailColor: '#7dd3fc',
+    scale: 0.85,
+    launchSound: 'spell',
+    impactVfx: { kind: 'heal', radiusStuds: 1.8, color: '#38bdf8', accentColor: '#e0f2fe', sound: 'heal' },
+  },
+  'bone-shard': {
+    kind: 'bone-shard',
+    meshStyle: 'bolt',
+    speedStudsPerSecond: 21,
+    minFlightSeconds: 0.18,
+    maxFlightSeconds: 0.65,
+    arcFactor: 0.02,
+    arcMaxStuds: 0.4,
+    hitRadiusBonus: 0.75,
+    color: '#e2e8f0',
+    coreColor: '#f8fafc',
+    trailColor: '#cbd5e1',
+    launchSound: 'arrow',
+    impactVfx: { kind: 'quake-slam', radiusStuds: 1.8, color: '#cbd5e1', accentColor: '#f8fafc', sound: 'sword' },
+  },
+  gale: {
+    kind: 'gale',
+    meshStyle: 'orb',
+    speedStudsPerSecond: 20,
+    minFlightSeconds: 0.18,
+    maxFlightSeconds: 0.7,
+    arcFactor: 0.015,
+    arcMaxStuds: 0.35,
+    hitRadiusBonus: 1.05,
+    color: '#2dd4bf',
+    coreColor: '#ecfeff',
+    trailColor: '#99f6e4',
+    scale: 1.2,
+    launchSound: 'spell',
+    impactVfx: { kind: 'quake-slam', radiusStuds: 2.6, color: '#2dd4bf', accentColor: '#ccfbf1', sound: 'spell' },
+  },
+  'great-arrow': {
+    kind: 'great-arrow',
+    meshStyle: 'arrow',
+    speedStudsPerSecond: 22,
+    minFlightSeconds: 0.18,
+    maxFlightSeconds: 0.65,
+    arcFactor: 0.02,
+    arcMaxStuds: 0.35,
+    hitRadiusBonus: 0.55,
+    color: '#b45309',
+    coreColor: '#fde047',
+    trailColor: '#fbbf24',
+    scale: 1.25,
+    launchSound: 'arrow',
+    impactVfx: { kind: 'pike-thrust', radiusStuds: 2.2, color: '#fbbf24', accentColor: '#fef9c3', sound: 'arrow' },
+    blockableAsArrow: true,
+  },
+}
+
+const projectileKindSet = new Set<string>(WORLD_PROJECTILE_KINDS)
+
+export const isWorldProjectileKind = (value: unknown): value is WorldProjectileKind => (
+  typeof value === 'string' && projectileKindSet.has(value)
+)
+
+export const getWorldProjectileProfile = (kind: WorldProjectileKind): WorldProjectileProfile => (
+  worldProjectileProfiles[kind] ?? worldProjectileProfiles.arrow
+)

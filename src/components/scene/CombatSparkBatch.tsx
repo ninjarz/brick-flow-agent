@@ -22,7 +22,16 @@ const profiles = {
   'shield-block': { count: 4, duration: .2, color: new Color('#fef08a') },
   'arrow-hit': { count: 5, duration: .36, color: new Color('#cbd5e1') },
 }
-const shieldAccent = new Color('#bae6fd')
+const dynamicColorCache = new Map<string, Color>()
+const resolveTint = (hex: string | undefined, fallback: Color) => {
+  if (!hex) return fallback
+  let cached = dynamicColorCache.get(hex)
+  if (!cached) {
+    cached = new Color(hex)
+    dynamicColorCache.set(hex, cached)
+  }
+  return cached
+}
 const sparkProfile = (kind: SkillVfxEvent['kind']) => profiles[kind as keyof typeof profiles]
 
 const resourcesForSparks = () => ({
@@ -146,7 +155,10 @@ export const CombatSparkBatch = ({ effects = emptyEffects, effectsRef }: {
         transform.scale.setScalar(size)
         transform.updateMatrix()
         mesh.setMatrixAt(index, transform.matrix)
-        mesh.setColorAt(index, fx.kind === 'shield-block' && spark % 2 ? shieldAccent : profile.color)
+        const tint = fx.kind === 'shield-block' && spark % 2
+          ? resolveTint('#bae6fd', profile.color)
+          : resolveTint(fx.accentColor ?? fx.color, profile.color)
+        mesh.setColorAt(index, tint)
         opacity.setX(index, alpha)
         index += 1
       }

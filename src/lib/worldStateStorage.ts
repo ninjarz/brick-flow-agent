@@ -1,6 +1,7 @@
 import { isWorldCoordinate } from './worldCoordinates'
 import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldEntityGoal, WorldDirectorEntry, WorldDirectorEvent, WorldDirectorCheckpoint, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { isWorldProjectileKind } from '../data/worldProjectileProfiles'
 import { createWorldEntityGoal, normalizeWorldCharacterSpark, normalizeWorldEntityGoals } from './worldCharacter'
 import { normalizeWorldClue } from './worldClues'
 import { resolveOverlappingWorldEntities } from './worldEntityCollision'
@@ -293,7 +294,7 @@ const parseStoredEvents = (value: unknown): WorldState['events'] => !Array.isArr
   if (typeof event.commandType === 'string' && ['stop', 'wander', 'move', 'attack', 'revive', 'guard', 'follow', 'interact', 'patrol'].includes(event.commandType)) parsed.commandType = event.commandType as WorldEntityCommand['type']
   if (isController(event.commandSource)) parsed.commandSource = event.commandSource
   if (typeof event.objectAction === 'string' && ['open', 'close', 'toggle', 'power-on', 'power-off', 'inspect'].includes(event.objectAction)) parsed.objectAction = event.objectAction as NonNullable<typeof parsed.objectAction>
-  if (event.projectileKind === 'arrow' || event.projectileKind === 'stone' || event.projectileKind === 'spell') parsed.projectileKind = event.projectileKind
+  if (isWorldProjectileKind(event.projectileKind)) parsed.projectileKind = event.projectileKind
   for (const key of ['origin', 'impactPoint'] as const) {
     const point = event[key]
     if (isRecord(point) && isWorldCoordinate(point.x) && isWorldCoordinate(point.y) && isWorldCoordinate(point.z)) parsed[key] = { x: point.x, y: point.y, z: point.z }
@@ -641,7 +642,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     isRecord(impact) && typeof impact.id === 'string' && typeof impact.actorId === 'string' && entityIds.has(impact.actorId) &&
     Boolean(parseTargetRef(impact.target)) && isRecord(impact.target) && ['entity', 'brick', 'structure'].includes(String(impact.target.kind)) &&
     isFiniteNumber(impact.damage) && impact.damage > 0 &&
-    (impact.projectileKind === 'arrow' || impact.projectileKind === 'stone' || impact.projectileKind === 'spell') && isFiniteNumber(impact.impactAtSeconds) &&
+    isWorldProjectileKind(impact.projectileKind) && isFiniteNumber(impact.impactAtSeconds) &&
     isRecord(impact.impactPoint) && isWorldCoordinate(impact.impactPoint.x) &&
     isWorldCoordinate(impact.impactPoint.y) && isWorldCoordinate(impact.impactPoint.z)
   )).slice(-100) : []

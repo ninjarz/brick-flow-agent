@@ -2,6 +2,7 @@ import { getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDes
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { getWorldProjectileProfile } from '../../data/worldProjectileProfiles'
 import {
   CATAPULT_BLAST_RADIUS,
   spawnDebrisFromBricks,
@@ -47,6 +48,9 @@ type ScheduledWorldSkillFx = {
   z: number
   yaw: number
   radius: number
+  color?: string
+  accentColor?: string
+  sound?: BattleSound
   masonryShape?: SkillVfxEvent['masonryShape']
   end?: SkillVfxEvent['end']
   playLightningCast?: boolean
@@ -144,6 +148,7 @@ export const WorldCombatSkillVfx = ({
           z: pos.z,
           yaw: 0,
           radius: ev.type === 'revive' ? 3.2 : 2.1,
+          color: ev.type === 'heal' ? actorDef?.support?.heal?.vfxColor : undefined,
         })
         continue
       }
@@ -165,128 +170,80 @@ export const WorldCombatSkillVfx = ({
       const dist = Math.hypot(dx, dz)
       const yaw = Math.atan2(dx, dz)
 
-      if (ev.projectileKind === 'stone' || roleId === 'catapult') {
-        const flight = getWorldProjectileFlightSeconds('stone', dist)
-        const startAt = ev.timeSeconds + flight
-        const duration = getSkillDuration('blast')
-        if (elapsedSeconds - startAt > duration + 0.2) continue
-        items.push({
-          eventId: ev.id,
-          id: numericId,
-          kind: 'blast',
-          startTimeSeconds: startAt,
-          durationSeconds: duration,
-          x: impact.x,
-          y: impact.y,
-          z: impact.z,
-          yaw,
-          radius: CATAPULT_BLAST_RADIUS + 0.6,
-        })
-      } else if (ev.projectileKind === 'fireball' || roleId === 'dragon') {
-        const flight = getWorldProjectileFlightSeconds('fireball', dist)
-        const startAt = ev.timeSeconds + flight
-        const duration = getSkillDuration('fire-blast')
-        if (elapsedSeconds - startAt > duration + 0.2) continue
-        items.push({
-          eventId: ev.id,
-          id: numericId,
-          kind: 'fire-blast',
-          startTimeSeconds: startAt,
-          durationSeconds: duration,
-          x: impact.x,
-          y: Math.max(0.2, impact.y - 0.6),
-          z: impact.z,
-          yaw,
-          radius: 3.4,
-        })
-      } else if (ev.projectileKind === 'spell' || roleId === 'mage') {
-        const cast = `${ev.actorId}:${ev.timeSeconds}`
-        const hop = lightningDamage ? (lightningHops.get(cast) ?? 0) + 1 : 0
-        lightningHops.set(cast, hop)
-        const startAt = ev.timeSeconds + hop * 0.045
-        if (elapsedSeconds - startAt > worldLightningEffectSeconds) continue
-        items.push({
-          eventId: ev.id, id: numericId, kind: 'lightning',
-          startTimeSeconds: startAt, durationSeconds: worldLightningEffectSeconds,
-          ...origin, end: impact, yaw, radius: 0, playLightningCast: hop === 0,
-        })
-      } else if (ev.projectileKind === 'arrow' || roleId === 'archer') {
-        const startAt = ev.timeSeconds + getWorldProjectileFlightSeconds('arrow', dist)
-        const duration = getSkillDuration('arrow-hit')
-        if (elapsedSeconds - startAt > duration + 0.2) continue
-        items.push({
-          eventId: ev.id,
-          id: numericId,
-          kind: 'arrow-hit',
-          startTimeSeconds: startAt,
-          durationSeconds: duration,
-          x: impact.x,
-          y: impact.y,
-          z: impact.z,
-          yaw,
-          radius: 1.4,
-        })
-      } else if (roleId === 'golem') {
-        const duration = getSkillDuration('quake-slam')
-        if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
-        items.push({
-          eventId: ev.id,
-          id: numericId,
-          kind: 'quake-slam',
-          startTimeSeconds: ev.timeSeconds,
-          durationSeconds: duration,
-          x: impact.x,
-          y: Math.max(0.08, (target?.transform.y ?? impact.y - 1.5)),
-          z: impact.z,
-          yaw,
-          radius: 3.5,
-        })
-      } else if (roleId === 'skeleton') {
-        const duration = getSkillDuration('necro-slash')
+      const projectileKind = ev.projectileKind ?? actorDef?.combat.projectileKind
+      if (projectileKind) {
+        const profile = getWorldProjectileProfile(projectileKind)
+        if (profile.meshStyle === 'instant-beam') {
+          const cast = `${ev.actorId}:${ev.timeSeconds}`
+          const hop = lightningDamage ? (lightningHops.get(cast) ?? 0) + 1 : 0
+          lightningHops.set(cast, hop)
+          const startAt = ev.timeSeconds + hop * 0.045
+          if (elapsedSeconds - startAt > worldLightningEffectSeconds) continue
+          items.push({
+            eventId: ev.id,
+            id: numericId,
+            kind: 'lightning',
+            startTimeSeconds: startAt,
+            durationSeconds: worldLightningEffectSeconds,
+            ...origin,
+            end: impact,
+            yaw,
+            radius: 0,
+            color: profile.impactVfx.color,
+            accentColor: profile.impactVfx.accentColor,
+            sound: profile.impactVfx.sound,
+            playLightningCast: hop === 0,
+          })
+        } else {
+          const flight = getWorldProjectileFlightSeconds(projectileKind, dist)
+          const startAt = ev.timeSeconds + flight
+          const vfxKind = profile.impactVfx.kind
+          const duration = getSkillDuration(vfxKind)
+          if (elapsedSeconds - startAt > duration + 0.2) continue
+          items.push({
+            eventId: ev.id,
+            id: numericId,
+            kind: vfxKind,
+            startTimeSeconds: startAt,
+            durationSeconds: duration,
+            x: impact.x,
+            y: vfxKind === 'fire-blast' ? Math.max(0.2, impact.y - 0.6) : vfxKind === 'quake-slam' ? Math.max(0.08, (target?.transform.y ?? impact.y - 1.5)) : impact.y,
+            z: impact.z,
+            yaw,
+            radius: profile.impactVfx.radiusStuds ?? (projectileKind === 'stone' ? CATAPULT_BLAST_RADIUS + 0.6 : 2.2),
+            color: profile.impactVfx.color,
+            accentColor: profile.impactVfx.accentColor,
+            sound: profile.impactVfx.sound,
+          })
+        }
+      } else {
+        const meleeVfx = actorDef?.combat.vfx
+        const vfxKind = meleeVfx?.kind ?? (roleId === 'priest' ? undefined : 'cleave')
+        if (!vfxKind || (vfxKind === 'heal' && roleId === 'priest')) continue
+        const duration = getSkillDuration(vfxKind)
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
         const isStructuralStrike = Boolean(ev.targetId && !target)
+        const atImpact = vfxKind === 'quake-slam' || isStructuralStrike
         items.push({
           eventId: ev.id,
           id: numericId,
-          kind: 'necro-slash',
+          kind: vfxKind,
           startTimeSeconds: ev.timeSeconds,
           durationSeconds: duration,
-          x: isStructuralStrike ? impact.x : origin.x,
-          y: isStructuralStrike ? Math.max(0.6, impact.y) : Math.max(0.8, origin.y - 0.5),
-          z: isStructuralStrike ? impact.z : origin.z,
+          x: atImpact ? impact.x : origin.x,
+          y: vfxKind === 'quake-slam'
+            ? Math.max(0.08, (target?.transform.y ?? impact.y - 1.5))
+            : vfxKind === 'pike-thrust'
+              ? Math.max(0.9, origin.y - 0.3)
+              : isStructuralStrike
+                ? Math.max(0.6, impact.y)
+                : Math.max(0.8, origin.y - 0.5),
+          z: atImpact ? impact.z : origin.z,
           yaw,
-          radius: 2.3,
-        })
-      } else if (roleId === 'pikeman') {
-        const duration = getSkillDuration('pike-thrust')
-        if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
-        items.push({
-          eventId: ev.id,
-          id: numericId,
-          kind: 'pike-thrust',
-          startTimeSeconds: ev.timeSeconds,
-          durationSeconds: duration,
-          x: origin.x,
-          y: Math.max(0.9, origin.y - 0.3),
-          z: origin.z,
-          yaw,
-          radius: 3.2,
-        })
-      } else if (roleId !== 'priest') {
-        const duration = getSkillDuration('cleave')
-        if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
-        const isStructuralStrike = Boolean(ev.targetId && !target)
-        items.push({
-          eventId: ev.id,
-          id: numericId,
-          kind: 'cleave',
-          startTimeSeconds: ev.timeSeconds,
-          durationSeconds: duration,
-          x: isStructuralStrike ? impact.x : origin.x,
-          y: isStructuralStrike ? Math.max(0.6, impact.y) : Math.max(0.8, origin.y - 0.5),
-          z: isStructuralStrike ? impact.z : origin.z,
-          yaw,
-          radius: isStructuralStrike ? 2.2 : 2.4,
+          radius: meleeVfx?.radiusStuds ?? (isStructuralStrike ? 2.2 : 2.4),
+          color: meleeVfx?.color,
+          accentColor: meleeVfx?.accentColor,
+          sound: meleeVfx?.sound,
         })
       }
     }
@@ -364,7 +321,7 @@ export const WorldCombatSkillVfx = ({
       const age = tNow - p.createdAtSeconds
       if (age < 0 || age >= p.lifetimeSeconds) continue
       const pos = sampleWorldProjectilePosition(p, tNow)
-      if (!paused && age < .25) queueAudio(`launch:${p.id}`, p.kind === 'stone' ? 'catapult' : p.kind === 'fireball' ? 'spell' : 'arrow', p.start)
+      if (!paused && age < .25) queueAudio(`launch:${p.id}`, getWorldProjectileProfile(p.kind).launchSound, p.start)
       const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, tNow + 0.02))
       const invStep = 1 / 0.02
       let numericId = 0
@@ -388,11 +345,13 @@ export const WorldCombatSkillVfx = ({
       const age = tNow - fx.startTimeSeconds
       if (age >= 0 && age < fx.durationSeconds) {
         if (!paused && age < .25) {
-          const kind: BattleSound | undefined = (fx.kind === 'blast' || fx.kind === 'fire-blast' || fx.kind === 'quake-slam') ? 'explosion'
-            : (fx.kind === 'cleave' || fx.kind === 'necro-slash' || fx.kind === 'pike-thrust') ? 'sword'
-              : fx.kind === 'shield-block' ? 'shield'
-                : fx.kind === 'heal' || fx.kind === 'revive' ? 'heal'
-                  : fx.playLightningCast ? 'spell' : undefined
+          const kind: BattleSound | undefined = fx.sound ?? (
+            (fx.kind === 'blast' || fx.kind === 'fire-blast' || fx.kind === 'quake-slam') ? 'explosion'
+              : (fx.kind === 'cleave' || fx.kind === 'necro-slash' || fx.kind === 'pike-thrust') ? 'sword'
+                : fx.kind === 'shield-block' ? 'shield'
+                  : fx.kind === 'heal' || fx.kind === 'revive' ? 'heal'
+                    : fx.playLightningCast ? 'spell' : undefined
+          )
           if (kind) queueAudio(`fx:${fx.eventId}`, kind, fx)
         }
         nextEffects.push({
@@ -403,6 +362,8 @@ export const WorldCombatSkillVfx = ({
           z: fx.z,
           yaw: fx.yaw,
           radius: fx.radius,
+          color: fx.color,
+          accentColor: fx.accentColor,
           masonryShape: fx.masonryShape,
           end: fx.end,
           age,

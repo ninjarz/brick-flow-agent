@@ -91,6 +91,17 @@ const COLORS = {
   blastFlash: new Color('#fef08a'),
 }
 
+const dynamicRingColorCache = new Map<string, Color>()
+const ringTint = (hex: string | undefined, fallback: Color) => {
+  if (!hex) return fallback
+  let cached = dynamicRingColorCache.get(hex)
+  if (!cached) {
+    cached = new Color(hex)
+    dynamicRingColorCache.set(hex, cached)
+  }
+  return cached
+}
+
 const createResources = () => ({
   // Full flat ring (shared by heal, revive, shield-block, arrow-hit, blast shockwave)
   ring: makeLayer(new RingGeometry(0.72, 1.0, 24)),
@@ -198,35 +209,35 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         transform.scale.set(2.35, 2.35, 1)
         transform.updateMatrix()
         crescentMesh.setMatrixAt(ci, transform.matrix)
-        crescentMesh.setColorAt(ci, COLORS.cleaveOuter)
+        crescentMesh.setColorAt(ci, ringTint(fx.color, COLORS.cleaveOuter))
         crescentOp.setX(ci++, alpha * 0.82)
-        // Inner bright white arc
+        // Inner bright arc
         transform.position.set(fx.x, fx.y + 0.04, fx.z)
         transform.scale.set(2.1, 2.1, 1)
         transform.updateMatrix()
         crescentMesh.setMatrixAt(ci, transform.matrix)
-        crescentMesh.setColorAt(ci, COLORS.cleaveInner)
+        crescentMesh.setColorAt(ci, ringTint(fx.accentColor, COLORS.cleaveInner))
         crescentOp.setX(ci++, alpha * 0.95)
       } else if (fx.kind === 'necro-slash' && fx.age < 0.38 && crescentMesh && crescentOp) {
         const t = fx.age / 0.38
         const sweepOffset = -1.05 + t * 2.1
         const alpha = Math.pow(1 - t, 1.25)
         euler.set(-(fx.pitch ?? 0), fx.yaw + sweepOffset, 0)
-        // Outer eerie emerald arc
+        // Outer eerie arc
         transform.position.set(fx.x, fx.y, fx.z)
         transform.quaternion.setFromEuler(euler)
         transform.rotateX(-Math.PI / 2)
         transform.scale.set(2.4, 2.4, 1)
         transform.updateMatrix()
         crescentMesh.setMatrixAt(ci, transform.matrix)
-        crescentMesh.setColorAt(ci, COLORS.necroOuter)
+        crescentMesh.setColorAt(ci, ringTint(fx.color, COLORS.necroOuter))
         crescentOp.setX(ci++, alpha * 0.86)
-        // Inner ghostly mint arc
+        // Inner ghostly arc
         transform.position.set(fx.x, fx.y + 0.05, fx.z)
         transform.scale.set(2.05, 2.05, 1)
         transform.updateMatrix()
         crescentMesh.setMatrixAt(ci, transform.matrix)
-        crescentMesh.setColorAt(ci, COLORS.necroInner)
+        crescentMesh.setColorAt(ci, ringTint(fx.accentColor, COLORS.necroInner))
         crescentOp.setX(ci++, alpha * 0.96)
         // Soul drain pulse ring around the strike
         if (ringMesh && ringOp) {
@@ -236,7 +247,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           transform.scale.set(rs, rs, 1)
           transform.updateMatrix()
           ringMesh.setMatrixAt(ri, transform.matrix)
-          ringMesh.setColorAt(ri, COLORS.necroOuter)
+          ringMesh.setColorAt(ri, ringTint(fx.color, COLORS.necroOuter))
           ringOp.setX(ri++, (1 - t) * 0.72)
         }
       } else if (fx.kind === 'pike-thrust' && fx.age < 0.3 && beamMesh && beamOp) {
@@ -245,14 +256,14 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         const thrustForward = 0.8 + t * 1.75
         const sinY = Math.sin(fx.yaw)
         const cosY = Math.cos(fx.yaw)
-        // Razor-sharp horizontal silver-gold lance streak shooting forward along yaw
+        // Razor-sharp horizontal lance streak shooting forward along yaw
         transform.position.set(fx.x + sinY * thrustForward, fx.y, fx.z + cosY * thrustForward)
         euler.set(Math.PI / 2, fx.yaw, 0)
         transform.quaternion.setFromEuler(euler)
         transform.scale.set(0.16 * (1.2 - t * 0.6), 0.52 + t * 0.25, 0.16 * (1.2 - t * 0.6))
         transform.updateMatrix()
         beamMesh.setMatrixAt(bi, transform.matrix)
-        beamMesh.setColorAt(bi, COLORS.pikeBeam)
+        beamMesh.setColorAt(bi, ringTint(fx.color, COLORS.pikeBeam))
         beamOp.setX(bi++, alpha * 0.92)
         if (ringMesh && ringOp) {
           const tipDist = 1.9 + t * 1.4
@@ -262,28 +273,28 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           transform.scale.set(rs, rs, 1)
           transform.updateMatrix()
           ringMesh.setMatrixAt(ri, transform.matrix)
-          ringMesh.setColorAt(ri, COLORS.pikeTip)
+          ringMesh.setColorAt(ri, ringTint(fx.accentColor, COLORS.pikeTip))
           ringOp.setX(ri++, alpha * 0.85)
         }
       } else if (fx.kind === 'quake-slam' && fx.age < 0.62 && ringMesh && ringOp) {
         const t = fx.age / 0.62
         const ease = 1 - (1 - t) * (1 - t)
-        // Outer amber seismic shockwave
+        // Outer seismic shockwave
         const outerS = 0.65 + ease * (fx.radius * 1.28)
         transform.position.set(fx.x, fx.y + 0.08, fx.z)
         transform.rotation.set(-Math.PI / 2, 0, 0)
         transform.scale.set(outerS, outerS, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, COLORS.quakeOuter)
+        ringMesh.setColorAt(ri, ringTint(fx.color, COLORS.quakeOuter))
         ringOp.setX(ri++, (1 - t) * 0.92)
-        // Inner golden-white secondary shockwave
+        // Inner secondary shockwave
         const innerS = 0.35 + ease * (fx.radius * 0.82)
         transform.position.set(fx.x, fx.y + 0.14, fx.z)
         transform.scale.set(innerS, innerS, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, COLORS.quakeInner)
+        ringMesh.setColorAt(ri, ringTint(fx.accentColor, COLORS.quakeInner))
         ringOp.setX(ri++, (1 - t) * 0.82)
         if (fx.age < 0.24 && flashMesh && flashOp) {
           const ft = fx.age / 0.24
@@ -293,28 +304,28 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           transform.scale.set(fs, fs * 0.55, fs)
           transform.updateMatrix()
           flashMesh.setMatrixAt(fi, transform.matrix)
-          flashMesh.setColorAt(fi, COLORS.quakeInner)
+          flashMesh.setColorAt(fi, ringTint(fx.accentColor, COLORS.quakeInner))
           flashOp.setX(fi++, (1 - ft) * 0.88)
         }
       } else if (fx.kind === 'fire-blast' && fx.age < 0.72 && ringMesh && ringOp) {
         const t = fx.age / 0.72
         const ease = 1 - (1 - t) * (1 - t)
-        // Outer fiery crimson shockwave
+        // Outer blast shockwave
         const outerS = 0.6 + ease * (fx.radius * 1.38)
         transform.position.set(fx.x, fx.y + 0.1, fx.z)
         transform.rotation.set(-Math.PI / 2, 0, t * 1.5)
         transform.scale.set(outerS, outerS, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, COLORS.fireOuter)
+        ringMesh.setColorAt(ri, ringTint(fx.color, COLORS.fireOuter))
         ringOp.setX(ri++, (1 - t) * 0.9)
-        // Inner blazing yellow ring
+        // Inner core ring
         const innerS = 0.4 + ease * (fx.radius * 0.9)
         transform.position.set(fx.x, fx.y + 0.16, fx.z)
         transform.scale.set(innerS, innerS, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, COLORS.fireInner)
+        ringMesh.setColorAt(ri, ringTint(fx.accentColor, COLORS.fireInner))
         ringOp.setX(ri++, (1 - t) * 0.92)
         if (fx.age < 0.26 && flashMesh && flashOp) {
           const ft = fx.age / 0.26
@@ -324,7 +335,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           transform.scale.set(fs, fs, fs)
           transform.updateMatrix()
           flashMesh.setMatrixAt(fi, transform.matrix)
-          flashMesh.setColorAt(fi, COLORS.fireFlash)
+          flashMesh.setColorAt(fi, ringTint(fx.color, COLORS.fireFlash))
           flashOp.setX(fi++, (1 - ft) * 0.95)
         }
       } else if ((fx.kind === 'heal' || fx.kind === 'revive') && ringMesh && ringOp) {
@@ -338,7 +349,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         transform.scale.set(ringScale, ringScale, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, revive ? COLORS.revive : COLORS.heal)
+        ringMesh.setColorAt(ri, ringTint(fx.color, revive ? COLORS.revive : COLORS.heal))
         ringOp.setX(ri++, (1 - t) * 0.88)
         if (revive && beamMesh && beamOp) {
           const fade = Math.sin(t * Math.PI)
@@ -348,7 +359,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           transform.scale.set(bScale, 1, bScale)
           transform.updateMatrix()
           beamMesh.setMatrixAt(bi, transform.matrix)
-          beamMesh.setColorAt(bi, COLORS.reviveBeam)
+          beamMesh.setColorAt(bi, ringTint(fx.accentColor, COLORS.reviveBeam))
           beamOp.setX(bi++, fade * 0.42)
         }
       } else if (fx.kind === 'shield-block' && fx.age < 0.2 && ringMesh && ringOp) {
@@ -360,7 +371,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         transform.scale.set(s, s, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, COLORS.shieldBlock)
+        ringMesh.setColorAt(ri, ringTint(fx.color, COLORS.shieldBlock))
         ringOp.setX(ri++, alpha * 0.65)
       } else if (fx.kind === 'arrow-hit' && fx.age < 0.36 && ringMesh && ringOp) {
         const t = fx.age / 0.36
@@ -370,7 +381,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         transform.scale.set(s, s, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, COLORS.arrowHit)
+        ringMesh.setColorAt(ri, ringTint(fx.color, COLORS.arrowHit))
         ringOp.setX(ri++, (1 - t) * 0.6)
       } else if (fx.kind === 'blast' && fx.age < 0.68 && ringMesh && ringOp) {
         const t = fx.age / 0.68
@@ -380,7 +391,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         transform.scale.set(s, s, 1)
         transform.updateMatrix()
         ringMesh.setMatrixAt(ri, transform.matrix)
-        ringMesh.setColorAt(ri, COLORS.blastRing)
+        ringMesh.setColorAt(ri, ringTint(fx.color, COLORS.blastRing))
         ringOp.setX(ri++, (1 - t) * 0.85)
         if (t < 0.25 && flashMesh && flashOp) {
           const flashAlpha = 1 - t / 0.25
@@ -390,7 +401,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           transform.scale.set(fs, fs, fs)
           transform.updateMatrix()
           flashMesh.setMatrixAt(fi, transform.matrix)
-          flashMesh.setColorAt(fi, COLORS.blastFlash)
+          flashMesh.setColorAt(fi, ringTint(fx.accentColor, COLORS.blastFlash))
           flashOp.setX(fi++, flashAlpha * 0.9)
         }
       }

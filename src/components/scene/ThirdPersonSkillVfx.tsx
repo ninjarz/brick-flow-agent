@@ -19,6 +19,8 @@ export type SkillVfxEvent = {
   pitch?: number
   radius: number
   age: number
+  color?: string
+  accentColor?: string
   masonryShape?: WorldMasonryDustShape
   end?: CatapultVec3
 }
