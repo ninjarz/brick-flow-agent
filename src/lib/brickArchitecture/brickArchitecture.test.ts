@@ -203,6 +203,14 @@ describe('brickArchitecture Layer 1: occupancy-checked builder, full roofs, and 
     const outsideWorld = { ...createEmptyWorldState(hall.plan.id), entities: [wukongOutside] }
     expect(getAutoHiddenRoofBrickIds(hall.plan.structures, hall.plan.bricks, outsideWorld)).toEqual([])
 
+    // An outdoor landing can belong to the hall without being under its roof.
+    const landing = new ArchitectureBuilder('landing')
+    landing.plateFloor(12, 20, 28, 38, 0, 'tan')
+    const withLanding = hall.plan.structures?.map(structure => ({
+      ...structure, brickIds: [...structure.brickIds, ...landing.bricks.map(brick => brick.id)],
+    }))
+    expect(getAutoHiddenRoofBrickIds(withLanding, [...hall.plan.bricks, ...landing.bricks], outsideWorld)).toEqual([])
+
     // Walk inside the grand hall -> top-down view hides roofBrickIds
     const insideWorld = {
       ...outsideWorld,

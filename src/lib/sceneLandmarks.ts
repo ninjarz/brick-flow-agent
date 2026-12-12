@@ -14,7 +14,17 @@ const featured = new Map<string, readonly string[]>([
   ]],
 ])
 
-export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'>
+// Stand on the approach side, not behind the stage set. Angles follow the
+// renderer's orbit convention: 0 is south, -90 west, +90 east.
+const approachAzimuth = new Map<string, number>([
+  ['struct-cyclops-island', -66],
+  ['struct-ancient-temple', 52],
+  ['struct-bowl-cave', 166],
+  ['struct-xy-moonwell', 24],
+  ['struct-ithaca-palace', -27],
+  ['struct-ithaca-agora', -32],
+])
+export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'> & { azimuthDegrees?: number }
 
 export function getSceneLandmarks(
   assetId: string | undefined,
@@ -33,7 +43,8 @@ export function getSceneLandmarks(
       const matches = sourceName ? installed.filter(structure => structure.name === sourceName) : []
       if (matches.length === 1) match = matches[0]
     }
-    return match?.brickIds.length && !hidden.has(match.id) ? [{ id: match.id, name: match.name }] : []
+    return match?.brickIds.length && !hidden.has(match.id)
+      ? [{ id: match.id, name: match.name, azimuthDegrees: approachAzimuth.get(id) }] : []
   })
 }
 

@@ -957,11 +957,12 @@ function App() {
   }, [plan.structures, world.scenarioAssetId, worldHiddenTargets.hiddenStructureIds, worldScenarios])
   const focusSceneLandmark = (id: string) => {
     if (!id || activeControlledWorldEntityId || placementSession || generationPreview) return
-    if (id !== 'overview' && !scenarioLandmarks.some(point => point.id === id)) return
+    const landmark = scenarioLandmarks.find(point => point.id === id)
+    if (id !== 'overview' && !landmark) return
     const shot = frameSceneLandmark(plan, id, new Set(hiddenScenarioBrickIds))
     if (!shot) return
     setBattleFocus(undefined)
-    setScenarioCameraFocus({ requestId: id, planId: plan.id, shot })
+    setScenarioCameraFocus({ requestId: id, planId: plan.id, shot: { ...shot, azimuthDegrees: landmark?.azimuthDegrees } })
   }
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
   useEffect(() => {

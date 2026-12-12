@@ -23,7 +23,10 @@ export const BattleFocusCamera = ({ focus, onInterrupt }: { focus?: BattleFocusS
     const offset = camera.position.clone().sub(orbit.target)
     const horizontal = Math.hypot(offset.x, offset.z)
     // Look down over the nearest battlements while retaining the viewer's heading.
-    if (horizontal > .01) offset.set(offset.x / horizontal, 1.16, offset.z / horizontal)
+    if (focus.azimuthDegrees !== undefined && Number.isFinite(focus.azimuthDegrees)) {
+      const angle = focus.azimuthDegrees * Math.PI / 180
+      offset.set(Math.sin(angle), 1.02, Math.cos(angle))
+    } else if (horizontal > .01) offset.set(offset.x / horizontal, 1.16, offset.z / horizontal)
     else offset.set(Math.SQRT1_2, 1.16, Math.SQRT1_2)
     offset.setLength(getBattleShotDistance(focus.radius, camera.getEffectiveFOV(), aspect))
     const toCamera = target.clone().add(offset)

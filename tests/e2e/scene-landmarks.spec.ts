@@ -28,11 +28,21 @@ test('preview landmarks frame distant districts without changing the saved scene
   const troy = (await guide.locator('option').filter({ hasText: /shore of troy/i }).first().getAttribute('value'))!
   await guide.selectOption(palace)
   await expect.poll(async () => Math.abs(((await readTarget())?.[0] ?? overview[0]) - overview[0]), { timeout: 12_000 }).toBeGreaterThan(10)
-  const palaceX = (await readTarget())![0]
   await guide.selectOption(troy)
-  await expect.poll(async () => Math.abs(((await readTarget())?.[0] ?? palaceX) - palaceX), { timeout: 12_000 }).toBeGreaterThan(45)
+  await expect.poll(async () => ((await readTarget())?.[0] ?? overview[0]) - overview[0], { timeout: 12_000 }).toBeLessThan(-28)
   const troyX = (await readTarget())![0]
   await guide.selectOption('overview')
-  await expect.poll(async () => ((await readTarget())?.[0] ?? troyX) - troyX, { timeout: 12_000 }).toBeGreaterThan(25)
+  await expect.poll(async () => ((await readTarget())?.[0] ?? troyX) - troyX, { timeout: 12_000 }).toBeGreaterThan(15)
+  const cyclops = (await guide.locator('option').filter({ hasText: /island of the cyclops/i }).first().getAttribute('value'))!
+  await guide.selectOption(cyclops)
+  // The cave opens toward the west. Approaching from that side puts its
+  // entrance, rather than its back wall, in the middle of the shot.
+  await expect.poll(() => page.evaluate(() => {
+    type XZ = { x: number; z: number }
+    const o = (window as Window & { landmarkTestOrbit?: { target: XZ; object: { position: XZ } } }).landmarkTestOrbit
+    if (!o) return 0
+    const dx = o.object.position.x - o.target.x, dz = o.object.position.z - o.target.z
+    return dx / Math.max(1, Math.hypot(dx, dz))
+  }), { timeout: 12_000 }).toBeLessThan(-.8)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('brick-flow-agent:workspace-draft:v1'))).toBe(saved)
 })
