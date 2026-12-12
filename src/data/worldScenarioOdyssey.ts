@@ -9,6 +9,8 @@
 import { ArchitectureBuilder, slopeFacingRotation } from '../lib/brickArchitecture'
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
 import type { Locale } from '../types/locale'
+import { buildCircePalace, CIRCE_PALACE } from './odysseyCircePalace'
+export { ODYSSEY_CIRCE_ROUTE } from './odysseyCircePalace'
 import { buildCyclopsCove, CYCLOPS_COVE } from './odysseyCyclopsCove'
 export { ODYSSEY_CYCLOPS_ROUTE } from './odysseyCyclopsCove'
 import { ITHACA_DISTRICTS, ithacaDistrictBuilders, type IthacaDistrictId } from './odysseyIthacaEstate'
@@ -219,7 +221,11 @@ export const ODYSSEY_CLASSIC_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = 
 ] as const
 
 export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
-  ...ODYSSEY_CLASSIC_STRUCTURE_SPECS.map(spec => spec.id === CYCLOPS_COVE.id ? CYCLOPS_COVE : spec),
+  ...ODYSSEY_CLASSIC_STRUCTURE_SPECS.map(spec => {
+    if (spec.id === CYCLOPS_COVE.id) return CYCLOPS_COVE
+    if (spec.id === CIRCE_PALACE.id) return CIRCE_PALACE
+    return spec
+  }),
   ...ITHACA_DISTRICTS,
 ]
 
@@ -243,7 +249,8 @@ export const ODYSSEY_WAYPOINTS = {
   ithacaHall: { x: 40, y: 0, z: 25 },
 } as const
 
-export const buildOdysseyAreas = (locale: Locale = 'zh-CN'): WorldScenarioArea[] => {
+export const buildOdysseyAreas = (locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded'): WorldScenarioArea[] => {
+  const aeaeaFloor = edition === 'expanded' ? { waypointY: PLATE_H } : {}
   const zh = locale === 'zh-CN'
   return [
     { id: 'od-area-troy-beach', name: zh ? '特洛伊海滩' : 'Troy Beach', shape: { kind: 'box', minX: -56, maxX: -38, minZ: -40, maxZ: -26 } },
@@ -251,10 +258,10 @@ export const buildOdysseyAreas = (locale: Locale = 'zh-CN'): WorldScenarioArea[]
     { id: 'od-area-cyclops-shore', name: zh ? '洞外海滩' : 'Cyclops Shore', shape: { kind: 'box', minX: -29, maxX: -18, minZ: -41, maxZ: -23 } },
     { id: 'od-area-aeolia-hall', name: zh ? '风神大厅' : 'Hall of Aeolia', shape: { kind: 'box', minX: 8, maxX: 18, minZ: -39, maxZ: -29 } },
     { id: 'od-area-ship-deck', name: zh ? '黑船甲板' : 'Ship Deck', shape: { kind: 'box', minX: -54, maxX: -36, minZ: -6, maxZ: 4 } },
-    { id: 'od-area-aeaea-dock', name: zh ? '喀耳刻岛码头' : 'Aeaea Dock', shape: { kind: 'box', minX: 32, maxX: 40, minZ: -41, maxZ: -35 } },
-    { id: 'od-area-aeaea-woods', name: zh ? '喀耳刻橡树林' : 'Aeaea Woods', shape: { kind: 'box', minX: 32, maxX: 42, minZ: -33, maxZ: -21 } },
-    { id: 'od-area-aeaea-palace', name: zh ? '喀耳刻宫殿' : 'Circe’s Palace', shape: { kind: 'box', minX: 44, maxX: 56, minZ: -41, maxZ: -29 } },
-    { id: 'od-area-circe-sty', name: zh ? '喀耳刻猪圈' : 'Circe’s Sty', shape: { kind: 'box', minX: 48, maxX: 56, minZ: -27, maxZ: -21 } },
+    { id: 'od-area-aeaea-dock', ...aeaeaFloor, name: zh ? '喀耳刻岛码头' : 'Aeaea Dock', shape: { kind: 'box', minX: 32, maxX: 40, minZ: -41, maxZ: -35 } },
+    { id: 'od-area-aeaea-woods', ...aeaeaFloor, name: zh ? '喀耳刻橡树林' : 'Aeaea Woods', shape: { kind: 'box', minX: 32, maxX: 42, minZ: -33, maxZ: -21 } },
+    { id: 'od-area-aeaea-palace', ...aeaeaFloor, name: zh ? '喀耳刻宫殿' : 'Circe’s Palace', shape: { kind: 'box', minX: 44, maxX: 56, minZ: -41, maxZ: -29 } },
+    { id: 'od-area-circe-sty', ...aeaeaFloor, name: zh ? '喀耳刻猪圈' : 'Circe’s Sty', shape: { kind: 'box', minX: 48, maxX: 56, minZ: -27, maxZ: -21 } },
     { id: 'od-area-underworld-pit', name: zh ? '冥府祭坑' : 'Underworld Ritual Pit', shape: { kind: 'circle', x: -15, z: -1, radius: 4 } },
     { id: 'od-area-siren-dock', name: zh ? '塞壬码头' : 'Siren Reef Dock', shape: { kind: 'box', minX: 3, maxX: 6, minZ: 1, maxZ: 6 } },
     { id: 'od-area-siren-song', name: zh ? '塞壬歌声区' : 'Siren Song Waters', shape: { kind: 'circle', x: 15, z: -2, radius: 8 } },
@@ -1035,7 +1042,7 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN', edition: OdysseyEd
     'struct-cyclops-island': expanded ? buildCyclopsCove : buildCyclopsIsland,
     'struct-cyclops-boulder': buildCyclopsBoulder,
     'struct-aeolia': buildAeolia,
-    'struct-aeaea': buildAeaea,
+    'struct-aeaea': expanded ? buildCircePalace : buildAeaea,
     'struct-black-ship': buildBlackShip,
     'struct-underworld-gate': buildUnderworldGate,
     'struct-siren-reef': buildSirenReef,
@@ -1947,6 +1954,16 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
       g.act('od-m4-smoke-story', story(zh ? '望见故乡炊烟' : 'Smoke of Ithaca', zh ? '远方地平线隐约浮现故乡轮廓，黑船继续破浪驶向下一座岛屿。' : 'The distant coastline shimmers before the black ship carries on to Aeaea.')),
       g.delay('od-m4-sail-d', 4),
       g.act('od-m4-tp-aeaea', teleportPoint(E.odysseus, 36, -38, { includeParty: true })),
+      // Open the south side of either party formation. Two scouts step off
+      // the pier first; Hermes waits beside (not on) the grove walk target.
+      ...(edition === 'expanded' ? [g.acts('od-m4-landfall', [
+        teleportPoint(E.polites, 34, -34, { suppressAreaEvents: true }),
+        teleportPoint(E.perimedes, 38, -34, { suppressAreaEvents: true }),
+        teleportPoint(E.hermes, 39, -27, { suppressAreaEvents: true }),
+        { type: 'issue-command', entityId: E.hermes, command: { type: 'guard', target: { kind: 'waypoint', id: 'point:39,0.4,-27' } } },
+        teleportPoint(E.circe, 50, -35, { suppressAreaEvents: true }),
+        { type: 'issue-command', entityId: E.circe, command: { type: 'guard', target: { kind: 'waypoint', id: 'point:50,0.4,-35' } } },
+      ])] : []),
       m5,
     )
     void m4Sail
@@ -2791,7 +2808,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
       priority: 100,
       campaignId: ODYSSEY_CAMPAIGN_ID,
       castEntityIds: allCast,
-      areas: buildOdysseyAreas(locale),
+      areas: buildOdysseyAreas(locale, edition),
       processedEventIds: [],
       claimedEventIds: [],
       authoringVersion: 9,

@@ -276,7 +276,10 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     expect(expanded.plan).toEqual(plan)
     expect(expanded.world.entities.map(e => e.transform)).toEqual(classic.world.entities.map(e => e.transform))
     expect(expanded.world.hiddenTargets).toEqual(classic.world.hiddenTargets)
-    const staging = ['od-m1-hearth', 'od-m1-guard', 'od-m1-hold']
+    const staging = [
+      'od-m1-hearth', 'od-m1-guard', 'od-m1-hold',
+      ...Array.from({ length: 6 }, (_, i) => `od-m4-landfall-${i + 1}`),
+    ]
     const content = (asset: typeof classic) => asset.scenario!.graph.nodes
       .filter(node => !staging.includes(node.id)).map(node => ({ ...node, position: undefined }))
     expect(content(expanded)).toEqual(content(classic))
