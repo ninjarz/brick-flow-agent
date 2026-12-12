@@ -919,6 +919,7 @@ export const parseStoredScenarioAreas = (value: unknown): WorldScenarioArea[] =>
   if (!id) return []
   const name = typeof area.name === 'string' ? area.name.slice(0, 120) : id
   const shape = area.shape
+  const landing = isFiniteNumber(area.waypointY) ? { waypointY: area.waypointY } : {}
   if (shape.kind === 'structure') {
     const structureId = shortString(shape.structureId)
     if (!structureId) return []
@@ -933,6 +934,7 @@ export const parseStoredScenarioAreas = (value: unknown): WorldScenarioArea[] =>
     return [{
       id,
       name,
+      ...landing,
       shape: {
         kind: 'box', minX, maxX, minZ, maxZ,
         ...(isFiniteNumber(shape.minY) ? { minY: shape.minY } : {}),
@@ -942,7 +944,7 @@ export const parseStoredScenarioAreas = (value: unknown): WorldScenarioArea[] =>
   }
   if (shape.kind === 'circle') {
     if (!isFiniteNumber(shape.x) || !isFiniteNumber(shape.z) || !isFiniteNumber(shape.radius) || shape.radius <= 0) return []
-    return [{ id, name, shape: { kind: 'circle', x: shape.x, z: shape.z, radius: Math.min(200, shape.radius) } }]
+    return [{ id, name, ...landing, shape: { kind: 'circle', x: shape.x, z: shape.z, radius: Math.min(200, shape.radius) } }]
   }
   return []
 }).slice(0, 64)
@@ -1037,9 +1039,11 @@ export const remapScenarioAreas = (areas: WorldScenarioArea[], refs: ScenarioImp
     const structureId = refs.structure[shape.structureId]
     return structureId ? [{ ...area, shape: { ...shape, structureId } }] : []
   }
+  const landing = area.waypointY === undefined ? {} : { waypointY: area.waypointY + refs.offset.y }
   if (shape.kind === 'box') {
     return [{
       ...area,
+      ...landing,
       shape: {
         ...shape,
         minX: shape.minX + refs.offset.x,
@@ -1051,5 +1055,5 @@ export const remapScenarioAreas = (areas: WorldScenarioArea[], refs: ScenarioImp
       },
     }]
   }
-  return [{ ...area, shape: { ...shape, x: shape.x + refs.offset.x, z: shape.z + refs.offset.z } }]
+  return [{ ...area, ...landing, shape: { ...shape, x: shape.x + refs.offset.x, z: shape.z + refs.offset.z } }]
 })

@@ -47,7 +47,7 @@ describe('story scene authoring', () => {
     } else {
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
-        expect(expandedStory.areas).toEqual(expect.arrayContaining(classicStory.areas ?? []))
+        expect(expandedStory.areas).toEqual(expect.arrayContaining((classicStory.areas ?? []).map(area => expect.objectContaining(area))))
         // A new rescue branch may extend a decision and insert an action
         // at the cell; old entry, dialogue and outcome anchors must survive.
         for (const node of classicStory.nodes ?? []) {

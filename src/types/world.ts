@@ -448,6 +448,8 @@ export type WorldScenarioAiConfig = {
 export type WorldScenarioArea = {
   id: string
   name: string
+  /** Standing height at a box/circle's walk-to center; not a trigger boundary. */
+  waypointY?: number
   shape:
     | { kind: 'structure'; structureId: string; padding?: number }
     | { kind: 'box'; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }

@@ -7,6 +7,7 @@ import { createWorldObstacleIndex, getWorldGroundBounds, queryWorldObstacleBound
 import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
 import { parseStoredWorldState } from '../lib/worldEntity'
 import { getWorldStoryDelay, getWorldStoryEnding } from '../lib/worldStoryActions'
+import { parseStoredScenarioAreas, remapScenarioAreas } from '../lib/worldScenarioExtensions'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
@@ -158,6 +159,30 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     expect(areasZh).toHaveLength(15)
     expect(areasEn).toHaveLength(15)
     expect(buildJourneyWestAreas('zh-CN', 'classic')).toHaveLength(14)
+  })
+
+  it('grounds every expanded box and circle waypoint on its deck, independently of trigger bounds', () => {
+    const areas = buildJourneyWestAreas()
+    const classic = buildJourneyWestAreas('zh-CN', 'classic')
+    expect(classic.every(a => a.waypointY === undefined)).toBe(true)
+    const floors = createWorldObstacleIndex(plan.bricks).bounds
+    const parsed = parseStoredScenarioAreas(JSON.parse(JSON.stringify(areas)))
+    expect(parsed).toEqual(areas)
+    const lifted = remapScenarioAreas(parsed, {
+      entity: {}, brick: {}, scenario: {}, structure: {}, offset: { x: 7, y: 2, z: 11 },
+    })
+    for (const { id, shape, waypointY } of areas) {
+      if (shape.kind === 'structure') {
+        expect(waypointY).toBeUndefined()
+        continue
+      }
+      expect(shape).toEqual(classic.find(a => a.id === id)?.shape)
+      const x = shape.kind === 'box' ? (shape.minX + shape.maxX) / 2 : shape.x
+      const z = shape.kind === 'box' ? (shape.minZ + shape.maxZ) / 2 : shape.z
+      const deck = floors.find(b => b.minX <= x && b.maxX >= x && b.minZ <= z && b.maxZ >= z && b.minY === 0)
+      expect(deck?.maxY, id).toBeCloseTo(waypointY!)
+      expect(lifted.find(a => a.id === id)?.waypointY, id).toBeCloseTo(2 + waypointY!)
+    }
   })
 
   it('keeps every brick inside the expanded map bounds and above ground', () => {

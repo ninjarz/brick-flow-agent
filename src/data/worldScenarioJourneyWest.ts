@@ -320,6 +320,9 @@ export const buildJourneyWestAreas = (locale: Locale = 'zh-CN', edition: Journey
     { id: 'xy-area-west-road', name: zh ? '西去大道' : 'Great Road West', shape: { kind: 'structure', structureId: 'struct-west-road' } },
   ]
   if (edition === 'expanded') {
+    // Every 2D destination center sits on a single road or floor plate.
+    // A waypoint at y=0 asks the stair planner to walk underneath it.
+    for (const area of areas) if (area.shape.kind !== 'structure') area.waypointY = 0.4
     areas.push({ id: 'xy-area-moonwell', name: zh ? '照月井' : 'Moonwell Gallery', shape: { kind: 'structure', structureId: 'struct-xy-moonwell' } })
   }
   return areas

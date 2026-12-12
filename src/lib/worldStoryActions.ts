@@ -80,16 +80,17 @@ const resolveAreaMoveTarget = (
       targetName: area.name || structure.name,
     }
   }
+  const y = area.waypointY ?? 0
   if (area.shape.kind === 'box') {
     const cx = Number(((area.shape.minX + area.shape.maxX) / 2).toFixed(2))
     const cz = Number(((area.shape.minZ + area.shape.maxZ) / 2).toFixed(2))
     return {
-      target: { kind: 'waypoint', id: `point:${cx},0,${cz}` },
+      target: { kind: 'waypoint', id: `point:${cx},${y},${cz}` },
       targetName: area.name,
     }
   }
   return {
-    target: { kind: 'waypoint', id: `point:${Number(area.shape.x.toFixed(2))},0,${Number(area.shape.z.toFixed(2))}` },
+    target: { kind: 'waypoint', id: `point:${Number(area.shape.x.toFixed(2))},${y},${Number(area.shape.z.toFixed(2))}` },
     targetName: area.name,
   }
 }

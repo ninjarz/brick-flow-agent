@@ -340,7 +340,7 @@ describe('player-facing story actions', () => {
     const bananaArea = w.scenarios.flatMap(sc => sc.areas ?? []).find(area => area.id === 'xy-area-banana-gate-front')!
     expect(bananaArea.shape.kind).toBe('box')
     const box = bananaArea.shape as Extract<typeof bananaArea.shape, { kind: 'box' }>
-    const expectedPoint = `point:${Number(((box.minX + box.maxX) / 2).toFixed(2))},0,${Number(((box.minZ + box.maxZ) / 2).toFixed(2))}`
+    const expectedPoint = `point:${Number(((box.minX + box.maxX) / 2).toFixed(2))},0.4,${Number(((box.minZ + box.maxZ) / 2).toFixed(2))}`
     const m8Actions = actionsOf(w)
     expect(m8Actions.map(a => a.label)).toEqual(['一借芭蕉扇'])
     expect(m8Actions[0].command).toMatchObject({ type: 'move', target: { kind: 'waypoint', id: expectedPoint } })
@@ -411,30 +411,53 @@ describe('player-facing story actions', () => {
     // The door starts open for exploration and locks only after the abduction.
     const door = w.hiddenTargets.find(t => t.kind === 'brick')!
     expect(started.plan.bricks.some(b => b.id === door.id)).toBe(true)
-    w = clickAction(w, '黑松林遇妖')
+    // Reproduce the live player handoff at the north bend of the ridge.
+    // The fast-forward driver used to teleport both actors through this
+    // segment, masking a permanent path failure below the road at y=0.
+    const pine = w.scenarios.flatMap(sc => sc.areas ?? []).find(a => a.id === 'xy-area-black-pine')!
+    if (pine.shape.kind !== 'box') throw new Error('Missing Black Pine box')
+    const dx = pine.shape.minX - 19
+    const dz = pine.shape.minZ + 6
+    const bajie = byKey(w, 'xy-bajie')
+    w = { ...w, entities: w.entities.map(e => e.id === bajie.id
+      ? { ...e, transform: { ...e.transform, x: dx + 42.868, y: 0.4, z: dz - 3.843 } } : e) }
+    w = parseStoredWorldState(JSON.parse(JSON.stringify(w)), w.planId)!
+    const escort = actionsOf(w).find(a => a.label === '黑松林遇妖')!
+    expect(escort.command).toMatchObject({ type: 'move', target: { kind: 'waypoint', id: `point:${dx + 22.5},0.4,${dz}` } })
+    expect(escort.companionCommands).toEqual([{ entityId: byKey(w, 'xy-tang').id, command: escort.command }])
+    const legacy = JSON.parse(JSON.stringify(w)) as WorldState
+    for (const area of legacy.scenarios.flatMap(sc => sc.areas ?? [])) delete area.waypointY
+    expect(actionsOf(legacy).find(a => a.label === '黑松林遇妖')?.command)
+      .toMatchObject({ target: { id: `point:${dx + 22.5},0,${dz}` } })
+
+    // Issue both the actor and escort's actions as in the Story Dock,
+    // leaving NPCs active rather than injecting area-enter or talk events.
+    const playToNextChoice = (state: WorldState, label: string, nextLabel: string, maxSeconds = 58) => {
+      const action = actionsOf(state).find(a => a.label === label)!
+      let current = state
+      for (const { entityId, command } of [{ entityId: action.actorId, command: action.command }, ...(action.companionCommands ?? [])]) {
+        const issued = issueWorldEntityCommand(current, entityId, command, target =>
+          target.kind === 'structure' ? started.plan.structures!.some(s => s.id === target.id)
+            : target.kind === 'waypoint' ? target.id.startsWith('point:')
+              : target.kind === 'entity' && state.entities.some(e => e.id === target.id), 'replace')
+        expect(issued.ok).toBe(true)
+        current = { ...issued.world, paused: false }
+      }
+      for (let i = 0; i < maxSeconds / 0.16; i++) {
+        const step = stepWorldSimulation(current, started.plan.bricks, 0.16, started.plan.structures)
+        current = settle(step, step.elapsedSeconds)
+        if (actionsOf(current).some(a => a.label === nextLabel)) return current
+      }
+      throw new Error(`Failed to reach ${nextLabel} from ${label}`)
+    }
+    w = playToNextChoice(w, '黑松林遇妖', '绕到后洞照月井', 30)
+    expect(byKey(w, 'xy-bajie').transform.x).toBeLessThan(dx + 38)
     expect(w.hiddenTargets).not.toContainEqual(door)
     expect(actionsOf(w).map(a => a.label)).toEqual(['力克黄袍怪直救师父', '八戒败阵·小白龙劝请大圣', '绕到后洞照月井'])
 
     // The peaceful route is actionable only after arriving at the well. A
     // save between reading the reflection and speaking preserves the clue.
     {
-      // Unlike the fast-forward driver, leave other actors active: the
-      // guards must actually break pursuit before Bajie crosses the ridge.
-      const playToNextChoice = (state: WorldState, label: string, nextLabel: string) => {
-        const action = actionsOf(state).find(a => a.label === label)!
-        const issued = issueWorldEntityCommand(state, action.actorId, action.command, target =>
-          target.kind === 'structure'
-            ? started.plan.structures!.some(s => s.id === target.id)
-            : target.kind === 'entity' && state.entities.some(e => e.id === target.id), 'replace')
-        expect(issued.ok).toBe(true)
-        let current: WorldState = { ...issued.world, paused: false }
-        for (let i = 0; i < 360; i++) {
-          const step = stepWorldSimulation(current, started.plan.bricks, 0.16, started.plan.structures)
-          current = settle(step, step.elapsedSeconds)
-          if (actionsOf(current).some(a => a.label === nextLabel)) return current
-        }
-        throw new Error(`Failed to reach ${nextLabel} from ${label}`)
-      }
       const diverted = playToNextChoice(w, '绕到后洞照月井', '沿青灯走到照月井')
       expect(actionsOf(diverted).map(a => a.label)).toEqual(['沿青灯走到照月井'])
       const atWell = playToNextChoice(diverted, '沿青灯走到照月井', '唤出奎木狼真名')
