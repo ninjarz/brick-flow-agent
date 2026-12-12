@@ -4,6 +4,8 @@ import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
+import { parseStoredWorldState } from '../lib/worldEntity'
+import { getWorldStoryDelay, getWorldStoryEnding } from '../lib/worldStoryActions'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
@@ -412,10 +414,14 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = advanceStory(w, plan, tick(), ev('e-m7', tick(), 'area-enter', E.tang, 'xy-area-earth-god-temple'))
     expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-fan-needed')).toBe(true)
 
-    // m8: Wukong enters banana-gate-front -> 6s prep + 20s blow -> teleported to Xumi -> auto-triggers s4-1 (S1)!
+    // m8: The scripted setback lasts 2 + 8 seconds; save/load must keep the remaining time.
     w = advanceStory(w, plan, tick(), ev('e-m8', tick(), 'area-enter', E.wukong, 'xy-area-banana-gate-front'))
-    w = advanceStory(w, plan, tick(7))
-    w = advanceStory(w, plan, tick(21))
+    expect(getWorldStoryDelay(w.scenarios[0], w.elapsedSeconds)).toMatchObject({ remainingSeconds: 2 })
+    w = advanceStory(w, plan, tick(2))
+    w = advanceStory(w, plan, tick(3))
+    w = parseStoredWorldState(w, w.planId)!
+    expect(getWorldStoryDelay(w.scenarios[0], w.elapsedSeconds)).toEqual({ label: '罗刹女正展开芭蕉扇', remainingSeconds: 5 })
+    w = advanceStory(w, plan, tick(5))
     // s4-1 should have fired automatically on landing at Xumi, advancing to s4-2
     expect(w.scenarios.find((s) => s.id === 'xy-side-xumi')?.graphState?.tokens.some((tok) => tok.nodeId === 'xy-s4-2')).toBe(true)
 
@@ -512,6 +518,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     g = advanceStory(g, plan, 130, ev('g-fall-4', 130, 'downed', E.tang, E.tang))
     expect(g.scenarios.find((s) => s.id === 'xy-side-guard')?.outcomeId).toBe('xy-ending-halted')
     expect(g.scenarios.find((s) => s.id === 'xy-main-journey')?.haltedAtSeconds).toBe(130)
+    expect(getWorldStoryEnding(parseStoredWorldState(g, g.planId)!)?.outcomeId).toBe('xy-ending-halted')
   })
 
   it('enforces xy-bajie-horse mutexGroup and completes the full reconciliation + heavenly troops route to xy-ending-united', () => {

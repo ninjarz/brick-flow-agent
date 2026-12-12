@@ -880,6 +880,14 @@
 }
 
 .world-story-actions > span { color: #785f42; font-size: 11px; }
+.world-story-actions > [role="timer"] {
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: #f5e6ca;
+  color: #714416;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .world-story-actions > button {
   min-height: 34px;
   padding: 7px 11px;

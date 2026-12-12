@@ -1707,15 +1707,14 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       description: zh ? '寻女老妇现身山道：上前交谈识破，或再次挥棒击杀。' : 'The elderly woman appears: expose her by interacting, or strike her down.',
     })
     const m5 = g.wait('xy-m5', {
+      question: { label: zh ? '盘问老翁的红绳' : 'Ask about the red cord', value: talkTo(E.wukong, E.boneDemon) },
       unmask: {
         label: zh ? '逼出尸魔原形' : 'Unmask the Bone Demon',
-        value: healthBelow(E.boneDemon, 0.5, {
-          alternatives: [talkTo(E.wukong, E.boneDemon)],
-        }),
+        value: healthBelow(E.boneDemon, 0.5),
       },
     }, {
-      title: zh ? '三打·老翁现原形' : 'Third Strike · True Form Unveiled',
-      description: zh ? '老翁登场：与他交谈识破或将其血量打至一半以下，唤山神作证逼出白骨原形。' : 'Unmask the old man by interacting or dropping his health below 50%, summoning the Mountain Spirit as witness.',
+      title: zh ? '三打·一根红绳' : 'Third Strike · A Red Cord',
+      description: zh ? '问问老翁，村姑篮上的红绳为何系在他的手腕上。也可将其血量打至一半，唤山神作证。' : 'Ask why the cord from the maiden’s basket is on the old man’s wrist, or bring him to half health to call the Mountain Spirit as witness.',
     })
     const m6 = g.wait('xy-m6', {
       slain: { label: zh ? '击杀白骨夫人' : 'Defeat Lady White Bone', value: defeated(E.boneDemon) },
@@ -1737,7 +1736,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         }),
       },
     }, {
-      title: zh ? '一借·被扇五万里' : 'First Borrowing · Blown Away',
+      title: zh ? '一借·叩门' : 'First Borrowing · At the Gate',
       description: zh ? '由孙悟空南下前往翠云山芭蕉洞门前，向罗刹女借扇。' : 'Bring Sun Wukong south to Banana-Leaf Cave Gate to request the fan from Princess Iron Fan.',
     })
     const m9 = g.wait('xy-m9', {
@@ -1767,7 +1766,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         }),
       },
     }, {
-      title: zh ? '试扇·火势更旺' : 'Testing the False Fan',
+      title: zh ? '试扇·火焰山口' : 'Testing the Fan at the Pass',
       description: zh ? '持借来的芭蕉扇前往火焰墙前试扇。' : 'Take the borrowed fan to the Wall of Fire to test it.',
     })
     const m11 = g.wait('xy-m11', {
@@ -1838,12 +1837,16 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         show({ kind: 'entity', id: E.maiden }),
         { type: 'issue-command', entityId: E.maiden, command: { type: 'move', target: { kind: 'entity', id: E.tang } } },
       ]),
+      g.say('xy-m3-arrival', [
+        [E.maiden, zh ? '长老，山里没什么好东西，这篮斋饭您趁热吃。' : 'Elder, it’s a humble meal, but please eat while it’s warm.'],
+        [E.tang, zh ? '悟空，先问清来意。你看她为送斋，篮上的红绳都磨断了一股。' : 'Ask before you act, Wukong. She’s carried that basket so far a strand of its red cord has snapped.'],
+      ]),
       m3,
     )
 
     // m3 shared transition -> m4
     const m3Next = g.acts('xy-m3-next', [
-      hide({ kind: 'entity', id: E.maiden }, 4),
+      hide({ kind: 'entity', id: E.maiden }, 1),
       show({ kind: 'entity', id: E.oldwoman }),
       { type: 'issue-command', entityId: E.oldwoman, command: { type: 'move', target: { kind: 'entity', id: E.tang } } },
     ])
@@ -1858,6 +1861,10 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         reason: zh ? '悟空惊走献斋村姑' : 'Wukong frightened away the maiden',
       }),
       m3Next,
+      g.say('xy-m4-arrival', [
+        [E.oldwoman, zh ? '几位师父，可曾见我女儿？她提了篮饭出门，怎么还不回家？' : 'Have you seen my daughter? She left with a basket of food and hasn’t come home.'],
+        [E.wukong, zh ? '怪哉。篮子不见了，那根断了一股的红绳，倒缠上了你的拐杖。' : 'Strange. The basket is gone, yet the very same frayed cord is wound around your cane.'],
+      ]),
       m4,
     )
     g.chain(
@@ -1876,7 +1883,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
 
     // m4 shared transition -> m5
     const m4Next = g.acts('xy-m4-next', [
-      hide({ kind: 'entity', id: E.oldwoman }, 4),
+      hide({ kind: 'entity', id: E.oldwoman }, 1),
       teleportPoint(E.boneDemon, 46, 2),
       show({ kind: 'entity', id: E.boneDemon }),
       { type: 'issue-command', entityId: E.boneDemon, command: { type: 'move', target: { kind: 'entity', id: E.tang } } },
@@ -1892,6 +1899,9 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         reason: zh ? '悟空驱赶寻女老妇' : 'Wukong drove away the elderly woman',
       }),
       m4Next,
+      g.say('xy-m5-arrival', [
+        [E.bajie, zh ? '猴哥，又来个寻人的老头儿。咦，他腕上的红绳也断了一股！' : 'Another villager looking for his family, Monkey. Wait, the red cord on his wrist has a broken strand too!'],
+      ]),
       m5,
     )
     g.chain(
@@ -1908,13 +1918,27 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       m4Next[0],
     )
 
-    // m5 -> summon Mountain Spirit as witness -> Bone Demon reveals true form & turns red -> m6
+    // Both actions summon the witness. Give the non-combat approach its own port so
+    // the story dock can offer it alongside the health threshold.
+    const witness = g.acts('xy-m5-witness', [
+      teleportEntity(E.baihuSpirit, E.wukong),
+      show({ kind: 'entity', id: E.baihuSpirit }),
+    ])
+    g.chain(
+      g.port(m5, 'question'),
+      g.say('xy-m5-question', [
+        [E.wukong, zh ? '老丈，这红绳是从篮子上解下来的，还是从拐杖上解下来的？' : 'Tell me, old man, did you untie that cord from a basket or a cane?'],
+        [E.tang, zh ? '他一听“拐杖”便去摸手腕……悟空，为师也看见了。' : 'His hand went straight to his wrist when you said “cane”. I saw it too, Wukong.'],
+      ]),
+      g.act('xy-m5-question-trust', {
+        type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: 10,
+        reason: zh ? '悟空让师父亲眼看破红绳的破绽' : 'Wukong let his master see the trick with the cord for himself',
+      }),
+      witness[0],
+    )
     g.chain(
       g.port(m5, 'unmask'),
-      g.acts('xy-m5-witness', [
-        teleportEntity(E.baihuSpirit, E.wukong),
-        show({ kind: 'entity', id: E.baihuSpirit }),
-      ]),
+      witness,
       g.say('xy-m5-say', [
         [E.wukong, zh ? '本境山神在此作证，休教这尸魔再使解尸法逃走！' : 'Local Mountain Spirit, stand witness and bar this corpse-demon from slipping away!'],
         [E.baihuSpirit, zh ? '小神遵命，定护住四方不令妖邪遁走！' : 'At your command, Great Sage—she shall not escape!'],
@@ -1939,8 +1963,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         ),
       ]),
     )
-    // Hide mountain spirit after 4s in parallel so it never stalls the master's judgment
-    g.link(m6Shared, g.act('xy-m6-hide-spirit', hide({ kind: 'entity', id: E.baihuSpirit }, 4)))
+    g.link(m6Shared, g.act('xy-m6-hide-spirit', hide({ kind: 'entity', id: E.baihuSpirit }, 1)))
 
     const m6Choice = g.check('xy-m6-choice', {
       trust: {
@@ -1992,7 +2015,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         { type: 'join-party', entityId: E.whiteHorse, leaderId: E.bajie, partyName, status: 'active' },
         story(
           zh ? '贬书逐徒' : 'The Letter of Banishment',
-          zh ? '唐僧写下贬书逐走孙悟空，大圣含泪腾云回花果山。八戒暂领师徒西行，前路黑松林凶险暗伏。' : 'Banished by Master’s letter, Wukong returns to Flower-Fruit Mountain while Bajie leads the party toward Black Pine Forest.',
+          zh ? '悟空捧着贬书回了花果山。八戒接过缰绳：径往土地庙，少了猴哥恐怕过不了山；若穿黑松林，遇险还能问问白龙马。' : 'Wukong carries his banishment letter home. Bajie takes the reins. Without Monkey the shrine may be a dead end. If trouble finds you in Black Pine Forest, consult the White Horse.',
         ),
       ]),
       m7,
@@ -2036,7 +2059,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     )
     g.link(g.port(m7Check, 'else'), m8)
 
-    // m8 -> Iron Fan comes out, fights after 6s, after 20s blows Wukong to Xumi (triggers s4-1 via S1) -> m9
+    // The first borrowing is a scripted setback, not an open-ended duel.
     g.chain(
       g.port(m8, 'arrive'),
       g.act('xy-m8-out', teleportPoint(E.ironFan, 12, 13)),
@@ -2044,12 +2067,12 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.wukong, zh ? '嫂嫂！老孙护师父西行，特来借芭蕉扇扇灭火焰山，用毕立刻奉还！' : 'Sister-in-law! I escort my Master west—lend me your Banana Fan to quench Flaming Mountain, and I shall return it at once!'],
         [E.ironFan, zh ? '泼猴好大的胆子！你害我红孩儿骨肉分离，还敢上门借扇？吃我两剑！' : 'Audacious ape! You tore my Red Boy from me and dare ask for my fan? Taste my blades!'],
       ]),
-      g.delay('xy-m8-prep', 6),
+      g.delay('xy-m8-prep', 2, { title: zh ? '芭蕉洞前起了风' : 'A wind rises at the gate' }),
       g.acts('xy-m8-fight', [
         setFaction(E.ironFan, 'red'),
         { type: 'issue-command', entityId: E.ironFan, command: { type: 'attack', target: { kind: 'entity', id: E.wukong } } },
       ]),
-      g.delay('xy-m8-blow-delay', 20),
+      g.delay('xy-m8-blow-delay', 8, { title: zh ? '罗刹女正展开芭蕉扇' : 'Princess Iron Fan unfolds her fan' }),
       g.acts('xy-m8-blow', [
         // Do NOT set suppressAreaEvents: landing in Xumi triggers s4-1 (S1)
         teleportStructure(E.wukong, 'struct-xumi-mountain'),
@@ -2075,7 +2098,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         teleportPoint(E.ironFan, 12, 26),
         teleportPoint(E.wukong, 12, 26),
         { type: 'set-health', entityId: E.ironFan, mode: 'damage', value: 80 },
-        grantTangClue('xy-clue-false-fan', '罗刹女求饶交出一把芭蕉扇（实为越扇火越旺的假扇）。', 'Princess Iron Fan yielded a fan—secretly a counterfeit that feeds the flames.', ['芭蕉扇', '假扇']),
+        grantTangClue('xy-clue-false-fan', '罗刹女交出一把芭蕉扇。去火焰山口试试，能否扇灭山火？', 'Princess Iron Fan handed over a fan. Will it put out the flames at the pass?', ['芭蕉扇', '试扇']),
         // suppressAreaEvents avoids re-matching m9 on landing at gate front
         teleportPoint(E.wukong, 12, 13, { suppressAreaEvents: true }),
       ]),
@@ -2557,6 +2580,10 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
           conditions: { mode: 'all', conditions: [hasClue(E.tang, 'xy-clue-red-boy-story')] },
         }),
       },
+      press: {
+        label: zh ? '向玉面公主强索芭蕉扇' : 'Demand the fan from Jade',
+        value: talkTo(E.wukong, E.yumian),
+      },
       anger: {
         label: zh ? '兄弟反目' : 'Brothers clash',
         value: talkTo(E.wukong, E.bullKing, {
@@ -2565,15 +2592,14 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       },
     }, {
       title: zh ? '兄弟叙旧' : 'Old Sworn Brothers',
-      description: zh ? '与牛魔王交谈：可转告红孩儿已成善财童子的消息以化解宿怨。' : 'Speak with the Bull Demon King; sharing the news of Red Boy softens his grudge.',
+      description: zh ? '趁牛王还肯听，转告红孩儿的平安信；若当面逼问玉面公主，或沉默 20 秒，兄弟便要反目。' : 'Reassure the Bull King about Red Boy. If you pressure Jade or stay silent for 20 seconds, the brothers fall out.',
     })
     const s53 = g.wait('xy-s5-3', {
       banquet: {
-        label: zh ? '牛王赴碧波潭宴' : 'Bull King departs for banquet',
-        value: healthBelow(E.bullKing, 0.6, {
-          alternatives: [{ eventType: 'stage-timer', delaySeconds: 45 }],
-        }),
+        label: zh ? '与牛王过招' : 'Spar with the Bull King',
+        value: healthBelow(E.bullKing, 0.6),
       },
+      invitation: { label: zh ? '牛王赴碧波潭宴' : 'Bull King departs for banquet', value: afterSeconds(45) },
     }, {
       title: zh ? '牛王赴碧波潭宴' : 'Banquet at Bibo Pond',
       description: zh ? '与牛魔王交手将其血量压至 60% 以下（或僵持 45 秒），待他动身赴宴露破绽。' : 'Press the Bull King below 60% health (or hold out 45s) until he leaves for Bibo Pond.',
@@ -2584,7 +2610,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     ]
     const s54 = g.wait('xy-s5-4', {
       ambush: {
-        label: zh ? '假八戒半路夺扇' : 'False Bajie steals the fan',
+        label: zh ? '携扇回土地庙会合' : 'Bring the fan back to the shrine',
         value: enters(E.wukong, 'xy-area-earth-god-temple', {
           conditions: { mode: 'all', conditions: s54Cond },
           alternatives: [
@@ -2594,7 +2620,7 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         }),
       },
     }, {
-      title: zh ? '牛王化八戒夺扇' : 'The Bull King’s Trick',
+      title: zh ? '归途·土地庙' : 'Return to the Shrine',
       description: zh ? '带着真芭蕉扇返回火焰山土地庙与师父会合。' : 'Carry the true Banana Fan back to the Earth-God Shrine to meet Master.',
     })
     const s55 = g.wait('xy-s5-5', {
@@ -2619,21 +2645,21 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.act('xy-s5-1-show', show({ kind: 'entity', id: E.bullKing })),
       g.say('xy-s5-1-say', [
         [E.yumian, zh ? '大王，那毛脸雷公嘴的猴子打上门来了，快将他赶出去！' : 'My lord, that monkey has marched right to our door—drive him off!'],
-        [E.bullKing, zh ? '贤弟许久不见，今日登我摩云洞，有何贵干？' : 'Long time no see, sworn brother. What brings you to Cloud-Touching Cave?'],
+        [E.bullKing, zh ? '贤弟，我只问一句。你上回在南海，可见过我那孩儿？' : 'Brother, just tell me this. Did you see my boy when you last crossed the Southern Sea?'],
       ]),
       s52,
     )
 
-    // s5-2 branches converge into shared 3s delay -> turn red -> attack -> s5-3
-    const s52TurnRed = g.chain(
-      g.delay('xy-s5-2-delay', 3),
+    // s5-2: declining to answer has an explicit interaction as well as the idle fallback.
+    const duel = g.delay('xy-s5-2-delay', 3, { title: zh ? '牛王走下石阶' : 'The Bull King descends the steps' })
+    g.chain(
+      duel,
       g.acts('xy-s5-2-hostile', [
         setFaction(E.bullKing, 'red'),
         { type: 'issue-command', entityId: E.bullKing, command: { type: 'attack', target: { kind: 'entity', id: E.wukong } } },
       ]),
       s53,
     )
-    void s52TurnRed
     g.chain(
       g.port(s52, 'persuade'),
       g.say('xy-s5-2-persuade-say', [
@@ -2644,23 +2670,30 @@ const buildJourneyWestStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         grantTangClue('xy-clue-red-boy-peace', '牛魔王听闻红孩儿已成善财童子，心中宿怨大减。', 'Hearing Red Boy thrives as an enlightened attendant eased the Bull King’s resentment.', ['牛魔王', '红孩儿']),
         { type: 'adjust-relationship', fromId: E.bullKing, toId: E.wukong, hostilityDelta: -40, reason: zh ? '悟空转告红孩儿近况' : 'Wukong shared good news of Red Boy' },
       ]),
-      'xy-s5-2-delay',
+      duel,
     )
+    const anger = g.say('xy-s5-2-anger-say', [
+      [E.bullKing, zh ? '我问的是孩儿，你眼里却只有扇子。好，今日便不论兄弟了！' : 'I asked about my son. All you care for is the fan. So much for brotherhood!'],
+    ])
     g.chain(
-      g.port(s52, 'anger'),
-      g.say('xy-s5-2-anger-say', [
-        [E.bullKing, zh ? '少攀旧交！欺我妻儿还敢上门讨扇，吃老牛一棍！' : 'Spare me talk of brotherhood! You wronged my kin and dare demand our fan—take my staff!'],
+      g.port(s52, 'press'),
+      g.say('xy-s5-2-press-say', [
+        [E.wukong, zh ? '师父还在火里等着。公主，快叫你家大王把扇子拿来！' : 'My master waits in the heat. Princess, tell your king to fetch the fan!'],
+        [E.yumian, zh ? '大王，听听！他连你一句话也不肯答。' : 'You hear that, my lord? He won’t even answer you.'],
       ]),
-      'xy-s5-2-delay',
+      anger,
     )
+    g.chain(g.port(s52, 'anger'), anger, duel)
 
     // s5-3 (v1.3 exact order): neutral -> stop -> dialogue -> delay 3s -> hide -> teleport & heal -> grant bull-away -> s5-4
+    const cease = g.acts('xy-s5-3-cease', [
+      setFaction(E.bullKing, 'neutral'),
+      { type: 'issue-command', entityId: E.bullKing, command: { type: 'stop' } },
+    ])
+    g.link(g.port(s53, 'invitation'), cease[0])
     g.chain(
       g.port(s53, 'banquet'),
-      g.acts('xy-s5-3-cease', [
-        setFaction(E.bullKing, 'neutral'),
-        { type: 'issue-command', entityId: E.bullKing, command: { type: 'stop' } },
-      ]),
+      cease,
       g.say('xy-s5-3-say', [
         [E.bullKing, zh ? '且住！碧波潭老龙设宴相请，老牛先赴宴去，改日再与你分高下！' : 'Hold! The Dragon Lord of Bibo Pond awaits me at a banquet—we finish this later!'],
       ]),

@@ -6,6 +6,7 @@
  * Contains 12 top-level islands/buildings, 3 embedded mechanism sub-structures, 23 scenario areas,
  * and 16 waypoints with verified catalog brickIds & legal colors, zero overlap, and strict island isolation.
  */
+import { ArchitectureBuilder, slopeFacingRotation } from '../lib/brickArchitecture'
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
 import type { Locale } from '../lib/i18n'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
@@ -192,8 +193,8 @@ export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
     id: 'struct-ithaca-palace',
     nameZh: '伊萨卡王宫',
     nameEn: 'Palace of Ithaca',
-    descriptionZh: '八柱宏伟正厅、西侧弓台与东北橄榄树婚床寝宫，求婚者盘踞于此。',
-    descriptionEn: 'The pillared Great Hall, western bow dais, and Penelope’s olive-tree chamber.',
+    descriptionZh: '红瓦八柱正厅内，蓝边石道通向西侧弓台；东南拱门后是橄榄树婚床。',
+    descriptionEn: 'A red-roofed hall of eight columns, the western bow dais and Penelope’s olive-tree bed beyond the southeast arch.',
     bounds: { minX: 26, maxX: 58, minZ: 13, maxZ: 43 },
   },
   {
@@ -801,7 +802,69 @@ const buildIthacaShore = () => {
   return s.bricks
 }
 
-/** ⑫ 伊萨卡王宫: X[26,58] Z[13,43] (32x30). 12.0H grand palace gatehouse, 8-column bridged Great Hall & olive-tree bed. */
+/** The west-facing megaron has a low terracotta gable, not a pagoda-style roof.
+ * Each course recedes two studs. The solid 2×8 courses double as bearing
+ * surfaces for the next pair of slopes and as the exposed triangular pediments. */
+const buildIthacaHallRoof = (b: ArchitectureBuilder, beamY: number) => {
+  const roof = { tag: 'roof' } as const
+  for (const z of [15, 35]) {
+    for (const x of [28, 36, 44]) b.place('brick-2x8', 'blue', x, beamY, z, 0, roof)
+  }
+  const deckY = beamY + BRICK_H
+  b.spanningDeck(28, 52, 14, 38, deckY, 'white', roof)
+  const eaveY = deckY + 2 * PLATE_H
+  const tiers = 6
+  for (let tier = 0; tier < tiers; tier += 1) {
+    const y = eaveY + tier * BRICK_H
+    const north = 14 + 2 * tier
+    const south = 36 - 2 * tier
+    for (let x = 28; x < 52; x += 4) {
+      b.place('slope-2x4', 'red', x, y, north, slopeFacingRotation['-z'], roof)
+      b.place('slope-2x4', 'red', x, y, south, slopeFacingRotation['+z'], roof)
+    }
+    for (let z = north + 2; z < south; z += 2) {
+      // Symmetric blue-and-gold lozenge in the white gable at each end.
+      const distance = Math.abs(z + 1 - 26) + 2 * Math.abs(tier - 2)
+      const color = distance === 1 ? 'yellow' : distance === 3 ? 'blue' : 'white'
+      for (const x of [28, 36, 44]) b.place('brick-2x8', color, x, y, z, 0, roof)
+    }
+  }
+  // A single ridge ties both pitches together at their inward-facing studs.
+  const ridgeY = eaveY + tiers * BRICK_H
+  for (const x of [28, 36, 44]) b.place('plate-2x8', 'red', x, ridgeY, 25, 0, roof)
+  for (let x = 28; x < 52; x += 2) {
+    for (const z of [25, 26]) {
+      b.place('tile-1x2', x === 28 || x === 50 ? 'lego-297' : 'lego-320', x, ridgeY + PLATE_H, z, 0, roof)
+    }
+  }
+}
+
+/** The chamber's four-stud arch opens directly onto Eurycleia's aisle.
+ * The olive trunk is part of the bed frame, the telltale detail in chapter 14. */
+const buildIthacaChamber = (b: ArchitectureBuilder) => {
+  const wall = { thickness: 1, y0: PLATE_H, courses: 4, color: 'tan' } as const
+  b.wallSegment({ ...wall, axis: 'x', fixed: 34, from: 51, to: 57 })
+  b.wallSegment({
+    ...wall, axis: 'z', fixed: 51, from: 35, to: 42,
+    openings: [{ from: 36, to: 40, yStart: 0, yEnd: PLATE_H + wall.courses * BRICK_H }],
+  })
+  b.place('hogwarts-ldraw-92950', 'lego-19', 51, 5.2, 35, 1, { tag: 'wall' })
+  b.place('plate-1x6', 'blue', 51, 6.4, 35, 1, { tag: 'wall' })
+
+  const interior = { tag: 'interior' } as const
+  for (const z of [40, 41]) {
+    b.place('hogwarts-ldraw-30136', 'lego-70', 53, PLATE_H, z, 0, interior)
+    b.place('hogwarts-ldraw-30136', 'lego-70', 55, PLATE_H, z, 0, interior)
+    b.place('tile-1x2', 'lego-320', 53, 1.6, z, 0, interior)
+  }
+  b.place('tile-1x2', 'white', 55, 1.6, 40, 1, interior)
+  for (const y of [1.6, 2.8]) b.place('brick-1x2', 'brown', 56, y, 40, 1, interior)
+  b.place('plate-2x2', 'lego-28', 55, 4, 40, 0, interior)
+  b.place('plate-1x2', 'lego-330', 56, 4.4, 39, 1, interior)
+  b.place('plate-1x2', 'lego-330', 54, 4.4, 41, 0, interior)
+}
+
+/** ⑫ 伊萨卡王宫: X[26,58] Z[13,43]. The original island wall and gate still seal the shore. */
 const buildIthacaPalace = () => {
   const s = createBrickSink('palace')
   // Airtight 6-course (7.2H) N/S/E walls + West wall leaving 4-stud palace gate at X[26,28] Z[26,30]
@@ -824,29 +887,33 @@ const buildIthacaPalace = () => {
     s.place('cone-2x2', 'red', 26, 9.6, z, 0)
   }
 
-  // Great Hall stone paving (41539 + 3456 lego-71 + plate-4x6)
-  s.place('hogwarts-ldraw-41539', 'lego-71', 28, 0, 16, 0)
-  s.place('hogwarts-ldraw-41539', 'lego-71', 36, 0, 16, 0)
-  s.place('hogwarts-ldraw-3456', 'lego-71', 44, 0, 16, 1)
-  s.place('hogwarts-ldraw-41539', 'lego-71', 28, 0, 26, 0)
-  s.place('hogwarts-ldraw-41539', 'lego-71', 36, 0, 26, 0)
-  s.place('plate-4x6', 'gray', 44, 0, 30, 0)
-
-  // 8 Greek Great Hall columns 2453b crowned by continuous stone architrave beams (7.2H, clear of suitors & axe line!)
-  for (const x of [30, 36, 42, 48]) {
-    s.place('hogwarts-ldraw-2453b', 'lego-19', x, PLATE_H, 16, 0)
-    s.place('hogwarts-ldraw-2453b', 'lego-19', x, PLATE_H, 33, 0)
-  }
-  for (const z of [16, 32]) {
-    s.place('plate-2x8', 'tan', 30, 6.4, z, 0)
-    s.place('plate-2x8', 'tan', 41, 6.4, z, 0)
-    s.place('plate-2x6', 'tan', 36, 6.8, z, 0)
+  const b = new ArchitectureBuilder('od-megaron')
+  // A continuous stone floor, including under the separately toggled contest
+  // mechanism. The borders point from the gate to the western dais (0.8H).
+  b.plateFloor(28, 57, 14, 24, 0, 'tan')
+  b.plateFloor(28, 57, 24, 25, 0, 'blue')
+  b.plateFloor(28, 57, 25, 29, 0, 'white')
+  b.plateFloor(28, 57, 29, 30, 0, 'blue')
+  b.plateFloor(28, 57, 30, 42, 0, 'tan')
+  for (const x of [29, 31]) {
+    for (const z of [24, 26]) {
+      b.place('hogwarts-ldraw-3068b', 'lego-320', x, PLATE_H, z, 0, { tag: 'interior' })
+    }
   }
 
-  // Penelope's olive-tree bridal bed in SE chamber corner X[54,56] Z[40,41] (clear of (54,38))
-  s.place('hogwarts-ldraw-30136', 'lego-70', 54, 0, 40, 0)
-  s.place('slope-1x2', 'lego-330', 54, 1.2, 40, 0)
-  return s.bricks
+  // The two colonnades frame the original suitors, leaving the nurse's passage
+  // between x=44 and x=48 and Melanthius's position at (36,18) unobstructed.
+  const courses = 7
+  const capitalY = PLATE_H + courses * BRICK_H
+  for (const z of [15, 35]) {
+    for (const x of [30, 36, 42, 48]) {
+      b.pillar({ x, z, y0: PLATE_H, courses, round: true, color: 'tan', baseColor: 'white', capitalColor: 'white' })
+      b.place('plate-2x4', 'white', x - 1, capitalY, z, 0, { tag: 'pillar' })
+    }
+  }
+  buildIthacaChamber(b)
+  buildIthacaHallRoof(b, capitalY + PLATE_H)
+  return { bricks: [...s.bricks, ...b.bricks], roofBrickIds: b.getRoofBrickIds() }
 }
 
 /** ⑫a 十二把斧射道 (mechanism inside ⑫, initially hidden): X[34,48] Z[26,28] (14x2), 100% integer-stud aligned! */
@@ -891,7 +958,7 @@ const buildOdysseySeaMarkersAndGateJambs = () => {
 export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
   const zh = locale === 'zh-CN'
 
-  const builders: Record<OdysseyStructureId, () => PlacedBrick[]> = {
+  const builders: Record<OdysseyStructureId, () => PlacedBrick[] | { bricks: PlacedBrick[]; roofBrickIds: string[] }> = {
     'struct-troy-shore': buildTroyShore,
     'struct-cyclops-island': buildCyclopsIsland,
     'struct-cyclops-boulder': buildCyclopsBoulder,
@@ -914,7 +981,8 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
   const steps: BuildStep[] = []
 
   for (const spec of ODYSSEY_STRUCTURE_SPECS) {
-    const pieceList = builders[spec.id]()
+    const built = builders[spec.id]()
+    const pieceList = Array.isArray(built) ? built : built.bricks
     const brickIds = pieceList.map((brick) => brick.id)
     allBricks.push(...pieceList)
     structures.push({
@@ -922,6 +990,7 @@ export const buildOdysseyMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
       name: zh ? spec.nameZh : spec.nameEn,
       description: zh ? spec.descriptionZh : spec.descriptionEn,
       brickIds,
+      ...(!Array.isArray(built) && { roofBrickIds: built.roofBrickIds }),
     })
     steps.push({
       id: `step-${spec.id}`,

@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { brickById } from './basicBricks'
+import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
-import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
+import { createBuildGraph, getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
@@ -196,6 +197,40 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
         throw new Error(`3D brick overlap between ${a.id} (${a.brickId}) and ${c.id} (${c.brickId}): ${ox.toFixed(2)}x${oy.toFixed(2)}x${oz.toFixed(2)}`)
       }
     }
+  })
+
+  it('ties the full Ithaca roof to eight column capitals, independently of the contest mechanism', () => {
+    const palace = plan.structures!.find((s) => s.id === 'struct-ithaca-palace')!
+    const members = new Set(palace.brickIds)
+    const roof = new Set(palace.roofBrickIds)
+    const graph = createBuildGraph(plan.bricks.filter((brick) => members.has(brick.id)))
+    const capitals = new Set<string>()
+    const covered = new Set<string>()
+    for (const id of roof) {
+      expect(graph.groundedIds.has(id), id).toBe(true)
+      for (const neighbor of graph.attachmentEdges.get(id) ?? []) {
+        if (!roof.has(neighbor)) capitals.add(neighbor)
+      }
+      const b = graph.boundsById.get(id)!
+      for (let x = Math.round(b.minX); x < Math.round(b.maxX); x += 1) {
+        for (let z = Math.round(b.minZ); z < Math.round(b.maxZ); z += 1) covered.add(`${x},${z}`)
+      }
+    }
+    expect(capitals.size).toBe(8)
+    for (let x = 28; x < 52; x += 1) {
+      for (let z = 14; z < 38; z += 1) expect(covered.has(`${x},${z}`)).toBe(true)
+    }
+  })
+
+  it('keeps the disguised hero’s route open from the nurse to Penelope and back to the dais after the contest appears', () => {
+    const contest = new Set(plan.structures!.find((s) => s.id === 'struct-axe-line')!.brickIds)
+    const before = plan.bricks.filter((brick) => !contest.has(brick.id))
+    const nurse = { x: 46, z: 33 }
+    const chamber = { x: 54, z: 38 }
+    const dais = { x: 31, z: 26 }
+    expect(canWalkWithinMap(before, ODYSSEY_WAYPOINTS.ithacaHall, nurse, 'wanderer-beggar')).toBe(true)
+    expect(canWalkWithinMap(before, nurse, chamber, 'wanderer-beggar')).toBe(true)
+    expect(canWalkWithinMap(plan.bricks, chamber, dais, 'wanderer-beggar')).toBe(true)
   })
 
   it('keeps all 17 waypoints standable, enforces strict island walking isolation, and tests Cyclops boulder & Ithaca gate connectivity', () => {
@@ -470,6 +505,20 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     expect(loaded!.world.scenarios).toHaveLength(5)
     expect(loaded!.world.hiddenTargets).toHaveLength(5)
     expect(loaded!.plan.structures).toHaveLength(15)
+
+    // Exercise remapped ids, not just the authored plan. Only roof pieces
+    // should disappear, leaving the floor and contest mechanism playable.
+    const { plan, world } = loaded!
+    const source = zhAsset!.plan.structures!.find((s) => s.id === 'struct-ithaca-palace')!
+    const palace = plan.structures!.find((s) => s.name === source.name)!
+    expect(palace.roofBrickIds).toHaveLength(source.roofBrickIds!.length)
+    expect(palace.roofBrickIds!.every((id) => palace.brickIds.includes(id))).toBe(true)
+    const hero = world.entities.find((entity) => entity.controller === 'player')!
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, world)).toEqual([])
+    const nurse = world.entities.find((entity) => entity.autonomy.decisionKey === E.eurycleia)!
+    const inside = { ...world, entities: [{ ...hero, transform: nurse.transform }] }
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside)).toEqual(palace.roofBrickIds)
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside, hero.id)).toEqual([])
   })
 
   it('spawns all 37 characters on standable points with exact 12 essential flags and passes validateWorldScenario with 0 issues', () => {

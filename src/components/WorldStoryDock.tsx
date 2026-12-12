@@ -1,5 +1,4 @@
-import { orderWorldScenariosForEvaluation } from '../lib/worldScenarioScheduler'
-import { getWorldStoryActions, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
+import { getWorldStoryActions, getWorldStoryDelay, getWorldStoryEnding, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
 import { graphActiveDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
 import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, TrendingUp, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
@@ -30,7 +29,7 @@ import type { TavernDirectorEntry, TavernDirectorStreamPreview } from '../lib/wo
 import type { TavernActivityKind, TavernActivityResult } from '../lib/worldTavernActivities'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 import type { WorldDirectorTurn, WorldState } from '../types/world'
-import { isScenarioFinished, scenarioOutcomeCause } from '../lib/worldScenarioObjectives'
+import { scenarioOutcomeCause } from '../lib/worldScenarioObjectives'
 import { getPlayerControlledWorldEntities } from '../lib/worldSettings'
 
 type WorldStoryDockProps = {
@@ -413,9 +412,8 @@ export const WorldStoryDock = ({
   const isScenarioPlaying = world.scenarios.some(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
   ))
-  const primaryStory = orderWorldScenariosForEvaluation(world.scenarios)[0]?.scenario
-  const storyFinished = primaryStory?.enabled !== false && primaryStory !== undefined && isScenarioFinished(primaryStory)
-  const outcomeCause = primaryStory ? scenarioOutcomeCause(primaryStory) : undefined
+  const ending = getWorldStoryEnding(world)
+  const outcomeCause = ending ? scenarioOutcomeCause(ending) : undefined
   const defeatedActor = outcomeCause?.trigger?.eventType === 'defeated'
     ? world.entities.find(entity => entity.id === outcomeCause.trigger?.targetId)
     : undefined
@@ -428,11 +426,14 @@ export const WorldStoryDock = ({
     .find((entry) => Boolean(entry.active))
   const dialogueScenario = dialogueEntry?.scenario
   const dialogueLines = dialogueEntry?.active?.generatedDialogue ?? []
-  const pendingScenario = world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
+  const pendingScenario = !dialogueScenario && world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'ai' || token.status === 'delay'),
   ))
-  const pendingTimer = storyActions.length === 0 && !dialogueScenario && !pendingScenario
-    ? getWorldStoryPendingTimer(world)
+  const pendingDelay = pendingScenario && !graphPendingAi(pendingScenario)
+    ? getWorldStoryDelay(pendingScenario, world.elapsedSeconds)
+    : undefined
+  const pendingTimer = !dialogueScenario && !pendingScenario
+    ? getWorldStoryPendingTimer(world, storyActions)
     : undefined
   const dialogueIndex = dialogueEntry?.active?.lineIndex ?? 0
   const [actionError, setActionError] = useState('')
@@ -1174,7 +1175,7 @@ export const WorldStoryDock = ({
             </div>
           )}
 
-          {Boolean(storyFinished) && <section className="world-story-outcome" role="status">
+          {ending && <section className="world-story-outcome" role="status">
             <div className="world-story-outcome-summary">
               <strong>{outcomeTitle ?? (locale === 'zh-CN' ? '本章完成' : 'Chapter complete')}</strong>
               {recoveredActor && <span>{locale === 'zh-CN' ? `${recoveredActor.name}已复活` : `${recoveredActor.name} has been revived`}</span>}
@@ -1182,12 +1183,15 @@ export const WorldStoryDock = ({
             {onRestartStory && <button type="button" disabled={isDirectorThinking || isScenarioPlaying} onClick={onRestartStory}><RefreshCw size={12} />{locale === 'zh-CN' ? '重新挑战' : 'Play again'}</button>}
           </section>}
           {(storyActions.length > 0 || dialogueScenario || pendingScenario || pendingTimer) && <section className="world-story-actions" aria-label={locale === 'zh-CN' ? '当前可做' : 'Available actions'}>
-            {pendingScenario && <span role="status">{graphPendingAi(pendingScenario)
+            {pendingScenario && !pendingDelay && <span role="status">{graphPendingAi(pendingScenario)
               ? (locale === 'zh-CN' ? '正在构思回应…' : 'Preparing a response…')
               : (locale === 'zh-CN' ? '剧情行动执行中…' : 'Story actions are playing…')}</span>}
-            {pendingTimer && <span role="status">{locale === 'zh-CN'
-              ? `${pendingTimer.label}（约 ${pendingTimer.remainingSeconds} 秒后触发）…`
-              : `${pendingTimer.label} (in ~${pendingTimer.remainingSeconds}s)…`}</span>}
+            {pendingDelay && <span role="timer">
+              {pendingDelay.label ?? (locale === 'zh-CN' ? '剧情进行中' : 'Story in progress')} · {pendingDelay.remainingSeconds}s
+            </span>}
+            {pendingTimer && <span role="timer">{locale === 'zh-CN'
+              ? `${pendingTimer.remainingSeconds} 秒后 · ${pendingTimer.label}`
+              : `${pendingTimer.label} in ${pendingTimer.remainingSeconds}s`}</span>}
             {dialogueScenario && <>
               <span>{locale === 'zh-CN' ? `对话 ${dialogueIndex + 1}/${dialogueLines.length}` : `Dialogue ${dialogueIndex + 1}/${dialogueLines.length}`}</span>
               <button type="button" onClick={() => { shouldAutoScrollRef.current = true; onAdvanceDialogue(dialogueScenario.id) }}>

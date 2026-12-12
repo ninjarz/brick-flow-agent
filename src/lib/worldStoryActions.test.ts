@@ -17,7 +17,7 @@ import {
   resolveWorldSettings,
   saveWorldSettings,
 } from './worldSettings'
-import { getWorldStoryActions, getWorldStoryPendingTimer } from './worldStoryActions'
+import { getWorldStoryActions, getWorldStoryEnding, getWorldStoryPendingTimer } from './worldStoryActions'
 
 /** Reusable driver that advances any flagship scenario strictly via getWorldStoryActions & getWorldStoryPendingTimer. */
 const createOneClickStoryDriver = (assetId: string) => {
@@ -291,7 +291,7 @@ describe('player-facing story actions', () => {
   })
 
   it('plays Journey to the West continuously from Ancient Temple to xy-ending-root-extinguished using only one-click story actions', () => {
-    const { started, mainScenarioId, settle, actionsOf, clickAction } = createOneClickStoryDriver('scenario-journey-west-flaming-mountain')
+    const { started, mainScenarioId, settle, actionsOf, clickAction, waitTimer } = createOneClickStoryDriver('scenario-journey-west-flaming-mountain')
     let w = settle(started.world, 0)
     const byKey = (key: string) => w.entities.find(e => e.autonomy.decisionKey === key)!
 
@@ -315,10 +315,16 @@ describe('player-facing story actions', () => {
     expect(actionsOf(w).map(a => a.label)).toEqual(['火眼揭穿老妇', '二棒打死老妇'])
     w = clickAction(w, '火眼揭穿老妇')
 
-    // m5: health-threshold on old man produces an attack action -> drops HP to 50% -> unmasks Bone Demon
-    expect(actionsOf(w).map(a => a.label)).toEqual(['逼出尸魔原形'])
-    expect(actionsOf(w)[0].command.type).toBe('attack')
-    w = clickAction(w, '逼出尸魔原形')
+    // The third disguise now offers both approaches. Only showing Master the evidence earns trust.
+    expect(actionsOf(w).map(a => [a.label, a.command.type])).toEqual([['盘问老翁的红绳', 'interact'], ['逼出尸魔原形', 'attack']])
+    const tang = byKey('xy-tang').id
+    const monkey = byKey('xy-wukong').id
+    const trust = (state: WorldState) => state.narrative.relationshipsByEntityId[tang][monkey].trust
+    const forced = clickAction(w, '逼出尸魔原形')
+    w = clickAction(w, '盘问老翁的红绳')
+    expect(trust(forced)).toEqual(expect.any(Number))
+    expect(trust(w)).toBe((trust(forced) ?? 0) + 10)
+    expect(actionsOf(forced).map(a => a.label)).toEqual(['击杀白骨夫人'])
 
     // m6: defeat Bone Demon -> trust intact -> m7
     expect(actionsOf(w).map(a => a.label)).toEqual(['击杀白骨夫人'])
@@ -351,19 +357,27 @@ describe('player-facing story actions', () => {
     // s5-1 -> s5-2 (share Red Boy news -> xy-clue-red-boy-peace!) -> s5-3 (press Bull King below 60% -> departs for banquet)
     expect(actionsOf(w).map(a => a.label)).toEqual(['访摩云洞'])
     w = clickAction(w, '访摩云洞')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['转告红孩儿近况'])
+    w = parseStoredWorldState(w, w.planId)!
+    expect(actionsOf(w).map(a => a.label)).toEqual(['转告红孩儿近况', '向玉面公主强索芭蕉扇'])
+    expect(getWorldStoryPendingTimer(w, actionsOf(w))).toMatchObject({ label: '兄弟反目', remainingSeconds: 20 })
+    const pressed = clickAction(w, '向玉面公主强索芭蕉扇')
+    expect(pressed.elapsedSeconds - w.elapsedSeconds).toBeLessThan(20)
+    expect(pressed.narrative.cluesByEntityId[tang]?.some(clue => clue.id === 'xy-clue-red-boy-peace')).toBe(false)
+    expect(actionsOf(pressed).map(a => a.label)).toEqual(['与牛王过招'])
+    const invited = waitTimer(pressed, '牛王赴碧波潭宴')
+    expect(actionsOf(invited).map(a => a.label)).toEqual(['化身牛王智取真扇'])
     w = clickAction(w, '转告红孩儿近况')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['牛王赴碧波潭宴'])
+    expect(actionsOf(w).map(a => a.label)).toEqual(['与牛王过招'])
     expect(actionsOf(w)[0].command.type).toBe('attack')
-    w = clickAction(w, '牛王赴碧波潭宴')
+    w = clickAction(w, '与牛王过招')
 
     // m11: Disguise as Bull King at Banana Gate to claim true fan
     expect(actionsOf(w).map(a => a.label)).toEqual(['化身牛王智取真扇'])
     w = clickAction(w, '化身牛王智取真扇')
 
     // s5-4: Return to Earth-God Shrine -> False Bajie ambush -> s5-5: subdue Bull King below 20% -> xy-bull-redeemed!
-    expect(actionsOf(w).map(a => a.label)).toEqual(['假八戒半路夺扇'])
-    w = clickAction(w, '假八戒半路夺扇')
+    expect(actionsOf(w).map(a => a.label)).toEqual(['携扇回土地庙会合'])
+    w = clickAction(w, '携扇回土地庙会合')
     expect(actionsOf(w).map(a => a.label)).toEqual(['降伏牛魔王'])
     expect(actionsOf(w)[0].command.type).toBe('attack')
     w = clickAction(w, '降伏牛魔王')
@@ -372,6 +386,7 @@ describe('player-facing story actions', () => {
     expect(actionsOf(w).map(a => a.label)).toEqual(['三扇熄火过山'])
     w = clickAction(w, '三扇熄火过山')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.outcomeId).toBe('xy-ending-root-extinguished')
+    expect(getWorldStoryEnding(w)?.outcomeId).toBe('xy-ending-root-extinguished')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.graphState?.ended).toBe(true)
   })
 
@@ -411,6 +426,8 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '八戒败阵·小白龙劝请大圣')
     expect(byKey(w, 'xy-white-horse').definitionId).toBe('dragon')
     expect(actionsOf(w).map(a => a.label)).toEqual(['重创黄袍怪救出师父', '腾云赴花果山'])
+    expect(getWorldStoryPendingTimer(w)?.nodeId).toBe('xy-s2-2-horse-revert-wait')
+    expect(getWorldStoryPendingTimer(w, actionsOf(w))).toBeUndefined()
 
     w = clickAction(w, '腾云赴花果山')
     expect(actionsOf(w).map(a => a.label)).toEqual(['重创黄袍怪救出师父', '义激美猴王'])
@@ -425,6 +442,7 @@ describe('player-facing story actions', () => {
 
     w = clickAction(w, '师徒和好')
     expect(findLine(w, 'xy-s3-1')?.outcomeId).toBe('xy-return-reconciled')
+    expect(getWorldStoryEnding(w)).toBeUndefined()
     expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙'])
 
     // Continue through Flaming Mountain taking the anger/Heavenly Troops route (xy-bull-subdued -> xy-ending-united)
@@ -434,9 +452,9 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '火焰墙前试扇')
     w = clickAction(w, '访摩云洞')
     w = waitTimer(w, '兄弟反目')
-    w = clickAction(w, '牛王赴碧波潭宴')
+    w = clickAction(w, '与牛王过招')
     w = clickAction(w, '化身牛王智取真扇')
-    w = clickAction(w, '假八戒半路夺扇')
+    w = clickAction(w, '携扇回土地庙会合')
     w = clickAction(w, '降伏牛魔王')
     expect(findLine(w, 'xy-s5-1')?.outcomeId).toBe('xy-bull-subdued')
     expect(actionsOf(w).map(a => a.label)).toEqual(['三扇熄火过山'])

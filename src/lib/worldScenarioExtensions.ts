@@ -340,6 +340,11 @@ export const isWorldScenarioHalted = (scenario: Pick<WorldScenarioRuntime, 'halt
   scenario.haltedAtSeconds !== undefined
 )
 
+// Compare the full persisted reason rather than splitting it: imported ids may contain ':'.
+export const campaignHaltReason = (scenarioId: string, outcomeId: string) => (
+  `campaign:${scenarioId}:${outcomeId}`.slice(0, 180)
+)
+
 /**
  * R3 / R8: the first locked outcome wins; `haltCampaign` stops every other storyline in the
  * same campaign that has not locked its own outcome. Halting is terminal.
@@ -364,7 +369,7 @@ export const applyScenarioEffects = (
             && scenario.campaignId === campaignId
             && !scenario.outcomeLocked
             && !isWorldScenarioHalted(scenario)
-          ) ? haltScenario(scenario, nowSeconds, `campaign:${effect.scenarioId}:${effect.outcomeId}`) : scenario)
+          ) ? haltScenario(scenario, nowSeconds, campaignHaltReason(effect.scenarioId, effect.outcomeId)) : scenario)
         }
       }
       continue
