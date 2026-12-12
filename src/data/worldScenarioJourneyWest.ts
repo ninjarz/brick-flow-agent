@@ -44,7 +44,10 @@ import type {
   WorldState,
 } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
+import { buildFirePassVerge, buildVolcanicRidge } from './journeyWestFirePass'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
+
+export { JOURNEY_WEST_FIRE_ROUTE } from './journeyWestFirePass'
 
 const BRICK_H = 1.2
 const PLATE_H = 0.4
@@ -236,7 +239,18 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
   ...classicStructureSpecs.map(spec => {
     if (spec.id === 'struct-flaming-mountain-north') {
       // Keep the barrier sealed to the new north edge; no way around the quest gate.
-      return { ...spec, bounds: { ...spec.bounds, minZ: JOURNEY_WEST_MAP_BOUNDS.minZ } }
+      return {
+        ...spec, bounds: { ...spec.bounds, minZ: JOURNEY_WEST_MAP_BOUNDS.minZ },
+        descriptionZh: '土地庙西门外，循石阶登上望火台。北峰裂成两齿，赤红岩浆在峰间翻涌。',
+        descriptionEn: 'Climb the steps outside the shrine’s west arch for a view into the glowing crater between the twin teeth of the north peak.',
+      }
+    }
+    if (spec.id === 'struct-flaming-mountain-south') {
+      return {
+        ...spec,
+        descriptionZh: '南麓的玄岩层层向山口倾斜。待火墙熄灭，穿过峡道，便能看见甘霖泉畔的青松。',
+        descriptionEn: 'The southern basalt folds toward the pass. Once the flames die, follow the cutting to the lone pine at First Rain Spring.',
+      }
     }
     if (spec.id === 'struct-ancient-temple') {
       return {
@@ -1253,8 +1267,8 @@ const buildMoyunCave = () => {
   return s.bricks
 }
 
-/** ⑧a / ⑧b 火焰山北段 & 南段: grand 14.4H terraced volcanic ridge, ZERO slope overhangs, ZERO gaps. */
-const buildFlamingMountainRidge = (key: string, z0: number, z1: number) => {
+/** ⑧a / ⑧b 火焰山北段 & 南段: shared sealed core; expanded swaps the cap above it. */
+const buildFlamingMountainRidge = (key: string, z0: number, z1: number, expanded: boolean) => {
   const s = createBrickSink(key)
   // Tier 1 (y = 0..7.2, full 12-stud width X[-14,-2]):
   // Core 4-stud-wide staggered red/orange volcanic spine X[-10,-6]
@@ -1279,6 +1293,8 @@ const buildFlamingMountainRidge = (key: string, z0: number, z1: number) => {
   // Tier 2 (y = 7.2..10.8): Core spine rises 3 more layers (X[-10,-6]) flanked cleanly by 6082 rock panels!
   s.wallZ2(-10, z0 + 2, z1 - 2, 7.2, 3, (z, layer, len) => flame2(z, layer + 2, len))
   s.wallZ2(-8, z0 + 2, z1 - 2, 7.2, 3, (z, layer, len) => flame2(z + 1, layer + 3, len))
+
+  if (expanded) return buildVolcanicRidge(s.bricks, z1 < 0)
 
   // Tier 3 (y = 10.8..14.4): Centered 2x2 volcanic peaks & cones seated 100% on flat brick tops (ZERO slope collisions!)
   for (let z = z0 + 2; z + 2 <= z1 - 2; z += 4) {
@@ -1691,8 +1707,8 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
     'struct-earth-god-temple': buildEarthGodTemple,
     'struct-banana-cave': buildBananaCave,
     'struct-moyun-cave': buildMoyunCave,
-    'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6),
-    'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, bounds.maxZ),
+    'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6, expanded),
+    'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, bounds.maxZ, expanded),
     'struct-fire-wall': buildFireWall,
     'struct-xumi-mountain': buildXumiMountain,
     'struct-west-road': buildWestRoad,
@@ -1731,7 +1747,7 @@ export const buildJourneyWestMapPlan = (locale: Locale = 'zh-CN', edition: Journ
   }
 
   const roadBricks = buildRoadsAndLandmarks(expanded)
-  if (expanded) roadBricks.push(...buildTempleGardens())
+  if (expanded) roadBricks.push(...buildTempleGardens(), ...buildFirePassVerge())
   allBricks.push(...roadBricks)
   steps.push({
     id: 'step-xy-roads',
@@ -2657,7 +2673,17 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         [E.wukong, zh ? '一扇熄火，二扇生风，三扇下雨——火焰山通了！' : 'One wave quenches the blaze, two raise the wind, three summon rain—Flaming Mountain is open!'],
         [E.tang, zh ? '善哉善哉，多亏悟空与众徒弟齐心协力，咱们踏上西去大道吧！' : 'Praise be—thanks to Wukong and all my disciples, the road west lies clear!'],
       ]),
-      g.act('xy-m12-march', { type: 'issue-command', entityId: E.tang, command: { type: 'move', target: { kind: 'structure', id: 'struct-west-road' } } }),
+      // The structure centroid is at ground level, below the road plate.
+      // Keep its X/Z, but target the walkable deck after crossing the breach.
+      g.act('xy-m12-march', {
+        type: 'issue-command', entityId: E.tang,
+        command: {
+          type: 'move',
+          target: edition === 'expanded'
+            ? { kind: 'waypoint', id: 'point:-35,0.4,5' }
+            : { kind: 'structure', id: 'struct-west-road' },
+        },
+      }),
       m12Check,
     )
 
