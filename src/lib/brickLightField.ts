@@ -11,7 +11,32 @@ const padding = 2
 const maxAxis = 256
 const maxCells = 1024 * 1024
 
-export const bakeBrickLightField = (bounds: BrickBounds[], directional: boolean) => {
+// Blend neighbouring probes once when the model geometry changes, not once
+// per shaded pixel. Same texture shape and same single GPU sample as before.
+const softenProbes = (data: Uint8Array, width: number, depth: number, height: number) => {
+  const scratch = new Uint8Array(data.length)
+  const layer = width * depth
+  const pass = (input: Uint8Array, output: Uint8Array, stride: number, axis: 0 | 1 | 2) => {
+    const limit = (axis === 0 ? width : axis === 1 ? depth : height) - 1
+    const offset = stride * 2
+    for (let y = 0; y < height; y++) for (let z = 0; z < depth; z++) {
+      let i = (y * layer + z * width) * 2
+      for (let x = 0; x < width; x++, i += 2) {
+        const coordinate = axis === 0 ? x : axis === 1 ? z : y
+        const a = coordinate > 0 ? i - offset : i
+        const b = coordinate < limit ? i + offset : i
+        output[i] = (input[a] + 2 * input[i] + input[b] + 2) >> 2
+        output[i + 1] = (input[a + 1] + 2 * input[i + 1] + input[b + 1] + 2) >> 2
+      }
+    }
+  }
+  pass(data, scratch, 1, 0)
+  pass(scratch, data, width, 1)
+  pass(data, scratch, layer, 2)
+  data.set(scratch)
+}
+
+export const bakeBrickLightField = (bounds: BrickBounds[], directional: boolean, soft = false) => {
   if (!bounds.length) return
   let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity, top = 0
   for (const b of bounds) {
@@ -60,7 +85,13 @@ export const bakeBrickLightField = (bounds: BrickBounds[], directional: boolean)
       let shadow = shift + z * sunWidth + 1
       for (let x = 1; x < width - 1; x++, i += 2, shadow++) {
         if (data[i] === 255) {
-          if (sunlight) sunlight[shadow] = 255
+          if (sunlight) {
+            // For the soft variant curved faces may sample inside their
+            // nominal bounds. Let an occupied probe inherit the light above
+            // it before stamping its own shadow, instead of leaking light.
+            if (soft) data[i + 1] = sunlight[shadow]
+            sunlight[shadow] = 255
+          }
           continue
         }
         const faces = Number(data[i - 2] === 255) + Number(data[i + 2] === 255)
@@ -71,10 +102,11 @@ export const bakeBrickLightField = (bounds: BrickBounds[], directional: boolean)
       }
     }
   }
+  if (soft) softenProbes(data, width, depth, height)
   return { data, width, depth, height, originX, originZ, dy, originY: -padding * dy }
 }
 
-export const getBrickLightField = (bricks: PlacedBrick[], directional: boolean) => {
+export const getBrickLightField = (bricks: PlacedBrick[], directional: boolean, soft = false) => {
   if (bricks.length > 16_384) return
   const opaque: BrickBounds[] = []
   for (const { brickId, color, pose } of bricks) {
@@ -86,5 +118,5 @@ export const getBrickLightField = (bricks: PlacedBrick[], directional: boolean) 
     const { xStud: minX, yStud: minY, zStud: minZ } = pose
     opaque.push({ minX, minY, minZ, maxX: minX + width, maxY: minY + height, maxZ: minZ + depth })
   }
-  return bakeBrickLightField(opaque, directional)
+  return bakeBrickLightField(opaque, directional, soft)
 }

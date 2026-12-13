@@ -4,13 +4,13 @@ import { getBrickLightField } from '../../lib/brickLightField'
 import { sunDirection } from '../../lib/sceneLighting'
 import type { PlacedBrick } from '../../types/bricks'
 
-const key = 'brick-contact-v2'
+const key = 'brick-contact-v3'
 
-const createLighting = (modelDaylight: boolean) => {
+const createLighting = (softModelShadows: boolean) => {
   const uniforms = {
     // Rounded moulds can be well inside their box-shaped occupancy cells.
     // Bound the compounded contact and projected shade, not the albedo.
-    uProbeStrength: { value: modelDaylight ? new Vector2(.52, .67) : new Vector2(1, 1) },
+    uProbeStrength: { value: softModelShadows ? new Vector2(.84, .90) : new Vector2(1, 1) },
     uBrickLight: { value: null as Data3DTexture | null },
     uProbeOrigin: { value: new Vector3() },
     uProbeScale: { value: new Vector3() },
@@ -39,15 +39,15 @@ const createLighting = (modelDaylight: boolean) => {
       reflectedLight.directSpecular *= sunlight;
     `)
   }
-  return { modelDaylight, uniforms, hooks: { onBeforeCompile, customProgramCacheKey: () => key } }
+  return { softModelShadows, uniforms, hooks: { onBeforeCompile, customProgramCacheKey: () => key } }
 }
 
 export const BrickLighting = createContext<ReturnType<typeof createLighting> | null>(null)
 
-export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional: boolean, modelDaylight = false) => {
-  const field = useMemo(() => bricks && getBrickLightField(bricks, directional), [bricks, directional])
+export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional: boolean, softModelShadows = false) => {
+  const field = useMemo(() => bricks && getBrickLightField(bricks, directional, softModelShadows), [bricks, directional, softModelShadows])
   const active = Boolean(field)
-  const lighting = useMemo(() => active ? createLighting(modelDaylight) : null, [active, modelDaylight])
+  const lighting = useMemo(() => active ? createLighting(softModelShadows) : null, [active, softModelShadows])
   useLayoutEffect(() => {
     if (!field || !lighting) return
     const { width, height, depth, originX, originY, originZ, dy, data } = field

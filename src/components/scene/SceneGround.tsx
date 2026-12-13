@@ -38,7 +38,7 @@ const fragmentShader = `
     vec2 uv = (vWorldGridPosition - uCenter) / (2. * uFadeEnd) + .5;
     float shade = 0.;
     if (uProjected) {
-      #ifdef MODEL_DAYLIGHT
+      #ifdef SOFT_MODEL_SHADOWS
       // Reuse the existing 1024² union mask's mip chain. The fine level
       // anchors the feet and the wider level softens the outer silhouette.
       shade = mix(textureLod(uShade, uv, 1.5).a, textureLod(uShade, uv, 3.).a, .55);
@@ -63,13 +63,8 @@ const fragmentShader = `
     float minor = gridLine(vWorldGridPosition, 1.0) * (1.0 - smoothstep(0.5, 1.5, pixelSize));
     float major = gridLine(vWorldGridPosition, 5.0) * (1.0 - smoothstep(2.5, 7.5, pixelSize));
     #ifdef SUNLIT
-    #ifdef MODEL_DAYLIGHT
-    vec3 sand = mix(vec3(.89,.89,.88), vec3(.77,.83,.87), smoothstep(.08,.83,uv.x-uv.y*.44));
-    sand = mix(sand, vec3(.36,.41,.47), shade*.46);
-    #else
     vec3 sand = mix(vec3(.94,.86,.72), vec3(.65,.76,.79), smoothstep(.08,.83,uv.x-uv.y*.44));
     sand = mix(sand, vec3(.34,.43,.56), shade*.65);
-    #endif
     sand *= 1. - minor*.05 - major*.11;
     gl_FragColor = vec4(sand, fade*.95);
     #else
@@ -82,16 +77,16 @@ const fragmentShader = `
 
 /** Two triangles keep background picking available across the visible ground.
  * The world-aligned grid fades only beyond the padded scene bounds. */
-export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, stage = false, shadowBricks, modelDaylight = false }: {
+export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, stage = false, shadowBricks, softModelShadows = false }: {
   receiveShadow: boolean
   sunlit?: boolean
   stage?: boolean
-  modelDaylight?: boolean
+  softModelShadows?: boolean
   shadowBricks?: PlacedBrick[]
   fade: { centerX: number; centerZ: number; start: number; end: number }
   onBackgroundClick: () => boolean
 }) {
-  const variant = modelDaylight ? 'model' : sunlit ? 'sun' : 'studio'
+  const variant = softModelShadows ? 'model' : sunlit ? 'sun' : 'studio'
   const group = useRef<Group>(null)
   const material = useRef<ShaderMaterial>(null)
   const uniforms = useMemo(() => ({
@@ -162,7 +157,7 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.01,0]} renderOrder={-1000} onPointerUp={release}>
       <planeGeometry args={[1,1]} />
       <shaderMaterial key={variant} ref={material} uniforms={uniforms} vertexShader={vertexShader}
-        fragmentShader={(sunlit ? '#define SUNLIT\n' : '') + (modelDaylight ? '#define MODEL_DAYLIGHT\n' : '') + fragmentShader}
+        fragmentShader={(sunlit ? '#define SUNLIT\n' : '') + (softModelShadows ? '#define SOFT_MODEL_SHADOWS\n' : '') + fragmentShader}
         transparent={false} blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={OneFactor} blendDstAlpha={OneMinusSrcAlphaFactor} depthTest={false} depthWrite={false} side={DoubleSide} toneMapped={false} />
     </mesh>
   </group>

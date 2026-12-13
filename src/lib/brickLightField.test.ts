@@ -27,6 +27,21 @@ describe('cinematic brick light field', () => {
     expect(probe(bakeBrickLightField([floor], true)!, .5, .6, .5).sunBlock).toBe(0)
   })
 
+  it('blends projected light transitions without changing texture size or removing the shadow core', () => {
+    const crisp = bakeBrickLightField([wall, floor], true)!
+    const soft = bakeBrickLightField([wall, floor], true, true)!
+    const { data: crispData, ...layout } = crisp
+    expect(soft).toMatchObject(layout)
+    expect(soft.data.byteLength).toBe(crispData.byteLength)
+    const partial = Array.from(soft.data).filter((value, index) => index % 2 === 1 && value > 0 && value < 255)
+    expect(partial.length).toBeGreaterThan(20)
+    expect(probe(soft, .5, .6, .5).sunBlock).toBeGreaterThan(190)
+    expect(probe(soft, -6.5, 3, -.5).sunBlock).toBe(0)
+    expect(soft.data).toEqual(bakeBrickLightField([floor, wall], true, true)?.data)
+    expect(Array.from(bakeBrickLightField([wall, floor], false, true)!.data)
+      .every((value, index) => index % 2 === 0 || value === 0)).toBe(true)
+  })
+
   it('ignores glass and follows the world orientation of opaque bricks', () => {
     const brick: PlacedBrick = {
       id: 'block', brickId: 'brick-1x2', color: 'tan',

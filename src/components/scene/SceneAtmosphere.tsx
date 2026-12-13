@@ -18,20 +18,15 @@ const fragment = `
   uniform vec3 uSun;
   void main() {
     vec3 ray = normalize(vRay);
-    #ifdef MODEL_DAYLIGHT
-    vec3 sky = mix(vec3(.93,.94,.93), vec3(.54,.72,.86), smoothstep(-.16,.52,ray.y));
-    sky = mix(sky, vec3(.81,.85,.89), smoothstep(.04,.75,-ray.y));
-    #else
     vec3 sky = mix(vec3(.98,.87,.73), vec3(.40,.69,.89), smoothstep(-.16,.52,ray.y));
     sky = mix(sky, vec3(.66,.78,.81), smoothstep(.04,.75,-ray.y));
-    #endif
     float glow = max(0.,dot(ray, uSun));
     sky += vec3(.47,.28,.12) * pow(glow, 12.) + vec3(.55,.55,.48) * smoothstep(.999,.9995,glow);
     gl_FragColor = vec4(sky, 1.);
   }
 `
 
-export function SceneAtmosphere({ x, y, z, span, modelDaylight = false }: { x: number; y: number; z: number; span: number; modelDaylight?: boolean }) {
+export function SceneAtmosphere({ x, y, z, span }: { x: number; y: number; z: number; span: number }) {
   const fog = useRef<Fog>(null)
   useFrame(({ camera }) => {
     if (!fog.current) return
@@ -44,8 +39,7 @@ export function SceneAtmosphere({ x, y, z, span, modelDaylight = false }: { x: n
     <fog ref={fog} attach="fog" args={['#d4e4ec', 10, 200]} />
     <mesh renderOrder={-2000} frustumCulled={false} raycast={() => null}>
       <planeGeometry args={[2, 2]} />
-      <shaderMaterial key={modelDaylight ? 'model' : 'stage'} uniforms={sun} vertexShader={vertex}
-        fragmentShader={modelDaylight ? '#define MODEL_DAYLIGHT\n' + fragment : fragment} depthTest={false} depthWrite={false} toneMapped={false} />
+      <shaderMaterial uniforms={sun} vertexShader={vertex} fragmentShader={fragment} depthTest={false} depthWrite={false} toneMapped={false} />
     </mesh>
   </>
 }

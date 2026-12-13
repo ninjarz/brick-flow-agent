@@ -103,9 +103,9 @@ export const LDrawPrints = ({ batch, mesh, selectedId, highlightedIdSet, placeme
 
 export const LDrawBatchLines = ({ batch, geometry }: { batch: LDrawLineBatch; geometry: LineSegmentsGeometry }) => {
   const size = useThree(state => state.size)
-  const modelInk = useContext(BrickLighting)?.modelDaylight && batch.key.startsWith('body:')
+  const modelInk = useContext(BrickLighting)?.softModelShadows && batch.key.startsWith('body:')
   const line = useMemo(() => {
-    // In daylight keep mould edges legible without an inky black seam.
+    // Keep mould edges legible without an inky black seam.
     // Keep selection and support overlays in their original warning colors.
     const rawMaterial = new LineMaterial({
       color: modelInk ? 0x404b58 : new Color(batch.color).getHex(),
