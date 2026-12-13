@@ -95,6 +95,9 @@ export const AdaptiveCameraControls = ({
       scratchCam.updateMatrixWorld()
 
       const next = computeDepthZoomStep(scratchCam, baseTarget, pointerNdc, deltaY, boundsRef.current)
+      // Limits should not start a new motion cycle or cancel a scripted
+      // camera move when this wheel tick has nowhere left to travel.
+      if (next.position.distanceToSquared(basePos) < 1e-14 && next.target.distanceToSquared(baseTarget) < 1e-14) return
       if (!wasGliding) orbit.dispatchEvent({ type: 'start', target: orbit })
       zoomGoalRef.current = next
       invalidate()

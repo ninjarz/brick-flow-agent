@@ -11,6 +11,7 @@ const tempForward = new Vector3()
 const tempRight = new Vector3()
 const tempUp = new Vector3()
 const tempDelta = new Vector3()
+const ZOOM_LIMIT_EPSILON = 1e-7
 
 /**
  * Samples the visual depth (projected along the camera's forward axis) under
@@ -61,7 +62,9 @@ export const sampleViewportFocusDepth = (
  * - Travel step scales with the visual depth under the cursor (fine near small bricks, brisk over big castles).
  * - Preserves camera orientation (no accidental rotation drift when zooming off-center).
  * - When zooming closer than MIN_CAMERA_ORBIT_DISTANCE, smoothly pushes the orbit target forward
- *   so zooming naturally transitions into dolly displacement (never hits an invisible air wall or freezes pan/WASD).
+ *   so zooming in naturally transitions into dolly displacement.
+ * - Clamp the entire cursor-directed movement at the far limit, not just
+ *   its axial component, or subsequent wheel ticks become lateral panning.
  */
 export const computeDepthZoomStep = (
   camera: PerspectiveCamera,
@@ -71,11 +74,18 @@ export const computeDepthZoomStep = (
   bounds: readonly Box3[],
   zoomSpeed = 0.14,
 ): { position: Vector3; target: Vector3 } => {
+  // Normalize both smooth trackpad deltas and discrete notched mouse wheel steps.
+  const steps = Math.max(-3, Math.min(3, wheelDeltaY / 120))
+  camera.getWorldDirection(tempForward)
+  const currentDepth = tempDelta.copy(target).sub(camera.position).dot(tempForward)
+  const outwardRoom = MAX_CAMERA_ORBIT_DISTANCE - currentDepth
+  // A deliberate distant overview can already be beyond the wheel limit.
+  // Never snap it back or translate the pivot in response to more zoom-out.
+  if (steps > 0 && outwardRoom <= ZOOM_LIMIT_EPSILON) {
+    return { position: camera.position.clone(), target: target.clone() }
+  }
   const currentDist = Math.max(camera.near * 2, camera.position.distanceTo(target))
   const focusDepth = sampleViewportFocusDepth(camera, pointerNdc, bounds, currentDist)
-
-  // Normalize both smooth trackpad deltas and discrete notched mouse wheel steps
-  const steps = Math.max(-3, Math.min(3, wheelDeltaY / 120))
   const travel = -steps * focusDepth * zoomSpeed
 
   camera.updateMatrixWorld()
@@ -84,8 +94,9 @@ export const computeDepthZoomStep = (
   camera.getWorldDirection(tempForward)
 
   const move = rayDir.clone().multiplyScalar(travel)
-  const forwardComponent = move.dot(tempForward)
-  const lateralMove = move.clone().addScaledVector(tempForward, -forwardComponent)
+  const outwardTravel = -move.dot(tempForward)
+  if (steps > 0 && outwardTravel > outwardRoom) move.multiplyScalar(outwardRoom / outwardTravel)
+  const lateralMove = move.clone().addScaledVector(tempForward, -move.dot(tempForward))
 
   const nextPosition = camera.position.clone().add(move)
   // Shift target laterally with the camera so viewing direction stays locked on the exact same azimuth/elevation
@@ -95,10 +106,6 @@ export const computeDepthZoomStep = (
   if (forwardToTarget < MIN_CAMERA_ORBIT_DISTANCE) {
     // Push target forward (dolly push-through) so orbit distance never collapses toward 0
     nextTarget.copy(nextPosition).addScaledVector(tempForward, MIN_CAMERA_ORBIT_DISTANCE)
-  } else if (forwardToTarget > MAX_CAMERA_ORBIT_DISTANCE && travel < 0) {
-    // Clamp maximum zoom-out orbit distance smoothly
-    const clampedForward = Math.max(0, forwardToTarget - MAX_CAMERA_ORBIT_DISTANCE)
-    nextPosition.addScaledVector(tempForward, clampedForward)
   }
 
   return { position: nextPosition, target: nextTarget }
