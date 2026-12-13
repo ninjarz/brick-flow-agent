@@ -416,6 +416,9 @@ function App() {
     shouldLoadDefaultHogwarts ? resolveDefaultHogwartsSnapshot : undefined,
   )
   const isLoadingDefaultHogwarts = shouldLoadDefaultHogwarts && !workspaceStorage.hydrated && plan.bricks.length === 0
+  // The known bundled castle can show its lightweight frame while detail
+  // streams. Other editor plans retain their existing staged replacement.
+  const progressiveScenePreview = scenarioPlaytest?.linked || (!generationPreview && plan.id === 'lego-71043-hogwarts-castle')
   const activeProjectId = workspaceStorage.current?.id
   useAiTaskContext(workspaceSession, activeProjectId ?? 'loading', llmConfig)
 
@@ -4485,7 +4488,7 @@ function App() {
           <SceneErrorBoundary locale={locale} resetKey={`${generationPreview?.id ?? plan.id}:${sceneViewMode}`}>
             <Suspense fallback={<div className="scene-loading">{t('scene.loading')}</div>}>
               {openingLink ? <div className="scene-loading">{t('scene.loading')}</div> : <BrickScene
-              progressivePreview={scenarioPlaytest?.linked}
+              progressivePreview={progressiveScenePreview}
               initialCameraShot={scenarioPlaytest?.openingShot}
               onPreviewReady={deferGlyphs ? () => setLinkStage('ready') : undefined}
               bricks={generationPreview?.bricks ?? plan.bricks}
