@@ -44,7 +44,7 @@ const createLighting = (softModelShadows: boolean) => {
 
 export const BrickLighting = createContext<ReturnType<typeof createLighting> | null>(null)
 
-export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional: boolean, softModelShadows = false) => {
+export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional: boolean, softModelShadows = false, strength = 1) => {
   const field = useMemo(() => bricks && getBrickLightField(bricks, directional, softModelShadows), [bricks, directional, softModelShadows])
   const active = Boolean(field)
   const lighting = useMemo(() => active ? createLighting(softModelShadows) : null, [active, softModelShadows])
@@ -62,6 +62,12 @@ export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional:
     uniforms.uProbeOffset.value.set(.62 / width, .62 / height, .62 / depth)
     return () => { uniforms.uBrickLight.value = null; texture.dispose() }
   }, [field, lighting])
+  useLayoutEffect(() => {
+    lighting?.uniforms.uProbeStrength.value.set(
+      (softModelShadows ? .84 : 1) * strength,
+      (softModelShadows ? .90 : 1) * strength,
+    )
+  }, [lighting, softModelShadows, strength])
   return lighting
 }
 

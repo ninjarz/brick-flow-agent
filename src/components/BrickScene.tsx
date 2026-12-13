@@ -22,7 +22,7 @@ import { SceneGround } from './scene/SceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
 import { BrickLighting, useBrickLighting } from './scene/useBrickLighting'
 import { SceneLabel } from './scene/SceneLabel'
-import { getLightMode, sunDirection, usesSoftModelShadows } from '../lib/sceneLighting'
+import { getLightMode, softShadowStrength, sunDirection, usesSoftModelShadows, type SceneLightingLevel } from '../lib/sceneLighting'
 import { useSceneCanvasGesture } from './scene/useSceneCanvasGesture'
 import { useBrickInteractionHandlers } from './scene/useBrickInteractionHandlers'
 import { LDrawBatch, LDrawPrints, LDrawBatchLines } from './scene/LDrawBatches'
@@ -80,7 +80,7 @@ export type BrickSelectionOptions = {
 export type BrickSceneProps = {
   onPreviewReady?: () => void
   progressivePreview?: boolean
-  cinematicLighting?: boolean
+  lightingLevel?: SceneLightingLevel
   stageView?: boolean
   building?: boolean
   buildingLabel?: string
@@ -905,6 +905,8 @@ const SceneLighting = ({
   size,
   enableShadows,
   sunlit,
+  softLight,
+  shadowStrength,
 }: {
   centerX: number
   centerY: number
@@ -912,6 +914,8 @@ const SceneLighting = ({
   size: number
   enableShadows: boolean
   sunlit: boolean
+  softLight: boolean
+  shadowStrength: number
 }) => {
   const { scene } = useThree()
   const lightRef = useRef<DirectionalLight>(null)
@@ -952,7 +956,7 @@ const SceneLighting = ({
     <>
       {sunlit ? (
         <>
-          <hemisphereLight args={['#c6e2ff', '#f1bf94', 1.22]} />
+          <hemisphereLight args={['#c6e2ff', '#f1bf94', softLight ? 1.4 : 1.22]} />
           <directionalLight position={[4, 6, -8]} color="#b4d9ff" intensity={.58} />
         </>
       ) : <ambientLight intensity={0.65} />}
@@ -960,7 +964,8 @@ const SceneLighting = ({
         ref={lightRef}
         castShadow={enableShadows}
         color={sunlit ? '#ffda9c' : '#ffffff'}
-        intensity={sunlit ? 3.6 : 1.4}
+        intensity={softLight ? 3.15 : sunlit ? 3.6 : 1.4}
+        shadow-intensity={shadowStrength}
         shadow-mapSize={[2048, 2048]}
         shadow-bias={-0.00015}
         shadow-normalBias={0.025}
@@ -2480,7 +2485,7 @@ export const BrickScene = ({
   bricks,
   onPreviewReady,
   progressivePreview = false,
-  cinematicLighting = false,
+  lightingLevel = 'off',
   stageView = false,
   building = false,
   buildingLabel,
@@ -2626,8 +2631,11 @@ export const BrickScene = ({
   const worldAnimationFps = getWorldAnimationFps(bricks.length, worldEntities.length)
   const battleRenderScale = useBattleRenderScale(worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
   const enableRealtimeShadows = performanceSettings.enableRealtimeShadows
-  const lightMode = getLightMode(cinematicLighting, viewMode, visibleBricks.length)
+  const lightMode = getLightMode(lightingLevel !== 'off', viewMode, visibleBricks.length)
   const sunlit = lightMode !== 'studio'
+  const activeLightingLevel = sunlit ? lightingLevel : 'off'
+  const softLight = activeLightingLevel === 'soft'
+  const shadowStrength = softLight ? softShadowStrength : 1
   const softModelShadows = usesSoftModelShadows(lightMode, stageView, worldEntities.length)
   // A linked preview can still be edited: bring the construction grid back
   // as soon as a tool needs it, even while the cinematic lights stay on.
@@ -2641,7 +2649,7 @@ export const BrickScene = ({
   // Do not advance displayedSceneRef until the upload is actually complete.
   const refiningPreview = progressivePreview && !preferDetailedGeometry && Boolean(renderLDrawDefinitionIdsKey)
   const displayedBricks = scenePreparationBricks && !refiningPreview ? displayedSceneRef.current.bricks : visibleBricks
-  const brickLighting = useBrickLighting(sunlit ? displayedBricks : undefined, lightMode === 'projected', softModelShadows)
+  const brickLighting = useBrickLighting(sunlit ? displayedBricks : undefined, lightMode === 'projected', softModelShadows, shadowStrength)
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry }
   const useSimplifiedInteractionView = refiningPreview || performanceSettings.useSimplifiedView
@@ -2901,6 +2909,7 @@ export const BrickScene = ({
       data-displayed-bricks={displayedBricks.length}
       data-lighting={sunlit ? 'cinematic' : 'studio'}
       data-shadow-mode={lightMode}
+      data-lighting-level={activeLightingLevel}
       data-ground={stageGround ? 'stage' : 'grid'}
       shadows={enableRealtimeShadows}
       frameloop="demand"
@@ -2928,6 +2937,8 @@ export const BrickScene = ({
         size={gridFrame.size}
         enableShadows={enableRealtimeShadows}
         sunlit={sunlit}
+        softLight={softLight}
+        shadowStrength={shadowStrength}
       />
       <group
         onPointerMove={placementActive ? (event) => {
@@ -2947,7 +2958,7 @@ export const BrickScene = ({
           sceneCallbacks.onCancelPlacement?.()
         } : undefined}
       >
-        <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} stage={stageGround}
+        <SceneGround shadowStrength={shadowStrength} softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} stage={stageGround}
           shadowBricks={lightMode === 'projected' ? visibleBricks : undefined} onBackgroundClick={clearBackgroundSelection} />
         <BrickLighting.Provider value={brickLighting}>
         {structuralDebug ? (

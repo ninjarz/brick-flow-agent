@@ -356,9 +356,9 @@ button.status-pill:hover {
   border-radius: 8px;
   background: #f1f5f9;
 }
-.scene-display-toolbar button:enabled:not([aria-pressed="true"]):hover { background: #e2e8f0; }
+.scene-display-toolbar button:enabled:not([data-active="true"]):hover { background: #e2e8f0; }
 .scene-display-toolbar button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px; }
-.scene-display-toolbar button[aria-pressed="true"] { color: #92400e; border-color: #f5c676; background: #fff0c9; }
+.scene-display-toolbar button[data-active="true"] { color: #92400e; border-color: #f5c676; background: #fff0c9; }
 .scene-display-toolbar button:disabled { color: #526174; background: #f8fafc; opacity: 1; cursor: not-allowed; }
 .scene-display-toolbar .scene-lighting-toggle { gap: 3px; padding: 5px 3px; }
 .scene-lighting-state {
@@ -370,7 +370,7 @@ button.status-pill:hover {
   font-size: 11px;
   line-height: 17px;
 }
-.scene-lighting-toggle[aria-pressed="true"] .scene-lighting-state { color: #fff; background: #92400e; }
+.scene-lighting-toggle[data-active="true"] .scene-lighting-state { color: #fff; background: #92400e; }
 .scene-lighting-toggle:lang(en) { min-width: max-content; }
 .scene-display-toolbar .scene-view-mode span { overflow: hidden; text-overflow: ellipsis; }
 .viewer .xray-legend, .viewer .voxel-legend { top: 68px; }

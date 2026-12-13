@@ -1,3 +1,4 @@
+import { nextSceneLightingLevel, type SceneLightingLevel } from './lib/sceneLighting'
 import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type BattleFocusShot, type PendingBattleFocus } from './lib/worldBattleFocus'
 import { countBattleFactions, getWorldBattleResult } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
@@ -451,7 +452,7 @@ function App() {
     void request.catch(() => {})
   }
   const [sceneViewMode, setSceneViewMode] = useState<BrickSceneViewMode>('border')
-  const [cinematicLighting, setCinematicLighting] = useState(false)
+  const [sceneLightingLevel, setSceneLightingLevel] = useState<SceneLightingLevel>('off')
   const diagnosticView = sceneViewMode === 'voxel' || sceneViewMode === 'xray'
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
@@ -4187,13 +4188,16 @@ function App() {
             </button>
             <button type="button" className="scene-lighting-toggle"
               aria-label={t('top.lighting')}
-              aria-pressed={cinematicLighting && !diagnosticView} disabled={diagnosticView}
-              title={t(diagnosticView ? 'top.lightingDiagnostic' : cinematicLighting ? 'top.lightingRestore' : 'top.lightingHint')}
-              onClick={() => setCinematicLighting(active => !active)}>
+              data-active={sceneLightingLevel !== 'off' && !diagnosticView} disabled={diagnosticView}
+              title={diagnosticView ? t('top.lightingDiagnostic') : t('top.lightingCycle', {
+                current: t(`top.lightingLevel.${sceneLightingLevel}`),
+                next: t(`top.lightingLevel.${nextSceneLightingLevel(sceneLightingLevel)}`),
+              })}
+              onClick={() => setSceneLightingLevel(nextSceneLightingLevel)}>
               <Sun size={15} aria-hidden="true" />
               <span className="scene-lighting-label">{t('top.lighting')}</span>
               <span className="scene-lighting-state" aria-hidden="true">
-                {t(diagnosticView ? 'top.lightingPaused' : cinematicLighting ? 'top.lightingOn' : 'top.lightingOff')}
+                {t(diagnosticView ? 'top.lightingPaused' : `top.lightingLevel.${sceneLightingLevel}`)}
               </span>
             </button>
           </div>
@@ -4502,7 +4506,7 @@ function App() {
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}
-              cinematicLighting={cinematicLighting}
+              lightingLevel={sceneLightingLevel}
               stageView={isPlayMode || linkedPreview}
               stabilityAnalysis={generationPreview ? undefined : sceneStabilityAnalysis}
               highlightedIds={highlightedSceneIds}

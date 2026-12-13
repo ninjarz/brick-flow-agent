@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { getHazeRange, getLightMode, projectSunShadow, sunDirection, usesSoftModelShadows } from './sceneLighting'
+import { getHazeRange, getLightMode, nextSceneLightingLevel, projectSunShadow, softShadowStrength, sunDirection, usesSoftModelShadows } from './sceneLighting'
 import { shadowBrickThreshold } from './scenePerformance'
 
 describe('optional scene lighting', () => {
+  it('cycles through standard and soft without introducing a new rendering tier', () => {
+    expect(nextSceneLightingLevel('off')).toBe('standard')
+    expect(nextSceneLightingLevel('standard')).toBe('soft')
+    expect(nextSceneLightingLevel('soft')).toBe('off')
+    expect(softShadowStrength).toBeGreaterThan(0)
+    expect(softShadowStrength).toBeLessThan(1)
+  })
+
   it('preserves the studio default and diagnostic colors and limits realtime shadows', () => {
     for (const count of [10, shadowBrickThreshold, 7000]) {
       expect(getLightMode(false, 'border', count)).toBe('studio')
