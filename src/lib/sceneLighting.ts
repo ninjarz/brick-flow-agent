@@ -9,6 +9,11 @@ export const getLightMode = (enabled: boolean, mode: string, brickCount: number)
   return brickCount < shadowBrickThreshold ? 'sun' : 'projected'
 }
 
+// An actor-free editor model is inspected up close. It needs readable
+// moulds and a neutral grid, not the story stage's golden-hour grading.
+export const usesModelDaylight = (mode: ReturnType<typeof getLightMode>, stageView: boolean, actorCount: number) =>
+  mode === 'projected' && !stageView && actorCount === 0
+
 // Recenter the haze on distant overviews; zooming out must not erase the map.
 export const getHazeRange = (distance: number, span: number) => ({
   near: Math.max(3, distance - span * .22),

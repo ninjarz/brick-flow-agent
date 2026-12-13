@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getHazeRange, getLightMode, projectSunShadow, sunDirection } from './sceneLighting'
+import { getHazeRange, getLightMode, projectSunShadow, sunDirection, usesModelDaylight } from './sceneLighting'
 import { shadowBrickThreshold } from './scenePerformance'
 
 describe('optional scene lighting', () => {
@@ -11,6 +11,16 @@ describe('optional scene lighting', () => {
     }
     expect(getLightMode(true, 'border', shadowBrickThreshold - 1)).toBe('sun')
     expect(getLightMode(true, 'borderless', shadowBrickThreshold)).toBe('projected')
+  })
+
+  it('only uses neutral daylight for large, actor-free models in the lit editor', () => {
+    for (const view of ['border', 'borderless']) {
+      const mode = getLightMode(true, view, 6025)
+      expect(usesModelDaylight(mode, false, 0)).toBe(true)
+      expect(usesModelDaylight(mode, true, 0)).toBe(false)
+      expect(usesModelDaylight(mode, false, 1)).toBe(false)
+    }
+    for (const mode of ['studio', 'sun'] as const) expect(usesModelDaylight(mode, false, 0)).toBe(false)
   })
 
   it('projects west-facing sunlight east and away from the front, even on translated blocks', () => {

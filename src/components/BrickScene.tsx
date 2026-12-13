@@ -22,7 +22,7 @@ import { SceneGround } from './scene/SceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
 import { BrickLighting, useBrickLighting } from './scene/useBrickLighting'
 import { SceneLabel } from './scene/SceneLabel'
-import { getLightMode, sunDirection } from '../lib/sceneLighting'
+import { getLightMode, sunDirection, usesModelDaylight } from '../lib/sceneLighting'
 import { useSceneCanvasGesture } from './scene/useSceneCanvasGesture'
 import { useBrickInteractionHandlers } from './scene/useBrickInteractionHandlers'
 import { LDrawBatch, LDrawPrints, LDrawBatchLines } from './scene/LDrawBatches'
@@ -905,6 +905,7 @@ const SceneLighting = ({
   size,
   enableShadows,
   sunlit,
+  modelDaylight,
 }: {
   centerX: number
   centerY: number
@@ -912,6 +913,7 @@ const SceneLighting = ({
   size: number
   enableShadows: boolean
   sunlit: boolean
+  modelDaylight: boolean
 }) => {
   const { scene } = useThree()
   const lightRef = useRef<DirectionalLight>(null)
@@ -950,7 +952,12 @@ const SceneLighting = ({
 
   return (
     <>
-      {sunlit ? (
+      {modelDaylight ? (
+        <>
+          <hemisphereLight args={['#f1f6ff', '#e8e6df', 1.85]} />
+          <directionalLight position={[7, 4, 4]} color="#ecf4ff" intensity={.66} />
+        </>
+      ) : sunlit ? (
         <>
           <hemisphereLight args={['#c6e2ff', '#f1bf94', 1.22]} />
           <directionalLight position={[4, 6, -8]} color="#b4d9ff" intensity={.58} />
@@ -959,8 +966,8 @@ const SceneLighting = ({
       <directionalLight
         ref={lightRef}
         castShadow={enableShadows}
-        color={sunlit ? '#ffda9c' : '#ffffff'}
-        intensity={sunlit ? 3.6 : 1.4}
+        color={modelDaylight ? '#fff2df' : sunlit ? '#ffda9c' : '#ffffff'}
+        intensity={modelDaylight ? 2.9 : sunlit ? 3.6 : 1.4}
         shadow-mapSize={[2048, 2048]}
         shadow-bias={-0.00015}
         shadow-normalBias={0.025}
@@ -2628,6 +2635,7 @@ export const BrickScene = ({
   const enableRealtimeShadows = performanceSettings.enableRealtimeShadows
   const lightMode = getLightMode(cinematicLighting, viewMode, visibleBricks.length)
   const sunlit = lightMode !== 'studio'
+  const modelDaylight = usesModelDaylight(lightMode, stageView, worldEntities.length)
   // A linked preview can still be edited: bring the construction grid back
   // as soon as a tool needs it, even while the cinematic lights stay on.
   const stageGround = sunlit && stageView && !placementActive && !firstPersonHeldBrick
@@ -2640,7 +2648,7 @@ export const BrickScene = ({
   // Do not advance displayedSceneRef until the upload is actually complete.
   const refiningPreview = progressivePreview && !preferDetailedGeometry && Boolean(renderLDrawDefinitionIdsKey)
   const displayedBricks = scenePreparationBricks && !refiningPreview ? displayedSceneRef.current.bricks : visibleBricks
-  const brickLighting = useBrickLighting(sunlit ? displayedBricks : undefined, lightMode === 'projected')
+  const brickLighting = useBrickLighting(sunlit ? displayedBricks : undefined, lightMode === 'projected', modelDaylight)
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry }
   const useSimplifiedInteractionView = refiningPreview || performanceSettings.useSimplifiedView
@@ -2919,7 +2927,7 @@ export const BrickScene = ({
         && (!previewNeedsMoulds || previewMouldsSettled) && deferredCameraFrameKey === cameraFrameKey
         && <PreviewFirstFrame onReady={onPreviewReady} />}
       <color attach="background" args={['#eef2f5']} />
-      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} />}
+      {sunlit && <SceneAtmosphere modelDaylight={modelDaylight} x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} />}
       <SceneLighting
         centerX={gridFrame.centerX}
         centerY={gridFrame.centerY}
@@ -2927,6 +2935,7 @@ export const BrickScene = ({
         size={gridFrame.size}
         enableShadows={enableRealtimeShadows}
         sunlit={sunlit}
+        modelDaylight={modelDaylight}
       />
       <group
         onPointerMove={placementActive ? (event) => {
@@ -2946,7 +2955,7 @@ export const BrickScene = ({
           sceneCallbacks.onCancelPlacement?.()
         } : undefined}
       >
-        <SceneGround fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} stage={stageGround}
+        <SceneGround modelDaylight={modelDaylight} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} stage={stageGround}
           shadowBricks={lightMode === 'projected' ? visibleBricks : undefined} onBackgroundClick={clearBackgroundSelection} />
         <BrickLighting.Provider value={brickLighting}>
         {structuralDebug ? (

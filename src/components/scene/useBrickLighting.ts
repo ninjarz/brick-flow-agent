@@ -1,13 +1,16 @@
 import { createContext, useContext, useLayoutEffect, useMemo } from 'react'
-import { Data3DTexture, LinearFilter, RGFormat, Vector3, type InstancedMesh, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three'
+import { Data3DTexture, LinearFilter, RGFormat, Vector2, Vector3, type InstancedMesh, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three'
 import { getBrickLightField } from '../../lib/brickLightField'
 import { sunDirection } from '../../lib/sceneLighting'
 import type { PlacedBrick } from '../../types/bricks'
 
-const key = 'brick-contact-v1'
+const key = 'brick-contact-v2'
 
-const createLighting = () => {
+const createLighting = (modelDaylight: boolean) => {
   const uniforms = {
+    // Rounded moulds can be well inside their box-shaped occupancy cells.
+    // Bound the compounded contact and projected shade, not the albedo.
+    uProbeStrength: { value: modelDaylight ? new Vector2(.52, .67) : new Vector2(1, 1) },
     uBrickLight: { value: null as Data3DTexture | null },
     uProbeOrigin: { value: new Vector3() },
     uProbeScale: { value: new Vector3() },
@@ -18,6 +21,7 @@ const createLighting = () => {
     Object.assign(shader.uniforms, uniforms)
     shader.fragmentShader = `
       uniform highp sampler3D uBrickLight;
+      uniform vec2 uProbeStrength;
       uniform vec3 uProbeOrigin, uProbeScale, uProbeOffset, uBrickSun;
     ` + shader.fragmentShader.replace('#include <aomap_fragment>', `
       #include <aomap_fragment>
@@ -26,7 +30,7 @@ const createLighting = () => {
       vec3 probePoint = cameraPosition - vViewPosition * mat3(viewMatrix);
       vec3 probeNormal = normal * mat3(viewMatrix);
       vec3 probe = (probePoint - uProbeOrigin) * uProbeScale + probeNormal * uProbeOffset;
-      vec2 shade = texture(uBrickLight, probe.xzy).rg;
+      vec2 shade = texture(uBrickLight, probe.xzy).rg * uProbeStrength;
       vec3 contact = mix(vec3(1.), vec3(.32,.40,.49), shade.r);
       float sunBlock = shade.g * smoothstep(.0,.5,dot(probeNormal, uBrickSun));
       vec3 sunlight = mix(vec3(1.), vec3(.20,.32,.48), sunBlock);
@@ -35,15 +39,15 @@ const createLighting = () => {
       reflectedLight.directSpecular *= sunlight;
     `)
   }
-  return { uniforms, hooks: { onBeforeCompile, customProgramCacheKey: () => key } }
+  return { modelDaylight, uniforms, hooks: { onBeforeCompile, customProgramCacheKey: () => key } }
 }
 
 export const BrickLighting = createContext<ReturnType<typeof createLighting> | null>(null)
 
-export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional: boolean) => {
+export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional: boolean, modelDaylight = false) => {
   const field = useMemo(() => bricks && getBrickLightField(bricks, directional), [bricks, directional])
   const active = Boolean(field)
-  const lighting = useMemo(() => active ? createLighting() : null, [active])
+  const lighting = useMemo(() => active ? createLighting(modelDaylight) : null, [active, modelDaylight])
   useLayoutEffect(() => {
     if (!field || !lighting) return
     const { width, height, depth, originX, originY, originZ, dy, data } = field

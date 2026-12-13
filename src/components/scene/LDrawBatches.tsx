@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useLayoutEffect } from 'react'
+import { useContext, useMemo, useEffect, useLayoutEffect } from 'react'
 import { useThree } from '@react-three/fiber'
 import { Color } from 'three'
 import { LineMaterial, LineSegments2, LineSegmentsGeometry } from 'three-stdlib'
@@ -7,7 +7,7 @@ import { createLDrawPrintBatchMesh, type LDrawPrintBatch } from '../../lib/ldraw
 import { attachCameraPeekToLineMaterial } from '../../lib/cameraPeekShader'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { useBrickInteractionHandlers } from './useBrickInteractionHandlers'
-import { useLitBrickBatch } from './useBrickLighting'
+import { BrickLighting, useLitBrickBatch } from './useBrickLighting'
 
 const SCORCH_COLOR = new Color('#26211d')
 const tempWearColor = new Color()
@@ -103,8 +103,15 @@ export const LDrawPrints = ({ batch, mesh, selectedId, highlightedIdSet, placeme
 
 export const LDrawBatchLines = ({ batch, geometry }: { batch: LDrawLineBatch; geometry: LineSegmentsGeometry }) => {
   const size = useThree(state => state.size)
+  const modelInk = useContext(BrickLighting)?.modelDaylight && batch.key.startsWith('body:')
   const line = useMemo(() => {
-    const rawMaterial = new LineMaterial({ color: new Color(batch.color).getHex(), linewidth: 1 })
+    // In daylight keep mould edges legible without an inky black seam.
+    // Keep selection and support overlays in their original warning colors.
+    const rawMaterial = new LineMaterial({
+      color: modelInk ? 0x404b58 : new Color(batch.color).getHex(),
+      linewidth: 1,
+      toneMapped: !modelInk,
+    })
     const isSelectionOutline = batch.key.startsWith('highlight:') || batch.key.startsWith('floating:')
     const material = isSelectionOutline ? rawMaterial : attachCameraPeekToLineMaterial(rawMaterial)
     const object = new LineSegments2(geometry, material)
@@ -115,7 +122,7 @@ export const LDrawBatchLines = ({ batch, geometry }: { batch: LDrawLineBatch; ge
     }
     object.raycast = () => undefined
     return object
-  }, [batch, geometry])
+  }, [batch, geometry, modelInk])
   useLayoutEffect(() => { line.material.resolution.set(size.width, size.height) }, [line, size.width, size.height])
   useEffect(() => () => { line.material.dispose() }, [line])
   return <primitive object={line} />
