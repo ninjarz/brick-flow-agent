@@ -23,7 +23,6 @@ const fragmentShader = `
   uniform sampler2D uShade;
   uniform bool uProjected;
   uniform bool uStage;
-  uniform float uShadowStrength;
   #endif
   float gridLine(vec2 coordinate, float spacing) {
     vec2 scaled = coordinate / spacing;
@@ -56,7 +55,7 @@ const fragmentShader = `
       float slope = abs(toEye.y) * inversesqrt(max(.0001, dot(toEye, toEye)));
       vec3 floorTint = mix(vec3(.69,.78,.76), vec3(.51,.66,.73), smoothstep(-.14,.73,uv.x-uv.y*.44));
       floorTint = mix(vec3(.82,.85,.83), floorTint, smoothstep(.04,.76,slope));
-      gl_FragColor = vec4(mix(floorTint, vec3(.30,.40,.50), shade*.65*uShadowStrength), fade*.95);
+      gl_FragColor = vec4(mix(floorTint, vec3(.30,.40,.50), shade*.65), fade*.95);
       return;
     }
     #endif
@@ -65,7 +64,7 @@ const fragmentShader = `
     float major = gridLine(vWorldGridPosition, 5.0) * (1.0 - smoothstep(2.5, 7.5, pixelSize));
     #ifdef SUNLIT
     vec3 sand = mix(vec3(.94,.86,.72), vec3(.65,.76,.79), smoothstep(.08,.83,uv.x-uv.y*.44));
-    sand = mix(sand, vec3(.34,.43,.56), shade*.65*uShadowStrength);
+    sand = mix(sand, vec3(.34,.43,.56), shade*.65);
     sand *= 1. - minor*.05 - major*.11;
     gl_FragColor = vec4(sand, fade*.95);
     #else
@@ -78,12 +77,11 @@ const fragmentShader = `
 
 /** Two triangles keep background picking available across the visible ground.
  * The world-aligned grid fades only beyond the padded scene bounds. */
-export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, stage = false, shadowBricks, softModelShadows = false, shadowStrength = 1 }: {
+export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, stage = false, shadowBricks, softModelShadows = false }: {
   receiveShadow: boolean
   sunlit?: boolean
   stage?: boolean
   softModelShadows?: boolean
-  shadowStrength?: number
   shadowBricks?: PlacedBrick[]
   fade: { centerX: number; centerZ: number; start: number; end: number }
   onBackgroundClick: () => boolean
@@ -97,7 +95,6 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     uFadeEnd: { value: 1 },
     uProjected: { value: false },
     uStage: { value: false },
-    uShadowStrength: { value: 1 },
     uShade: { value: null as CanvasTexture | null },
   }), [])
   // One union mask, not thousands of translucent decals. Rebuilt when the
@@ -137,9 +134,8 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     uniforms.uFadeStart.value = fade.start
     uniforms.uFadeEnd.value = fade.end
     uniforms.uStage.value = stage
-    uniforms.uShadowStrength.value = shadowStrength
     if (material.current) material.current.uniformsNeedUpdate = true
-  }, [fade.centerX, fade.centerZ, fade.start, fade.end, stage, shadowStrength, uniforms])
+  }, [fade.centerX, fade.centerZ, fade.start, fade.end, stage, uniforms])
   useFrame(({ camera }) => {
     if (!group.current) return
     group.current.position.set(camera.position.x, 0, camera.position.z)

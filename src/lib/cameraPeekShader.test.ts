@@ -1,4 +1,4 @@
-import { Box3, Color, Matrix4, Vector3 } from 'three'
+import { Box3, BoxGeometry, Color, InstancedMesh, Matrix3, Matrix4, Raycaster, Vector3, Vector4 } from 'three'
 import { describe, expect, it } from 'vitest'
 import {
   CAMERA_PEEK_CUT_DEPTH,
@@ -9,6 +9,7 @@ import {
   createCameraPeekStandardCompile,
   getBrickObbCameraPeekAlpha,
   isBrickObbInsideCameraPeek,
+  raycastPeekInstances,
   updateCameraPeekExemptBounds,
   updateCameraPeekSphere,
   type CameraPeekUniforms,
@@ -23,6 +24,9 @@ const createTestUniforms = (): CameraPeekUniforms => ({
   uPeekInnerTan: { value: CAMERA_PEEK_INNER_TAN },
   uPeekOuterTan: { value: CAMERA_PEEK_OUTER_TAN },
   uPeekEnabled: { value: 1 },
+  uPeekActorBasis: { value: new Matrix3() },
+  uPeekActor: { value: new Vector4(0, 0, 0, 0) },
+  uPeekDrawRim: { value: 0 },
   uPeekHasExempt: { value: 0 },
   uPeekExemptMin: { value: new Vector3() },
   uPeekExemptMax: { value: new Vector3() },
@@ -34,6 +38,75 @@ const createTestUniforms = (): CameraPeekUniforms => ({
 })
 
 describe('cameraPeekShader', () => {
+  it('cuts only the foreground along the off-axis actor sightline, not the floor or background', () => {
+    const uniforms = createTestUniforms()
+    const camera = new Vector3(0, 2.496, 30)
+    const gaze = new Vector3(0, 0, -1)
+    const actor = { x: 8, y: 0, z: 0, height: 4.8 }
+    const unit = new Box3(new Vector3(-.5, -.5, -.5), new Vector3(.5, .5, .5))
+    const alpha = (x: number, z: number, y = 2.496) =>
+      getBrickObbCameraPeekAlpha(new Matrix4().makeTranslation(x, y, z), unit, uniforms)
+    updateCameraPeekSphere(camera, gaze, true, uniforms)
+    expect(alpha(6, 7.5)).toBe(1) // too far for the ordinary 7.5-stud near cut
+    updateCameraPeekSphere(camera, gaze, true, uniforms, undefined, actor, true)
+    expect(alpha(6, 7.5)).toBe(0) // clear centre
+    expect(alpha(10, 7.5)).toBeGreaterThan(0) // wireframe
+    expect(alpha(10, 7.5)).toBeLessThan(.999)
+    expect(alpha(14, 7.5)).toBe(1) // side wall
+    expect(alpha(8, -2)).toBe(1) // back wall
+    expect(alpha(6, 7.5, .2)).toBe(1) // supporting floor
+    expect(uniforms.uPeekDrawRim.value).toBe(1)
+    updateCameraPeekExemptBounds(new Box3(new Vector3(5, 1, 7), new Vector3(7, 4, 8)), uniforms)
+    expect(alpha(6, 7.5)).toBe(1)
+    updateCameraPeekExemptBounds(undefined, uniforms)
+    updateCameraPeekSphere(camera, gaze, true, uniforms)
+    expect(alpha(6, 7.5)).toBe(1)
+    expect(uniforms.uPeekActor.value.x).toBe(0)
+    expect(uniforms.uPeekDrawRim.value).toBe(0)
+    expect(alpha(0, 25)).toBe(0) // original near-lens behaviour restored
+  })
+
+  it('follows the actor around a corner without cutting distant districts, or first-person or rear views', () => {
+    const uniforms = createTestUniforms()
+    const actor = { x: 0, y: 0, z: 0, height: 4.8 }
+    const camera = new Vector3(80, 2.496, 0)
+    const gaze = new Vector3(-1, 0, 0)
+    const unit = new Box3(new Vector3(-.5, -.5, -.5), new Vector3(.5, .5, .5))
+    const cut = (x: number, z: number) => isBrickObbInsideCameraPeek(new Matrix4().makeTranslation(x, 2.496, z), unit, uniforms)
+    updateCameraPeekSphere(camera, gaze, true, uniforms, undefined, actor)
+    expect(cut(6, 0)).toBe(true)
+    expect(cut(45, 0)).toBe(false)
+    updateCameraPeekSphere(new Vector3(0, 2.496, 40), new Vector3(0, 0, -1), true, uniforms, undefined, actor)
+    expect(cut(6, 0)).toBe(false)
+    expect(cut(0, 6)).toBe(true)
+    updateCameraPeekSphere(camera, gaze.clone().negate(), true, uniforms, undefined, actor)
+    expect(uniforms.uPeekActor.value.x).toBe(0)
+    updateCameraPeekSphere(camera, gaze, false, uniforms, undefined, actor)
+    expect(cut(6, 0)).toBe(false)
+    expect(uniforms.uPeekActor.value.x).toBe(0)
+  })
+
+  it('lets preview picking pass through hidden instances without changing any instance transforms', () => {
+    const camera = new Vector3(0, 2.496, 30)
+    const gaze = new Vector3(0, 0, -1)
+    const mesh = new InstancedMesh(new BoxGeometry(), undefined, 2)
+    mesh.setMatrixAt(0, new Matrix4().makeTranslation(0, 2.496, 8))
+    mesh.setMatrixAt(1, new Matrix4().makeTranslation(0, 2.496, -2))
+    mesh.raycast = raycastPeekInstances
+    const hits = () => [...new Set(new Raycaster(camera, gaze).intersectObject(mesh).map(hit => hit.instanceId))]
+    try {
+      expect(hits()).toEqual([0, 1])
+      updateCameraPeekSphere(camera, gaze, true, undefined, undefined, { x: 0, y: 0, z: 0, height: 4.8 })
+      expect(hits()).toEqual([1])
+      updateCameraPeekSphere(camera, gaze, true)
+      expect(hits()).toEqual([0, 1])
+    } finally {
+      updateCameraPeekSphere(camera, gaze, false)
+      mesh.geometry.dispose()
+      mesh.dispose()
+    }
+  })
+
   it('completely hides foreground bricks touching the central circle and keeps interior bricks solid', () => {
     const uniforms = createTestUniforms()
     updateCameraPeekSphere(new Vector3(0, 0, 10), new Vector3(0, 0, -1), true, uniforms)

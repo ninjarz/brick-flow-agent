@@ -4,14 +4,10 @@ import { shadowBrickThreshold } from './scenePerformance'
 // World-space sun: west/front, above the roof. Never rotate it with the camera.
 export const sunDirection = { x: -1.12, y: 1, z: .62 } as const
 
-export type SceneLightingLevel = 'off' | 'standard' | 'soft'
+export type SceneLightingLevel = 'off' | 'standard' | 'building'
 
 export const nextSceneLightingLevel = (level: SceneLightingLevel): SceneLightingLevel =>
-  level === 'off' ? 'standard' : level === 'standard' ? 'soft' : 'off'
-
-// Reuse the current light rig, projected mask and cached probes. Intensity
-// controls never change the renderer's shadow tier or add passes.
-export const softShadowStrength = .6
+  level === 'off' ? 'standard' : level === 'standard' ? 'building' : 'off'
 
 export const getLightMode = (enabled: boolean, mode: string, brickCount: number) => {
   if (!enabled || mode === 'voxel' || mode === 'xray') return 'studio'
@@ -22,6 +18,36 @@ export const getLightMode = (enabled: boolean, mode: string, brickCount: number)
 // the smaller real-shadow scenes or the original story lighting.
 export const usesSoftModelShadows = (mode: ReturnType<typeof getLightMode>, stageView: boolean, actorCount: number) =>
   mode === 'projected' && !stageView && actorCount === 0
+
+/** A building pass replaces (never stacks with) the projected floor and
+ * directional probes. Keep the same contact shading and warm light rig. */
+export const getLightingPlan = (level: SceneLightingLevel, view: string, count: number, stage: boolean, actors: number) => {
+  const standard = getLightMode(level !== 'off', view, count)
+  const activeLightingLevel = standard === 'studio' ? 'off' : level
+  return {
+    activeLightingLevel,
+    lightMode: activeLightingLevel === 'building' ? 'surface' : standard,
+    softModelShadows: usesSoftModelShadows(standard, stage, actors),
+  } as const
+}
+
+/** Frame all visible casters, not the editor's current camera selection or
+ * the padded ground grid. A bounding sphere also covers narrow tall towers. */
+export const fitBuildingShadow = <T>(bricks: readonly T[], boundsFor: (brick: T) => BrickBounds | undefined) => {
+  let x0 = Infinity, y0 = 0, z0 = Infinity, x1 = -Infinity, y1 = 0, z1 = -Infinity
+  for (const brick of bricks) {
+    const box = boundsFor(brick)
+    if (!box) continue
+    x0 = Math.min(x0, box.minX); x1 = Math.max(x1, box.maxX)
+    y0 = Math.min(y0, box.minY); y1 = Math.max(y1, box.maxY)
+    z0 = Math.min(z0, box.minZ); z1 = Math.max(z1, box.maxZ)
+  }
+  if (x0 > x1) return
+  return {
+    centerX: (x0 + x1) / 2, centerY: (y0 + y1) / 2, centerZ: (z0 + z1) / 2,
+    extent: Math.max(8, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 + 2),
+  }
+}
 
 // Recenter the haze on distant overviews; zooming out must not erase the map.
 export const getHazeRange = (distance: number, span: number) => ({

@@ -784,6 +784,12 @@ export const WorldStoryDock = ({
     if (activityHost === 'ai') await onPlayAiActivity(activity, focusEntityId)
     else onPlayActivity(activity, focusEntityId)
   }
+  const controlled = thirdPersonEntity ? [thirdPersonEntity] : playerEntities
+  const controlNames = controlled.map(entity => entity.name).join(locale === 'zh-CN' ? '、' : ', ')
+  const controlLabel = thirdPersonEntity
+    ? (locale === 'zh-CN' ? '第三人称' : 'Third person')
+    : (locale === 'zh-CN' ? '当前控制' : 'Controlling')
+  const partyLabel = locale === 'zh-CN' ? `同行 +${leadPartyCompanionCount}` : `+${leadPartyCompanionCount} party`
   const compactTimer = collapsed ? pendingTimer ?? pendingDelay : undefined
   const compactTimerLabel = compactTimer && (locale === 'zh-CN'
     ? `${compactTimer.remainingSeconds} 秒后 · ${compactTimer.label ?? '剧情继续'}`
@@ -794,7 +800,7 @@ export const WorldStoryDock = ({
       ref={panelRef}
       className={`world-story-dock${collapsed ? ' collapsed' : ''}${isResizing ? ' resizing' : ''}`}
       aria-label={locale === 'zh-CN' ? '剧情对话' : 'Story dialogue'}
-      style={collapsed ? undefined : { width: panelWidth, height: panelHeight, maxWidth: 'calc(100% - 24px)', maxHeight: 'calc(100% - 64px)' }}
+      style={collapsed ? undefined : { width: panelWidth, height: panelHeight, maxWidth: 'calc(100% - 24px)', maxHeight: 'var(--viewer-story-max-height, calc(100% - 64px))' }}
     >
       {!collapsed && (
         <div
@@ -825,13 +831,38 @@ export const WorldStoryDock = ({
             <Timer size={12} aria-hidden="true" />{compactTimer.remainingSeconds}s
           </span>}
           <small>{collapsed && feed.at(-1)?.title ? feed.at(-1)?.title : (locale === 'zh-CN' ? `${feed.length} 段` : `${feed.length} passages`)}</small>
-          {collapsed && (thirdPersonEntity || playerEntities.length > 0) && (
-            <em className="world-story-header-control">
-              <Gamepad2 size={10} />
-              {thirdPersonEntity
-                ? thirdPersonEntity.name
-                : playerEntities.map((entity) => entity.name).join('、')}
+          {collapsed ? (controlled.length > 0 && (
+            <em className="world-story-header-control" title={controlNames}>
+              <Gamepad2 size={12} aria-hidden="true" />
+              <span>{controlNames}</span>
             </em>
+          )) : (
+            <div className="world-story-control-bar" role="group" aria-label={controlLabel}>
+              <span className="world-story-control-label" title={controlLabel}>
+                <Gamepad2 size={13} aria-hidden="true" />
+                <span>{controlLabel}</span>
+              </span>
+              <div className="world-story-control-list">
+                {controlled.map(entity => (
+                  <button
+                    key={entity.id}
+                    type="button"
+                    title={entity.name}
+                    aria-current={entity.id === thirdPersonEntity?.id || undefined}
+                    className={`world-story-control-pill${entity.id === thirdPersonEntity?.id ? ' active' : ''}`}
+                    onClick={() => onSelectEntity(entity.id)}
+                  >
+                    {entity.name}
+                  </button>
+                ))}
+                {!controlled.length && <span className="world-story-control-empty">
+                  {locale === 'zh-CN' ? '观战模式' : 'Spectating'}
+                </span>}
+              </div>
+              {leadPartyCompanionCount > 0 && <span className="world-story-control-party" title={partyLabel} aria-label={partyLabel}>
+                +{leadPartyCompanionCount}
+              </span>}
+            </div>
           )}
           {debugMode && <em className="world-story-debug-badge"><Bug size={10} />DEBUG</em>}
         </div>
@@ -867,45 +898,6 @@ export const WorldStoryDock = ({
       </header>
       {!collapsed && (
         <div className="world-story-director">
-          <div className="world-story-control-bar" aria-label={locale === 'zh-CN' ? '当前控制角色' : 'Active controlled characters'}>
-            <span className="world-story-control-label">
-              <Gamepad2 size={12} />
-              {thirdPersonEntity
-                ? (locale === 'zh-CN' ? '正在操控（第三人称）' : 'Controlling (3rd person)')
-                : (locale === 'zh-CN' ? '当前控制' : 'Controlling')}
-            </span>
-            <div className="world-story-control-list">
-              {thirdPersonEntity ? (
-                <button
-                  type="button"
-                  className="world-story-control-pill active"
-                  onClick={() => onSelectEntity(thirdPersonEntity.id)}
-                >
-                  {thirdPersonEntity.name}
-                </button>
-              ) : playerEntities.length > 0 ? (
-                playerEntities.map((entity) => (
-                  <button
-                    key={entity.id}
-                    type="button"
-                    className="world-story-control-pill"
-                    onClick={() => onSelectEntity(entity.id)}
-                  >
-                    {entity.name}
-                  </button>
-                ))
-              ) : (
-                <span className="world-story-control-empty">
-                  {locale === 'zh-CN' ? '无（观战模式）' : 'None (spectating)'}
-                </span>
-              )}
-              {leadPartyCompanionCount > 0 && (
-                <small className="world-story-control-party">
-                  {locale === 'zh-CN' ? `同行 +${leadPartyCompanionCount}` : `+${leadPartyCompanionCount} party`}
-                </small>
-              )}
-            </div>
-          </div>
           <div
             ref={feedRef}
             className="world-story-feed narrative-feed"

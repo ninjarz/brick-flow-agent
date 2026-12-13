@@ -1,14 +1,37 @@
 import { describe, expect, it } from 'vitest'
-import { getHazeRange, getLightMode, nextSceneLightingLevel, projectSunShadow, softShadowStrength, sunDirection, usesSoftModelShadows } from './sceneLighting'
+import { fitBuildingShadow, getHazeRange, getLightingPlan, getLightMode, nextSceneLightingLevel, projectSunShadow, sunDirection, usesSoftModelShadows } from './sceneLighting'
 import { shadowBrickThreshold } from './scenePerformance'
 
 describe('optional scene lighting', () => {
-  it('cycles through standard and soft without introducing a new rendering tier', () => {
+  it('cycles through standard, true building shadows and off', () => {
     expect(nextSceneLightingLevel('off')).toBe('standard')
-    expect(nextSceneLightingLevel('standard')).toBe('soft')
-    expect(nextSceneLightingLevel('soft')).toBe('off')
-    expect(softShadowStrength).toBeGreaterThan(0)
-    expect(softShadowStrength).toBeLessThan(1)
+    expect(nextSceneLightingLevel('standard')).toBe('building')
+    expect(nextSceneLightingLevel('building')).toBe('off')
+    for (const view of ['border', 'borderless']) {
+      for (const count of [50, shadowBrickThreshold, 6025]) {
+        const standard = getLightingPlan('standard', view, count, false, 0)
+        const mapped = getLightingPlan('building', view, count, false, 0)
+        expect(standard.lightMode).toBe(count < shadowBrickThreshold ? 'sun' : 'projected')
+        expect(mapped).toEqual({ activeLightingLevel: 'building', lightMode: 'surface', softModelShadows: standard.softModelShadows })
+        expect(getLightingPlan('building', view, count, true, 12).lightMode).toBe('surface')
+      }
+    }
+    for (const view of ['xray', 'voxel']) expect(getLightingPlan('building', view, 6025, true, 1)).toEqual({
+      activeLightingLevel: 'off', lightMode: 'studio', softModelShadows: false,
+    })
+  })
+
+  it('fits a translated tower and its ground without framing the origin or the selected brick', () => {
+    const tower = { minX: 498, maxX: 503, minY: 2, maxY: 110, minZ: -34, maxZ: -27 }
+    const side = { minX: 460, maxX: 463, minY: 0, maxY: 5, minZ: -80, maxZ: -70 }
+    const frame = fitBuildingShadow([tower, side, undefined], box => box)!
+    expect(frame.centerX).toBe(481.5)
+    expect(frame.centerY).toBe(55)
+    expect(frame.extent).toBeLessThan(70)
+    for (const x of [460, 503]) for (const y of [0, 110]) for (const z of [-80, -27]) {
+      expect(Math.hypot(x - frame.centerX, y - frame.centerY, z - frame.centerZ)).toBeLessThan(frame.extent)
+    }
+    expect(fitBuildingShadow([], () => undefined)).toBeUndefined()
   })
 
   it('preserves the studio default and diagnostic colors and limits realtime shadows', () => {
@@ -21,7 +44,7 @@ describe('optional scene lighting', () => {
     expect(getLightMode(true, 'borderless', shadowBrickThreshold)).toBe('projected')
   })
 
-  it('only uses neutral daylight for large, actor-free models in the lit editor', () => {
+  it('only softens contact probes for large, actor-free models in the lit editor', () => {
     for (const view of ['border', 'borderless']) {
       const mode = getLightMode(true, view, 6025)
       expect(usesSoftModelShadows(mode, false, 0)).toBe(true)

@@ -1,9 +1,13 @@
-import { Box3, Color, Matrix4, Vector3, type Material, type WebGLProgramParametersWithUniforms } from 'three'
+import { Box3, Color, InstancedMesh, Matrix3, Matrix4, Mesh, Vector3, Vector4, type Intersection, type Material, type Raycaster, type WebGLProgramParametersWithUniforms } from 'three'
 
 export const CAMERA_PEEK_CUT_DEPTH = 7.5
 export const CAMERA_PEEK_INNER_TAN = 0.27
 export const CAMERA_PEEK_OUTER_TAN = 0.48
 export const CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD = 0.999
+// Never cut a tunnel through intervening districts in the overview.
+const actorPeekReach = 32
+
+export type CameraPeekActor = { x: number; y: number; z: number; height: number }
 
 export type CameraPeekUniforms = {
   uPeekCameraPos: { value: Vector3 }
@@ -14,6 +18,10 @@ export type CameraPeekUniforms = {
   uPeekInnerTan: { value: number }
   uPeekOuterTan: { value: number }
   uPeekEnabled: { value: number }
+  uPeekActorBasis: { value: Matrix3 }
+  /** Eye-to-torso distance (zero when inactive), floor height, inner and outer tangents. */
+  uPeekActor: { value: Vector4 }
+  uPeekDrawRim: { value: number }
   uPeekHasExempt: { value: number }
   uPeekExemptMin: { value: Vector3 }
   uPeekExemptMax: { value: Vector3 }
@@ -34,6 +42,9 @@ export const cameraPeekUniforms: CameraPeekUniforms = {
   uPeekInnerTan: { value: CAMERA_PEEK_INNER_TAN },
   uPeekOuterTan: { value: CAMERA_PEEK_OUTER_TAN },
   uPeekEnabled: { value: 0 },
+  uPeekActorBasis: { value: new Matrix3() },
+  uPeekActor: { value: new Vector4(0, 0, 0, 0) },
+  uPeekDrawRim: { value: 0 },
   uPeekHasExempt: { value: 0 },
   uPeekExemptMin: { value: new Vector3(0, 0, 0) },
   uPeekExemptMax: { value: new Vector3(0, 0, 0) },
@@ -80,8 +91,12 @@ export const updateCameraPeekSphere = (
   enabled: boolean,
   target: CameraPeekUniforms = cameraPeekUniforms,
   cameraMatrixWorld?: Matrix4,
+  actor?: CameraPeekActor,
+  drawRim = false,
 ) => {
   target.uPeekEnabled.value = enabled ? 1 : 0
+  target.uPeekActor.value.x = 0
+  target.uPeekDrawRim.value = 0
   if (!enabled) return
   target.uPeekCameraPos.value.copy(cameraPosition)
   tempForward.copy(cameraForward).normalize()
@@ -97,6 +112,25 @@ export const updateCameraPeekSphere = (
   }
   target.uPeekCameraRight.value.copy(tempRight)
   target.uPeekCameraUp.value.copy(tempUp)
+
+  if (!actor) return
+  // A second, body-sized aperture follows the actor, not the orbit pivot.
+  // Precompute it once per frame. Orbiting or walking never rebuilds batches.
+  tempForward.set(actor.x, actor.y + actor.height * .52, actor.z).sub(cameraPosition)
+  const depth = tempForward.length()
+  if (depth < .1 || tempForward.dot(target.uPeekCameraForward.value) <= 0) return
+  tempForward.divideScalar(depth)
+  tempRight.crossVectors(tempForward, Math.abs(tempForward.y) > .99 ? tempFallbackUp : tempWorldUp).normalize()
+  tempUp.crossVectors(tempRight, tempForward)
+  target.uPeekActorBasis.value.set(
+    tempRight.x, tempRight.y, tempRight.z,
+    tempUp.x, tempUp.y, tempUp.z,
+    tempForward.x, tempForward.y, tempForward.z,
+  )
+  const radius = Math.min(4.2, Math.max(1.6, actor.height * .68))
+  // Include studs on the supporting plate, even for actors spawned at y=0.
+  target.uPeekActor.value.set(depth, actor.y + .7, radius / depth, (radius + 2.3) / depth)
+  target.uPeekDrawRim.value = drawRim ? 1 : 0
 }
 
 export const updateCameraPeekExemptBounds = (
@@ -120,8 +154,8 @@ const smoothstep = (edge0: number, edge1: number, x: number) => {
 /**
  * Computes whole-brick visibility alpha in [0, 1]:
  * - 0.0: foreground brick touches the central clear circle -> completely hidden.
- * - (0, 1): foreground brick sits outside the central circle in the mist ring -> grainy mist fade.
- * - 1.0: brick is beyond cut depth or outside the mist ring -> 100% solid.
+ * - (0, 1): the body is hidden but its edge lines remain.
+ * - 1.0: the brick stays solid.
  */
 export const getBrickObbCameraPeekAlpha = (
   worldMatrix: Matrix4,
@@ -163,7 +197,8 @@ export const getBrickObbCameraPeekAlpha = (
   const cz = tempToCenter.dot(fwd)
   const ez = Math.abs(tempHalfX.dot(fwd)) + Math.abs(tempHalfY.dot(fwd)) + Math.abs(tempHalfZ.dot(fwd))
   const nearestDepth = cz - ez
-  if (nearestDepth >= uniforms.uPeekCutDepth.value) return 1
+  const actor = uniforms.uPeekActor.value
+  if (!actor.x && nearestDepth >= uniforms.uPeekCutDepth.value) return 1
 
   const cx = tempToCenter.dot(right)
   const cy = tempToCenter.dot(up)
@@ -173,9 +208,21 @@ export const getBrickObbCameraPeekAlpha = (
   const nearestY = Math.max(0, Math.abs(cy) - ey)
   const minAngTan = Math.hypot(nearestX, nearestY) / Math.max(0.5, cz)
 
-  if (minAngTan < uniforms.uPeekInnerTan.value) return 0
-  if (minAngTan >= uniforms.uPeekOuterTan.value) return 1
-  return smoothstep(uniforms.uPeekInnerTan.value, uniforms.uPeekOuterTan.value, minAngTan)
+  const lensAlpha = nearestDepth >= uniforms.uPeekCutDepth.value ? 1
+    : smoothstep(uniforms.uPeekInnerTan.value, uniforms.uPeekOuterTan.value, minAngTan)
+  if (!actor.x) return lensAlpha
+  if (tempCenter.y + Math.abs(tempHalfX.y) + Math.abs(tempHalfY.y) + Math.abs(tempHalfZ.y) <= actor.y) return 1
+  const basis = uniforms.uPeekActorBasis.value
+  tempToCenter.applyMatrix3(basis)
+  if (tempToCenter.z >= actor.x || tempToCenter.z <= 0) return 1
+  if (tempToCenter.z < actor.x - actorPeekReach) return lensAlpha
+  tempHalfX.applyMatrix3(basis)
+  tempHalfY.applyMatrix3(basis)
+  tempHalfZ.applyMatrix3(basis)
+  const dx = Math.max(0, Math.abs(tempToCenter.x) - Math.abs(tempHalfX.x) - Math.abs(tempHalfY.x) - Math.abs(tempHalfZ.x))
+  const dy = Math.max(0, Math.abs(tempToCenter.y) - Math.abs(tempHalfX.y) - Math.abs(tempHalfY.y) - Math.abs(tempHalfZ.y))
+  const actorAlpha = smoothstep(actor.z, actor.w, Math.hypot(dx, dy) / Math.max(.5, tempToCenter.z))
+  return Math.min(lensAlpha, actorAlpha)
 }
 
 /** Returns true when a brick's OBB is hidden/dissolved enough to allow clicking through it. */
@@ -188,6 +235,28 @@ export const isBrickObbInsideCameraPeek = (
   return getBrickObbCameraPeekAlpha(worldMatrix, localBox, uniforms) < CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD
 }
 
+// Quick previews and unbatched glass have no LDraw picking BVH. Filter only
+// actual hits, leaving the original picking behaviour intact when unselected.
+const peekHitMatrix = new Matrix4()
+const unitBox = new Box3(defaultLocalMin, defaultLocalMax)
+export function raycastPeekInstances(this: InstancedMesh, ray: Raycaster, hits: Intersection[]) {
+  let write = hits.length
+  InstancedMesh.prototype.raycast.call(this, ray, hits)
+  if (!cameraPeekUniforms.uPeekActor.value.x) return
+  for (let i = write; i < hits.length; i++) {
+    const hit = hits[i]
+    this.getMatrixAt(hit.instanceId!, peekHitMatrix)
+    if (!isBrickObbInsideCameraPeek(peekHitMatrix.premultiply(this.matrixWorld), unitBox)) hits[write++] = hit
+  }
+  hits.length = write
+}
+
+export function raycastPeekMesh(this: Mesh, ray: Raycaster, hits: Intersection[]) {
+  if (cameraPeekUniforms.uPeekActor.value.x && this.geometry.boundingBox
+    && isBrickObbInsideCameraPeek(this.matrixWorld, this.geometry.boundingBox)) return
+  Mesh.prototype.raycast.call(this, ray, hits)
+}
+
 const PEEK_VERTEX_PARS = /* glsl */ `
 uniform vec3 uPeekCameraPos;
 uniform vec3 uPeekCameraForward;
@@ -197,6 +266,8 @@ uniform float uPeekCutDepth;
 uniform float uPeekInnerTan;
 uniform float uPeekOuterTan;
 uniform float uPeekEnabled;
+uniform mat3 uPeekActorBasis;
+uniform vec4 uPeekActor;
 uniform float uPeekHasExempt;
 uniform vec3 uPeekExemptMin;
 uniform vec3 uPeekExemptMax;
@@ -207,9 +278,20 @@ float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
   if (uPeekEnabled <= 0.5) return 1.0;
   if (uPeekHasExempt > 0.5 && all(greaterThanEqual(center, uPeekExemptMin)) && all(lessThanEqual(center, uPeekExemptMax))) return 1.0;
   vec3 toCenter = center - uPeekCameraPos;
+  float actorAlpha = 1.0;
+  if (uPeekActor.x > 0.0) {
+    if (center.y + abs(halfX.y) + abs(halfY.y) + abs(halfZ.y) <= uPeekActor.y) return 1.0;
+    vec3 at = uPeekActorBasis * toCenter;
+    if (at.z >= uPeekActor.x || at.z <= 0.0) return 1.0;
+    if (at.z >= uPeekActor.x - ${actorPeekReach.toFixed(1)}) {
+      vec2 extent = abs((uPeekActorBasis * halfX).xy) + abs((uPeekActorBasis * halfY).xy) + abs((uPeekActorBasis * halfZ).xy);
+      float angle = length(max(vec2(0.0), abs(at.xy) - extent)) / max(0.5, at.z);
+      actorAlpha = smoothstep(uPeekActor.z, uPeekActor.w, angle);
+    }
+  }
   float cz = dot(toCenter, uPeekCameraForward);
   float ez = abs(dot(halfX, uPeekCameraForward)) + abs(dot(halfY, uPeekCameraForward)) + abs(dot(halfZ, uPeekCameraForward));
-  if (cz - ez >= uPeekCutDepth) return 1.0;
+  if (cz - ez >= uPeekCutDepth) return actorAlpha;
   float cx = dot(toCenter, uPeekCameraRight);
   float cy = dot(toCenter, uPeekCameraUp);
   float ex = abs(dot(halfX, uPeekCameraRight)) + abs(dot(halfY, uPeekCameraRight)) + abs(dot(halfZ, uPeekCameraRight));
@@ -217,9 +299,7 @@ float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
   float nearestX = max(0.0, abs(cx) - ex);
   float nearestY = max(0.0, abs(cy) - ey);
   float minAngTan = length(vec2(nearestX, nearestY)) / max(0.5, cz);
-  if (minAngTan < uPeekInnerTan) return 0.0;
-  if (minAngTan >= uPeekOuterTan) return 1.0;
-  return smoothstep(uPeekInnerTan, uPeekOuterTan, minAngTan);
+  return min(actorAlpha, smoothstep(uPeekInnerTan, uPeekOuterTan, minAngTan));
 }
 `
 
@@ -241,7 +321,18 @@ varying float vPeekAlpha;
  */
 const PEEK_BODY_FRAGMENT_DISSOLVE = /* glsl */ `
 if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
-  discard;
+  #ifdef PEEK_LOCAL_BOX
+    // Borderless and streaming views have no mould line batches. Ink only the
+    // rim's silhouette in this pass, without enabling edges on the entire map.
+    if (uPeekDrawRim < 0.5 || vPeekAlpha <= 0.001) discard;
+    vec3 gradient = fwidth(vPeekBoxCoord);
+    vec3 edgePixels = abs(1.0 - abs(vPeekBoxCoord)) / max(gradient, vec3(0.00001));
+    edgePixels += step(gradient, vec3(0.00001)) * 2.0;
+    if (min(min(edgePixels.x, edgePixels.y), edgePixels.z) > 1.1) discard;
+    gl_FragColor = vec4(0.045, 0.105, 0.18, 1.0);
+  #else
+    discard;
+  #endif
 }
 if (uReticleActive > 0.5) {
   float retDist = length(vPeekWorldPos - uReticleCenter);
@@ -276,6 +367,9 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uPeekInnerTan = cameraPeekUniforms.uPeekInnerTan
   shader.uniforms.uPeekOuterTan = cameraPeekUniforms.uPeekOuterTan
   shader.uniforms.uPeekEnabled = cameraPeekUniforms.uPeekEnabled
+  shader.uniforms.uPeekActorBasis = cameraPeekUniforms.uPeekActorBasis
+  shader.uniforms.uPeekActor = cameraPeekUniforms.uPeekActor
+  shader.uniforms.uPeekDrawRim = cameraPeekUniforms.uPeekDrawRim
   shader.uniforms.uPeekHasExempt = cameraPeekUniforms.uPeekHasExempt
   shader.uniforms.uPeekExemptMin = cameraPeekUniforms.uPeekExemptMin
   shader.uniforms.uPeekExemptMax = cameraPeekUniforms.uPeekExemptMax
@@ -286,12 +380,12 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uReticleColor = cameraPeekUniforms.uReticleColor
 }
 
-export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v7'
-export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v7'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v7'
+export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v8'
+export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v8'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v8'
 
-/** Injects circular inner-hide + outer-ring grainy-mist cutaway into MeshStandardMaterial. */
-export const createCameraPeekStandardCompile = (localBox?: Box3) => {
+/** The same local box drives a detailed mould, a quick preview box and its wire. */
+export const createCameraPeekStandardCompile = (localBox?: Box3, wire = false) => {
   const minVec = localBox ? localBox.min.clone() : defaultLocalMin.clone()
   const maxVec = localBox ? localBox.max.clone() : defaultLocalMax.clone()
   return (shader: WebGLProgramParametersWithUniforms) => {
@@ -304,6 +398,7 @@ export const createCameraPeekStandardCompile = (localBox?: Box3) => {
         `#include <common>
         uniform vec3 uPeekLocalMin;
         uniform vec3 uPeekLocalMax;
+        varying vec3 vPeekBoxCoord;
         ${PEEK_VERTEX_PARS}`,
       )
       .replace(
@@ -316,6 +411,7 @@ export const createCameraPeekStandardCompile = (localBox?: Box3) => {
         vPeekWorldPos = (peekBrickMat * vec4(transformed, 1.0)).xyz;
         vec3 peekLocalCenter = (uPeekLocalMin + uPeekLocalMax) * 0.5;
         vec3 peekLocalHalf = (uPeekLocalMax - uPeekLocalMin) * 0.5;
+        vPeekBoxCoord = (transformed - peekLocalCenter) / max(peekLocalHalf, vec3(0.00001));
         vec3 peekWorldCenter = (peekBrickMat * vec4(peekLocalCenter, 1.0)).xyz;
         vPeekAlpha = computePeekAlpha(
           peekWorldCenter,
@@ -327,19 +423,24 @@ export const createCameraPeekStandardCompile = (localBox?: Box3) => {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${PEEK_FRAGMENT_PARS}`,
+        `#include <common>
+        #define PEEK_LOCAL_BOX
+        varying vec3 vPeekBoxCoord;
+        uniform float uPeekDrawRim;
+        ${PEEK_FRAGMENT_PARS}`,
       )
       .replace(
         '#include <tonemapping_fragment>',
-        `${PEEK_BODY_FRAGMENT_DISSOLVE}\n#include <tonemapping_fragment>`,
+        `${wire ? PEEK_LINE_FRAGMENT_DISSOLVE : PEEK_BODY_FRAGMENT_DISSOLVE}\n#include <tonemapping_fragment>`,
       )
   }
 }
 
 /** Default OBB compiler for single bricks without an explicit boundingBox. */
 export const applyCameraPeekToStandardShader = createCameraPeekStandardCompile()
+export const applyCameraPeekToBoxWireShader = createCameraPeekStandardCompile(undefined, true)
 
-/** Injects circular inner-hide + outer-ring grainy-mist cutaway into merged print meshes. */
+/** Merged prints disappear together with their supporting brick. */
 export const applyCameraPeekToMergedStandardShader = (shader: WebGLProgramParametersWithUniforms) => {
   attachSharedUniforms(shader)
   shader.vertexShader = shader.vertexShader
@@ -373,15 +474,19 @@ export const applyCameraPeekToMergedStandardShader = (shader: WebGLProgramParame
     )
 }
 
-/** Injects circular inner-hide + outer-ring dissolve into three-stdlib LineMaterial (LineSegments2). */
-export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => {
+/** Merged lines carry per-segment bounds. Individual glass uses its mould's local box. */
+const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?: Box3) => {
   attachSharedUniforms(shader)
+  if (localBox) {
+    shader.uniforms.aPeekBoxMin = { value: localBox.min }
+    shader.uniforms.aPeekBoxMax = { value: localBox.max }
+  }
   shader.vertexShader = shader.vertexShader
     .replace(
       '#include <common>',
       `#include <common>
-      attribute vec3 aPeekBoxMin;
-      attribute vec3 aPeekBoxMax;
+      ${localBox ? 'uniform' : 'attribute'} vec3 aPeekBoxMin;
+      ${localBox ? 'uniform' : 'attribute'} vec3 aPeekBoxMax;
       ${PEEK_VERTEX_PARS}`,
     )
     .replace(
@@ -395,7 +500,7 @@ export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUn
       vec3 peekHi = max( peekWorldMin, peekWorldMax );
       vec3 peekCenter = ( peekLo + peekHi ) * 0.5;
       vec3 peekHalf = ( peekHi - peekLo ) * 0.5;
-      vPeekAlpha = computePeekAlpha( peekCenter, vec3( peekHalf.x, 0.0, 0.0 ), vec3( 0.0, peekHalf.y, 0.0 ), vec3( 0.0, 0.0, peekHalf.z ) );`,
+      vPeekAlpha = ${localBox ? 'uPeekActor.x <= 0.0 ? 1.0 :' : ''} computePeekAlpha( peekCenter, vec3( peekHalf.x, 0.0, 0.0 ), vec3( 0.0, peekHalf.y, 0.0 ), vec3( 0.0, 0.0, peekHalf.z ) );`,
     )
   shader.fragmentShader = shader.fragmentShader
     .replace(
@@ -407,6 +512,10 @@ export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUn
       `${PEEK_LINE_FRAGMENT_DISSOLVE}\n#include <tonemapping_fragment>`,
     )
 }
+
+export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => compilePeekLines(shader)
+export const createCameraPeekLocalLineCompile = (localBox: Box3) =>
+  (shader: WebGLProgramParametersWithUniforms) => compilePeekLines(shader, localBox)
 
 export const attachCameraPeekToStandardMaterial = <T extends Material>(material: T, localBox?: Box3): T => {
   material.onBeforeCompile = createCameraPeekStandardCompile(localBox)

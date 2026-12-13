@@ -265,13 +265,53 @@ button.status-pill:hover {
 
 .viewer {
   --display-width: 196px;
+  --viewer-rail: 0px;
+  --viewer-footer: 0px;
   position: relative;
+  container: scene / size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) min(100%, var(--viewer-rail));
+  grid-template-rows: auto auto minmax(0, 1fr) minmax(0, 1fr) var(--viewer-footer);
   overflow: hidden;
   min-height: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: #e8edf2;
   box-shadow: var(--shadow);
+}
+
+/* Keep the canvas full-bleed. Only the overlay panels use the space between
+   the measured tool/legend rows and the landmark and refinement controls. */
+.viewer > * { grid-area: 1 / 1 / -1 / -1; }
+.viewer:has(.scene-landmark-picker) { --viewer-footer: 46px; }
+/* The refinement label can wrap to two lines beside the landmark picker. */
+.viewer:has(.scene-loading-progress) { --viewer-footer: 72px; }
+.viewer:has(.world-entity-roster:not([hidden])) { --viewer-rail: 302px; }
+.viewer:has(.brick-editor-window) { --viewer-rail: 374px; }
+.viewer:has(.world-entity-roster:not([hidden])):has(.brick-editor-window) { --viewer-rail: 674px; }
+
+.viewer .brick-editor-window {
+  grid-row: 3 / 5;
+  max-height: calc(100% - 14px);
+}
+.viewer .world-story-dock {
+  grid-area: 3 / 1 / 5 / 2;
+  --viewer-story-max-height: calc(100% - 12px);
+}
+
+/* When two columns would squeeze the live dialogue, give it its own row. */
+@container scene (width < 1040px) {
+  .viewer:has(.world-story-dock):has(.world-entity-roster:not([hidden])):has(.brick-editor-window)
+    :is(.world-entity-roster, .brick-editor-window) { grid-row: 3 / 4; }
+  .viewer:has(.world-entity-roster:not([hidden])):has(.brick-editor-window) .world-story-dock {
+    grid-area: 4 / 1 / 5 / -1;
+  }
+}
+@container scene (width < 740px) {
+  .viewer:has(.world-story-dock) :is(.world-entity-roster, .brick-editor-window) { grid-row: 3 / 4; }
+  .viewer:has(.world-entity-roster:not([hidden]), .brick-editor-window) .world-story-dock {
+    grid-area: 4 / 1 / 5 / -1;
+  }
 }
 
 .viewer:fullscreen {
@@ -323,10 +363,10 @@ button.status-pill:hover {
 }
 
 .scene-display-toolbar {
-  position: absolute;
+  grid-row: 1;
+  place-self: start;
+  margin: 12px 0 8px 12px;
   z-index: 19;
-  top: 12px;
-  left: 12px;
   width: var(--display-width);
   max-width: calc(100% - 24px);
   min-height: 40px;
@@ -360,7 +400,7 @@ button.status-pill:hover {
 .scene-display-toolbar button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 1px; }
 .scene-display-toolbar button[data-active="true"] { color: #92400e; border-color: #f5c676; background: #fff0c9; }
 .scene-display-toolbar button:disabled { color: #526174; background: #f8fafc; opacity: 1; cursor: not-allowed; }
-.scene-display-toolbar .scene-lighting-toggle { gap: 3px; padding: 5px 3px; }
+.scene-display-toolbar .scene-lighting-toggle { min-width: max-content; gap: 3px; padding: 5px 3px; }
 .scene-lighting-state {
   flex: none;
   min-width: 19px;
@@ -371,9 +411,13 @@ button.status-pill:hover {
   line-height: 17px;
 }
 .scene-lighting-toggle[data-active="true"] .scene-lighting-state { color: #fff; background: #92400e; }
-.scene-lighting-toggle:lang(en) { min-width: max-content; }
 .scene-display-toolbar .scene-view-mode span { overflow: hidden; text-overflow: ellipsis; }
-.viewer .xray-legend, .viewer .voxel-legend { top: 68px; }
+.viewer :is(.xray-legend, .voxel-legend) {
+  grid-row: 2;
+  position: static;
+  place-self: start;
+  margin: 0 12px 8px;
+}
 @media (min-width: 701px) {
   .scene-display-toolbar:lang(en) svg { display: none; }
 }
@@ -384,15 +428,19 @@ button.status-pill:hover {
   .viewer { --display-width: 124px; }
   .scene-display-toolbar .scene-view-mode { flex: 0 0 32px; }
   .scene-display-toolbar .scene-view-mode span { display: none; }
-  .scene-lighting-toggle:lang(en) .scene-lighting-label { display: none; }
+  .scene-lighting-toggle .scene-lighting-label { display: none; }
+}
+
+.world-simulation-controls {
+  grid-row: 1;
+  place-self: start end;
+  z-index: 19;
+  min-width: 0;
+  margin: 12px 12px 8px 0;
+  max-width: calc(100% - var(--display-width) - 32px);
 }
 
 .world-simulation-toolbar {
-  position: absolute;
-  z-index: 19;
-  top: 12px;
-  right: 12px;
-  max-width: calc(100% - var(--display-width) - 32px);
   overflow-x: auto;
   scrollbar-width: thin;
   display: flex;
@@ -455,25 +503,32 @@ button.status-pill:hover {
   border-radius: 8px;
   box-shadow: 0 3px 10px #33415512;
 }
-@media (max-width: 700px) {
-  .viewer:has(.scene-landmark-picker) .scene-loading-progress[data-refining] {
-    min-width: 0;
-    max-width: calc(50% - 18px);
+.viewer:has(.scene-landmark-picker) .scene-loading-progress {
+  min-width: min(188px, calc(50% - 18px));
+  max-width: calc(50% - 18px);
+}
+.viewer:has(.world-simulation-controls) .scene-loading-progress:not([data-refining]) {
+  top: auto;
+  bottom: 12px;
+  padding-block: 6px;
+}
+@media (max-width: 980px) {
+  .workspace:has(.world-story-dock):has(.world-entity-roster:not([hidden]), .brick-editor-window) {
+    grid-template-rows: auto 620px auto;
   }
-
-  /* Detailed bricks keep streaming during play. Keep their status away from
-     the story controls and the movement HUD at the bottom of the viewer. */
-  .viewer:is(:has(.world-story-dock), :has(.third-person-hud-stack)) .scene-loading-progress[data-refining] {
-    inset: 58px auto auto 12px;
+}
+@media (max-width: 700px) {
+  .viewer:has(.third-person-hud-stack) .scene-loading-progress[data-refining] {
+    inset: 68px auto auto 12px;
     min-width: 0;
     width: min(180px, calc(100% - 24px));
     padding: 4px 8px;
     border-radius: 8px;
   }
-  .viewer:is(:has(.world-story-dock), :has(.third-person-hud-stack)) .scene-loading-progress[data-refining] .scene-loading-progress-track {
+  .viewer:has(.third-person-hud-stack) .scene-loading-progress[data-refining] .scene-loading-progress-track {
     margin-top: 4px;
   }
-  .viewer:is(:has(.world-story-dock), :has(.third-person-hud-stack)):has(.scene-loading-progress[data-refining]) :is(.xray-legend, .voxel-legend) {
-    top: 108px;
+  .viewer:has(.third-person-hud-stack):has(.scene-loading-progress[data-refining]) :is(.xray-legend, .voxel-legend) {
+    margin-top: 40px;
   }
 }

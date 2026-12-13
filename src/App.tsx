@@ -375,7 +375,7 @@ function App() {
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(false)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
   const [battleFocus, setBattleFocus] = useState<BattleFocusFrame & { planId: string }>()
-  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot }>()
+  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot; entityId?: string }>()
   const lastCameraFocusRequestIdRef = useRef('')
   const [hasBattleFocus, setHasBattleFocus] = useState(false)
   const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
@@ -877,6 +877,7 @@ function App() {
     setScenarioCameraFocus({
       requestId: request.id,
       planId: plan.id,
+      entityId: target.id,
       shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: 6 },
     })
   }, [activeControlledWorldEntityId, plan.id, scenarioPlaytest?.linked, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
@@ -4524,6 +4525,7 @@ function App() {
               onUnsupportedBricksChange={gravityCollapseEnabled && !world.paused && !placementSession && world.entities.length > 0 ? handleUnsupportedBricksDetected : undefined}
               worldEntityPlacementPreview={worldEntityPlacement?.entities}
               selectedWorldEntityId={selectedWorldEntityId}
+              focusedWorldEntityId={activeScenarioCameraFocus ? scenarioCameraFocus?.entityId : undefined}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
               firstPersonHeldBrick={firstPersonHeldBrick}
               onThirdPersonDestroyBricks={handleThirdPersonDestroyBricks}
