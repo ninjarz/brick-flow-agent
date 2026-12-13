@@ -2,7 +2,7 @@ import type { WorldEntity } from '../types/world'
 import { createWorldEntity } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { describe, expect, it } from 'vitest'
-import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
+import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeechClose, layoutStorySpeech, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
 
 const overlaps = (
   left: ReturnType<typeof layoutWorldSpeechBubbles>[number]['rect'],
@@ -10,6 +10,51 @@ const overlaps = (
 ) => left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top
 
 describe('world speech bubble layout', () => {
+  it('lifts a single story line above both nearby nameplates without cropping the viewport', () => {
+    const viewport = { width: 850, height: 960 }
+    const speaker = { left: 296, right: 366, top: 238, bottom: 366 }
+    const neighbour = { left: 369, right: 421, top: 215, bottom: 322 }
+    const slot = layoutStorySpeech(334, 277, viewport, [speaker, neighbour])!
+    expect(slot.tail).toBe('bottom')
+    expect(slot.left + slot.pointer).toBe(334)
+    expect(slot.top).toBeGreaterThan(0)
+    expect(slot.top + 44).toBeLessThan(neighbour.top)
+    expect(layoutStorySpeech(-55, 277, viewport, [speaker])).toBeUndefined()
+  })
+
+  it('keeps the scripted line visible when the no-follow overview places its speaker behind the transcript', () => {
+    const dock = { dock: true, left: 119, right: 879, top: 308, bottom: 626 }
+    const slot = layoutStorySpeech(400, 446, { width: 998, height: 685 }, [dock])!
+    expect(slot.tail).toBe('bottom')
+    expect(slot.left + slot.pointer).toBe(400)
+    expect(slot.top + 44).toBe(dock.top - 12)
+  })
+
+  it.each([[356, 105.84], [286, 71]])('uses the remaining narrow side lane beside the whole cast on a %dpx canvas', (width, castLeft) => {
+    const toolbar = { left: 12, right: width - 12, top: 12, bottom: 58 }
+    const cast = { left: castLeft, right: width - 36, top: 6, bottom: 188 }
+    const dock = { dock: true, left: 12, right: width - 12, top: 173, bottom: 460 }
+    const slot = layoutStorySpeech(castLeft + 41, 71, { width, height: 518 }, [toolbar, cast, dock])!
+    expect(slot.tail).toBe('right')
+    expect(slot.left + slot.width).toBeCloseTo(castLeft - 12)
+    expect(slot.top).toBeGreaterThan(toolbar.bottom)
+    expect(slot.top + 44).toBeLessThan(dock.top)
+  })
+
+  it.each([320, 390, 1200])('points from beside the actor on a tight %dpx camera instead of covering a face, HUD or dock', width => {
+    const x = width / 2
+    const toolbar = { left: 10, right: width - 10, top: 12, bottom: 58 }
+    const actor = { left: x - 36, right: x + 36, top: 62, bottom: 182 }
+    const dock = { left: 10, right: width - 10, top: 198, bottom: 478 }
+    const slot = layoutStorySpeech(x, 81, { width, height: 512 }, [actor, toolbar, dock])!
+    const rect = { left: slot.left, right: slot.left + slot.width, top: slot.top, bottom: slot.top + 44 }
+    expect(['left', 'right']).toContain(slot.tail)
+    expect([toolbar, actor, dock].some(exclusion => overlaps(rect, exclusion))).toBe(false)
+    expect(rect.left).toBeGreaterThanOrEqual(10)
+    expect(rect.right).toBeLessThanOrEqual(width - 10)
+    expect(slot.width).toBeGreaterThanOrEqual(84)
+  })
+
   it('separates several bubbles sharing nearly the same screen anchor', () => {
     const layout = layoutWorldSpeechBubbles([
       { id: 'a', anchorX: 300, anchorY: 260, width: 180, height: 58 },

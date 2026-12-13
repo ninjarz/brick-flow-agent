@@ -8,6 +8,7 @@ import {
   compileSceneArchitecture, inspectSceneArchitecture, listSceneArchitecture, sceneCompileSchema, sceneInspectSchema,
 } from '../src/lib/sceneArchitecture'
 import { sceneProjectFormat } from '../src/lib/sceneProject'
+import { previewSceneRenovation, sceneRenovationSchema } from '../src/lib/sceneRenovation'
 import { sceneSitesSchema, suggestSceneSites } from '../src/lib/sceneSites'
 import {
   compileArchitecture, parseSemanticSpec, searchArchitecture, semanticPalettes, semanticScales, semanticSpecSchema,
@@ -17,9 +18,9 @@ type Fields = Record<string, unknown>
 const isObject = (value: unknown): value is Fields =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
 
-const serverInfo = { name: 'brick-flow-architecture', version: '1.3.0' }
+const serverInfo = { name: 'brick-flow-architecture', version: '1.4.0' }
 const capabilities = { tools: {} }
-const instructions = 'Search the catalog for individual buildings. For stories, inspect rebuildTargets for local geometry variants, or use suggest_scene_sites for additions. Preview one spec before export. Expanded is the default; classic retains legacy gameplay. No tool reads or changes your active scene.'
+const instructions = 'Search the catalog for individual buildings. For stories, inspect rebuildTargets, compare local variants with preview_scene_renovation or use suggest_scene_sites for additions. Preview before export. Expanded is the default; classic retains legacy gameplay. No tool reads or changes your active scene.'
 const tools = [
   {
     name: 'search_architecture',
@@ -52,6 +53,11 @@ const tools = [
     inputSchema: sceneSitesSchema,
   },
   {
+    name: 'preview_scene_renovation',
+    description: 'Dry-run a Troy shore or Moyun cave swap. Supply before and after scene specs differing only in rebuild. Compare local parts and routes; afterProject is a full-scene import recipe, not a live patch. Use the editor for one local undoable change.',
+    inputSchema: sceneRenovationSchema,
+  },
+  {
     name: 'preview_scene_architecture',
     description: 'Check a campaign edition, optional rebuild {target,variant}, additions and static routes. Remove rebuild to restore the original geometry. Save structuredContent.project for import into this editor version. Does not read the active project.',
     inputSchema: sceneCompileSchema,
@@ -67,6 +73,13 @@ const toolResult = (structuredContent: Fields, isError = false) => ({
   isError, structuredContent, content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
 })
 
+async function checkGeometry(plan: NonNullable<ReturnType<typeof parseImportedPlan>>) {
+  const definitions = [...new Set(plan.bricks.map(brick => brickById.get(brick.brickId)))].filter(d => d !== undefined)
+  await prepareAnalysisGeometry(definitions, [])
+  const issues = validateBuildPlan(plan)
+  return { issues, blocking: getBlockingBuildPlanIssues(issues) }
+}
+
 const callTool = async (name: string, args: Fields) => {
   let spec, plan
   try {
@@ -78,6 +91,14 @@ const callTool = async (name: string, args: Fields) => {
       return toolResult({ report: inspectSceneArchitecture(args) })
     }
     if (name === 'suggest_scene_sites') return toolResult(suggestSceneSites(args))
+    if (name === 'preview_scene_renovation') {
+      const { plan: candidate, ...preview } = previewSceneRenovation(args)
+      const { issues, blocking } = await checkGeometry(candidate)
+      if (blocking.length) return toolResult({
+        valid: false, error: 'After geometry failed editor validation.', blockingCount: blocking.length, issues: blocking.slice(0, 8),
+      }, true)
+      return toolResult({ valid: true, ...preview, issueCount: issues.length, blockingCount: 0 })
+    }
     if (name === 'preview_scene_architecture' || name === 'compile_scene_architecture') {
       // The story compiler checks placements, protected story points and routes.
       // A whole map is not a single freestanding, inventory-limited model.
@@ -103,10 +124,7 @@ const callTool = async (name: string, args: Fields) => {
   // Check the same normalized geometry the editor would actually open.
   const imported = parseImportedPlan(plan)
   if (!imported?.bricks.length) return toolResult({ valid: false, error: 'Plan is not importable.' }, true)
-  const definitions = [...new Set(imported.bricks.map(brick => brickById.get(brick.brickId)))].filter(d => d !== undefined)
-  await prepareAnalysisGeometry(definitions, [])
-  const issues = validateBuildPlan(imported)
-  const blocking = getBlockingBuildPlanIssues(issues)
+  const { issues, blocking } = await checkGeometry(imported)
   const boxes = imported.bricks.map(getBrickBounds).filter(box => box !== undefined)
   // Project roofs may overhang the origin; measure the span, not just the maximum.
   const span = (axis: 'X' | 'Y' | 'Z') => Number((

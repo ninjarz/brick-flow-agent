@@ -5,6 +5,7 @@ import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from '../../lib/minifigurePrints'
 import { catapultLoadedArmAngle, createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
 import type { WorldEntity } from '../../types/world'
+import type { IdlePose } from '../../lib/worldEntityIdlePose'
 import { registerWorldEntityRig, type WorldEntityFrameReader, type WorldEntityModelRegistry } from '../../lib/worldEntityRig'
 import { BoundsOutline } from './BoundsOutline'
 
@@ -51,7 +52,7 @@ const UnitSelectionBounds = ({ model }: { model?: Group }) => {
 }
 
 export const WorldEntityModel = memo(function WorldEntityModel({
-  entity, elapsedSeconds, ghost, paused: initialPaused, motionRoot, bodyPivot, fallAmount, registry, selected, readFrame,
+  entity, elapsedSeconds, ghost, paused: initialPaused, motionRoot, bodyPivot, fallAmount, idlePose, registry, selected, readFrame,
 }: {
   entity: WorldEntity
   elapsedSeconds: number
@@ -60,6 +61,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   motionRoot: RefObject<Group>
   bodyPivot: RefObject<Group>
   fallAmount: RefObject<number>
+  idlePose: IdlePose
   registry?: WorldEntityModelRegistry
   selected?: boolean
   readFrame?: WorldEntityFrameReader
@@ -249,6 +251,12 @@ export const WorldEntityModel = memo(function WorldEntityModel({
       ? -.85 + Math.sin(time.current * 6) * .05
       : -swing * .65
     joints[3].rotation.x = swing * .65
+    // A few non-humanoids use arm joints for wings or front legs.
+    if (faceMeshes && idlePose.leftArm) {
+      joints[2].rotation.x = leftArmAngle.current = idlePose.leftArm
+      joints[3].rotation.x = rightArmAngle.current = idlePose.rightArm
+      return
+    }
     if (definitionId === 'dragon' && alive) {
       // Dragon: left-arm (joints[2]) and right-arm (joints[3]) are articulated wings!
       const isCasting = behaviorState === 'attacking'

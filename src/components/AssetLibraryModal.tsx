@@ -3,7 +3,7 @@ import { useI18n } from '../lib/i18n'
 import type { BuildPlan, FinishedAsset } from '../types/bricks'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { CurrentWorkPanel } from './CurrentWorkPanel'
-import { ArchitecturePanel } from './ArchitecturePanel'
+import { ArchitectureWorkshop, type RenovationControls } from './ArchitectureWorkshop'
 
 export type AssetLibraryKind = 'current' | 'models' | 'architecture' | 'scenarios'
 
@@ -21,6 +21,7 @@ export type LocalizedFinishedAsset = {
 
 type Props = {
   plan: BuildPlan
+  renovation?: RenovationControls
   assetLibraryKind: AssetLibraryKind
   assetRecoveryFailed: boolean
   assetTitle: string
@@ -59,6 +60,7 @@ type Props = {
 
 export const AssetLibraryModal = ({
   plan,
+  renovation,
   assetLibraryKind,
   assetRecoveryFailed,
   assetTitle,
@@ -143,21 +145,21 @@ export const AssetLibraryModal = ({
           </button>
           <button
             type="button"
-            className={assetLibraryKind === 'architecture' ? 'active' : ''}
-            aria-pressed={assetLibraryKind === 'architecture'}
-            onClick={() => onSelectKind('architecture')}
-          >
-            <Landmark size={16} />
-            {t('asset.kind.architecture')}
-          </button>
-          <button
-            type="button"
             className={assetLibraryKind === 'scenarios' ? 'active' : ''}
             aria-pressed={assetLibraryKind === 'scenarios'}
             onClick={() => onSelectKind('scenarios')}
           >
             <BookOpen size={16} />
             {t('asset.kind.scenarios')}
+          </button>
+          <button
+            type="button"
+            className={assetLibraryKind === 'architecture' ? 'active' : ''}
+            aria-pressed={assetLibraryKind === 'architecture'}
+            onClick={() => onSelectKind('architecture')}
+          >
+            <Landmark size={16} />
+            {t('asset.kind.architecture')}
           </button>
         </nav>
 
@@ -196,7 +198,7 @@ export const AssetLibraryModal = ({
         )}
 
         {assetLibraryKind === 'architecture' && (
-          <ArchitecturePanel disabled={isLoadingAsset} onAdd={onLoadFinishedAsset} />
+          <ArchitectureWorkshop disabled={isLoadingAsset} onAdd={onLoadFinishedAsset} renovation={renovation} />
         )}
 
         {assetLibraryKind === 'models' ? (

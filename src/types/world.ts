@@ -137,6 +137,10 @@ export type WorldEntity = {
   autonomy: {
     /** Authored identity for AI decisions that must survive imported ID remapping. */
     decisionKey?: string
+    /** Skip spontaneous wandering/social visits. Orders, combat and dialogue still run. */
+    holdPositionWhenIdle?: boolean
+    /** Allow direct player orders to search across crowded, multi-level districts. */
+    longPlayerRoutes?: boolean
     nextDecisionAtSeconds: number
     reviveRetryAfter?: Record<string, number>
     rangedRetryAfter?: Record<string, number>
@@ -384,7 +388,7 @@ export type WorldScenarioConditionGroup = {
 }
 
 export type WorldScenarioAction = (
-  { type: 'set-faction'; entityId: string; factionId: string }
+  { type: 'set-faction'; entityId: string; factionId: string; ceasefire?: boolean }
   | { type: 'join-party'; entityId: string; leaderId: string; partyName?: string; status?: 'active' | 'reserve' }
   | { type: 'leave-party'; entityId: string }
   | { type: 'issue-command'; entityId: string; command: WorldEntityCommand }
@@ -404,6 +408,7 @@ export type WorldScenarioAction = (
       rotationRadians?: number
       includeParty?: boolean
       suppressAreaEvents?: boolean
+      focusCamera?: boolean
     }
   | {
       type: 'adjust-relationship'
@@ -743,6 +748,7 @@ export type WorldCameraFocusRequest = {
   id: string
   entityId: string
   requestedAtSeconds: number
+  kind?: 'arrival'
 }
 
 export type WorldState = {

@@ -1,5 +1,10 @@
+import { makeActorViewportVisibilityProbe, type ActorViewportVisibility } from '../lib/actorViewportFocus'
 import { useBattleRenderScale } from '../hooks/useBattleRenderScale'
 import { BattleFocusCamera } from './scene/BattleFocusCamera'
+import { StoryFollowCamera } from './scene/StoryFollowCamera'
+import type { StoryCameraCue } from '../lib/storyCameraCue'
+import type { StoryShotMode } from '../lib/storyFollowCamera'
+import { createWorldClearSegmentTest } from '../lib/worldSimulation'
 import { GroundScorchBatch } from './scene/GroundScorchBatch'
 import type { BattleFocusShot } from '../lib/worldBattleFocus'
 import { BoundsOutline } from './scene/BoundsOutline'
@@ -20,6 +25,8 @@ import { useLDrawBatchResources } from './scene/useLDrawBatchResources'
 import { useSceneCallbacks } from './scene/useSceneCallbacks'
 import { getEditorSupport, getEditorStability, backgroundAnalysisThreshold } from '../lib/editorAnalysisClient'
 import { SceneGround } from './scene/SceneGround'
+import { SceneMeadow } from './scene/SceneMeadow'
+import type { MeadowProjectedShade, SceneGroundMode } from '../lib/sceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
 import { BrickLighting, useBrickLighting } from './scene/useBrickLighting'
 import { SceneLabel } from './scene/SceneLabel'
@@ -34,7 +41,7 @@ import { buildLDrawSceneBatches, clearPreparedLDrawScenes, prepareLDrawSceneBatc
 import { Edges, Html, Line, OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
-import { memo, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, type MutableRefObject, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
 import { brickById, colorHex, colorOpacity } from '../data/basicBricks'
 import { createRound2x2AxleBodyGeometry, createRound2x2AxleGrilleBodyGeometry } from '../lib/csgBrickGeometry'
@@ -61,7 +68,7 @@ import {
   createSlope45Geometry,
 } from '../lib/slopeGeometries'
 import type { BrickDefinition, BrickPose, BrickStructure, PlacedBrick } from '../types/bricks'
-import type { WorldEntity, WorldEvent } from '../types/world'
+import type { WorldEntity, WorldEvent, WorldScenarioDialogueLine } from '../types/world'
 
 export type BrickSceneViewMode = 'border' | 'borderless' | 'xray' | 'voxel'
 
@@ -82,6 +89,7 @@ export type BrickSceneProps = {
   onPreviewReady?: () => void
   progressivePreview?: boolean
   lightingLevel?: SceneLightingLevel
+  groundMode?: SceneGroundMode
   stageView?: boolean
   building?: boolean
   buildingLabel?: string
@@ -119,6 +127,12 @@ export type BrickSceneProps = {
   showWorldNameplates?: boolean
   worldEntityPlacementPreview?: WorldEntity | WorldEntity[]
   selectedWorldEntityId?: string
+  actorViewportVisibility?: MutableRefObject<ActorViewportVisibility | undefined>
+  storyCameraCue?: StoryCameraCue
+  storyCameraFollow?: boolean
+  storyDockVisible?: boolean
+  storyDialogueLine?: WorldScenarioDialogueLine
+  onBattleFocusSettled?: (shot: BattleFocusShot) => void
   focusedWorldEntityId?: string
   controlledWorldEntityId?: string
   firstPersonHeldBrick?: PlacedBrick
@@ -138,6 +152,7 @@ export type BrickSceneProps = {
   placementSourceBrickIds?: string[]
   placementActive?: boolean
   keyboardEnabled?: boolean
+  brickShortcutsEnabled?: boolean
   onCameraAzimuthChange?: (degrees: number) => void
   onSelect: (id: string, options?: BrickSelectionOptions) => void
   onSelectConnected?: (id: string) => void
@@ -981,6 +996,16 @@ const SceneLighting = ({
       />
     </>
   )
+}
+
+const ActorViewportProbe = ({ visibility }: { visibility: MutableRefObject<ActorViewportVisibility | undefined> }) => {
+  const camera = useThree((state) => state.camera)
+  useLayoutEffect(() => {
+    const probe = makeActorViewportVisibilityProbe(camera)
+    visibility.current = probe
+    return () => { if (visibility.current === probe) visibility.current = undefined }
+  }, [camera, visibility])
+  return null
 }
 
 const BrickMesh = memo(function BrickMesh({ brick, selected, highlighted, floating, preferDetailedGeometry, showEdges, displayColor, batchedPrints, inactive = false, ghost = false, placementActive, onSelect, onSelectConnected, onBeginDragSelected, onConfirmPlacement, onCancelPlacement }: {
@@ -2513,6 +2538,7 @@ export const BrickScene = ({
   onPreviewReady,
   progressivePreview = false,
   lightingLevel = 'off',
+  groundMode = 'grid',
   stageView = false,
   building = false,
   buildingLabel,
@@ -2548,6 +2574,12 @@ export const BrickScene = ({
   showWorldNameplates = true,
   worldEntityPlacementPreview,
   selectedWorldEntityId,
+  actorViewportVisibility,
+  storyCameraCue,
+  storyCameraFollow = true,
+  storyDockVisible = false,
+  storyDialogueLine,
+  onBattleFocusSettled,
   focusedWorldEntityId,
   controlledWorldEntityId,
   firstPersonHeldBrick,
@@ -2567,6 +2599,7 @@ export const BrickScene = ({
   placementSourceBrickIds = emptySceneIds,
   placementActive = false,
   keyboardEnabled = true,
+  brickShortcutsEnabled = true,
   onCameraAzimuthChange,
   onSelect,
   onSelectConnected,
@@ -2594,6 +2627,10 @@ export const BrickScene = ({
   }, [canConfirmPlacement, confirmPlacement])
   const structuralDebug = viewMode === 'voxel'
   const xrayDebug = viewMode === 'xray'
+  // Inspecting a character (or a read-only structure in Play) keeps WASD
+  // on the camera. Only an editable brick or group owns the nudge keys.
+  const sceneKeyboardEnabled = keyboardEnabled && !placementActive && !controlledWorldEntityId
+  const editingBricks = brickShortcutsEnabled && Boolean(selectedId)
   const showBrickEdges = viewMode === 'border' || xrayDebug
   const highlightedIdSet = useMemo(() => new Set(highlightedIds), [highlightedIds])
   const hiddenPrintIdSet = useMemo(() => new Set(hiddenPrintBrickIds), [hiddenPrintBrickIds])
@@ -2609,10 +2646,47 @@ export const BrickScene = ({
     const def = worldEntityDefinitionById.get(peekEntity.definitionId)
     return { ...peekEntity.transform, height: (def?.body.heightStuds ?? 4.8) * (peekEntity.visualScale ?? 1) }
   }, [peekEntity])
+  const [storyShot, setStoryShot] = useState<StoryShotMode>()
+  const storyCameraEnabled = Boolean(storyCameraCue?.leadId || storyCameraCue?.dialogueActorIds?.length || storyCameraCue?.conversation)
+    && !controlledWorldEntityId && !placementActive && !xrayDebug && !structuralDebug
+  const storyActors = useMemo(() => storyCameraEnabled
+    ? worldEntities.filter(entity => !hiddenWorldEntityIdSet.has(entity.id) && entity.health > 0)
+    : emptySceneEntities, [storyCameraEnabled, worldEntities, hiddenWorldEntityIdSet])
+  // Only movement depends on follow. Cast cutaways also work at a camera
+  // angle picked by the player, without claiming the shot or speech UI.
+  const storyFollowEnabled = storyCameraEnabled && storyCameraFollow
+  const storyPeekEnabled = cameraPeekEnabled && storyCameraEnabled
+  const activeStoryShot = storyFollowEnabled && !battleFocus ? storyShot : undefined
+  const lastStoryConversation = useRef<StoryCameraCue['conversation']>()
+  useLayoutEffect(() => {
+    if (!storyCameraEnabled) lastStoryConversation.current = undefined
+    else if (storyCameraCue?.conversation) lastStoryConversation.current = storyCameraCue.conversation
+    else if (activeStoryShot !== 'dialogue') lastStoryConversation.current = undefined
+  }, [activeStoryShot, storyCameraCue?.conversation, storyCameraEnabled])
   const settledVisibleBricks = useMemo(
     () => getVisibleSceneBricks(bricks, hiddenBrickIdSet, showHiddenObjects),
     [bricks, hiddenBrickIdSet, showHiddenObjects],
   )
+  const storyOcclusionTest = useMemo(() => storyPeekEnabled
+    ? createWorldClearSegmentTest(settledVisibleBricks.filter(brick =>
+      (colorOpacity[brick.color] ?? 1) >= 1 && brick.id !== selectedId && !highlightedIdSet.has(brick.id)))
+    : undefined, [storyPeekEnabled, settledVisibleBricks, selectedId, highlightedIdSet])
+  const storyPeekActors = useMemo(() => {
+    if (!storyPeekEnabled) return
+    // Hold the previous framing during the camera's short dialogue exit
+    // grace, but never use a stale cast in a manual camera.
+    const cast = storyCameraCue?.dialogueActorIds ?? storyCameraCue?.conversation?.actorIds
+      ?? (activeStoryShot === 'dialogue' ? lastStoryConversation.current?.actorIds : undefined)
+    const ids = new Set([storyCameraCue?.leadId, ...(cast ?? [])])
+    const byId = new Map(storyActors.map(actor => [actor.id, actor]))
+    return [...ids].flatMap(id => {
+      if (!id || id === peekEntity?.id) return []
+      const actor = byId.get(id)
+      if (!actor) return []
+      const body = worldEntityDefinitionById.get(actor.definitionId)?.body
+      return [{ id, ...actor.transform, height: (body?.heightStuds ?? 4.8) * (actor.visualScale ?? 1) }]
+    })
+  }, [activeStoryShot, storyPeekEnabled, storyCameraCue, storyActors, peekEntity])
   const visibleBricks = useMemo(
     () => getVisibleBricksDuringPlacement(settledVisibleBricks, placementSourceBrickIds),
     [settledVisibleBricks, placementSourceBrickIds],
@@ -2670,13 +2744,14 @@ export const BrickScene = ({
   const { lightMode, activeLightingLevel, softModelShadows } = getLightingPlan(
     lightingLevel, viewMode, visibleBricks.length, stageView, worldEntities.length,
   )
+  const meadowShadows = useMemo<MeadowProjectedShade | undefined>(() => groundMode === 'meadow' ? {
+    uMeadowShadeMap: { value: null },
+    uMeadowShadeFrame: { value: new Vector3(0, 0, 1) },
+    uMeadowShadeActive: { value: 0 },
+  } : undefined, [groundMode])
   const buildingShadows = lightMode === 'surface'
   const enableRealtimeShadows = buildingShadows || performanceSettings.enableRealtimeShadows
   const sunlit = lightMode !== 'studio'
-  // A linked preview can still be edited: bring the construction grid back
-  // as soon as a tool needs it, even while the cinematic lights stay on.
-  const stageGround = sunlit && stageView && !placementActive && !firstPersonHeldBrick
-    && !transformsByBrickId?.size && !showHiddenObjects
   const scenePreparationBricks = !ldrawPreparationFailed && placementSourceBrickIds.length === 0 && visibleBricks.length >= 800
     && Math.abs(visibleBricks.length - displayedSceneRef.current.bricks.length) > 128 && preparedSceneBricks !== visibleBricks ? visibleBricks : undefined
   const preferDetailedGeometry = !ldrawPreparationFailed && !scenePreparationBricks && ldrawBoundsVersion > 0 && (visibleBricks.length < 800 || ldrawDefinitionsPrepared)
@@ -2949,10 +3024,11 @@ export const BrickScene = ({
       data-geometry-ready={preferDetailedGeometry ? 'true' : 'false'}
       data-displayed-bricks={displayedBricks.length}
       data-peek-entity={peekEntity?.id}
+      data-story-camera-shot={activeStoryShot}
       data-lighting={sunlit ? 'cinematic' : 'studio'}
       data-shadow-mode={lightMode}
       data-lighting-level={activeLightingLevel}
-      data-ground={stageGround ? 'stage' : 'grid'}
+      data-ground={groundMode}
       shadows={enableRealtimeShadows}
       frameloop="demand"
       dpr={battleRenderScale === 1 ? [1, performanceSettings.maxDevicePixelRatio]
@@ -2960,6 +3036,11 @@ export const BrickScene = ({
       gl={{ preserveDrawingBuffer }}
       camera={{ position: [8, 7, 9], fov: 42 }}
       {...canvasGestureHandlers}
+      onClickCapture={stageView && !placementActive ? event => {
+        // A batched mesh may be hit at both ends of an orbit drag. R3F then
+        // emits a click even if the two hits are on different instances.
+        if (event.detail && event.target instanceof HTMLCanvasElement && !canClearSelection()) event.stopPropagation()
+      } : undefined}
       onPointerMissed={clearBackgroundSelection}
     >
       {(building || !ldrawPreparationFailed && !preferDetailedGeometry && renderLDrawDefinitionIdsKey) && <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]} style={{ pointerEvents: 'none' }}><div className="scene-loading-progress" role="progressbar" data-refining={refiningPreview || undefined} data-building-parts={building ? bricks.length : undefined} aria-label={progressLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={building ? undefined : loadingPercent}>
@@ -3000,8 +3081,12 @@ export const BrickScene = ({
           sceneCallbacks.onCancelPlacement?.()
         } : undefined}
       >
-        <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} stage={stageGround}
+        <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} mode={groundMode}
+          meadowBricks={groundMode === 'meadow' ? settledVisibleBricks : undefined} meadowShadows={meadowShadows}
           shadowBricks={lightMode === 'projected' ? visibleBricks : undefined} onBackgroundClick={clearBackgroundSelection} />
+        {groundMode === 'meadow' && !structuralDebug && !xrayDebug && <SceneMeadow
+          fade={sceneGridFade} bricks={settledVisibleBricks} meadowShadows={meadowShadows}
+          detail={performanceSettings.useSimplifiedView || battleRenderScale < 1 ? 'low' : visibleBricks.length < 800 ? 'high' : 'medium'} />}
         <BrickLighting.Provider value={brickLighting}>
         {structuralDebug ? (
           <StructuralVoxelScene
@@ -3020,7 +3105,7 @@ export const BrickScene = ({
           <SimplifiedBrickScene
             bricks={visibleBricks}
             buildingShadows={buildingShadows}
-            actorPeek={Boolean(peekActor)}
+            actorPeek={Boolean(peekActor || storyPeekEnabled)}
             selectedId={selectedId}
             highlightedIdSet={highlightedIdSet}
             showEdges={showBrickEdges && !refiningPreview}
@@ -3076,6 +3161,7 @@ export const BrickScene = ({
           hiddenEntityIdSet={hiddenWorldEntityIdSet}
           showHiddenObjects={showHiddenObjects}
           showSpeechBubbles={showWorldSpeechBubbles}
+          storyDialogueLine={storyDialogueLine}
           showNameplates={showWorldNameplates}
           renderScale={battleRenderScale}
           cullOffscreenModels={worldEntities.length >= crowdedBattleEntityThreshold && !enableRealtimeShadows}
@@ -3084,7 +3170,7 @@ export const BrickScene = ({
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}
         {bricks.length === 0 && <SceneLabel position={[0, 1.2, 0]} size={0.35} color="#475569" text={t('scene.empty')} />}
       </group>
-      {!placementActive && !controlledWorldEntityId && keyboardEnabled && (
+      {sceneKeyboardEnabled && editingBricks && (
         <KeyboardShortcuts
           selectedId={selectedId}
           onEndNudge={sceneCallbacks.onEndNudge}
@@ -3093,7 +3179,7 @@ export const BrickScene = ({
           onDeleteSelected={sceneCallbacks.onDeleteSelected}
         />
       )}
-      {keyboardEnabled && !placementActive && !controlledWorldEntityId && <CameraKeyboardNavigation enabled={!selectedId && !selectedWorldEntityId} />}
+      {sceneKeyboardEnabled && <CameraKeyboardNavigation enabled={!editingBricks} />}
       <ThirdPersonCharacterController
         sceneFrameKey={cameraFrameRequestKey}
         entity={controlledWorldEntityId ? worldEntities.find((entity) => entity.id === controlledWorldEntityId) : undefined}
@@ -3130,14 +3216,22 @@ export const BrickScene = ({
         frameKey={cameraFrameRequestKey}
         azimuthDegrees={initialCameraAzimuthDegrees}
       />
+      {actorViewportVisibility && !placementActive && !controlledWorldEntityId && <ActorViewportProbe visibility={actorViewportVisibility} />}
       <BattleFocusCamera key={cameraFrameRequestKey} focus={placementActive || controlledWorldEntityId ? undefined : battleFocus}
-        onInterrupt={onBattleFocusInterrupt} />
+        onInterrupt={onBattleFocusInterrupt} onSettled={onBattleFocusSettled} />
+      {storyFollowEnabled && <StoryFollowCamera key={`story:${cameraFrameRequestKey}`} enabled
+        blocked={Boolean(battleFocus)} actors={storyActors} leadId={storyCameraCue?.leadId}
+        dialogue={storyCameraCue?.conversation} dialogueLift={storyDockVisible ? .14 : .06}
+        followLift={storyDockVisible ? .11 : 0} onShotChanged={setStoryShot} />}
       <GroundScorchBatch />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
-      <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
+      {/* Keep the character pivot even as an orbit gesture suspends the live shot. */}
+      <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId
+        && !(stageView && (storyFollowEnabled || selectedWorldEntityId || focusedWorldEntityId))} />
       <AdaptiveCameraControls bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds}
-        actor={peekActor} drawRim={!showBrickEdges || refiningPreview} />
+        actor={peekActor} storyActors={storyPeekActors} storyOcclusionTest={storyOcclusionTest}
+        drawRim={!showBrickEdges || refiningPreview} />
       <CameraAzimuthObserver onChange={sceneCallbacks.onCameraAzimuthChange} />
       <SceneAnimationDriver
         active={Boolean(controlledWorldEntityId) || (worldEntities.length > 0 && !worldPaused)}

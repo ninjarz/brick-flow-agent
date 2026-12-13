@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { fitBuildingShadow, getHazeRange, getLightingPlan, getLightMode, nextSceneLightingLevel, projectSunShadow, sunDirection, usesSoftModelShadows } from './sceneLighting'
+import { fitBuildingShadow, getHazeRange, getLightingPlan, getLightMode, sceneLightingLevels, projectSunShadow, sunDirection, usesSoftModelShadows } from './sceneLighting'
 import { shadowBrickThreshold } from './scenePerformance'
 
 describe('optional scene lighting', () => {
-  it('cycles through standard, true building shadows and off', () => {
-    expect(nextSceneLightingLevel('off')).toBe('standard')
-    expect(nextSceneLightingLevel('standard')).toBe('building')
-    expect(nextSceneLightingLevel('building')).toBe('off')
+  it('offers independent lighting levels, paused in diagnostic views', () => {
+    expect(sceneLightingLevels).toEqual(['off', 'standard', 'building'])
     for (const view of ['border', 'borderless']) {
       for (const count of [50, shadowBrickThreshold, 6025]) {
         const standard = getLightingPlan('standard', view, count, false, 0)

@@ -253,6 +253,19 @@ describe('scenario extensions v2: actions', () => {
     expect(suppressed.entities.find((candidate) => candidate.id === 'hero')!.areaIds).toBeUndefined()
   })
 
+  it('requests one presentation-only focus for opted-in arrivals, without changing controllers', () => {
+    const world = baseWorld()
+    const action = { type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:10,0,-4' } } as const
+    const staged = runActions(world, [action])
+    const reached = runActions(world, [{ ...action, focusCamera: true }])
+    expect(staged.cameraFocusRequest).toBeUndefined()
+    expect(reached.entities).toEqual(staged.entities)
+    expect(reached.cameraFocusRequest).toMatchObject({ entityId: 'hero', kind: 'arrival' })
+    const patch = createWorldSimulationWorldPatch(world, reached)
+    expect(applyWorldSimulationWorldPatch(world, patch).cameraFocusRequest).toEqual(reached.cameraFocusRequest)
+    expect(parseStoredWorldState(JSON.parse(JSON.stringify(reached)), reached.planId)).not.toHaveProperty('cameraFocusRequest')
+  })
+
   it('searches outward up to 6 studs for a standable teleport point, ignores hidden doors, and logs on total blockage (A1)', () => {
     const pillar = makeBrick('brick-2x2', 'gray', 9, 0, -5)
     const pillarTop = makeBrick('brick-2x2', 'gray', 9, 1.2, -5)

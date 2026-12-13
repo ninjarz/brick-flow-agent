@@ -51,6 +51,21 @@ const projectBuilding = (plan: BuildPlan) => {
   return { dimensions, viewBox, shapes, cutaway: roof.size ? shapes.filter((_, i) => !roof.has(blocks[i].brick.id)) : undefined }
 }
 
+export const LandmarkOutline = ({ plan, target, label }: { plan: BuildPlan; target: string; label: string }) => {
+  const projection = useMemo(() => {
+    const structure = plan.structures?.find(item => item.id === target)
+    if (!structure?.brickIds.length) return
+    const ids = new Set(structure.brickIds)
+    return projectBuilding({ ...plan, structures: [structure], bricks: plan.bricks.filter(brick => ids.has(brick.id)) })
+  }, [plan, target])
+  return projection && (
+    <svg role="img" aria-label={label} viewBox={projection.viewBox}
+      stroke="#0f172a" strokeOpacity=".3" strokeWidth=".045" strokeLinejoin="round">
+      {projection.shapes}
+    </svg>
+  )
+}
+
 export const ArchitecturePanel = ({ disabled, onAdd }: Props) => {
   const { locale, t } = useI18n()
   const [json, setJson] = useState(defaultJson)

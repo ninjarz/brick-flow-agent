@@ -1,7 +1,10 @@
-import { nextSceneLightingLevel, type SceneLightingLevel } from './lib/sceneLighting'
+import type { SceneLightingLevel } from './lib/sceneLighting'
+import type { SceneGroundMode } from './lib/sceneGround'
+import { SceneDisplayToolbar } from './components/SceneDisplayToolbar'
 import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type BattleFocusShot, type PendingBattleFocus } from './lib/worldBattleFocus'
 import { countBattleFactions, getWorldBattleResult } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
+import { getStoryCameraCue, type StoryCameraCue } from './lib/storyCameraCue'
 import { createCumulativeManualView } from './lib/manualPresentation'
 import { createKeyboardMoveSession } from './lib/keyboardMoveSession'
 import { getEditorKeyboardMove } from './lib/editorAnalysisClient'
@@ -12,6 +15,7 @@ import { rotateRigidBrickGroup, rotateRigidBrickGroupByMatrix, translateRigidBri
 import { createManualHtmlBlob, createLDrawBlob } from './lib/manualExportClient'
 import { useIntentState } from './hooks/useIntentState'
 import { yieldToBrowser } from './lib/yieldToBrowser'
+import { localRenovationScene, previewEditorRenovation } from './lib/editorSceneRenovation'
 import { useModalFocus } from './hooks/useModalFocus'
 import { importLDrawInWorker } from './lib/ldrawImportWorkerClient'
 import { aiTasks } from './lib/aiTasks'
@@ -20,7 +24,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Pencil, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Pencil, Play, Redo2, RotateCcw, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { PlayLocationCard } from './components/PlayLocationCard'
@@ -34,10 +38,11 @@ import { useWorkspace } from './hooks/useWorkspace'
 import { useWorldSimulationLoop } from './hooks/useWorldSimulationLoop'
 import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
+import type { ActorViewportVisibility } from './lib/actorViewportFocus'
+import { getWorldEntityCollisionRadius } from './lib/worldEntityCollision'
 import { createDefaultWorldScenario, createDefaultWorldScenarios } from './data/worldScenarios'
 import { DeferBrickGlyphs } from './lib/deferBrickGlyphs'
 import { frameSceneLandmark, frameStoryTravel, getSceneLandmarks } from './lib/sceneLandmarks'
-import { Sun } from 'lucide-react'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
 import { copyBrickGroupToClipboard, findClipboardInventoryViolation, instantiateBrickClipboard, type BrickClipboardPayload } from './lib/brickClipboard'
 import {
@@ -83,11 +88,11 @@ import { ldrawImportLimits, parseLDrawPlan } from './lib/ldrawPlan'
 import { getEffectiveInventory, loadInventoryOverrides, saveInventoryOverrides } from './lib/userInventory'
 import { importAssetPlanIncrementally } from './lib/incrementalAssetImport'
 import { addWorldScenario, startWorldScenario } from './lib/worldScenarioImport'
-import { isWorldEntityDowned } from './lib/worldScenarioExtensions'
+import { isWorldEntityDowned, isWorldScenarioHalted } from './lib/worldScenarioExtensions'
 import { canPlayerControlWorldEntity, canPlayerIssueOrderToWorldEntity, resolveWorldSettings } from './lib/worldSettings'
 import { getAutoHiddenRoofBrickIds } from './lib/brickArchitecture'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
-import { graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
+import { getStoryDockDialogue, graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
 import { getWorldScenarioObjectives, scenarioTriggerActorIds } from './lib/worldScenarioObjectives'
 import { beginWorldScenarioPlaytest } from './lib/worldScenarioPlaytest'
@@ -160,13 +165,9 @@ type ScenarioPlaytestSession = {
 }
 const tavernDirectorPlaybackTimeoutMs = 15_000
 const tavernScenarioDialogueTimeoutMs = 60_000
-const sceneViewModeOrder: BrickSceneViewMode[] = ['border', 'borderless', 'xray', 'voxel']
 // The robot's eyes and grille are on its negative-Z side.
 const robotFrontCameraAzimuthDegrees = 198
 const ignoreSceneInteraction = () => {}
-
-const getNextSceneViewMode = (mode: BrickSceneViewMode) =>
-  sceneViewModeOrder[(sceneViewModeOrder.indexOf(mode) + 1) % sceneViewModeOrder.length]
 
 const localizeFinishedAsset = (
   asset: FinishedAsset,
@@ -305,6 +306,7 @@ function App() {
   const stationarySpatialStateCacheRef = useRef<StationaryPlanSpatialData>()
   const placementPointerKeyRef = useRef('')
   const connectedSelectionRequest = useRef(0)
+  const actorViewportVisibility = useRef<ActorViewportVisibility | undefined>(undefined)
   const [selectedId, setSelectedId] = useState('')
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([])
   const [selectedWorldEntityId, setSelectedWorldEntityId] = useState('')
@@ -371,17 +373,22 @@ function App() {
   const playModeSnapshotRef = useRef<{ plan: BuildPlan; world: WorldState; prompt: string; history: WorkspaceHistory } | undefined>(undefined)
   const isPlayMode = workspaceMode === 'play'
   const isImmersivePlayLocked = isPlayMode
+  const [storyFollowEnabled, setStoryFollowEnabled] = useState(false)
+  const storyLead = useRef<{ planId: string; actorId?: string }>()
   const [isTavernOpen, setIsTavernOpen] = useState(false)
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(false)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
   const [battleFocus, setBattleFocus] = useState<BattleFocusFrame & { planId: string }>()
-  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot; entityId?: string }>()
+  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot; entityId?: string; manual?: boolean }>()
   const lastCameraFocusRequestIdRef = useRef('')
   const [hasBattleFocus, setHasBattleFocus] = useState(false)
   const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
   const stopCameraFocus = useCallback(() => {
     setBattleFocus(undefined)
     setScenarioCameraFocus(undefined)
+  }, [])
+  const finishManualStoryCameraShot = useCallback((shot: BattleFocusShot) => {
+    setScenarioCameraFocus((current) => current?.manual && current.shot === shot ? undefined : current)
   }, [])
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
   const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
@@ -453,6 +460,7 @@ function App() {
   }
   const [sceneViewMode, setSceneViewMode] = useState<BrickSceneViewMode>('border')
   const [sceneLightingLevel, setSceneLightingLevel] = useState<SceneLightingLevel>('off')
+  const [sceneGroundMode, setSceneGroundMode] = useState<SceneGroundMode>('grid')
   const diagnosticView = sceneViewMode === 'voxel' || sceneViewMode === 'xray'
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
@@ -759,7 +767,24 @@ function App() {
     setSelectedId('')
     setSelectedGroupIds([])
     setSelectedWorldEntityId(id)
-  }, [])
+
+    const isInViewport = actorViewportVisibility.current
+    if (!id || !isInViewport) return
+    const entity = worldRef.current.entities.find((actor) => actor.id === id)
+    if (!entity || worldRef.current.hiddenTargets.some((target) => target.kind === 'entity' && target.id === id)) return
+    const { x, y, z } = entity.transform
+    const definition = worldEntityDefinitionById.get(entity.definitionId)
+    const scale = entity.visualScale ?? 1
+    const height = (definition?.visual.heightStuds ?? 4.8) * scale
+    const radius = Math.max(getWorldEntityCollisionRadius(entity), (definition?.body.heightStuds ?? 4.8) * 0.25) * scale
+    if (isInViewport({ x, y, z, height, radius })) return
+    setScenarioCameraFocus({
+      requestId: `selection:${id}:${connectedSelectionRequest.current}`,
+      manual: true,
+      planId: planRef.current.id,
+      shot: { x, y: y + height * 0.5, z, radius: Math.max(6, height * 1.1) },
+    })
+  }, [planRef, worldRef])
 
   const selectConnectedGroup = useCallback((id: string) => {
     if (!id) {
@@ -851,10 +876,28 @@ function App() {
     const interval = window.setInterval(sample, 500)
     return () => window.clearInterval(interval)
   }, [battleFocus, canFollowBattle, followingBattle, plan.id, readBattleFocus, stopBattleFocus])
+  const ambientStoryCamera = isPlayMode && !diagnosticView && !isManualOpen
+  const storyDockVisible = isPlayMode && isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement
+  const storyDialogue = useMemo(() => storyDockVisible ? getStoryDockDialogue(world) : undefined, [storyDockVisible, world])
+  const storyFollowInPlay = storyFollowEnabled && ambientStoryCamera
+  const storyCameraCue = useMemo<StoryCameraCue | undefined>(() => {
+    if (!ambientStoryCamera) return undefined
+    const activeScenario = world.scenarios.some(scenario => scenario.enabled !== false
+      && !scenario.graphState?.ended && !isWorldScenarioHalted(scenario))
+    if (!storyFollowInPlay && !activeScenario) return undefined
+    return getStoryCameraCue(world, storyLead.current?.planId === plan.id ? storyLead.current.actorId : undefined)
+  }, [ambientStoryCamera, plan.id, storyFollowInPlay, world])
+  const hasStoryCameraCue = Boolean(storyCameraCue)
+  const storyCameraLeadId = storyCameraCue?.leadId
+  useEffect(() => {
+    if (storyCameraLeadId) storyLead.current = { planId: plan.id, actorId: storyCameraLeadId }
+    else if (!hasStoryCameraCue || storyLead.current?.planId !== plan.id) storyLead.current = undefined
+  }, [hasStoryCameraCue, plan.id, storyCameraLeadId])
   const activeScenarioCameraFocus = !activeControlledWorldEntityId && !placementSession && scenarioCameraFocus?.planId === plan.id
+    && (!storyFollowInPlay || scenarioCameraFocus.manual)
     ? scenarioCameraFocus.shot
     : undefined
-  const activeCameraFocus = activeScenarioCameraFocus ?? (followingBattle ? battleFocus.point : undefined)
+  const activeCameraFocus = activeScenarioCameraFocus ?? (!storyFollowInPlay && followingBattle ? battleFocus.point : undefined)
   useEffect(() => {
     const request = world.cameraFocusRequest
     if (!request || request.id === lastCameraFocusRequestIdRef.current) return
@@ -870,17 +913,20 @@ function App() {
       switchThirdPersonControlTarget(target.id)
       return
     }
+    if (storyFollowInPlay) return
     setBattleFocus(undefined)
     // A linked preview's cutscene focuses the camera without opening an
     // inspector over the set. A player can still click a character explicitly.
-    if (!scenarioPlaytest?.linked) setSelectedWorldEntityId(target.id)
+    if (!scenarioPlaytest?.linked && request.kind !== 'arrival') setSelectedWorldEntityId(target.id)
     setScenarioCameraFocus({
       requestId: request.id,
       planId: plan.id,
-      entityId: target.id,
-      shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: 6 },
+      // Keep the arrival vista intact. Only a targeted character focus
+      // (or explicit selection) opens the local wireframe cutaway.
+      ...(request.kind !== 'arrival' ? { entityId: target.id } : {}),
+      shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: request.kind === 'arrival' ? 10 : 6 },
     })
-  }, [activeControlledWorldEntityId, plan.id, scenarioPlaytest?.linked, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
+  }, [activeControlledWorldEntityId, plan.id, scenarioPlaytest?.linked, storyFollowInPlay, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
   const worldCommandTargets = useMemo<WorldCommandTargetOption[]>(() => [
     ...visibleWorldEntities.map((entity) => {
       const downed = isWorldEntityDowned(entity, world.elapsedSeconds)
@@ -946,6 +992,7 @@ function App() {
   const activeWorldScenarios = useMemo(() => getWorldScenarioObjectives(world), [world])
   const hiddenScenarioEntityIds = useMemo(() => [...worldHiddenTargets.hiddenEntityIds], [worldHiddenTargets])
   const prevHiddenScenarioBrickIdsRef = useRef<string[]>([])
+  const storyCameraKeepsRoofs = Boolean(storyCameraCue?.dialogueActorIds?.length || storyCameraCue?.leadId) && !activeScenarioCameraFocus
   const hiddenScenarioBrickIds = useMemo(() => {
     const base = new Set(worldHiddenTargets.hiddenBrickIds)
     for (const cutawayId of getAutoHiddenRoofBrickIds(
@@ -956,7 +1003,9 @@ function App() {
       selectedWorldEntityId || undefined,
       // Scripted focus also selects a character in Play. Do not mistake that
       // for an editor inspection and remove the open-air set above their head.
-      { includePlayerHero: isPlayMode, cutawaySelectedBuilding: !isPlayMode },
+      // Follow uses the narrower occlusion-driven camera window instead of
+      // removing a protagonist's entire roof. Explicit selection stays intact.
+      { includePlayerHero: isPlayMode && !storyCameraKeepsRoofs, cutawaySelectedBuilding: !isPlayMode },
     )) {
       base.add(cutawayId)
     }
@@ -967,7 +1016,7 @@ function App() {
     }
     prevHiddenScenarioBrickIdsRef.current = next
     return next
-  }, [activeControlledWorldEntityId, isPlayMode, plan.bricks, plan.structures, selectedWorldEntityId, world, worldHiddenTargets])
+  }, [activeControlledWorldEntityId, isPlayMode, plan.bricks, plan.structures, selectedWorldEntityId, storyCameraKeepsRoofs, world, worldHiddenTargets])
   const scenarioLandmarks = useMemo(() => {
     const asset = worldScenarios.find(scenario => scenario.id === world.scenarioAssetId)
     return getSceneLandmarks(world.scenarioAssetId, plan.structures, asset?.plan.structures, worldHiddenTargets.hiddenStructureIds)
@@ -979,7 +1028,7 @@ function App() {
     const shot = frameSceneLandmark(plan, id, new Set(hiddenScenarioBrickIds), landmark?.canonicalId)
     if (!shot) return
     setBattleFocus(undefined)
-    setScenarioCameraFocus({ requestId: id, planId: plan.id, shot: { ...shot, azimuthDegrees: landmark?.azimuthDegrees } })
+    setScenarioCameraFocus({ requestId: id, planId: plan.id, manual: true, shot: { ...shot, azimuthDegrees: landmark?.azimuthDegrees } })
   }
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
   useEffect(() => {
@@ -3977,6 +4026,9 @@ function App() {
     ?? world.entities.find((entity) => canPlayerIssueOrderToWorldEntity(entity, worldSettings))
   ), [selectedWorldEntityId, world.entities, worldSettings])
 
+  const renovationScene = isAssetLibraryOpen && !isPlayMode && !scenarioPlaytest && !linkedPreview
+    ? localRenovationScene(workspaceSession) : undefined
+
   return (
     <DeferBrickGlyphs.Provider value={deferGlyphs}>
     <main className={`app-shell${workspaceMode === 'play' ? ' app-shell--play-mode' : ''}`} data-workspace-storage={workspaceStorage.status}>
@@ -4164,44 +4216,11 @@ function App() {
               </select>
             </label>
           )}
-          <div className="scene-display-toolbar" role="group" lang={locale} aria-label={t('top.displayEffects')}>
-            <button
-              type="button"
-              className="scene-view-mode"
-              aria-label={t('top.switchViewMode', {
-                current: t(`top.viewMode.${sceneViewMode}`),
-                next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
-              })}
-              title={t('top.switchViewMode', {
-                current: t(`top.viewMode.${sceneViewMode}`),
-                next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
-              })}
-              onClick={() => setSceneViewMode((mode) => getNextSceneViewMode(mode))}
-            >
-              {sceneViewMode === 'border'
-                ? <Box size={15} />
-                : sceneViewMode === 'borderless'
-                  ? <Eye size={15} />
-                  : sceneViewMode === 'xray'
-                    ? <ScanLine size={15} />
-                    : <Boxes size={15} />}
-              <span>{t(sceneViewMode === 'xray' ? 'top.viewMode.xrayShort' : `top.viewMode.${sceneViewMode}`)}</span>
-            </button>
-            <button type="button" className="scene-lighting-toggle"
-              aria-label={t('top.lighting')}
-              data-active={sceneLightingLevel !== 'off' && !diagnosticView} disabled={diagnosticView}
-              title={diagnosticView ? t('top.lightingDiagnostic') : t('top.lightingCycle', {
-                current: t(`top.lightingLevel.${sceneLightingLevel}`),
-                next: t(`top.lightingLevel.${nextSceneLightingLevel(sceneLightingLevel)}`),
-              })}
-              onClick={() => setSceneLightingLevel(nextSceneLightingLevel)}>
-              <Sun size={15} aria-hidden="true" />
-              <span className="scene-lighting-label">{t('top.lighting')}</span>
-              <span className="scene-lighting-state" aria-hidden="true">
-                {t(diagnosticView ? 'top.lightingPaused' : `top.lightingLevel.${sceneLightingLevel}`)}
-              </span>
-            </button>
-          </div>
+          <SceneDisplayToolbar
+            view={sceneViewMode} onView={setSceneViewMode}
+            lighting={sceneLightingLevel} onLighting={setSceneLightingLevel} lightingPaused={diagnosticView}
+            ground={sceneGroundMode} onGround={setSceneGroundMode}
+          />
           {(world.entities.length > 0 || world.hiddenTargets.length > 0) && (
             <>
               <div className="world-simulation-controls">
@@ -4328,7 +4347,10 @@ function App() {
                       if (followingBattle) stopBattleFocus()
                       else {
                         const view = readBattleFocus()
-                        if (view?.point) setBattleFocus({ planId: plan.id, point: view.point, movedAt: view.elapsed, switchedAt: view.elapsed })
+                        if (view?.point) {
+                          setStoryFollowEnabled(false)
+                          setBattleFocus({ planId: plan.id, point: view.point, movedAt: view.elapsed, switchedAt: view.elapsed })
+                        }
                       }
                     }}>
                     <Crosshair size={14} />
@@ -4503,11 +4525,18 @@ function App() {
               framingBricks={generationPreview?.frameBricks}
               selectedId={generationPreview ? undefined : selectedId}
               battleFocus={activeCameraFocus}
+              storyCameraCue={!generationPreview ? storyCameraCue : undefined}
+              storyCameraFollow={storyFollowInPlay}
+              storyDockVisible={storyDockVisible}
+              storyDialogueLine={storyDialogue?.line}
+              onBattleFocusSettled={storyFollowInPlay ? finishManualStoryCameraShot : undefined}
+              actorViewportVisibility={generationPreview ? undefined : actorViewportVisibility}
               onBattleFocusInterrupt={stopCameraFocus}
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}
               lightingLevel={sceneLightingLevel}
+              groundMode={sceneGroundMode}
               stageView={isPlayMode || linkedPreview}
               stabilityAnalysis={generationPreview ? undefined : sceneStabilityAnalysis}
               highlightedIds={highlightedSceneIds}
@@ -4563,19 +4592,27 @@ function App() {
               onEndNudge={endKeyboardMove}
               onNudgeSelected={nudgeSelected}
               onRotateSelected={rotateSelected}
-              keyboardEnabled={!isPlayMode && !isGenerating && !isConfigOpen && !isGuideOpen && !isPromptPreviewOpen && !isAssetLibraryOpen && !isObjImportOpen && !isImportDiagnosticsOpen && !isManualOpen && !isStabilityLabOpen}
+              keyboardEnabled={!isGenerating && !isConfigOpen && !isGuideOpen && !isPromptPreviewOpen && !isAssetLibraryOpen && !isObjImportOpen && !isImportDiagnosticsOpen && !isManualOpen && !isStabilityLabOpen}
+              brickShortcutsEnabled={!isPlayMode}
               onDeleteSelected={deleteSelected}
             />}
           </Suspense>
           </SceneErrorBoundary>
-          {isPlayMode && isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement && (
+          {storyDockVisible && (
             <Suspense fallback={null}>
               <WorldStoryDock
+                dialogueEntry={storyDialogue}
                 openRequest={storyDockOpenRequest}
                 world={world}
                 bricks={plan.bricks}
                 structures={plan.structures ?? []}
                 activeControlledEntityId={activeControlledWorldEntityId}
+                storyFollowEnabled={storyFollowEnabled}
+                storyFollowPaused={diagnosticView || Boolean(activeControlledWorldEntityId)}
+                onSetStoryFollowEnabled={next => {
+                  if (next) stopCameraFocus()
+                  setStoryFollowEnabled(next)
+                }}
                 llmConfigured={llmConfigComplete}
                 isLlmTesting={isTestingLlmConfig}
                 isDirectorThinking={isTavernDirectorThinking}
@@ -4600,7 +4637,7 @@ function App() {
                   const action = getWorldStoryActions(storyWorld, storyPlan.structures).find(candidate => candidate.id === actionId)
                   if (!action || action.running || !issuePlayerWorldCommand(action.actorId, action.command)) return false
                   const actor = storyWorld.entities.find(entity => entity.id === action.actorId)
-                  if (actor && scenarioPlaytest?.linked && !activeControlledWorldEntityId && scenarioLandmarks.length) {
+                  if (actor && !storyFollowInPlay && scenarioPlaytest?.linked && !activeControlledWorldEntityId && scenarioLandmarks.length) {
                     const shot = frameStoryTravel(storyPlan, action.command, actor.transform, scenarioLandmarks, new Set(hiddenScenarioBrickIds))
                     if (shot) {
                       setBattleFocus(undefined)
@@ -4796,7 +4833,7 @@ function App() {
         </div>
       )}
 
-      {importReport && !generationError && (
+      {importReport && !generationError && !isAssetLibraryOpen && (
         <div className="import-report" role="status" aria-live="polite">
           <div>
             <strong>{importReport.title}</strong>
@@ -4946,6 +4983,16 @@ function App() {
         <Suspense fallback={null}>
           <AssetLibraryModal
             plan={plan}
+            renovation={renovationScene ? {
+              scene: renovationScene,
+              preview: signal => previewEditorRenovation(workspaceSession, signal),
+              onApplied: () => {
+                clearWorkspaceSelection()
+                clearGenerationFeedback()
+                setImportReport(undefined)
+                setIsAssetLibraryOpen(false)
+              },
+            } : undefined}
             assetLibraryKind={assetLibraryKind}
             assetRecoveryFailed={assetRecoveryFailed}
             assetTitle={assetTitle}

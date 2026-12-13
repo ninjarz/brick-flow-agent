@@ -23,21 +23,56 @@ describe('story scene authoring', () => {
       expect(slipway).toMatchObject({ expected: 'open', passes: true, lengthStuds: 40 })
       expect(slipway.checkpoints.find(mark => mark.id === 'board')?.y).toBe(2)
       const inserted = new Set([
-        'od-m1-hearth', 'od-m1-guard', 'od-m1-hold',
+        'od-m1-hearth', 'od-m1-guard', 'od-m1-hold', 'od-t2-gate',
         ...Array.from({ length: 6 }, (_, i) => `od-m4-landfall-${i + 1}`),
       ])
+      const cameraLandings = [
+        'od-m1-tp', 'od-m2-tp-aeolia', 'od-m3-tp', 'od-m4-tp-aeaea', 'od-m5-tp-underworld',
+        'od-m6-tp-siren', 'od-m7-tp-strait', 'od-m8-tp-thrinacia', 'od-m9-tp-ogygia',
+        'od-m9-tp-ithaca', 'od-m10-tp-ithaca',
+      ]
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
         // An expanded scene may author a landing height without moving the trigger.
         expect(expandedStory.areas ?? []).toMatchObject(classicStory.areas ?? [])
         const extra = expandedStory.nodes?.filter(node => !classicStory.nodes?.some(old => old.id === node.id)) ?? []
-        expect(extra.map(node => node.id).sort()).toEqual(i === 0 ? [...inserted].sort() : [])
+        const stages = classicStory.id === 'od-side-ithaca' ? ['od-t2-gate'] : []
+        expect(extra.map(node => node.id).sort()).toEqual(i === 0 ? [...inserted].filter(id => id !== 'od-t2-gate').sort() : stages)
         expect(extra.every(node => node.kind === 'action')).toBe(true)
         const normalized = (nodes?: typeof classicStory.nodes) =>
           nodes?.filter(node => !inserted.has(node.id)).map(node => ({ ...node, position: undefined }))
-        expect(normalized(expandedStory.nodes)).toEqual(normalized(classicStory.nodes))
+        // The expanded voyage follows these landings only. Assert the exact
+        // flags before comparing all other action fields, including targets.
+        const allowed = classicStory.id === 'od-main-nostos' ? cameraLandings : []
+        const teleportFlags = (nodes?: typeof classicStory.nodes) => (nodes ?? []).flatMap(node =>
+          node.kind === 'action' && node.action.type === 'teleport' && node.action.focusCamera !== undefined
+            ? [{ id: node.id, focusCamera: node.action.focusCamera }] : [])
+        expect(teleportFlags(classicStory.nodes)).toEqual([])
+        expect(teleportFlags(expandedStory.nodes)).toEqual(allowed.map(id => ({ id, focusCamera: true })))
+        const aligned = expandedStory.nodes?.map(node => {
+          if (node.kind === 'dialogue' && node.id === 'od-m11-say') {
+            return { ...node, lines: node.lines.map(line => ({ ...line, text: line.text.replace('南方欧迈俄斯', '北方欧迈俄斯') })) }
+          }
+          if (node.kind === 'action' && node.action.type === 'set-faction' && node.id.startsWith('od-m13-peace-act-')) {
+            const action = { ...node.action }
+            delete action.ceasefire
+            return { ...node, action }
+          }
+          if (node.kind === 'action' && node.action.type === 'issue-command' && node.id === 'od-t1-show-son-2') {
+            const command = { type: 'move', target: { kind: 'structure', id: 'struct-ithaca-shore' } } as const
+            return { ...node, action: { ...node.action, command } }
+          }
+          if (node.kind !== 'action' || node.action.type !== 'teleport' || !allowed.includes(node.id)) return node
+          const action = { ...node.action }
+          delete action.focusCamera
+          return { ...node, action }
+        })
+        expect(normalized(aligned)).toEqual(normalized(classicStory.nodes))
         const collapsed = (edges?: typeof classicStory.edges) => {
-          const links = edges ?? []
+          // The gate order carries both existing parallel exits from the
+          // father/son scene (restore disguise + visit the nurse).
+          const links = (edges ?? []).filter(edge => edge.to !== 'od-t2-gate').map(edge =>
+            edge.from.nodeId === 'od-t2-gate' ? { ...edge, from: { ...edge.from, nodeId: 'od-t2-clue' } } : edge)
           return links.filter(edge => !inserted.has(edge.from.nodeId)).map(({ from, to }) => {
             const seen = new Set<string>()
             while (inserted.has(to) && !seen.has(to)) {
@@ -50,6 +85,9 @@ describe('story scene authoring', () => {
             return `${from.nodeId}:${from.port}→${to}`
           }).sort()
         }
+        if (stages.length) expect(expandedStory.edges?.filter(edge => edge.to === 'od-t2-gate')).toEqual([
+          { id: expect.any(String), from: { nodeId: 'od-t2-clue', port: 'out' }, to: 'od-t2-gate' },
+        ])
         expect(collapsed(expandedStory.edges)).toEqual(collapsed(classicStory.edges))
       }
     } else {

@@ -6,7 +6,9 @@ import {
   CAMERA_PEEK_OUTER_TAN,
   applyCameraPeekToLineShader,
   applyCameraPeekToMergedStandardShader,
+  appendCameraPeekActor,
   createCameraPeekStandardCompile,
+  createPeekActorSlots,
   getBrickObbCameraPeekAlpha,
   isBrickObbInsideCameraPeek,
   raycastPeekInstances,
@@ -26,6 +28,9 @@ const createTestUniforms = (): CameraPeekUniforms => ({
   uPeekEnabled: { value: 1 },
   uPeekActorBasis: { value: new Matrix3() },
   uPeekActor: { value: new Vector4(0, 0, 0, 0) },
+  uPeekActorStart: { value: 0 },
+  uPeekExtraCount: { value: 0 },
+  uPeekOthers: { value: createPeekActorSlots() },
   uPeekDrawRim: { value: 0 },
   uPeekHasExempt: { value: 0 },
   uPeekExemptMin: { value: new Vector3() },
@@ -38,6 +43,47 @@ const createTestUniforms = (): CameraPeekUniforms => ({
 })
 
 describe('cameraPeekShader', () => {
+  it('opens the whole projected OBB interval across the lens and subject, never the genuine back wall', () => {
+    const uniforms = createTestUniforms()
+    const unit = new Box3(new Vector3(-.5, -.5, -.5), new Vector3(.5, .5, .5))
+    const actor = { x: 0, y: 0, z: 0, height: 4.8 }
+    for (const distance of [10, 24, 40]) {
+      updateCameraPeekSphere(new Vector3(0, 2.496, distance), new Vector3(0, 0, -1), true, uniforms, undefined, actor)
+      const alpha = (z: number) => getBrickObbCameraPeekAlpha(
+        new Matrix4().makeRotationY(Math.PI / 4).scale(new Vector3(2, 3, 6)).setPosition(0, 2.496, z),
+        unit, uniforms)
+      expect(alpha(distance + 1)).toBe(0) // centre behind the eye, corner in front
+      expect(alpha(-1)).toBe(0) // centre behind the subject, long front face
+      expect(alpha(-4)).toBe(1)
+      expect(alpha(distance + 4)).toBe(1)
+    }
+  })
+
+  it('reveals an uphill sightline through the low terrace, not the plate supporting the actor', () => {
+    const uniforms = createTestUniforms()
+    const camera = new Vector3(0, 1, 20)
+    const actor = { x: 0, y: 8, z: 0, height: 4.8 }
+    updateCameraPeekSphere(camera, new Vector3(0, 10.496, 0).sub(camera), true, uniforms, undefined, actor)
+    const alpha = (min: Vector3, max: Vector3) => getBrickObbCameraPeekAlpha(new Matrix4(), new Box3(min, max), uniforms)
+    expect(alpha(new Vector3(-1, 0, 15), new Vector3(1, 4, 17))).toBe(0)
+    expect(alpha(new Vector3(-4, 7.6, -3), new Vector3(4, 8, 6))).toBe(1)
+  })
+
+  it('cuts separate selected and cast sightlines without opening the wall between them', () => {
+    const uniforms = createTestUniforms()
+    const actor = { x: -9, y: 0, z: 0, height: 4.8 }
+    const camera = new Vector3(0, 2.496, 30)
+    const gaze = new Vector3(0, 0, -1)
+    const unit = new Box3(new Vector3(-.5, -.5, -.5), new Vector3(.5, .5, .5))
+    const hit = (x: number) => isBrickObbInsideCameraPeek(new Matrix4().makeTranslation(x, 2.496, 10), unit, uniforms)
+    updateCameraPeekSphere(camera, gaze, true, uniforms, undefined, actor)
+    expect([hit(-6), hit(0), hit(6)]).toEqual([true, false, false])
+    appendCameraPeekActor({ ...actor, x: 9 }, true, uniforms)
+    expect([hit(-6), hit(0), hit(6)]).toEqual([true, false, true])
+    updateCameraPeekSphere(camera, gaze, true, uniforms, undefined, actor)
+    expect(hit(6)).toBe(false)
+  })
+
   it('cuts only the foreground along the off-axis actor sightline, not the floor or background', () => {
     const uniforms = createTestUniforms()
     const camera = new Vector3(0, 2.496, 30)
@@ -184,6 +230,12 @@ describe('cameraPeekShader', () => {
     } as Parameters<typeof applyCameraPeekToLineShader>[0]
     applyCameraPeekToLineShader(lineShader)
     expect(lineShader.uniforms.uPeekCameraPos).toBeDefined()
+    for (const shader of [standardShader, mergedShader, lineShader]) {
+      expect(shader.uniforms.uPeekOthers).toBe(standardShader.uniforms.uPeekOthers)
+      expect(shader.vertexShader).toContain('at.z - extent.z')
+      expect(shader.vertexShader).toContain('at.z + extent.z')
+      expect(shader.vertexShader).toContain('i >= uPeekExtraCount')
+    }
     expect(lineShader.vertexShader).toContain('computePeekAlpha')
     expect(lineShader.fragmentShader).toContain('vPeekAlpha <= 0.001')
   })

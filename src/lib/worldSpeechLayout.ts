@@ -29,6 +29,69 @@ const horizontalSlots = [0, -1, 1, -2, 2]
 
 const clamp = (value: number, minimum: number, maximum: number) => Math.max(minimum, Math.min(maximum, value))
 
+export type SpeechExclusion = WorldSpeechLayoutItem['rect'] & { dock?: boolean }
+
+// The dock has the full line. Reserve at most two lines over the actor; when
+// the camera crops the space above a nameplate, point in from the nearer side
+// instead of flipping a full-size card down over the speaker's face.
+export function layoutStorySpeech(
+  x: number, y: number, viewport: Viewport, blocked: readonly SpeechExclusion[],
+) {
+  const gap = 12
+  const height = 44
+  const right = viewport.width - viewportMargin
+  const width = Math.min(256, right - viewportMargin)
+  // In a 320/390px portrait viewport the last unobstructed strip can be
+  // only 50–83px wide. Keep a short line there rather than losing the turn.
+  const minimum = Math.max(48, Math.min(84, Math.floor(viewport.width * .17)))
+  if (width < minimum || x < 0 || x > viewport.width || y < -height || y > viewport.height) return
+  // Without follow, an overview can put the entire party behind the dock.
+  // Keep the speaker's X and point down from the visible edge of that panel.
+  const dock = blocked.find(rect => rect.dock && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)
+  if (dock) y = dock.top
+  const left = clamp(x - width / 2, viewportMargin, right - width)
+  let bottom = y - gap
+  // Lift over nearby displaced labels, not a distant row of actors.
+  for (let step = 0; step < 3 && bottom >= height + viewportMargin && bottom >= y - 104; step++) {
+    let next = bottom
+    for (const rect of blocked) {
+      if (rect.left < left + width && rect.right > left && rect.bottom > bottom - height && rect.top < bottom + gap)
+        next = Math.min(next, rect.top - gap)
+    }
+    if (next === bottom) {
+      return { left, top: bottom - height, width, tail: 'bottom', pointer: clamp(x - left, 14, width - 14) }
+    }
+    bottom = next
+  }
+
+  // Look for a free run beside the cast, keeping the tail close to its speaker.
+  const sideY = clamp(y, viewportMargin + height / 2, viewport.height - viewportMargin - height / 2)
+  for (const offset of [0, 28, 56, -28, 84, -56]) {
+    const top = sideY + offset - height / 2
+    if (top < viewportMargin || top + height > viewport.height - viewportMargin) continue
+    const row = blocked.filter(rect => rect.bottom > top - 3 && rect.top < top + height + 3)
+    row.push({ left: x, right: x, top, bottom: top + height })
+    row.sort((a, b) => a.left - b.left)
+    let start = viewportMargin
+    let best
+    for (let i = 0; i <= row.length; i++) {
+      const end = i === row.length ? right : Math.min(right, row[i].left - gap)
+      const available = Math.min(width, end - start)
+      if (available >= minimum && (start >= x || end <= x)) {
+        const onLeft = end <= x
+        const distance = onLeft ? x - end : start - x
+        const score = distance + (width - available) * .45
+        if (distance <= 240 && (!best || score < best.score)) {
+          best = { score, left: onLeft ? end - available : start, top, width: available,
+            tail: onLeft ? 'right' : 'left', pointer: clamp(y - top, 11, height - 11) }
+        }
+      }
+      if (i < row.length) start = Math.max(start, row[i].right + gap)
+    }
+    if (best) return best
+  }
+}
+
 const makeRect = (centerX: number, centerY: number, width: number, height: number) => ({
   left: centerX - width / 2,
   top: centerY - height / 2,

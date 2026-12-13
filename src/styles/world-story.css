@@ -254,6 +254,7 @@
   .world-story-dock:not(.collapsed) > header > div > small,
   .world-story-compact-timer + small { display: none; }
   .world-story-control-bar { margin-left: 1px; padding-left: 5px; }
+  .story-follow-toggle b,
   .world-story-auto-director b,
   .world-story-auto-director i {
     position: absolute;
@@ -302,7 +303,7 @@
   color: #7c3f12;
 }
 
-.world-story-dock > header .world-story-auto-director {
+.world-story-dock > header :is(.story-follow-toggle, .world-story-auto-director) {
   min-height: 25px;
   gap: 4px;
   padding: 0 6px;
@@ -311,6 +312,7 @@
   background: rgba(255, 255, 255, 0.52);
 }
 
+.story-follow-toggle b,
 .world-story-auto-director b,
 .world-story-auto-director i {
   white-space: nowrap;
@@ -323,7 +325,7 @@
   font-weight: 750;
 }
 
-.world-story-dock > header .world-story-auto-director.active {
+.world-story-dock > header :is(.story-follow-toggle, .world-story-auto-director).active {
   border-color: rgba(13, 148, 136, 0.42);
   background: #ecfdf5;
   color: #0f766e;

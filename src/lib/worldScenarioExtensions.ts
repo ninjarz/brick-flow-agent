@@ -721,6 +721,12 @@ export const applyScenarioExtensionAction = (
   return {
     ...world,
     entities: world.entities.map((candidate) => placedById.get(candidate.id) ?? candidate),
+    ...(action.focusCamera === true ? { cameraFocusRequest: {
+      id: `${event.id}:${entity.id}:${now}:arrival`,
+      entityId: entity.id,
+      requestedAtSeconds: now,
+      kind: 'arrival' as const,
+    } } : {}),
   }
 }
 
@@ -825,6 +831,7 @@ export const parseStoredScenarioExtensionAction = (value: Record<string, unknown
       ...(isFiniteNumber(value.rotationRadians) ? { rotationRadians: value.rotationRadians } : {}),
       ...(value.includeParty === true ? { includeParty: true } : {}),
       ...(value.suppressAreaEvents === true ? { suppressAreaEvents: true } : {}),
+      ...(value.focusCamera === true ? { focusCamera: true } : {}),
     }
   }
   if (value.type === 'adjust-relationship') {

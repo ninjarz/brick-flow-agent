@@ -5,15 +5,16 @@ import { Color, DoubleSide, Object3D, Vector3, type Group, type InstancedMesh } 
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { useI18n } from '../../lib/i18n'
 import { getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
+import { createIdlePose, updateIdlePose } from '../../lib/worldEntityIdlePose'
 import { getWorldFactionPalette } from '../../lib/worldFactionStyle'
 import { crowdedBattleEntityThreshold } from '../../lib/scenePerformance'
-import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeech, isWorldActionSpeechClose, layoutWorldSpeechBubbles, selectWorldSpeechEntities, type VisibleBattleSpeaker } from '../../lib/worldSpeechLayout'
-import type { WorldEntity, WorldEvent } from '../../types/world'
+import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeech, isWorldActionSpeechClose, layoutStorySpeech, layoutWorldSpeechBubbles, selectWorldSpeechEntities, type SpeechExclusion, type VisibleBattleSpeaker } from '../../lib/worldSpeechLayout'
+import type { WorldEntity, WorldEvent, WorldScenarioDialogueLine } from '../../types/world'
 import { WorldCombatNumbersLayer } from './WorldCombatNumbersLayer'
 import { WorldCombatSkillVfx } from './WorldCombatSkillVfx'
 import { WorldEntityModel } from './WorldEntityModel'
 import { WorldEntityModelBatch } from './WorldEntityModelBatch'
-import { SceneLabel } from './SceneLabel'
+import { SceneLabel, WorldNameplates } from './SceneLabel'
 import type { WorldEntityFrame, WorldEntityFrameReader, WorldEntityModelRegistry } from '../../lib/worldEntityRig'
 
 const HIT_RECOIL_AXIS = new Vector3(1, 0, 0)
@@ -52,6 +53,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
   const fallAxis = useRef(new Vector3())
   const animationTimeRef = useRef(0)
   const visualClockRef = useRef(elapsedSeconds)
+  const idlePose = useMemo(() => createIdlePose(entity.autonomy.decisionKey ?? entity.id), [entity.autonomy.decisionKey, entity.id])
   const pivotHeight = (definition?.body.heightStuds ?? 4.8) * .43
   const initialVisualStateRef = useRef(entity.transform)
   useLayoutEffect(() => {
@@ -81,6 +83,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
     const amount = fall?.amount ?? 0
     fallAmountRef.current = amount
     const body = bodyPivotRef.current
+    updateIdlePose(idlePose, entity, visualClockRef.current, dt, paused, Boolean(fall))
     if (fall) {
       const yaw = groupRef.current.rotation.y
       const localX = fall.directionX * Math.cos(yaw) - fall.directionZ * Math.sin(yaw)
@@ -124,6 +127,12 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
       const pitchScale = definition?.body.shape === 'box' ? 0.08 : 0.24
       body.quaternion.setFromAxisAngle(HIT_RECOIL_AXIS, -pitchScale * hitStrength * hitPulse)
       body.position.z = attackLungeZ - 0.18 * hitStrength * hitPulse
+    } else if (idlePose.pitch) {
+      // Tilt about the soles, not the existing waist pivot. This works for
+      // both detailed rigs and silhouettes while the moulds are loading.
+      body.rotation.x = idlePose.pitch
+      body.position.y = pivotHeight * Math.cos(idlePose.pitch)
+      body.position.z = pivotHeight * Math.sin(idlePose.pitch)
     } else {
       body.position.z = attackLungeZ
     }
@@ -172,6 +181,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
             motionRoot={groupRef}
             bodyPivot={bodyPivotRef}
             fallAmount={fallAmountRef}
+            idlePose={idlePose}
             registry={registry}
             selected={selected}
             readFrame={readFrame}
@@ -179,8 +189,9 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
         </group>
       </group>
       {!ghost && showNameplate && (entity.health > 0 || selected || hovered) && (
-        <SceneLabel name="world-entity-nameplate" position={[0, definition.visual.heightStuds + 0.9, 0]}
-          text={entity.name} size={0.3} color={faction.nameplate} />
+        <SceneLabel name="world-entity-nameplate" position={[0, definition.visual.heightStuds + 0.65, 0]}
+          plate={selected ? 'selected' : hovered ? 'hovered' : 'normal'}
+          text={entity.name} size={0.4} color={faction.nameplate} />
       )}
     </group>
   )
@@ -318,6 +329,107 @@ const calculateSpeechOverlayPosition = (
   _camera: unknown,
   size: { width: number; height: number },
 ) => [size.width / 2, size.height / 2] as [number, number]
+
+const StorySpeechBubble = ({ entities, line }: { entities: WorldEntity[]; line: WorldScenarioDialogueLine }) => {
+  const speaker = entities.find(entity => entity.id === line.speakerId && entity.health > 0)
+  const bubble = useRef<HTMLDivElement | null>(null)
+  const lastPlacement = useRef('')
+  const hud = useRef<SpeechExclusion[]>([])
+  const point = useMemo(() => new Vector3(), [])
+  const canvas = useThree(state => state.gl.domElement)
+  const invalidate = useThree(state => state.invalidate)
+  const attachBubble = useCallback((node: HTMLDivElement | null) => {
+    bubble.current = node
+    lastPlacement.current = ''
+    if (node) invalidate()
+  }, [invalidate])
+  useLayoutEffect(() => {
+    const viewer = canvas.closest('.viewer')
+    if (!viewer) return
+    // Dock resizing, collapses and the mobile toolbar can change the safe
+    // area. Read their bounds on layout changes, not on every camera frame.
+    let elements: Element[] = []
+    const measure = () => {
+      const origin = canvas.getBoundingClientRect()
+      hud.current = elements.map(node => {
+        const rect = node.getBoundingClientRect()
+        return { dock: node.classList.contains('world-story-dock'),
+          left: rect.left - origin.left, right: rect.right - origin.left,
+          top: rect.top - origin.top, bottom: rect.bottom - origin.top }
+      })
+      invalidate()
+    }
+    const observer = new ResizeObserver(measure)
+    const watch = () => {
+      observer.disconnect()
+      elements = Array.from(viewer.querySelectorAll(
+        '.world-story-dock, .scene-display-toolbar, .world-simulation-controls, .world-entity-roster, .brick-editor-window',
+      ))
+      observer.observe(canvas)
+      for (const element of elements) observer.observe(element)
+      measure()
+    }
+    const panels = new MutationObserver(watch)
+    panels.observe(viewer, { childList: true })
+    watch()
+    return () => { observer.disconnect(); panels.disconnect() }
+  }, [canvas, invalidate])
+
+  useFrame(({ camera, size }) => {
+    const node = bubble.current
+    if (!node || !speaker) return
+    const blocked = [...hud.current]
+    let anchor
+    // Protect nearby faces and both nameplate lanes. Nothing is projected in
+    // the common case (no scripted dialogue), and crowds remain bounded.
+    for (let i = -1; i < Math.min(entities.length, 40); i++) {
+      const entity: WorldEntity = i < 0 ? speaker : entities[i]
+      if (i >= 0 && (entity === speaker || entity.health <= 0 || entity.kind !== 'actor')) continue
+      const definition = worldEntityDefinitionById.get(entity.definitionId)
+      if (!definition) continue
+      const { x, y, z } = entity.transform
+      point.set(x, y + definition.visual.heightStuds + .65, z).applyMatrix4(camera.matrixWorldInverse)
+      if (point.z >= 0) continue
+      const pixels = -size.height * camera.projectionMatrix.elements[5] / (2 * point.z)
+      point.applyMatrix4(camera.projectionMatrix)
+      if (point.z < -1 || point.z > 1) continue
+      const cx = (point.x + 1) * size.width / 2
+      const cy = (1 - point.y) * size.height / 2
+      if (entity === speaker) anchor = { x: cx, y: cy }
+      const radius = Math.max(pixels * 1.1, Math.min(84, (entity.name.length + 1) * 9))
+      blocked.push({ left: cx - radius, right: cx + radius,
+        top: cy - Math.min(56, 8 + pixels * 2), bottom: cy + pixels * 2.9 })
+    }
+    const slot = anchor && layoutStorySpeech(anchor.x, anchor.y, size, blocked)
+    if (!slot) {
+      lastPlacement.current = ''
+      node.style.visibility = 'hidden'
+      return
+    }
+    const left = slot.left.toFixed(1)
+    const top = slot.top.toFixed(1)
+    const width = slot.width.toFixed(1)
+    const pointer = slot.pointer.toFixed(1)
+    const key = `${left}:${top}:${width}:${pointer}:${slot.tail}`
+    if (key === lastPlacement.current) return
+    lastPlacement.current = key
+    node.style.transform = `translate3d(${left}px,${top}px,0)`
+    node.dataset.tailSide = slot.tail
+    node.toggleAttribute('data-compact', slot.width < 96)
+    node.style.setProperty('--speech-pointer', `${pointer}px`)
+    node.style.width = `${width}px`
+    node.style.visibility = 'visible'
+  })
+
+  return speaker && <Html fullscreen calculatePosition={calculateSpeechOverlayPosition} zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
+    <div className="world-entity-speech-overlay" aria-hidden="true">
+      <div ref={attachBubble} className="world-entity-speech-bubble" style={speechBubbleStyle}
+        data-scripted-dialogue data-entity-id={speaker.id} aria-label={`${speaker.name}: ${line.text}`}>
+        <p><strong>{speaker.name}</strong> <span>{line.text}</span></p>
+      </div>
+    </div>
+  </Html>
+}
 
 const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: WorldEntity[]; selectedId?: string; paused: boolean }) => {
   const { t } = useI18n()
@@ -549,7 +661,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: Wo
   )
 }
 
-export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, showNameplates = true, renderScale, cullOffscreenModels, onSelect }: {
+export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, storyDialogueLine, showNameplates = true, renderScale, cullOffscreenModels, onSelect }: {
   entities: WorldEntity[]
   events: WorldEvent[]
   elapsedSeconds: number
@@ -561,6 +673,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   hiddenEntityIdSet: Set<string>
   showHiddenObjects: boolean
   showSpeechBubbles?: boolean
+  storyDialogueLine?: WorldScenarioDialogueLine
   showNameplates?: boolean
   renderScale: number
   cullOffscreenModels: boolean
@@ -596,7 +709,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   const readFrame = useCallback<WorldEntityFrameReader>(id => frameData.current.get(id), [])
   return (
     <group>
-      {renderedEntities.map((entity) => (
+      <WorldNameplates>{renderedEntities.map((entity) => (
         <WorldEntityMesh
           key={entity.id}
           entity={entity}
@@ -612,13 +725,15 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
           registry={batchModels && !hiddenEntityIdSet.has(entity.id) ? registry.current : undefined}
           readFrame={batchModels && !hiddenEntityIdSet.has(entity.id) ? readFrame : undefined}
         />
-      ))}
+      ))}</WorldNameplates>
       {batchModels && <WorldEntityModelBatch registry={registry.current} renderScale={renderScale} cullOffscreen={cullOffscreenModels} selectedId={selectedId}
         onSelect={placementActive ? undefined : onSelect}
         onHover={hoverNameplateEnabled ? handleEntityHover : undefined} />}
       <WorldEntityIndicatorsBatch entities={solidRenderedEntities} selectedId={selectedId} />
       <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
-      {showSpeechBubbles && <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} paused={paused} />}
+      {showSpeechBubbles && (storyDialogueLine
+        ? <StorySpeechBubble line={storyDialogueLine} entities={solidRenderedEntities} />
+        : <WorldEntitySpeechLayer selectedId={selectedId} entities={solidRenderedEntities} paused={paused} />)}
       {preview && (Array.isArray(preview)
         ? preview.map((item) => <WorldEntityMesh key={item.id} entity={item} ghost />)
         : <WorldEntityMesh entity={preview} ghost />)}

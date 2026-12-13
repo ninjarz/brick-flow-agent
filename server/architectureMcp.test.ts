@@ -79,6 +79,13 @@ describe('architecture MCP over stdio', () => {
       id: 'aeaea-terrace', expected: 'open', passes: true,
       checkpoints: expect.arrayContaining([expect.objectContaining({ id: 'seaward', y: 6.8 })]),
     }))
+    expect(preview.report.routes).toContainEqual(expect.objectContaining({
+      id: 'aeolia-lookout', expected: 'open', passes: true,
+      checkpoints: expect.arrayContaining([
+        expect.objectContaining({ id: 'landfall', y: .4 }),
+        expect.objectContaining({ id: 'wind-lookout', y: 6.8 }),
+      ]),
+    }))
     const { scene, ...summary } = exported
     expect(summary).toEqual(preview)
     expect(scene.plan.structures).toContainEqual(expect.objectContaining({ id: 'scene-add-port' }))
@@ -94,6 +101,51 @@ describe('architecture MCP over stdio', () => {
       expect(result.scene.scenario.graph.nodes.length).toBeGreaterThan(0)
       expect(result.scene.additionalScenarios.length).toBeGreaterThan(0)
     }
+  }, 25_000)
+
+  it('compares one local swap without exporting the whole map or accepting live edits', () => {
+    const before = { scene: 'journey-west', edition: 'classic' }
+    const after = { ...before, rebuild: { target: 'struct-moyun-cave', variant: 'expanded' } }
+    const replies = run(initialize, initialized, request(1, 'tools/list'),
+      call(2, 'preview_scene_renovation', { before, after }),
+      call(3, 'preview_scene_renovation', { before, after, apply: true }),
+      call(4, 'preview_scene_renovation', { before, after: before }),
+      call(5, 'preview_scene_architecture', after))
+    expect(replies.map(r => r.id)).toEqual([0, 1, 2, 3, 4, 5])
+    const [, list, preview, unsafe, noop, expected] = replies.map(r => r.result)
+    expect(list.tools).toContainEqual(expect.objectContaining({
+      name: 'preview_scene_renovation', annotations: expect.objectContaining({ readOnlyHint: true, openWorldHint: false }),
+      inputSchema: expect.objectContaining({ required: ['before', 'after'], additionalProperties: false }),
+    }))
+    const data = preview.structuredContent
+    expect(preview.isError).toBe(false)
+    expect(data).toMatchObject({
+      valid: true, blockingCount: 0, beforeProject: { format: 'brick-flow-scene-spec/v1', spec: before },
+      report: { target: after.rebuild.target, before: { routeId: 'moyun-porch', routeChecked: true },
+        after: { routeId: 'moyun-audience', routeChecked: true, roofBrickCount: 80 } },
+    })
+    expect(data.afterProject).toEqual(expected.structuredContent.project)
+    expect(data).not.toHaveProperty('plan')
+    expect(data).not.toHaveProperty('scene')
+    expect(preview.content[0].text.length).toBeLessThan(4096)
+    expect(JSON.parse(preview.content[0].text)).toEqual(data)
+    for (const rejected of [unsafe, noop]) {
+      expect(rejected).toMatchObject({ isError: true, structuredContent: { valid: false, error: expect.any(String) } })
+      expect(rejected.structuredContent).not.toHaveProperty('afterProject')
+    }
+  }, 25_000)
+
+  it('reports the White Bone Ridge forest, inn and eastern niche as a checked walk', () => {
+    const [, preview] = run(initialize, initialized,
+      call(1, 'preview_scene_architecture', { scene: 'journey-west', edition: 'expanded' }))
+    expect(preview.result.structuredContent.report.routes).toContainEqual(expect.objectContaining({
+      id: 'baihu-ridge-inn-and-recess', expected: 'open', passes: true,
+      checkpoints: expect.arrayContaining([
+        expect.objectContaining({ id: 'black-pine', y: .4 }),
+        expect.objectContaining({ id: 'tea-room', y: 1.2 }),
+        expect.objectContaining({ id: 'east-recess', y: 1.6 }),
+      ]),
+    }))
   }, 25_000)
 
   it('rejects extra parameters, unsupported scenes, and conflicts without returning a partial scene', () => {

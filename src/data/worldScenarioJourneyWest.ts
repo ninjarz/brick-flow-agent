@@ -44,10 +44,12 @@ import type {
   WorldState,
 } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
+import { buildBaihuPass } from './journeyWestBaihuRidge'
 import { buildFirePassVerge, buildVolcanicRidge } from './journeyWestFirePass'
 import { buildMoyunApproach, buildMoyunChamber } from './journeyWestMoyunCave'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 
+export { JOURNEY_WEST_BAIHU_ROUTE } from './journeyWestBaihuRidge'
 export { JOURNEY_WEST_FIRE_ROUTE } from './journeyWestFirePass'
 export { JOURNEY_WEST_MOYUN_ROUTE } from './journeyWestMoyunCave'
 
@@ -239,6 +241,13 @@ const classicStructureSpecs: readonly JourneyWestStructureSpec[] = [
 
 export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] = [
   ...classicStructureSpecs.map(spec => {
+    if (spec.id === 'struct-baihu-ridge') {
+      return {
+        ...spec,
+        descriptionZh: '过黑松林，循灯笼到灰瓦驿舍。穿过茶案旁的侧门便是古寺山道，对面石阶通往系着红绳的东崖石龛。',
+        descriptionEn: 'From Black Pine follow the lanterns into the slate-roofed inn. Its side door opens onto the temple path, across from the red thread in the east cliff niche.',
+      }
+    }
     if (spec.id === 'struct-earth-god-temple') {
       return {
         ...spec,
@@ -746,49 +755,9 @@ const buildAncientTemple = (expanded: boolean): { bricks: PlacedBrick[]; roofBri
   return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }
 
-/** Four different silhouettes make the turns readable from the pass. The
- * crests all start at the same 7.2-stud rock shelf above the old trail. */
-const addRidgeCrests = (s: BrickSink) => {
-  // North-west: a pale split tooth with one high point and a broken spur.
-  s.place('plate-4x6', 'gray', 28, 7.2, -12)
-  s.wallX2(28, 34, -12, 7.6, 4, std2('gray'))
-  s.wallX2(30, 34, -10, 7.6, 3, std2('tan'))
-  s.pillar('brick-2x2', 'gray', 30, -12, 12.4, 2)
-  s.place('slope-2x2x3', 'white', 30, 14.8, -12, 1)
-  s.place('slope-2x2x3', 'gray', 28, 12.4, -12, 3)
-  s.place('slope-2x2', 'white', 32, 12.4, -12, 1)
-  s.place('slope-2x4', 'gray', 30, 11.2, -10, 2)
-  s.place('slope-2x2x3', 'gray', 34, 7.2, -12, 1)
-
-  // South-west: a windswept pine, with a branch reaching back over the shelf.
-  s.place('plate-4x6', 'green', 30, 7.2, 8)
-  s.pillar('brick-2x2', 'brown', 32, 9, 7.6, 3)
-  s.place('plate-2x6', 'green', 30, 11.2, 9)
-  s.place('slope-2x2', 'green', 30, 11.6, 9, 3)
-  s.place('brick-2x2', 'brown', 33, 11.6, 9)
-  s.place('plate-2x4', 'green', 32, 12.8, 9)
-  s.place('slope-2x2', 'green', 32, 13.2, 9, 3)
-  s.place('slope-2x2', 'green', 34, 13.2, 9, 1)
-
-  // East: leave a low mossy saddle towards the orchard so the moon gate
-  // is visible between the two high faces as players approach the junction.
-  s.wallX2(46, 52, -12, 7.2, 2, std2('gray'))
-  s.wallX2(46, 50, -10, 7.2, 4, std2('gray'))
-  s.place('slope-2x2x3', 'gray', 46, 12, -10, 3)
-  s.place('slope-2x2', 'white', 48, 12, -10, 1)
-  s.place('slope-2x4', 'tan', 46, 9.6, -12)
-  s.place('slope-2x2', 'green', 50, 9.6, -12, 1)
-  s.place('slope-2x2x3', 'tan', 44, 7.2, -10, 3)
-  s.place('plate-4x6', 'green', 45, 7.2, 8)
-  s.wallX2(47, 51, 10, 7.6, 2, std2('gray'))
-  s.place('slope-2x2', 'gray', 47, 10, 10, 3)
-  s.place('slope-2x2', 'tan', 49, 10, 10, 1)
-  s.place('slope-2x4', 'gray', 47, 7.6, 8)
-  s.place('slope-2x2', 'green', 45, 7.6, 9, 3)
-}
-
 /** ② 白虎岭山道: X[28,52] Z[-12,12] (24x24). Four peaks framing a 6-stud crossroad pass. */
 const buildBaihuRidge = (expanded: boolean) => {
+  if (expanded) return buildBaihuPass()
   const s = createBrickSink('baihu')
   // Wide walkable mountain pass floor (y = 0..0.4):
   s.plateStripX(28, 38, -3, 3, 0, 'tan')
@@ -800,7 +769,7 @@ const buildBaihuRidge = (expanded: boolean) => {
   s.wallX2(28, 38, -8, 0, 5, std2('gray'))                // X[28,38] Z[-8,-6], y=0..6.0
   s.wallX2(28, 38, -6, 0, 4, std2('tan'))                 // X[28,38] Z[-6,-4], y=0..4.8
   s.wallX1(28, 38, -4, 0, 2, std1('gray'))                // X[28,38] Z[-4,-3], y=0..2.4
-  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, -12, 0)
+  s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, -12, 0)
   s.place('hogwarts-ldraw-38317', 'lego-72', 30, 6.0, -8, 0)  // 4x2x3.6 crag seated 100% on wall!
   s.place('slope-2x2', 'gray', 28, 4.8, -6, 0)
   s.place('slope-2x2', 'tan', 34, 4.8, -6, 0)
@@ -810,7 +779,7 @@ const buildBaihuRidge = (expanded: boolean) => {
   s.wallX2(28, 38, 6, 0, 5, std2('gray'))                 // X[28,38] Z[6,8], y=0..6.0
   s.wallX2(28, 38, 4, 0, 4, std2('tan'))                  // X[28,38] Z[4,6], y=0..4.8
   s.wallX1(28, 38, 3, 0, 2, std1('gray'))                 // X[28,38] Z[3,4], y=0..2.4
-  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, 8, 0)
+  s.place('hogwarts-ldraw-47543', 'lego-72', 29, 7.2, 8, 0)
   s.place('hogwarts-ldraw-38317', 'lego-72', 30, 6.0, 6, 0)
   s.place('slope-2x2', 'gray', 28, 4.8, 4, 2)
   s.place('slope-2x2', 'tan', 34, 4.8, 4, 2)
@@ -821,7 +790,7 @@ const buildBaihuRidge = (expanded: boolean) => {
   s.wallX2(44, 52, -8, 0, 5, std2('gray'))
   s.wallX2(44, 52, -6, 0, 4, std2('tan'))
   s.wallX1(44, 52, -4, 0, 2, std1('gray'))
-  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, -12, 0)
+  s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, -12, 0)
   s.place('slope-2x2', 'gray', 46, 6.0, -8, 0)
   s.place('slope-2x2', 'tan', 48, 6.0, -8, 0)
   s.place('slope-2x2', 'gray', 44, 4.8, -6, 0)
@@ -832,10 +801,9 @@ const buildBaihuRidge = (expanded: boolean) => {
   s.wallX2(44, 52, 8, 0, 6, std2('tan'))
   s.wallX2(44, 52, 6, 0, 4, std2('gray'))
   s.wallX1(44, 52, 5, 0, 2, std1('tan'))
-  if (!expanded) s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, 8, 0)
+  s.place('hogwarts-ldraw-47543', 'lego-72', 44, 7.2, 8, 0)
   s.place('slope-2x2', 'brown', 46, 4.8, 6, 2)
   s.place('round-1x1-plate', 'orange', 44, 4.8, 6, 0)
-  if (expanded) addRidgeCrests(s)
 
   return s.bricks
 }
@@ -3343,21 +3311,37 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       { type: 'issue-command', entityId: E.bullKing, command: { type: 'stop' } },
     ])
     g.link(g.port(s53, 'invitation'), cease[0])
-    g.chain(
-      g.port(s53, 'banquet'),
-      cease,
-      g.say('xy-s5-3-say', [
-        [E.bullKing, zh ? '且住！碧波潭老龙设宴相请，老牛先赴宴去，改日再与你分高下！' : 'Hold! The Dragon Lord of Bibo Pond awaits me at a banquet—we finish this later!'],
-      ]),
-      g.delay('xy-s5-3-delay', 3),
-      g.acts('xy-s5-3-depart', [
-        hide({ kind: 'entity', id: E.bullKing }),
-        teleportPoint(E.bullKing, 20, -14),
-        healthRatio(E.bullKing, 1.0),
-        grantTangClue('xy-clue-bull-away', '牛魔王已离洞赴碧波潭之宴，此时可化身牛王去芭蕉洞智取真扇。', 'The Bull King left for Bibo Pond, leaving an opening to visit Banana-Leaf Cave in disguise.', ['牛魔王', '碧波潭']),
-      ]),
-      s54,
-    )
+    const banquet = g.say('xy-s5-3-say', [
+      [E.bullKing, zh ? '且住！碧波潭老龙设宴相请，老牛先赴宴去，改日再与你分高下！' : 'Hold! The Dragon Lord of Bibo Pond awaits me at a banquet—we finish this later!'],
+    ])
+    const departDelay = g.delay('xy-s5-3-delay', 3)
+    const depart = () => g.acts('xy-s5-3-depart', [
+      hide({ kind: 'entity', id: E.bullKing }),
+      teleportPoint(E.bullKing, 20, -14),
+      healthRatio(E.bullKing, 1.0),
+      grantTangClue('xy-clue-bull-away', '牛魔王已离洞赴碧波潭之宴，此时可化身牛王去芭蕉洞智取真扇。', 'The Bull King left for Bibo Pond, leaving an opening to visit Banana-Leaf Cave in disguise.', ['牛魔王', '碧波潭']),
+    ])
+    if (edition === 'expanded') {
+      g.chain(g.port(s53, 'banquet'), cease, banquet)
+      // Only escorts who followed the duel through the narrow lantern gate
+      // need to walk back to the fork. Leave the open road party alone.
+      const atGate = g.check('xy-s5-3-at-gate', {
+        inside: [{ type: 'in-area', entityId: E.tang, areaId: 'xy-area-moyun' }],
+      })
+      g.link(banquet, atGate)
+      g.chain(
+        g.port(atGate, 'inside'),
+        g.act('xy-s5-3-clear-gate', {
+          type: 'issue-command', entityId: E.tang,
+          command: { type: 'move', target: { kind: 'waypoint', id: 'point:20,0.4,0' } },
+        }),
+        departDelay,
+      )
+      g.link(g.port(atGate, 'else'), departDelay)
+      g.chain(departDelay, depart(), s54)
+    } else {
+      g.chain(g.port(s53, 'banquet'), cease, banquet, departDelay, depart(), s54)
+    }
 
     // s5-4 (strict R5 order): teleport -> transform into rake-warrior -> neutral -> show -> dialogue -> revoke fan -> delay 3s -> bull-demon-king -> red -> attack -> s5-5
     g.chain(

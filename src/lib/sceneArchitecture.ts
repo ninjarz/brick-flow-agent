@@ -1,3 +1,5 @@
+import { JOURNEY_WEST_BAIHU_ROUTE } from '../data/journeyWestBaihuRidge'
+import { ODYSSEY_AEOLIA_ROUTE } from '../data/odysseyAeolia'
 import { createJourneyWestScenario, JOURNEY_WEST_CELL_DOOR, JOURNEY_WEST_EXPANDED_ROUTE, JOURNEY_WEST_FIRE_ROUTE, JOURNEY_WEST_MOONWELL_ROUTE, JOURNEY_WEST_MOYUN_ROUTE, JOURNEY_WEST_WAYPOINTS } from '../data/worldScenarioJourneyWest'
 import { createOdysseyScenario, ODYSSEY_CIRCE_ROUTE, ODYSSEY_CYCLOPS_ROUTE, ODYSSEY_ITHACA_ROUTE, ODYSSEY_TROY_ROUTE, ODYSSEY_WAYPOINTS } from '../data/worldScenarioOdyssey'
 import type { BuildPlan } from '../types/bricks'
@@ -27,7 +29,7 @@ const descriptors = {
 
 // Only these two assemblies can change independently of campaign staging.
 // Each includes its own exterior details; neither owns the shared road/sea step.
-const rebuildTargets = {
+export const rebuildTargets = {
   odyssey: {
     target: 'struct-troy-shore', exteriorStepId: 'step-od-sea', exterior: '特洛伊外海的一对水面标记',
     expanded: { id: 'troy-slipway', title: '特洛伊海滩：残城门、下水道至甲板', checkpoints: ODYSSEY_TROY_ROUTE },
@@ -262,6 +264,7 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition, rebuild?: Rebuild
         id: 'cyclops-escape', title: '独眼巨人岛（巨石已移开）', expected: 'open',
         checkpoints: ODYSSEY_CYCLOPS_ROUTE, hideStructures: ['struct-cyclops-boulder'],
       },
+      { id: 'aeolia-lookout', title: '风神岛：登陆、风袋王厅至望海台', expected: 'open', checkpoints: ODYSSEY_AEOLIA_ROUTE },
       { id: 'aeaea-terrace', title: '喀耳刻岛：码头、药室至观海台', expected: 'open', checkpoints: ODYSSEY_CIRCE_ROUTE },
       { id: 'ithaca-estate', title: '伊塔卡港城主线', expected: 'open', checkpoints: ODYSSEY_ITHACA_ROUTE },
       {
@@ -271,6 +274,7 @@ function authoredRoutes(scene: SceneId, edition: SceneEdition, rebuild?: Rebuild
     )
     else routes.push(
       { id: 'journey-temple-district', title: '古寺至白虎岭', expected: 'open', checkpoints: JOURNEY_WEST_EXPANDED_ROUTE },
+      { id: 'baihu-ridge-inn-and-recess', title: '黑松林经白虎岭驿舍至东崖石龛', expected: 'open', checkpoints: JOURNEY_WEST_BAIHU_ROUTE },
       { id: 'moonwell-gallery', title: '波月洞与照月井', expected: 'open', checkpoints: JOURNEY_WEST_MOONWELL_ROUTE },
       local,
       {

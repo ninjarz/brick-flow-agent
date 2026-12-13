@@ -4,10 +4,8 @@ import { shadowBrickThreshold } from './scenePerformance'
 // World-space sun: west/front, above the roof. Never rotate it with the camera.
 export const sunDirection = { x: -1.12, y: 1, z: .62 } as const
 
-export type SceneLightingLevel = 'off' | 'standard' | 'building'
-
-export const nextSceneLightingLevel = (level: SceneLightingLevel): SceneLightingLevel =>
-  level === 'off' ? 'standard' : level === 'standard' ? 'building' : 'off'
+export const sceneLightingLevels = ['off', 'standard', 'building'] as const
+export type SceneLightingLevel = typeof sceneLightingLevels[number]
 
 export const getLightMode = (enabled: boolean, mode: string, brickCount: number) => {
   if (!enabled || mode === 'voxel' || mode === 'xray') return 'studio'

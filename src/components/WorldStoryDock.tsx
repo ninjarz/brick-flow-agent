@@ -1,6 +1,6 @@
 import { getWorldStoryActions, getWorldStoryDelay, getWorldStoryEnding, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
-import { graphActiveDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
-import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, Timer, TrendingUp, X } from 'lucide-react'
+import { type getStoryDockDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
+import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, Timer, TrendingUp, Video, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { resizeBottomDockHeight, resizeBottomDockWidth } from '../lib/bottomDockResize'
 import { isDebugModeEnabled } from '../lib/debugMode'
@@ -33,11 +33,15 @@ import { scenarioOutcomeCause } from '../lib/worldScenarioObjectives'
 import { getPlayerControlledWorldEntities } from '../lib/worldSettings'
 
 type WorldStoryDockProps = {
+  dialogueEntry: ReturnType<typeof getStoryDockDialogue>
   openRequest: number
   world: WorldState
   bricks: PlacedBrick[]
   structures: BrickStructure[]
   activeControlledEntityId?: string
+  storyFollowEnabled: boolean
+  storyFollowPaused: boolean
+  onSetStoryFollowEnabled: (enabled: boolean) => void
   llmConfigured: boolean
   isLlmTesting: boolean
   isDirectorThinking: boolean
@@ -297,11 +301,15 @@ const DirectorDebugPanel = ({
 )
 
 export const WorldStoryDock = ({
+  dialogueEntry,
   openRequest,
   world,
   bricks,
   structures,
   activeControlledEntityId,
+  storyFollowEnabled,
+  storyFollowPaused,
+  onSetStoryFollowEnabled,
   llmConfigured,
   isLlmTesting,
   isDirectorThinking,
@@ -420,10 +428,6 @@ export const WorldStoryDock = ({
   const recoveredActor = defeatedActor && defeatedActor.health > 0 ? defeatedActor : undefined
   const outcomeTitle = outcomeCause?.title
   const storyActions = getWorldStoryActions(world, structures)
-  const dialogueEntry = world.scenarios
-    .filter((scenario) => scenario.enabled !== false)
-    .map((scenario) => ({ scenario, active: graphActiveDialogue(world, scenario) }))
-    .find((entry) => Boolean(entry.active))
   const dialogueScenario = dialogueEntry?.scenario
   const dialogueLines = dialogueEntry?.active?.generatedDialogue ?? []
   const pendingScenario = !dialogueScenario && world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
@@ -868,6 +872,17 @@ export const WorldStoryDock = ({
         </div>
         <span>
           <button
+            type="button"
+            className={storyFollowEnabled ? 'story-follow-toggle active' : 'story-follow-toggle'}
+            aria-label={t('worldEntity.storyCamera')}
+            aria-pressed={storyFollowEnabled}
+            title={t(storyFollowPaused ? 'worldEntity.storyCameraPaused' : 'worldEntity.storyCameraHint')}
+            onClick={() => onSetStoryFollowEnabled(!storyFollowEnabled)}
+          >
+            <Video size={13} aria-hidden="true" />
+            <b>{t('worldEntity.storyCamera')}</b>
+          </button>
+          <button
             className={`world-story-auto-director${continuousAiDirectorEnabled ? ' active' : ''}`}
             type="button"
             aria-pressed={continuousAiDirectorEnabled}
@@ -1197,14 +1212,17 @@ export const WorldStoryDock = ({
                 {locale === 'zh-CN' ? (dialogueIndex + 1 < dialogueLines.length ? '下一句' : '继续') : (dialogueIndex + 1 < dialogueLines.length ? 'Next line' : 'Continue')}
               </button>
             </>}
-            {storyActions.map(action => <button key={action.id} type="button" disabled={isDirectorThinking || action.running}
-              title={`${action.actorName} → ${action.targetName}`}
-              onClick={() => {
-                shouldAutoScrollRef.current = true
-                setActionError(onStoryAction(action.id) ? '' : (locale === 'zh-CN' ? '现场情况已变化，请重新选择行动。' : 'The scene changed. Choose an action again.'))
-              }}>{!action.running ? action.label : action.command.type === 'move'
-                ? (locale === 'zh-CN' ? `${action.actorName}正前往${action.targetName}…` : `${action.actorName} is heading to ${action.targetName}…`)
-                : (locale === 'zh-CN' ? `${action.actorName}正在行动…` : `${action.actorName} is acting…`)}</button>)}
+            {storyActions.map(action => {
+              const actorName = action.runningActorName ?? action.actorName
+              return <button key={action.id} type="button" disabled={isDirectorThinking || action.running}
+                title={`${actorName} → ${action.targetName}`}
+                onClick={() => {
+                  shouldAutoScrollRef.current = true
+                  setActionError(onStoryAction(action.id) ? '' : (locale === 'zh-CN' ? '现场情况已变化，请重新选择行动。' : 'The scene changed. Choose an action again.'))
+                }}>{!action.running ? action.label : action.command.type === 'move'
+                  ? (locale === 'zh-CN' ? `${actorName}正前往${action.targetName}…` : `${actorName} is heading to ${action.targetName}…`)
+                  : (locale === 'zh-CN' ? `${actorName}正在行动…` : `${actorName} is acting…`)}</button>
+            })}
             {world.paused && (storyActions.some(action => action.running) || Boolean(pendingScenario) || Boolean(pendingTimer)) && <button type="button" onClick={onResumeWorld}>{locale === 'zh-CN' ? '继续行动' : 'Resume action'}</button>}
             {actionError && <span role="status">{actionError}</span>}
           </section>}

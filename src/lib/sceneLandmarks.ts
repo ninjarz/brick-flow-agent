@@ -10,7 +10,7 @@ const featured = new Map<string, readonly string[]>([
     'struct-baihu-ridge', 'struct-bowl-cave', 'struct-xy-moonwell', 'struct-banana-cave', 'struct-moyun-cave', 'struct-flaming-mountain-north',
   ]],
   ['scenario-odyssey-nostos', [
-    'struct-troy-shore', 'struct-cyclops-island', 'struct-aeaea',
+    'struct-troy-shore', 'struct-cyclops-island', 'struct-aeolia', 'struct-aeaea',
     'struct-ithaca-agora', 'struct-ithaca-court', 'struct-ithaca-palace', 'struct-ithaca-stoa', 'struct-ithaca-port',
   ]],
 ])
@@ -20,8 +20,10 @@ const featured = new Map<string, readonly string[]>([
 const approachAzimuth = new Map<string, number>([
   ['struct-troy-shore', 35],
   ['struct-cyclops-island', -66],
+  ['struct-aeolia', -31],
   ['struct-aeaea', -56],
   ['struct-ancient-temple', 52],
+  ['struct-baihu-ridge', -43],
   ['struct-bowl-cave', 166],
   ['struct-xy-moonwell', 167],
   ['struct-moyun-cave', 16],
@@ -72,6 +74,18 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
   // Keep the tall entrance and its approach framed even when Play peels the roof.
   if (landmarkId === 'struct-moyun-cave') return {
     x: (x0 + x1) / 2 - 1, y: y0 + 5.6, z: (z0 + z1) / 2, radius: 12, elevationDegrees: 37,
+  }
+  // Look from the southwest, clear of the Moon-Wave Cave on the approach.
+  // Keep the inn threshold and grotto mouth in the same shot.
+  if (landmarkId === 'struct-baihu-ridge') return {
+    x: (x0 + x1) / 2, y: y0 + 4.6, z: (z0 + z1) / 2 - 3,
+    radius: Math.max(15, .46 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 37,
+  }
+  // Frame the gate route from the south-west, with the higher roofline and
+  // lookout sharing the same composition. Remapped models use the same bounds.
+  if (landmarkId === 'struct-aeolia') return {
+    x: (x0 + x1) / 2, y: y0 + 5, z: (z0 + z1) / 2 + 2,
+    radius: Math.max(12, .52 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 33,
   }
   if (landmarkId === 'struct-troy-shore') return {
     x: (x0 + x1) / 2, y: y0 + 7, z: (z0 + z1) / 2, radius: 20, elevationDegrees: 36,

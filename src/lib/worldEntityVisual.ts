@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, BoxGeometry, CylinderGeometry, Group, Matrix3, Mesh, MeshStandardMaterial, OctahedronGeometry, Quaternion, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { getMinifigurePrint, MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from './minifigurePrints'
+import { getMinifigurePrint, MINIFIGURE_EXPRESSIONS, rakeWarriorComplexion, type MinifigureExpression } from './minifigurePrints'
 import { getWorldFactionPalette } from './worldFactionStyle'
 import { loadLDrawPartGeometry } from './ldrawVisualGeometry'
 
@@ -334,7 +334,7 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     const headColor = skeleton ? '#e8e4d8'
       : boneDemon ? '#e5e7eb'
         : monkeyKing ? '#c6894b'
-          : rakeWarrior ? '#4b4952'
+          : rakeWarrior ? rakeWarriorComplexion.skin
             : heavyKnight ? (heavyBlack ? '#1f2937' : '#cbd5e1')
               : shade ? '#e2eef8'
                 : '#efc59c'
@@ -1749,7 +1749,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const skinColor = skeleton ? '#e8e4d8'
     : boneDemon ? '#e5e7eb'
       : monkeyKing ? '#c6894b'
-        : rakeWarrior ? '#4b4952'
+        : rakeWarrior ? rakeWarriorComplexion.skin
           : shade ? '#f1f5f9'
             : wandererBeggar ? '#e5bc96'
               : '#efc59c'
@@ -1847,14 +1847,14 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     // Protruding pig snout, big floppy ears & dark monk skullcap
     const cap = add(root, new SphereGeometry(.72, 16, 8, 0, Math.PI * 2, 0, Math.PI * .52), '#27272a', 0, 4.52, -.02)
     cap.scale.set(1.02, .56, 1.04)
-    const snout = add(root, new RoundedBoxGeometry(.52, .34, .44, 2, .08), '#4b4952', 0, 3.96, .76)
+    const snout = add(root, new RoundedBoxGeometry(.52, .34, .44, 2, .08), rakeWarriorComplexion.snout, 0, 3.96, .76)
     const nostrilL = add(root, new CylinderGeometry(.055, .055, .06, 8), '#18181b', -.12, 3.98, .98)
     nostrilL.rotation.x = Math.PI / 2
     const nostrilR = add(root, new CylinderGeometry(.055, .055, .06, 8), '#18181b', .12, 3.98, .98)
     nostrilR.rotation.x = Math.PI / 2
     staticBodyMeshes.push(cap, snout, nostrilL, nostrilR)
     for (const side of [-1, 1]) {
-      const ear = add(root, new RoundedBoxGeometry(.22, .64, .38, 2, .06), '#4b4952', side * .78, 4.02, -.04)
+      const ear = add(root, new RoundedBoxGeometry(.22, .64, .38, 2, .06), rakeWarriorComplexion.ears, side * .78, 4.02, -.04)
       ear.rotation.z = -side * .36
       staticBodyMeshes.push(ear)
     }

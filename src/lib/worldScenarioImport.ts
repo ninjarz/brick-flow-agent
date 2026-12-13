@@ -186,6 +186,8 @@ const remapScenarioWorld = (
         .filter((command): command is WorldEntityCommand => Boolean(command)),
       autonomy: {
         ...entity.autonomy,
+        ...(template.autonomy.holdPositionWhenIdle ? { holdPositionWhenIdle: true } : {}),
+        ...(template.autonomy.longPlayerRoutes ? { longPlayerRoutes: true } : {}),
         home: {
           x: template.autonomy.home.x + maps.placementOffset.x,
           z: template.autonomy.home.z + maps.placementOffset.z,

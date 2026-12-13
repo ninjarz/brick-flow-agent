@@ -58,6 +58,20 @@ describe('story landmark camera guides', () => {
     expect(frameSceneLandmark(started.plan, guided.id, new Set(), guided.canonicalId))
       .toMatchObject({ radius: 17, elevationDegrees: 47 })
   })
+  it('frames White Bone Ridge from the open shoulder for a remapped preview', () => {
+    const source = createJourneyWestScenario('zh-CN', 'expanded')
+    let next = 0
+    const { plan } = startWorldScenario(source, tag => `${tag}-${++next}`)!
+    const id = 'struct-baihu-ridge'
+    const landmark = getSceneLandmarks(source.id, plan.structures, source.plan.structures, new Set())
+      .find(item => item.canonicalId === id)!
+    expect(landmark.azimuthDegrees).toBe(-43)
+    const shot = frameSceneLandmark(plan, landmark.id, new Set(), id)!
+    expect(shot).toMatchObject({ y: 4.6, elevationDegrees: 37 })
+    expect(shot.radius).toBeGreaterThanOrEqual(15)
+    expect(frameStoryTravel(plan, { type: 'move', target: { kind: 'structure', id: landmark.id } },
+      { x: -90, z: 100 }, [landmark], new Set())).toEqual({ ...shot, azimuthDegrees: -43 })
+  })
   it('looks up the Moyun approach from a linked preview and keeps its entrance framed with the roof hidden', () => {
     const asset = createJourneyWestScenario('en-US', 'expanded')
     let next = 0
@@ -70,6 +84,19 @@ describe('story landmark camera guides', () => {
     const shot = frameSceneLandmark(plan, guide.id, new Set(), guide.canonicalId)!
     expect(shot).toMatchObject({ radius: 12, elevationDegrees: 37 })
     expect(frameSceneLandmark(plan, guide.id, new Set(cave.roofBrickIds), guide.canonicalId)).toEqual(shot)
+  })
+  it('places the remapped Wind Island between Cyclops and Circe in the guide', () => {
+    const asset = createOdysseyScenario('en-US', 'expanded')
+    let next = 0
+    const { plan } = startWorldScenario(asset, tag => `${tag}-${++next}`)!
+    const landmarks = getSceneLandmarks(asset.id, plan.structures, asset.plan.structures, new Set())
+    const order = landmarks.map(item => item.canonicalId)
+    const wind = landmarks.find(item => item.canonicalId === 'struct-aeolia')!
+    expect(order.indexOf('struct-aeolia')).toBe(order.indexOf('struct-cyclops-island') + 1)
+    expect(order.indexOf('struct-aeaea')).toBe(order.indexOf('struct-aeolia') + 1)
+    expect(wind.azimuthDegrees).toBe(-31)
+    expect(frameSceneLandmark(plan, wind.id, new Set(), wind.canonicalId))
+      .toMatchObject({ elevationDegrees: 33, radius: expect.any(Number) })
   })
   it('guides the remapped Troy shoreline from the open side of the slipway', () => {
     const asset = createOdysseyScenario('en-US', 'expanded')

@@ -475,6 +475,29 @@ describe('world scenario runtime', () => {
     expect(advanced.entities[1].factionId).toBe('neutral')
   })
 
+  it('ends retaliation only for a named ceasefire, not an ordinary neutral faction change', () => {
+    const run = (ceasefire?: boolean) => {
+      const entities = ['hero', 'enemy', 'bystander'].map((id, i) => {
+        const actor = createWorldEntity(worldEntityDefinitionById.get('knight')!, { id })
+        actor.combat.lastAttackerId = i === 0 ? 'enemy' : 'hero'
+        actor.activeCommand = { type: 'guard', target: { kind: 'waypoint', id: 'point:2,0,5' } }
+        return actor
+      })
+      const g = scenarioGraph()
+      const peace = g.act('peace', { type: 'set-faction', entityId: 'enemy', factionId: 'neutral', ceasefire })
+      g.chain(g.start(), peace, g.outcome('end', 'done'))
+      return advanceWorldScenarios({
+        ...createEmptyWorldState('plan'), entities, scenarios: [flow('truce', g.build())],
+        events: [{ id: 'last-hit', timeSeconds: 0, type: 'damage', targetId: 'hero', actorId: 'enemy' }],
+      })
+    }
+    expect(run().entities.map(e => e.combat.lastAttackerId)).toEqual(['enemy', 'hero', 'hero'])
+    const peace = run(true)
+    expect(peace.entities.map(e => e.combat.lastAttackerId)).toEqual([undefined, undefined, 'hero'])
+    expect(peace.entities.every(e => e.activeCommand?.type === 'guard')).toBe(true)
+    expect(peace.events.some(e => e.id === 'last-hit')).toBe(true)
+  })
+
   it('reveals a hidden entity through a scenario action', () => {
     const actor = createWorldEntity(worldEntityDefinitionById.get('knight')!, { id: 'actor' })
     const hidden = createWorldEntity(worldEntityDefinitionById.get('archer')!, { id: 'hidden' })

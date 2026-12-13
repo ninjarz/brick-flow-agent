@@ -23,6 +23,13 @@ export const MINIFIGURE_EXPRESSIONS: readonly MinifigureExpression[] = [
   'dead',
 ]
 
+// Match the painted face to the head mould and distant figure.
+export const rakeWarriorComplexion = {
+  skin: '#f3c3a9',
+  snout: '#e5a396',
+  ears: '#eeb19e',
+} as const
+
 const cache = new Map<string, CanvasTexture>()
 
 /** Printed artwork stays flat against the mould, like a decorated minifigure. */
@@ -109,8 +116,8 @@ export const getMinifigurePrint = (
       line([[98, 280], [128, 294]], '#9a5b2c', 10)
       line([[414, 280], [384, 294]], '#9a5b2c', 10)
     } else if (role === 'rake-warrior') {
-      // Dark charcoal-slate pig-demon face backdrop
-      ctx.fillStyle = '#4b4952'
+      // The painted expression uses the same warm peach as the head mould.
+      ctx.fillStyle = rakeWarriorComplexion.skin
       ctx.fillRect(0, 0, 512, 512)
     } else if (role === 'fan-princess') {
       // Crimson cinnabar forehead ornament (花钿)

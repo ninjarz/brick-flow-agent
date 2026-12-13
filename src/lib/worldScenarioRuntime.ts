@@ -154,11 +154,18 @@ const applyScenarioAction = (
 ): WorldState => {
   if (isScenarioExtensionAction(action)) return applyScenarioExtensionAction(world, scenario, action, event, plan, effects)
   if (action.type === 'set-faction') {
+    // A scripted truce ends retaliation in both directions. Merely becoming
+    // neutral must not erase recent attacks (e.g. an ordinary disguise).
+    const truce = action.ceasefire && action.factionId === 'neutral'
     return {
       ...world,
-      entities: world.entities.map((entity) => entity.id === action.entityId
-        ? { ...entity, factionId: action.factionId }
-        : entity),
+      entities: world.entities.map((entity) => {
+        const subject = entity.id === action.entityId
+        const next = subject ? { ...entity, factionId: action.factionId } : entity
+        return truce && (subject || entity.combat.lastAttackerId === action.entityId)
+          ? { ...next, combat: { ...next.combat, lastAttackerId: undefined } }
+          : next
+      }),
     }
   }
   if (action.type === 'join-party') {

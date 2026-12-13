@@ -12,6 +12,8 @@ export type WorldStoryAction = {
   label: string
   actorId: string
   actorName: string
+  /** An escort may still be en route after the controlled actor has arrived. */
+  runningActorName?: string
   targetName: string
   command: WorldEntityCommand
   companionCommands?: Array<{ entityId: string; command: WorldEntityCommand }>
@@ -260,11 +262,11 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
     const companionCommands = escortIds.size > 0
       ? [...escortIds].map(entityId => ({ entityId, command }))
       : undefined
-    const running = isCommandRunningOn(playerActor, command)
-      || [...escortIds].some(entityId => isCommandRunningOn(
-        world.entities.find(candidate => candidate.id === entityId),
-        command,
-      ))
+    const runningActor = isCommandRunningOn(playerActor, command)
+      ? playerActor
+      : escortIds.size > 0
+        ? world.entities.find(entity => escortIds.has(entity.id) && isCommandRunningOn(entity, command))
+        : undefined
 
     return {
       actorId: playerActor.id,
@@ -272,7 +274,8 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       targetName,
       command,
       ...(companionCommands ? { companionCommands } : {}),
-      running,
+      running: Boolean(runningActor),
+      ...(runningActor && runningActor !== playerActor ? { runningActorName: runningActor.name } : {}),
     }
   }
 

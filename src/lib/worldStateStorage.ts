@@ -237,6 +237,8 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
       : {}),
     autonomy: {
       ...entity.autonomy,
+      ...(isRecord(value.autonomy) && value.autonomy.holdPositionWhenIdle === true ? { holdPositionWhenIdle: true } : {}),
+      ...(isRecord(value.autonomy) && value.autonomy.longPlayerRoutes === true ? { longPlayerRoutes: true } : {}),
       nextDecisionAtSeconds: isRecord(value.autonomy) && isFiniteNumber(value.autonomy.nextDecisionAtSeconds)
         ? Math.max(0, value.autonomy.nextDecisionAtSeconds)
         : entity.autonomy.nextDecisionAtSeconds,
@@ -528,7 +530,11 @@ const parseStoredDirectorTurns = (value: unknown, planId: string): WorldState['n
 const parseStoredScenarioAction = (action: unknown): WorldScenarioAction[] => {
   if (!isRecord(action) || typeof action.type !== 'string') return []
   if (action.type === 'set-faction' && typeof action.entityId === 'string' && typeof action.factionId === 'string') {
-    return [{ type: 'set-faction' as const, entityId: action.entityId, factionId: action.factionId, ...parseStoredScenarioActionTiming(action) }]
+    return [{
+      type: 'set-faction' as const, entityId: action.entityId, factionId: action.factionId,
+      ...(action.ceasefire === true ? { ceasefire: true } : {}),
+      ...parseStoredScenarioActionTiming(action),
+    }]
   }
   if (action.type === 'join-party' && typeof action.entityId === 'string' && typeof action.leaderId === 'string') {
     return [{

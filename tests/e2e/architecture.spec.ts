@@ -25,6 +25,29 @@ const readDraft = (page: Page) => page.evaluate((): BuildPlan | undefined =>
   JSON.parse(localStorage.getItem('brick-flow-agent:workspace-draft:v1') ?? 'null')?.plan,
 )
 
+test('World Scenes stays left of Architecture on desktop and narrow screens without changing the default', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN'))
+  await page.goto('./?preset=robot')
+  const dialog = page.getByRole('dialog', { name: '作品与素材' })
+  const tabs = dialog.locator('.asset-kind-tabs button')
+  for (const [width, height] of [[1366, 864], [390, 844]]) {
+    await page.setViewportSize({ width, height })
+    await page.getByRole('button', { name: '作品与素材', exact: true }).click()
+    await expect(tabs).toHaveText(['当前作品', '模型', '世界场景', '建筑工坊'])
+    await expect(tabs.first()).toHaveAttribute('aria-pressed', 'true')
+    await expect(dialog.locator('.project-work-grid')).toBeVisible()
+    const [, , world, workshop] = await tabs.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()))
+    expect(world.top).toBe(workshop.top)
+    expect(world.right).toBeLessThanOrEqual(workshop.left)
+    expect(workshop.right).toBeLessThanOrEqual(width)
+    await tabs.nth(2).click()
+    await expect(dialog.locator('.scenario-card').first()).toBeVisible()
+    await tabs.nth(3).click()
+    await expect(dialog.locator('.architecture-panel')).toBeVisible()
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click()
+  }
+})
+
 test('MCP JSON opens a plan; the workshop adds a separate, undoable copy without losing roof IDs', async ({ page }) => {
   test.setTimeout(90_000)
   const { plan, spec } = compileViaStdio()

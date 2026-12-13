@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
-import { Box3, Group, Matrix4, Mesh, MeshStandardMaterial, Vector3 } from 'three'
+import { Box3, Color, Group, Matrix4, Mesh, MeshStandardMaterial, Vector3 } from 'three'
 import { createWorldEntityVisual, getDistantWorldEntityVisual, loadMinifigureMoulds } from './worldEntityVisual'
 import { registerWorldEntityRig, updateWorldEntityRigJoints, updateWorldEntityRigRoot, type WorldEntityModelRegistry } from './worldEntityRig'
 
@@ -162,6 +162,30 @@ describe('native minifigure actors', () => {
       const movementHeading = new Vector3(Math.sin(yaw), 0, Math.cos(yaw))
       expect(crew.getWorldDirection(new Vector3()).dot(movementHeading)).toBeCloseTo(1)
       expect(model.getObjectByName('front-axle')!.getWorldPosition(new Vector3()).dot(movementHeading)).toBeGreaterThan(1)
+    }
+  })
+
+  it('keeps Bajie peach-toned in both the detailed and distant models', () => {
+    const model = createWorldEntityVisual('rake-warrior', 'blue')
+    const distant = getDistantWorldEntityVisual('rake-warrior', 'blue')
+    const hasColor = (mesh: Mesh, hex: string) => {
+      const match = new Color(hex)
+      const paint = mesh.geometry.getAttribute('color')
+      if (!paint) return (mesh.material as MeshStandardMaterial).color?.equals(match) ?? false
+      for (let i = 0; i < paint.count; i++) {
+        if (Math.abs(paint.getX(i) - match.r) + Math.abs(paint.getY(i) - match.g) + Math.abs(paint.getZ(i) - match.b) < 1e-6) return true
+      }
+      return false
+    }
+    const detailed: Mesh[] = []
+    model.traverse(node => { if (node instanceof Mesh) detailed.push(node) })
+    expect(hasColor(distant, '#f3c3a9')).toBe(true)
+    for (const color of ['#f3c3a9', '#e5a396', '#eeb19e', '#27272a', '#2e5d74']) {
+      expect(detailed.some(mesh => hasColor(mesh, color)), color).toBe(true)
+    }
+    expect(detailed.some(mesh => hasColor(mesh, '#4b4952'))).toBe(false)
+    for (const hand of ['left-hand', 'right-hand']) {
+      expect(hasColor(model.getObjectByName(hand) as Mesh, '#f3c3a9')).toBe(true)
     }
   })
 

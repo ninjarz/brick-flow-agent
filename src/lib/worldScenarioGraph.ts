@@ -227,6 +227,16 @@ export const graphActiveDialogue = (world: WorldState, scenario: WorldScenarioRu
   return undefined
 }
 
+/** One active lane for both the transcript and its in-world speech bubble.
+ * Do not infer the current line from camera ownership or expiring combat barks. */
+export const getStoryDockDialogue = (world: WorldState) => {
+  for (const scenario of world.scenarios) {
+    if (scenario.enabled === false || !graphHasDialogueToken(scenario)) continue
+    const active = graphActiveDialogue(world, scenario)
+    if (active) return { scenario, active, line: active.generatedDialogue[active.lineIndex] }
+  }
+}
+
 /** Records an AI resolution on the pending token; the next graph advance plays it. */
 export const resolveScenarioGraphAiToken = (
   world: WorldState,

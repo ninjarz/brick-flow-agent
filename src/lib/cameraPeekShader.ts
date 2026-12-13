@@ -4,10 +4,18 @@ export const CAMERA_PEEK_CUT_DEPTH = 7.5
 export const CAMERA_PEEK_INNER_TAN = 0.27
 export const CAMERA_PEEK_OUTER_TAN = 0.48
 export const CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD = 0.999
-// Never cut a tunnel through intervening districts in the overview.
-const actorPeekReach = 32
+// The oblique Black Pine shot looks through Banana Cave from 62 studs.
+// Cover play zoom, then taper to a local 32-stud window at overview scale.
+export const actorPeekReach = (depth: number) => 32 + 36 * Math.max(0, Math.min(1, (80 - depth) / 12))
 
 export type CameraPeekActor = { x: number; y: number; z: number; height: number }
+
+// A manual selection has its own slot. The active lead plus up to six
+// speakers share the same shader, mesh batches and raycast predicate.
+export const maxStoryApertures = 7
+export const createPeekActorSlots = () => Array.from({ length: maxStoryApertures }, () => ({
+  basis: new Matrix3(), aperture: new Vector4(), startDepth: 0,
+}))
 
 export type CameraPeekUniforms = {
   uPeekCameraPos: { value: Vector3 }
@@ -21,6 +29,9 @@ export type CameraPeekUniforms = {
   uPeekActorBasis: { value: Matrix3 }
   /** Eye-to-torso distance (zero when inactive), floor height, inner and outer tangents. */
   uPeekActor: { value: Vector4 }
+  uPeekActorStart: { value: number }
+  uPeekExtraCount: { value: number }
+  uPeekOthers: { value: ReturnType<typeof createPeekActorSlots> }
   uPeekDrawRim: { value: number }
   uPeekHasExempt: { value: number }
   uPeekExemptMin: { value: Vector3 }
@@ -44,6 +55,9 @@ export const cameraPeekUniforms: CameraPeekUniforms = {
   uPeekEnabled: { value: 0 },
   uPeekActorBasis: { value: new Matrix3() },
   uPeekActor: { value: new Vector4(0, 0, 0, 0) },
+  uPeekActorStart: { value: 0 },
+  uPeekExtraCount: { value: 0 },
+  uPeekOthers: { value: createPeekActorSlots() },
   uPeekDrawRim: { value: 0 },
   uPeekHasExempt: { value: 0 },
   uPeekExemptMin: { value: new Vector3(0, 0, 0) },
@@ -96,6 +110,7 @@ export const updateCameraPeekSphere = (
 ) => {
   target.uPeekEnabled.value = enabled ? 1 : 0
   target.uPeekActor.value.x = 0
+  target.uPeekExtraCount.value = 0
   target.uPeekDrawRim.value = 0
   if (!enabled) return
   target.uPeekCameraPos.value.copy(cameraPosition)
@@ -113,23 +128,38 @@ export const updateCameraPeekSphere = (
   target.uPeekCameraRight.value.copy(tempRight)
   target.uPeekCameraUp.value.copy(tempUp)
 
-  if (!actor) return
-  // A second, body-sized aperture follows the actor, not the orbit pivot.
-  // Precompute it once per frame. Orbiting or walking never rebuilds batches.
-  tempForward.set(actor.x, actor.y + actor.height * .52, actor.z).sub(cameraPosition)
+  if (actor) appendCameraPeekActor(actor, drawRim, target)
+}
+
+/** Precompute each active body-sized window once per frame, never per brick. */
+export const appendCameraPeekActor = (
+  actor: CameraPeekActor,
+  drawRim: boolean,
+  target: CameraPeekUniforms = cameraPeekUniforms,
+  story?: { radius: number; scale: number },
+) => {
+  if (!target.uPeekEnabled.value || target.uPeekExtraCount.value >= maxStoryApertures) return
+  tempForward.set(actor.x, actor.y + actor.height * .52, actor.z).sub(target.uPeekCameraPos.value)
   const depth = tempForward.length()
-  if (depth < .1 || tempForward.dot(target.uPeekCameraForward.value) <= 0) return
+  if (!Number.isFinite(depth) || depth < .1 || tempForward.dot(target.uPeekCameraForward.value) <= 0) return
+  const extra = target.uPeekActor.value.x > 0 ? target.uPeekOthers.value[target.uPeekExtraCount.value++] : undefined
+  const basis = extra?.basis ?? target.uPeekActorBasis.value
+  const aperture = extra?.aperture ?? target.uPeekActor.value
   tempForward.divideScalar(depth)
   tempRight.crossVectors(tempForward, Math.abs(tempForward.y) > .99 ? tempFallbackUp : tempWorldUp).normalize()
   tempUp.crossVectors(tempRight, tempForward)
-  target.uPeekActorBasis.value.set(
+  basis.set(
     tempRight.x, tempRight.y, tempRight.z,
     tempUp.x, tempUp.y, tempUp.z,
     tempForward.x, tempForward.y, tempForward.z,
   )
-  const radius = Math.min(4.2, Math.max(1.6, actor.height * .68))
+  const radius = story?.radius ?? Math.min(4.2, Math.max(1.6, actor.height * .68))
+  const scale = (story?.scale ?? 1) / depth
   // Include studs on the supporting plate, even for actors spawned at y=0.
-  target.uPeekActor.value.set(depth, actor.y + .7, radius / depth, (radius + 2.3) / depth)
+  aperture.set(depth, actor.y + .7, radius * scale, (radius + (story ? 1.1 : 2.3)) * scale)
+  const start = Math.max(0, depth - actorPeekReach(depth))
+  if (extra) extra.startDepth = start
+  else target.uPeekActorStart.value = start
   target.uPeekDrawRim.value = drawRim ? 1 : 0
 }
 
@@ -198,7 +228,7 @@ export const getBrickObbCameraPeekAlpha = (
   const ez = Math.abs(tempHalfX.dot(fwd)) + Math.abs(tempHalfY.dot(fwd)) + Math.abs(tempHalfZ.dot(fwd))
   const nearestDepth = cz - ez
   const actor = uniforms.uPeekActor.value
-  if (!actor.x && nearestDepth >= uniforms.uPeekCutDepth.value) return 1
+  if (cz + ez <= 0 || (!actor.x && nearestDepth >= uniforms.uPeekCutDepth.value)) return 1
 
   const cx = tempToCenter.dot(right)
   const cy = tempToCenter.dot(up)
@@ -211,18 +241,47 @@ export const getBrickObbCameraPeekAlpha = (
   const lensAlpha = nearestDepth >= uniforms.uPeekCutDepth.value ? 1
     : smoothstep(uniforms.uPeekInnerTan.value, uniforms.uPeekOuterTan.value, minAngTan)
   if (!actor.x) return lensAlpha
-  if (tempCenter.y + Math.abs(tempHalfX.y) + Math.abs(tempHalfY.y) + Math.abs(tempHalfZ.y) <= actor.y) return 1
-  const basis = uniforms.uPeekActorBasis.value
-  tempToCenter.applyMatrix3(basis)
-  if (tempToCenter.z >= actor.x || tempToCenter.z <= 0) return 1
-  if (tempToCenter.z < actor.x - actorPeekReach) return lensAlpha
-  tempHalfX.applyMatrix3(basis)
-  tempHalfY.applyMatrix3(basis)
-  tempHalfZ.applyMatrix3(basis)
-  const dx = Math.max(0, Math.abs(tempToCenter.x) - Math.abs(tempHalfX.x) - Math.abs(tempHalfY.x) - Math.abs(tempHalfZ.x))
-  const dy = Math.max(0, Math.abs(tempToCenter.y) - Math.abs(tempHalfX.y) - Math.abs(tempHalfY.y) - Math.abs(tempHalfZ.y))
-  const actorAlpha = smoothstep(actor.z, actor.w, Math.hypot(dx, dy) / Math.max(.5, tempToCenter.z))
-  return Math.min(lensAlpha, actorAlpha)
+  let alpha = actorPeekAlpha(uniforms.uPeekActorBasis.value, actor, uniforms.uPeekActorStart.value,
+    uniforms.uPeekCameraPos.value.y, lensAlpha)
+  for (let i = 0; i < uniforms.uPeekExtraCount.value && alpha > 0; i++) {
+    const extra = uniforms.uPeekOthers.value[i]
+    alpha = Math.min(alpha, actorPeekAlpha(extra.basis, extra.aperture, extra.startDepth,
+      uniforms.uPeekCameraPos.value.y, lensAlpha))
+  }
+  return alpha
+}
+
+// Keep the world-space scratch vectors intact for the next actor's projection.
+const along = (v: Vector3, basis: Matrix3, row: number) => {
+  const b = basis.elements
+  return v.x * b[row] + v.y * b[row + 3] + v.z * b[row + 6]
+}
+const extent = (basis: Matrix3, row: number) => Math.abs(along(tempHalfX, basis, row))
+  + Math.abs(along(tempHalfY, basis, row)) + Math.abs(along(tempHalfZ, basis, row))
+
+const actorPeekAlpha = (basis: Matrix3, actor: Vector4, start: number, cameraY: number, lensAlpha: number) => {
+  const top = tempCenter.y + Math.abs(tempHalfX.y) + Math.abs(tempHalfY.y) + Math.abs(tempHalfZ.y)
+  if (top <= actor.y) {
+    // A low uphill terrace can block the lens without supporting this actor.
+    if (cameraY >= top) return 1
+    const x = Math.abs(tempToCenter.x - basis.elements[2] * actor.x)
+    const z = Math.abs(tempToCenter.z - basis.elements[8] * actor.x)
+    if (x <= .25 + Math.abs(tempHalfX.x) + Math.abs(tempHalfY.x) + Math.abs(tempHalfZ.x)
+      && z <= .25 + Math.abs(tempHalfX.z) + Math.abs(tempHalfY.z) + Math.abs(tempHalfZ.z)) return 1
+  }
+  // Centres can lie behind the eye or the actor while the brick still blocks
+  // the shot. Intersect its signed depth interval with the actual segment.
+  const z = along(tempToCenter, basis, 2)
+  const ez = extent(basis, 2)
+  if (z - ez >= actor.x) return 1
+  const far = Math.min(actor.x, z + ez)
+  if (far <= start) return lensAlpha
+  const dx = Math.max(0, Math.abs(along(tempToCenter, basis, 0)) - extent(basis, 0))
+  const dy = Math.max(0, Math.abs(along(tempToCenter, basis, 1)) - extent(basis, 1))
+  const angle = Math.hypot(dx, dy) / Math.max(.5, far)
+  // Keep lateral scenery at the subject plane unless it overlaps the body itself.
+  if (z >= actor.x && angle >= actor.z) return 1
+  return Math.min(lensAlpha, smoothstep(actor.z, actor.w, angle))
 }
 
 /** Returns true when a brick's OBB is hidden/dissolved enough to allow clicking through it. */
@@ -268,38 +327,62 @@ uniform float uPeekOuterTan;
 uniform float uPeekEnabled;
 uniform mat3 uPeekActorBasis;
 uniform vec4 uPeekActor;
+uniform float uPeekActorStart;
 uniform float uPeekHasExempt;
 uniform vec3 uPeekExemptMin;
 uniform vec3 uPeekExemptMax;
 varying vec3 vPeekWorldPos;
 varying float vPeekAlpha;
 
+struct PeekActor { mat3 basis; vec4 aperture; float startDepth; };
+uniform int uPeekExtraCount;
+uniform PeekActor uPeekOthers[${maxStoryApertures}];
+
+float actorPeekAlpha(mat3 basis, vec4 actor, float startDepth, vec3 toCenter,
+                     vec3 halfX, vec3 halfY, vec3 halfZ, float top, float lensAlpha) {
+  if (top <= actor.y) {
+    if (uPeekCameraPos.y >= top) return 1.0;
+    vec2 feet = vec2(basis[0].z, basis[2].z) * actor.x;
+    vec2 footprint = abs(halfX.xz) + abs(halfY.xz) + abs(halfZ.xz) + vec2(0.25);
+    if (all(lessThanEqual(abs(toCenter.xz - feet), footprint))) return 1.0;
+  }
+  vec3 at = basis * toCenter;
+  vec3 extent = abs(basis * halfX) + abs(basis * halfY) + abs(basis * halfZ);
+  if (at.z - extent.z >= actor.x) return 1.0;
+  float farDepth = min(actor.x, at.z + extent.z);
+  if (farDepth <= startDepth) return lensAlpha;
+  float angle = length(max(vec2(0.0), abs(at.xy) - extent.xy)) / max(0.5, farDepth);
+  if (at.z >= actor.x && angle >= actor.z) return 1.0;
+  return min(lensAlpha, smoothstep(actor.z, actor.w, angle));
+}
+
 float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
   if (uPeekEnabled <= 0.5) return 1.0;
   if (uPeekHasExempt > 0.5 && all(greaterThanEqual(center, uPeekExemptMin)) && all(lessThanEqual(center, uPeekExemptMax))) return 1.0;
   vec3 toCenter = center - uPeekCameraPos;
-  float actorAlpha = 1.0;
-  if (uPeekActor.x > 0.0) {
-    if (center.y + abs(halfX.y) + abs(halfY.y) + abs(halfZ.y) <= uPeekActor.y) return 1.0;
-    vec3 at = uPeekActorBasis * toCenter;
-    if (at.z >= uPeekActor.x || at.z <= 0.0) return 1.0;
-    if (at.z >= uPeekActor.x - ${actorPeekReach.toFixed(1)}) {
-      vec2 extent = abs((uPeekActorBasis * halfX).xy) + abs((uPeekActorBasis * halfY).xy) + abs((uPeekActorBasis * halfZ).xy);
-      float angle = length(max(vec2(0.0), abs(at.xy) - extent)) / max(0.5, at.z);
-      actorAlpha = smoothstep(uPeekActor.z, uPeekActor.w, angle);
-    }
-  }
   float cz = dot(toCenter, uPeekCameraForward);
   float ez = abs(dot(halfX, uPeekCameraForward)) + abs(dot(halfY, uPeekCameraForward)) + abs(dot(halfZ, uPeekCameraForward));
-  if (cz - ez >= uPeekCutDepth) return actorAlpha;
-  float cx = dot(toCenter, uPeekCameraRight);
-  float cy = dot(toCenter, uPeekCameraUp);
-  float ex = abs(dot(halfX, uPeekCameraRight)) + abs(dot(halfY, uPeekCameraRight)) + abs(dot(halfZ, uPeekCameraRight));
-  float ey = abs(dot(halfX, uPeekCameraUp)) + abs(dot(halfY, uPeekCameraUp)) + abs(dot(halfZ, uPeekCameraUp));
-  float nearestX = max(0.0, abs(cx) - ex);
-  float nearestY = max(0.0, abs(cy) - ey);
-  float minAngTan = length(vec2(nearestX, nearestY)) / max(0.5, cz);
-  return min(actorAlpha, smoothstep(uPeekInnerTan, uPeekOuterTan, minAngTan));
+  if (cz + ez <= 0.0) return 1.0;
+  float lensAlpha = 1.0;
+  if (cz - ez < uPeekCutDepth) {
+    float cx = dot(toCenter, uPeekCameraRight);
+    float cy = dot(toCenter, uPeekCameraUp);
+    float ex = abs(dot(halfX, uPeekCameraRight)) + abs(dot(halfY, uPeekCameraRight)) + abs(dot(halfZ, uPeekCameraRight));
+    float ey = abs(dot(halfX, uPeekCameraUp)) + abs(dot(halfY, uPeekCameraUp)) + abs(dot(halfZ, uPeekCameraUp));
+    float nearestX = max(0.0, abs(cx) - ex);
+    float nearestY = max(0.0, abs(cy) - ey);
+    float minAngTan = length(vec2(nearestX, nearestY)) / max(0.5, cz);
+    lensAlpha = smoothstep(uPeekInnerTan, uPeekOuterTan, minAngTan);
+  }
+  if (uPeekActor.x <= 0.0) return lensAlpha;
+  float top = center.y + abs(halfX.y) + abs(halfY.y) + abs(halfZ.y);
+  float alpha = actorPeekAlpha(uPeekActorBasis, uPeekActor, uPeekActorStart, toCenter, halfX, halfY, halfZ, top, lensAlpha);
+  for (int i = 0; i < ${maxStoryApertures}; i++) {
+    if (i >= uPeekExtraCount || alpha <= 0.0) break;
+    alpha = min(alpha, actorPeekAlpha(uPeekOthers[i].basis, uPeekOthers[i].aperture, uPeekOthers[i].startDepth,
+      toCenter, halfX, halfY, halfZ, top, lensAlpha));
+  }
+  return alpha;
 }
 `
 
@@ -369,6 +452,9 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uPeekEnabled = cameraPeekUniforms.uPeekEnabled
   shader.uniforms.uPeekActorBasis = cameraPeekUniforms.uPeekActorBasis
   shader.uniforms.uPeekActor = cameraPeekUniforms.uPeekActor
+  shader.uniforms.uPeekActorStart = cameraPeekUniforms.uPeekActorStart
+  shader.uniforms.uPeekExtraCount = cameraPeekUniforms.uPeekExtraCount
+  shader.uniforms.uPeekOthers = cameraPeekUniforms.uPeekOthers
   shader.uniforms.uPeekDrawRim = cameraPeekUniforms.uPeekDrawRim
   shader.uniforms.uPeekHasExempt = cameraPeekUniforms.uPeekHasExempt
   shader.uniforms.uPeekExemptMin = cameraPeekUniforms.uPeekExemptMin
@@ -380,9 +466,9 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uReticleColor = cameraPeekUniforms.uReticleColor
 }
 
-export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v8'
-export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v8'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v8'
+export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v9'
+export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v9'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v9'
 
 /** The same local box drives a detailed mould, a quick preview box and its wire. */
 export const createCameraPeekStandardCompile = (localBox?: Box3, wire = false) => {
