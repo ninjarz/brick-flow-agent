@@ -45,6 +45,43 @@ describe('tab-local play resumes', () => {
     reopened.clear()
     await expect(createPlayRunStorage().read('project:1')).resolves.toBeUndefined()
   })
+  it.each(['project:1', 'linked:scene-id'])('isolates restart, reset, reload and exit for %s', async (scope) => {
+    const editor = scene('editor-plan')
+    const session = createWorkspaceSession(editor)
+    const linked = scope.startsWith('linked:')
+    const initial = linked ? scene('preview-plan') : editor
+    const saves = createPlayRunStorage()
+    if (linked) session.beginPlaytest(initial.world, { plan: initial.plan, prompt: initial.prompt })
+    else session.beginPlaytest(initial.world)
+    saves.begin(scope)
+    saves.save(initial, initial)
+    const baseline = {
+      ...initial,
+      plan: { ...initial.plan, title: 'Second opening' },
+      world: { ...createEmptyWorldState(initial.plan.id), id: 'second-run', paused: true },
+    }
+    session.restartPlaytest({ ...baseline, world: { ...baseline.world, paused: false } })
+    session.setWorld(world => ({ ...world, elapsedSeconds: 15 }))
+    saves.save(baseline, session.getSnapshot())
+
+    await vi.waitFor(async () => {
+      expect(await createPlayRunStorage().read(scope)).toMatchObject({
+        base: { plan: { title: 'Second opening' }, world: { id: 'second-run', elapsedSeconds: 0 } },
+        live: { world: { id: 'second-run', elapsedSeconds: 15 } },
+      })
+    })
+    expect(session.getPersistentSnapshot()).toBe(editor)
+    session.restoreEditingSnapshot(baseline, session.getHistory())
+    saves.save(baseline, session.getSnapshot())
+    await vi.waitFor(async () => {
+      expect(await createPlayRunStorage().read(scope)).toMatchObject({
+        live: { plan: { title: 'Second opening' }, world: { id: 'second-run', elapsedSeconds: 0, paused: true } },
+      })
+    })
+    session.restorePlaytest()
+    expect(session.getSnapshot()).toBe(editor)
+  })
+
   it('keeps the original scene ID and changed layout for a link that generates a new ID each launch', async () => {
     const base = scene('link-plan-first')
     const altered = { ...base, plan: { ...base.plan, title: 'Damage-state fixture' }, world: { ...base.world, elapsedSeconds: 15 } }

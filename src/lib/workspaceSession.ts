@@ -125,6 +125,14 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
       invalidate()
       commit({ ...snapshot, ...disposablePlan, world })
     },
+    /** Restart a run in place. Unlike an editor replacement, this must never
+     * discard the checkpoint or let the new runtime into the project store. */
+    restartPlaytest: (next: WorkspaceSnapshot) => {
+      checkpoint ??= { snapshot, history, disposablePlan: false }
+      history = { past: [], future: [] }
+      invalidate()
+      commit(next, false)
+    },
     restorePlaytest: () => {
       if (!checkpoint) return
       const saved = checkpoint

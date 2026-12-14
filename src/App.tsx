@@ -4092,6 +4092,56 @@ function App() {
     setWorkspaceMode('edit')
   }, [clearDestructionHistory, playRunStorage, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
 
+  const restartWorldStory = (scenarioId: string) => {
+    if (!isPlayMode) {
+      applyWorldScenario('start', scenarioId)
+      setIsTavernOpen(false)
+      return
+    }
+    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId)
+    const result = scenario && startWorldScenario(scenario)
+    if (!scenario || !result) {
+      setGenerationFailure(t('error.assetNoSpace'))
+      return
+    }
+
+    stopTavernDirector()
+    setIsContinuousAiDirectorEnabled(false)
+    stopCameraFocus()
+    setControlledWorldEntityId('')
+    firstPersonHudStore.reset()
+    clearDestructionHistory()
+    setSelectedId('')
+    setSelectedGroupIds([])
+    setSelectedWorldEntityId('')
+    setPlacementSession(undefined)
+    setWorldEntityPlacement(undefined)
+    setShowHiddenScenarioObjects(false)
+
+    // A new runtime gets fresh world/unit IDs, but this run still belongs to
+    // the same editor plan or linked tab. Keep that identity for reload checks.
+    const planId = planRef.current.id
+    const baseline = {
+      plan: { ...result.plan, id: planId },
+      world: { ...result.world, planId, paused: true },
+      prompt: result.plan.prompt,
+    }
+    const live = { ...baseline, world: { ...baseline.world, paused: false } }
+    playModeSnapshotRef.current = { ...baseline, history: { past: [], future: [] } }
+    worldResetSnapshotRef.current = { planId, plan: baseline.plan, world: baseline.world }
+    if (!scenarioPlaytest) ownsEditorPlayCheckpoint.current = true
+    workspaceSession.restartPlaytest(live)
+    // Write the new baseline and its progress together under the same record.
+    if (playRunScope) playRunStorage.save(baseline, workspaceSession.getSnapshot())
+
+    setAssetImportFrameVersion((version) => version + 1)
+    setIsTavernOpen(false)
+    if (resolveWorldSettings(live.world).autoOpenStoryDock && Boolean(scenario.scenario)) {
+      setIsWorldStoryDockOpen(true)
+      setStoryDockOpenRequest((request) => request + 1)
+    } else setIsWorldStoryDockOpen(false)
+  }
+
   const playableHeroEntity = useMemo(() => (
     world.entities.find((entity) => entity.id === selectedWorldEntityId && canPlayerIssueOrderToWorldEntity(entity, worldSettings))
     ?? world.entities.find((entity) => canPlayerIssueOrderToWorldEntity(entity, worldSettings))
@@ -4990,10 +5040,7 @@ function App() {
           <WorldTavern
             world={world}
             onRestartStory={worldScenarios.some(asset => asset.id === world.scenarios[0]?.assetId)
-              ? () => {
-                applyWorldScenario('start', world.scenarios[0].assetId)
-                setIsTavernOpen(false)
-              }
+              ? () => restartWorldStory(world.scenarios[0].assetId)
               : undefined}
             llmConfigured={llmConfigComplete}
             worldSettings={worldSettings}
