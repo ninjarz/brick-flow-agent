@@ -10,7 +10,6 @@ import {
   computeScenarioSwimlanes,
   countCrossLinksByNode,
   extractCrossScenarioLinks,
-  filterCrossScenarioLinks,
   findSwimlaneAtPoint,
   toLaneLocalPoint,
 } from './worldScenarioCanvasLayout'
@@ -152,9 +151,5 @@ describe('cross-storyline dependency extraction', () => {
     expect(counts.get('main::m-wait')).toBe(3)
     expect(counts.get('side::s-grant')).toBe(1)
 
-    expect(filterCrossScenarioLinks(links, 'off', { scenarioId: 'main', nodeId: 'm-wait' })).toHaveLength(0)
-    expect(filterCrossScenarioLinks(links, 'all', {})).toHaveLength(4)
-    expect(filterCrossScenarioLinks(links, 'focus', { scenarioId: 'side', nodeId: 's-grant' })).toHaveLength(1)
-    expect(filterCrossScenarioLinks(links, 'focus', { scenarioId: 'main' })).toHaveLength(4)
   })
 })

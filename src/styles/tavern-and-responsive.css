@@ -941,6 +941,14 @@
   gap: 0;
 }
 
+.tavern-content.is-authoring.has-story-ending {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.tavern-content.has-story-ending > .world-story-outcome {
+  margin: 8px 12px;
+}
+
 .scenario-editor.scenario-editor-studio {
   margin: 0;
   padding: 0;
@@ -948,7 +956,7 @@
   border-radius: 0;
   background: transparent;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 356px;
+  grid-template-columns: minmax(0, 1fr) min(356px, 100%);
   height: 100%;
   min-height: 0;
   overflow: hidden;
@@ -990,6 +998,7 @@
   border-left: 1px solid #eadfc9;
   background: #fffaf0;
   overflow: hidden;
+  container: scenario-inspector / inline-size;
 }
 
 .scenario-inspector-header {
@@ -2385,16 +2394,45 @@
 .scenario-studio-inspector textarea { min-width: 0; max-width: 100%; box-sizing: border-box; }
 .scenario-studio-inspector label { min-width: 0; }
 
-/* Dialogue: [#][speaker][seconds][x] on one line, the text below at full width. */
+/* The tools column reserves space for all three buttons, not just one. */
 .scenario-studio-inspector .scenario-dialogue-row {
-  grid-template-columns: 18px minmax(0, 1fr) 76px 28px;
-  grid-auto-flow: row dense;
+  grid-template:
+    "number speaker seconds tools" auto
+    "text text text text" auto
+    / 18px minmax(0, 1fr) 68px max-content;
   gap: 5px;
   padding-bottom: 6px;
   border-bottom: 1px dashed #eadfc9;
 }
-.scenario-studio-inspector .scenario-dialogue-row > textarea { grid-column: 1 / -1; min-height: 52px; }
-.scenario-studio-inspector .scenario-dialogue-row > label { gap: 3px; }
+.scenario-studio-inspector .scenario-dialogue-row > span { grid-area: number; }
+.scenario-studio-inspector .scenario-dialogue-row > select { grid-area: speaker; }
+.scenario-studio-inspector .scenario-dialogue-row > textarea { grid-area: text; min-height: 52px; }
+.scenario-studio-inspector .scenario-dialogue-row > label {
+  grid-area: seconds;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px;
+}
+.scenario-studio-inspector .scenario-dialogue-row-tools {
+  grid-area: tools;
+  justify-self: end;
+}
+.scenario-studio-inspector .scenario-dialogue-row-tools .icon-button {
+  width: 26px;
+  min-width: 26px;
+  height: 36px;
+  padding-inline: 0;
+}
+
+@container scenario-inspector (max-width: 300px) {
+  .scenario-studio-inspector .scenario-dialogue-row {
+    grid-template:
+      "number speaker speaker" auto
+      "seconds seconds tools" auto
+      "text text text" auto
+      / 18px minmax(0, 1fr) max-content;
+  }
+  .scenario-studio-inspector .scenario-dialogue-row > label { width: min(68px, 100%); }
+}
 
 /* Actions, conditions, alternative triggers, areas: a small card with a two-column field grid. */
 .scenario-studio-inspector .scenario-action-row,
@@ -2857,14 +2895,22 @@
   gap: 4px 8px;
 }
 
-.scenario-graph-inspector-title > small {
+.scenario-node-reference {
   grid-column: 1 / -1;
-  overflow: hidden;
-  color: #a08b6d;
-  font-family: ui-monospace, monospace;
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  color: #785f42;
+  font-size: 12px;
+}
+
+.scenario-node-reference > summary,
+.scenario-trigger-advanced > summary {
+  cursor: pointer;
+}
+
+.scenario-node-reference > code {
+  display: block;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
 }
 
 .scenario-graph-kind {
@@ -2922,6 +2968,41 @@
 }
 
 .scenario-graph-case[open] { padding-bottom: 10px; }
+
+.scenario-graph-trigger-fields {
+  /* details groups everything after summary; put the row gap inside that group. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.scenario-trigger-advanced {
+  min-width: 0;
+  border: 1px solid #e9dcc5;
+  border-radius: 8px;
+  background: #fbf5ea;
+}
+
+.scenario-trigger-advanced > summary {
+  padding: 8px 10px;
+  color: #694c30;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.scenario-inspector-detail-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 8px 8px;
+}
+.scenario-inspector-detail-fields > * { min-width: 0; }
+.scenario-inspector-detail-fields .scenario-alternative-triggers > button {
+  min-height: 32px;
+  white-space: normal;
+}
 
 .scenario-graph-case > summary {
   display: flex;
@@ -2998,11 +3079,23 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding-top: 8px;
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 8px 0 4px;
   border-top: 1px solid #f1e7d4;
+  background: #fffaf0;
 }
 
-.scenario-graph-inspector-actions > button { display: inline-flex; align-items: center; gap: 4px; }
+.scenario-graph-inspector-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  max-width: 100%;
+  white-space: normal;
+}
+.scenario-graph-inspector-actions > button.danger { margin-inline-start: auto; }
 
 /* ---------------------------------------------------------------------------
  * Unified multi-swimlane node graph studio
@@ -3026,40 +3119,23 @@
   padding: 0 !important;
 }
 
-.scenario-xlink-segment {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 3px 2px 8px;
-  border: 1px solid #e6d4b3;
-  border-radius: 9px;
-  background: #fffdf8;
-}
-
-.scenario-xlink-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-right: 4px;
-  color: #785f42;
-  font-size: 11px;
-  font-weight: 700;
+.scenario-flow-primary-actions > .scenario-xlink-toggle {
+  min-height: 28px;
+  -webkit-user-select: none;
+  user-select: none;
   white-space: nowrap;
 }
 
-.scenario-xlink-segment > button {
-  min-height: 24px !important;
-  padding: 0 7px !important;
-  border: 1px solid transparent !important;
-  border-radius: 6px !important;
-  background: transparent !important;
-  font-size: 11px !important;
+.scenario-xlink-state {
+  border-radius: 5px;
+  padding: 2px 5px;
+  background: #f1eee8;
+  font-size: 11px;
 }
 
-.scenario-xlink-segment > button.active {
-  border-color: #d97706 !important;
-  background: #fef3c7 !important;
-  color: #92400e !important;
+.scenario-xlink-toggle[aria-checked="true"] .scenario-xlink-state {
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .scenario-unified-body {
@@ -3156,6 +3232,7 @@
 }
 
 .scenario-outline-group-title {
+  overflow-wrap: anywhere;
   padding: 0 6px 2px;
   color: #9a8262;
   font-size: 10px;
@@ -3688,6 +3765,10 @@
 }
 
 .scenario-inspector-lane-bar > span {
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   flex: none;
   padding: 1px 6px;
   border-radius: 999px;

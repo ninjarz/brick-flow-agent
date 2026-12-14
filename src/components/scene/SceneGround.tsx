@@ -4,7 +4,7 @@ import { CanvasTexture, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaF
 import { getBrickBounds } from '../../lib/planUtils'
 import { colorOpacity } from '../../data/basicBricks'
 import { projectSunShadow } from '../../lib/sceneLighting'
-import { sceneGroundMaterialIndex, type MeadowProjectedShade, type SceneGroundMode } from '../../lib/sceneGround'
+import { groundGridCoverageGLSL, sceneGroundMaterialIndex, type MeadowProjectedShade, type SceneGroundMode } from '../../lib/sceneGround'
 import type { PlacedBrick } from '../../types/bricks'
 
 const vertexShader = `
@@ -38,12 +38,7 @@ const fragmentShader = `
     return mix(mix(fieldHash(cell), fieldHash(cell + vec2(1.,0.)), blend.x),
                mix(fieldHash(cell + vec2(0.,1.)), fieldHash(cell + vec2(1.,1.)), blend.x), blend.y);
   }
-  float gridLine(vec2 coordinate, float spacing) {
-    vec2 scaled = coordinate / spacing;
-    vec2 width = max(fwidth(scaled), vec2(0.0001));
-    vec2 distanceToLine = abs(fract(scaled - 0.5) - 0.5) / width;
-    return 1.0 - min(min(distanceToLine.x, distanceToLine.y), 1.0);
-  }
+  ${groundGridCoverageGLSL}
   void main() {
     float distanceFromCenter = length(vWorldGridPosition - uCenter);
     float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, distanceFromCenter);
@@ -125,9 +120,9 @@ const fragmentShader = `
       gl_FragColor = vec4(mix(surface, shadowTint, shade*.60), fade*.97);
       return;
     }
-    float pixelSize = max(fwidth(vWorldGridPosition.x), fwidth(vWorldGridPosition.y));
-    float minor = gridLine(vWorldGridPosition, 1.0) * (1.0 - smoothstep(0.5, 1.5, pixelSize));
-    float major = gridLine(vWorldGridPosition, 5.0) * (1.0 - smoothstep(2.5, 7.5, pixelSize));
+    vec2 pixelSize = fwidth(vWorldGridPosition);
+    float minor = gridLine(vWorldGridPosition, pixelSize, 1.0);
+    float major = gridLine(vWorldGridPosition, pixelSize, 5.0);
     vec3 color = mix(vec3(0.843,0.871,0.902), vec3(0.710,0.757,0.804), minor * 0.58);
     color = mix(color, vec3(0.514,0.588,0.663), major * 0.82);
     gl_FragColor = vec4(mix(color, vec3(.36,.43,.53), shade*.57), (0.72 + minor * 0.12 + major * 0.13) * fade);

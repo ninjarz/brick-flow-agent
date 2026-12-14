@@ -20,6 +20,18 @@ describe('story camera cues', () => {
   const master = liveId(E.tang)
   const bajie = liveId(E.bajie)
 
+  it('marks the same dialogue lane during an authored countdown without inventing new speech', () => {
+    const g = scenarioGraph()
+    g.chain(g.start(), g.say('exchange', [[monkey, 'A'], [master, 'B']]), g.delay('reaction', 8))
+    const main = { ...ready.scenarios[0], graph: g.build(), graphState: undefined }
+    const scene = advanceWorldScenarios({ ...ready, scenarios: [main] }, { plan })
+    expect(getStoryCameraCue(scene).dialogueLane).toBe(main.id)
+    const line = advanceWorldScenarioDialogue(scene, main.id, { plan })
+    const pause = advanceWorldScenarioDialogue(line, main.id, { plan })
+    expect(getStoryCameraCue(pause)).toEqual({ leadId: monkey, dialogueLane: main.id })
+    expect(getStoryCameraCue({ ...pause, elapsedSeconds: pause.elapsedSeconds + 9 })).toEqual({ leadId: monkey })
+  })
+
   it('frames the actual imported opening from its first line to its last, not the last speech bubble', () => {
     expect(monkey).not.toBe(E.wukong)
     expect(getStoryCameraCue(ready)).toEqual({ leadId: monkey })

@@ -6,6 +6,10 @@
  * Contains 12 top-level islands/buildings, 3 embedded mechanisms, 25 scenario areas,
  * and 17 waypoints with verified catalog brickIds & legal colors, zero overlap, and strict island isolation.
  */
+import { sculptOdysseyStrait } from './odysseyStrait'
+import { rigOdysseyBlackShip } from './odysseyBlackShip'
+import { carveOgygia, erodeSirenReef, frameHeliosPasture, launchOgygiaRaft } from './odysseyIslandShores'
+import { shapeOdysseyUnderworld } from './odysseyUnderworld'
 import { ArchitectureBuilder, slopeFacingRotation } from '../lib/brickArchitecture'
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
 import type { Locale } from '../types/locale'
@@ -725,22 +729,24 @@ const buildStrait = () => {
 }
 
 /** ⑨ 太阳神岛: X[-58,-32] Z[14,36] (26x22). Sun sanctuary portico, full-bodied island trees, pasture & cattle corral. */
-const buildThrinacia = () => {
+const buildThrinacia = (expanded: boolean) => {
   const s = createBrickSink('thrinacia')
   s.encloseBox1(-58, -32, 14, 36, 5, 'lego-28', 'tan')
   // Dock apron NW X[-56,-50] Z[15,21] + lush green pasture X[-52,-34] Z[22,34]
   s.plateRect(-56, -50, 15, 21, 0, 'tan')
   s.plateRect(-52, -34, 22, 34, 0, 'green')
 
-  // Sun God Helios marble portico on north edge X[-46,-38] Z[16,18] (height 7.2H, far from dock & cattle!)
+  // At ground level five courses clear a standing hero under the lintel.
+  const courses = expanded ? 5 : 4
+  const lintelY = courses * BRICK_H
   for (const x of [-46, -40]) {
-    for (let layer = 0; layer < 4; layer += 1) {
+    for (let layer = 0; layer < courses; layer += 1) {
       s.place('brick-2x2', 'white', x, normalizeYStud(layer * BRICK_H), 16, 0)
     }
   }
-  s.place('plate-2x8', 'yellow', -46, 4.8, 16, 0)
-  s.place('brick-2x4', 'tan', -44, 5.2, 16, 0)
-  s.place('cone-2x2', 'yellow', -43, 6.4, 16, 0)
+  s.place('plate-2x8', 'yellow', -46, lintelY, 16)
+  s.place('brick-2x4', 'tan', -44, lintelY + PLATE_H, 16)
+  s.place('cone-2x2', 'yellow', -43, lintelY + PLATE_H + BRICK_H, 16)
 
   // Full-bodied olive trees in NE & SW corners (clear of all 4 cattle spawns)
   addOdysseyTree(s, -37, 15, 0, { trunkLayers: 3 })
@@ -834,24 +840,30 @@ const buildIthacaShore = (expanded: boolean) => {
     s.plateRect(8, 20, 32, 42, 0, 'green')
   }
 
-  // Eumaeus's pitched-roof stone cottage at X[2,8] Z[34,40] (height 6.4H, clear of (12,35),(14,37),(17,39))
-  s.wallX1(2, 8, 34, 0, 3, 'tan', 'gray')
-  s.wallX1(2, 8, 39, 0, 3, 'tan', 'gray')
-  s.wallZ1(2, 35, 39, 0, 3, 'tan', 'gray')
-  s.place('plate-4x6', 'brown', 2, 3.6, 34, 0)
-  s.place('plate-2x6', 'brown', 2, 3.6, 38, 0)
+  // The east entrance opens onto the paved yard. Five courses leave 5.6
+  // studs above the expanded cottage's floor without moving any story marks.
+  const courses = expanded ? 5 : 3
+  const roofY = courses * BRICK_H
+  const pitchY = roofY + PLATE_H
+  s.wallX1(2, 8, 34, 0, courses, 'tan', 'gray')
+  s.wallX1(2, 8, 39, 0, courses, 'tan', 'gray')
+  s.wallZ1(2, 35, 39, 0, courses, 'tan', 'gray')
+  const roofStart = s.bricks.length
+  s.place('plate-4x6', 'brown', 2, roofY, 34)
+  s.place('plate-2x6', 'brown', 2, roofY, 38)
   for (const x of [2, 4, 6]) {
-    s.place('slope-2x2', 'brown', x, 4.0, 34, 0)
-    s.place('slope-2x2', 'brown', x, 4.0, 38, 2)
+    s.place('slope-2x2', 'brown', x, pitchY, 34)
+    s.place('slope-2x2', 'brown', x, pitchY, 38, 2)
   }
-  s.place('brick-2x4', 'brown', 3, 4.0, 36, 0)
-  s.place('slope-2x2', 'brown', 4, 5.2, 36, 0)
+  s.place('brick-2x4', 'brown', 3, pitchY, 36)
+  s.place('slope-2x2', 'brown', 4, pitchY + BRICK_H, 36)
+  const roofBrickIds = s.bricks.slice(roofStart).map(brick => brick.id)
 
   // Olive grove trees & swine pen log rail
   addOdysseyTree(s, 18, 15, expanded ? PLATE_H : 0, { trunkLayers: 3 })
   addOdysseyTree(s, 2, 24, expanded ? PLATE_H : 0, { trunkLayers: 3 })
   s.place('hogwarts-ldraw-30136', 'lego-70', 18, PLATE_H, 33, 0)
-  return s.bricks
+  return expanded ? { bricks: s.bricks, roofBrickIds } : s.bricks
 }
 
 /** The west-facing megaron has a low terracotta gable, not a pagoda-style roof.
@@ -1052,13 +1064,13 @@ export const buildOdysseyMapPlan = (
     'struct-cyclops-boulder': buildCyclopsBoulder,
     'struct-aeolia': expanded ? buildAeoliaWindHall : buildAeolia,
     'struct-aeaea': expanded ? buildCircePalace : buildAeaea,
-    'struct-black-ship': buildBlackShip,
-    'struct-underworld-gate': buildUnderworldGate,
-    'struct-siren-reef': buildSirenReef,
-    'struct-strait': buildStrait,
-    'struct-thrinacia': buildThrinacia,
-    'struct-ogygia': buildOgygia,
-    'struct-ogygia-raft': buildOgygiaRaft,
+    'struct-black-ship': expanded ? () => rigOdysseyBlackShip(buildBlackShip()) : buildBlackShip,
+    'struct-underworld-gate': expanded ? () => shapeOdysseyUnderworld(buildUnderworldGate()) : buildUnderworldGate,
+    'struct-siren-reef': expanded ? () => erodeSirenReef(buildSirenReef()) : buildSirenReef,
+    'struct-strait': expanded ? () => sculptOdysseyStrait(buildStrait()) : buildStrait,
+    'struct-thrinacia': expanded ? () => frameHeliosPasture(buildThrinacia(true)) : () => buildThrinacia(false),
+    'struct-ogygia': expanded ? () => carveOgygia(buildOgygia()) : buildOgygia,
+    'struct-ogygia-raft': expanded ? () => launchOgygiaRaft(buildOgygiaRaft()) : buildOgygiaRaft,
     'struct-ithaca-shore': () => buildIthacaShore(expanded),
     'struct-ithaca-palace': () => buildIthacaPalace(expanded),
     ...ithacaDistrictBuilders,
@@ -1539,6 +1551,10 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
   const zh = locale === 'zh-CN'
   const E = ODYSSEY_ENTITY_IDS
   const partyName = zh ? '伊萨卡船队' : 'Ithaca Fleet'
+  // The expanded palace has two real floors. Elpenor waits at (54, -31)
+  // below the terrace; sending the player upstairs wastes the rescue window.
+  const eastGallery = edition === 'expanded'
+  const sleepSpot = eastGallery ? '东廊' : '屋顶'
 
   const allCrewIds = [
     E.eurylochus, E.polites, E.perimedes, E.elpenor,
@@ -2005,7 +2021,12 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
     // --- Wiring m5 ---
     const m5SailWait = g.wait('od-m5-sail-wait', {
       sail: { label: zh ? '启航前往冥府入口' : 'Sail to the Underworld', value: afterSeconds(30) },
-    }, { title: zh ? '启航倒计时' : 'Sailing to the Underworld', description: zh ? '三十秒后驶往冥府河岸；请先趁隙去宫殿屋顶唤醒醉卧的埃尔佩诺尔！' : 'Departure for the Underworld in 30 seconds—wake sleeping Elpenor on Circe’s roof before leaving!' })
+    }, {
+      title: zh ? '启航倒计时' : 'Sailing to the Underworld',
+      description: eastGallery
+        ? (zh ? '三十秒后启航。到露台下的东廊唤醒埃尔佩诺尔，不用上楼。' : 'We sail in 30 seconds. Wake Elpenor in the east gallery below the terrace. Stay downstairs.')
+        : (zh ? '三十秒后驶往冥府河岸；请先趁隙去宫殿屋顶唤醒醉卧的埃尔佩诺尔！' : 'Departure for the Underworld in 30 seconds—wake sleeping Elpenor on Circe’s roof before leaving!'),
+    })
     g.chain(
       g.port(m5, 'circe'),
       g.say('od-m5-say', [
@@ -2025,7 +2046,9 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
         { type: 'leave-party', entityId: E.elpenor },
         teleportPoint(E.elpenor, 54, -31, { suppressAreaEvents: true }),
         { type: 'issue-command', entityId: E.elpenor, command: { type: 'stop' } },
-        story(zh ? '埃尔佩诺尔醉卧屋顶' : 'Elpenor Sleeps on the Roof', zh ? '变猪的船员已恢复人形，但年轻的埃尔佩诺尔醉倒在宫顶！三十秒后启航前往冥府，快去唤醒他。' : 'Your sailors are restored, yet Elpenor lies asleep on the palace roof! Wake him before sailing in 30 seconds.'),
+        eastGallery
+          ? story(zh ? '埃尔佩诺尔醉卧东廊' : 'Elpenor Sleeps in the East Gallery', zh ? '船员们已恢复人形。埃尔佩诺尔醉倒在露台下的东廊，快去叫醒他！三十秒后启航前往冥府。' : 'Your sailors are restored. Wake Elpenor in the east gallery below the terrace before sailing in 30 seconds.')
+          : story(zh ? '埃尔佩诺尔醉卧屋顶' : 'Elpenor Sleeps on the Roof', zh ? '变猪的船员已恢复人形，但年轻的埃尔佩诺尔醉倒在宫顶！三十秒后启航前往冥府，快去唤醒他。' : 'Your sailors are restored, yet Elpenor lies asleep on the palace roof! Wake him before sailing in 30 seconds.'),
       ]),
       m5SailWait,
     )
@@ -2426,7 +2449,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
         }),
       },
       wake: {
-        label: zh ? '唤醒醉卧屋顶的埃尔佩诺尔' : 'Wake Elpenor on the roof',
+        label: zh ? `唤醒醉卧${sleepSpot}的埃尔佩诺尔` : eastGallery ? 'Wake Elpenor in the east gallery' : 'Wake Elpenor on the roof',
         value: talkTo(E.odysseus, E.elpenor, {
           conditions: {
             mode: 'all',
@@ -2438,7 +2461,12 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
           },
         }),
       },
-    }, { title: zh ? '唤醒埃尔佩诺尔' : 'Wake Elpenor', description: zh ? '启航前往冥府前，去喀耳刻宫殿唤醒醉卧的埃尔佩诺尔。' : 'Wake Elpenor at Circe’s palace before sailing for the Underworld.' })
+    }, {
+      title: zh ? '唤醒埃尔佩诺尔' : 'Wake Elpenor',
+      description: eastGallery
+        ? (zh ? '到喀耳刻宫殿一层的东廊唤醒埃尔佩诺尔。' : 'Wake Elpenor in the ground-floor east gallery of Circe’s palace.')
+        : (zh ? '启航前往冥府前，去喀耳刻宫殿唤醒醉卧的埃尔佩诺尔。' : 'Wake Elpenor at Circe’s palace before sailing for the Underworld.'),
+    })
 
     const c3 = g.wait('od-c3', {
       missed: {
@@ -2515,13 +2543,17 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
     g.chain(
       g.port(c2, 'wake'),
       g.say('od-c2-say', [
-        [E.odysseus, zh ? '埃尔佩诺尔，快醒醒！别在屋顶贪睡，船队马上就要扬帆了！' : 'Elpenor, wake up! Step down from that roof—we sail at once!'],
-        [E.elpenor, zh ? '哎呀！多谢国王叫醒我，差点一脚踩空摔下去！' : 'Ah! Thank you, my king—I nearly stepped right off the edge!'],
+        [E.odysseus, zh ? `埃尔佩诺尔，快醒醒！别在${sleepSpot}贪睡，船队马上就要扬帆了！` : eastGallery ? 'Elpenor, wake up! Come out of the east gallery. We sail at once!' : 'Elpenor, wake up! Step down from that roof—we sail at once!'],
+        [E.elpenor, eastGallery
+          ? (zh ? '哎呀！多谢国王叫醒我，差点睡过了启航时辰！' : 'Thank you, my king! I nearly slept through the call to set sail!')
+          : (zh ? '哎呀！多谢国王叫醒我，差点一脚踩空摔下去！' : 'Ah! Thank you, my king—I nearly stepped right off the edge!')],
       ]),
       g.acts('od-c2-act', [
-        grantOdClue('od-clue-elpenor-safe', '启航前及时唤醒了醉卧喀耳刻宫顶的埃尔佩诺尔。', 'Woke Elpenor safely on Circe’s palace roof before departure.', ['救埃尔佩诺尔']),
+        grantOdClue('od-clue-elpenor-safe',
+          eastGallery ? '启航前及时唤醒了醉卧东廊的埃尔佩诺尔。' : '启航前及时唤醒了醉卧喀耳刻宫顶的埃尔佩诺尔。',
+          eastGallery ? 'Woke Elpenor in the east gallery before departure.' : 'Woke Elpenor safely on Circe’s palace roof before departure.', ['救埃尔佩诺尔']),
         { type: 'join-party', entityId: E.elpenor, leaderId: E.odysseus, partyName, status: 'active' },
-        trustDelta(10, '及时救下年轻水手埃尔佩诺尔', 'Saved young Elpenor on Circe’s roof'),
+        trustDelta(10, '及时救下年轻水手埃尔佩诺尔', eastGallery ? 'Saved young Elpenor in the east gallery' : 'Saved young Elpenor on Circe’s roof'),
       ]),
       c3,
     )

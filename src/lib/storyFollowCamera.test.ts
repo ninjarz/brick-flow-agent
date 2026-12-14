@@ -1,5 +1,7 @@
 import { PerspectiveCamera, Vector3 } from 'three'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { buildJourneyWestMapPlan } from '../data/worldScenarioJourneyWest'
+import { createWorldClearSegmentTest } from './worldSimulation'
 import { sampleStoryCamera, stepStoryCamera, type StoryRig } from './storyFollowCamera'
 
 const actor = (id: string, x: number, z: number, y = 0) => ({
@@ -67,6 +69,44 @@ describe('story shot ownership and debounce', () => {
 })
 
 describe('story composition', () => {
+  it('uses an unblocked side once, even if the nearer side is a wall', () => {
+    const clearSegment = vi.fn((_start: Vector3 | { x: number }, eye: { z: number }) => eye.z > 2)
+    const shot = group({ ...base, dialogue, clearSegment })
+    expect(shot.shot!.offset.z).toBeGreaterThan(0)
+    expect(clearSegment.mock.calls.length).toBeLessThanOrEqual(24)
+    clearSegment.mockClear()
+    const reply = sampleStoryCamera(shot, { ...base, dialogue, clearSegment, now: 600 })
+    expect(reply.shot).toEqual(shot.shot)
+    expect(clearSegment).not.toHaveBeenCalled()
+  })
+
+  it('keeps the gate pair clear of the shrine and out of the dock through their own countdown only', () => {
+    const pair = [actor('hero', 12, 11.2, .4), actor('friend', 12, 13, .4)]
+    const clearSegment = createWorldClearSegmentTest(buildJourneyWestMapPlan().bricks)
+    const input = { ...base, actors: pair, clearSegment, dialogueLane: 'main', offset: new Vector3(0, 6, -18) }
+    const rig = group({ ...input, dialogue })
+    const shot = rig.shot!
+    const camera = new PerspectiveCamera(42, input.aspect, .1, 1000)
+    camera.position.copy(shot.target).add(shot.offset)
+    camera.lookAt(shot.target)
+    camera.updateMatrixWorld()
+    const heads = pair.map(({ transform: p }) => {
+      const face = new Vector3(p.x, p.y + 4.1, p.z)
+      expect(clearSegment(face, camera.position)).toBe(true)
+      expect(clearSegment({ x: p.x, y: p.y + 2.6, z: p.z }, camera.position)).toBe(true)
+      expect((1 - new Vector3(p.x, p.y, p.z).project(camera).y) / 2).toBeLessThan(.60)
+      return face.project(camera)
+    })
+    expect(Math.abs(heads[0].x - heads[1].x)).toBeGreaterThan(.10)
+    const delay = sampleStoryCamera(rig, { ...input, now: 1500 })
+    const held = sampleStoryCamera(delay, { ...input, now: 6500 })
+    expect(held.shot).toEqual(shot)
+    expect(sampleStoryCamera(held, { ...input, now: 6600, dialogueLane: 'other' }).shot?.mode).toBe('follow')
+    expect(sampleStoryCamera(held, { ...input, now: 6600, manualResume: true }).shot?.offset).toEqual(input.offset)
+    const moved = [actor('hero', 12, 10, .4), pair[1]]
+    expect(sampleStoryCamera(held, { ...input, now: 6600, actors: moved }).shot?.mode).toBe('follow')
+  })
+
   it('lifts solo follow on a narrow canvas without resetting a manual zoom or going through the floor', () => {
     const offset = new Vector3(9, 8, 13)
     const input = { ...base, aspect: .4, followLift: .11, offset, manualResume: true }

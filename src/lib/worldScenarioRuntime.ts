@@ -271,15 +271,23 @@ const applyScenarioAction = (
 const stopDialogueParticipants = (world: WorldState, scenario: WorldScenarioRuntime, dialogue: WorldScenarioDialogueLine[], lineIndex: number, lineEndsAtSeconds: number) => {
   const currentLine = dialogue[lineIndex]
   const dialogueSpeakerIds = new Set(dialogue.map((line) => line.speakerId))
-  const participantIds = new Set([...(scenario.castEntityIds ?? []), ...dialogueSpeakerIds])
   const entityById = new Map(world.entities.map((entity) => [entity.id, entity]))
-  const currentSpeaker = currentLine ? entityById.get(currentLine.speakerId) : undefined
-  const partnerId = currentLine
-    ? (dialogue.slice(lineIndex + 1).find((line) => line.speakerId !== currentLine.speakerId)?.speakerId
-      ?? dialogue.slice(0, lineIndex).reverse().find((line) => line.speakerId !== currentLine.speakerId)?.speakerId
-      ?? [...dialogueSpeakerIds].find((id) => id !== currentLine.speakerId))
+  const hiddenIds = new Set(world.hiddenTargets.filter((target) => target.kind === 'entity').map((target) => target.id))
+  const visibleLiving = (id: string) => {
+    const entity = entityById.get(id)
+    return entity && entity.health > 0 && !hiddenIds.has(id) ? entity : undefined
+  }
+  const currentSpeaker = currentLine ? visibleLiving(currentLine.speakerId) : undefined
+  const explicitListener = currentLine?.listenerId && currentLine.listenerId !== currentLine.speakerId
+    ? visibleLiving(currentLine.listenerId)
     : undefined
-  const partnerEntity = partnerId ? entityById.get(partnerId) : undefined
+  const fallbackPartner = !explicitListener && currentLine
+    ? [...dialogue.slice(lineIndex + 1), ...dialogue.slice(0, lineIndex).reverse()]
+      .find((line) => line.speakerId !== currentLine.speakerId && visibleLiving(line.speakerId))
+    : undefined
+  const partnerEntity = explicitListener ?? (fallbackPartner ? entityById.get(fallbackPartner.speakerId) : undefined)
+  const participantIds = new Set([...(scenario.castEntityIds ?? []), ...dialogueSpeakerIds])
+  if (explicitListener) participantIds.add(explicitListener.id)
   let changed = false
   const entities = world.entities.map((entity) => {
     if (!participantIds.has(entity.id) || entity.health <= 0) return entity
@@ -290,10 +298,10 @@ const stopDialogueParticipants = (world: WorldState, scenario: WorldScenarioRunt
     } : entity.speech?.message === 'scenario-dialogue' ? undefined : entity.speech
 
     let nextRotation = entity.transform.rotationRadians
-    if (dialogueSpeakerIds.has(entity.id)) {
+    if (dialogueSpeakerIds.has(entity.id) || entity.id === explicitListener?.id) {
       const lookTarget = entity.id === currentLine?.speakerId
-        ? (partnerEntity && partnerEntity.health > 0 ? partnerEntity : undefined)
-        : (currentSpeaker && currentSpeaker.health > 0 ? currentSpeaker : undefined)
+        ? partnerEntity
+        : currentSpeaker
       if (lookTarget) {
         const dx = lookTarget.transform.x - entity.transform.x
         const dz = lookTarget.transform.z - entity.transform.z

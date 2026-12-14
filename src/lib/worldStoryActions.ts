@@ -82,17 +82,17 @@ const resolveAreaMoveTarget = (
       targetName: area.name || structure.name,
     }
   }
-  const y = area.waypointY ?? 0
-  if (area.shape.kind === 'box') {
-    const cx = Number(((area.shape.minX + area.shape.maxX) / 2).toFixed(2))
-    const cz = Number(((area.shape.minZ + area.shape.maxZ) / 2).toFixed(2))
-    return {
-      target: { kind: 'waypoint', id: `point:${cx},${y},${cz}` },
-      targetName: area.name,
-    }
-  }
+  const { shape, waypointOffset: offset, waypointY: y = 0 } = area
+  const cx = shape.kind === 'box' ? (shape.minX + shape.maxX) / 2 : shape.x
+  const cz = shape.kind === 'box' ? (shape.minZ + shape.maxZ) / 2 : shape.z
+  // Ignore stale offsets after resizing a trigger rather than sending the actor outside it.
+  const inside = offset && (shape.kind === 'box'
+    ? Math.abs(offset.x) <= (shape.maxX - shape.minX) / 2 && Math.abs(offset.z) <= (shape.maxZ - shape.minZ) / 2
+    : Math.hypot(offset.x, offset.z) <= shape.radius)
+  const x = Number((cx + (inside ? offset.x : 0)).toFixed(2))
+  const z = Number((cz + (inside ? offset.z : 0)).toFixed(2))
   return {
-    target: { kind: 'waypoint', id: `point:${Number(area.shape.x.toFixed(2))},${y},${Number(area.shape.z.toFixed(2))}` },
+    target: { kind: 'waypoint', id: `point:${x},${y},${z}` },
     targetName: area.name,
   }
 }

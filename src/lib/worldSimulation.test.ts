@@ -1881,18 +1881,27 @@ describe('WorldEntity simulation', () => {
         target: { kind: 'entity' as const, id: target.id },
         damage: 25,
         projectileKind: 'stone' as const,
-        impactAtSeconds: 0.1,
+        impactAtSeconds: 0.25,
         impactPoint: { x: 0, y: 0, z: 0 },
       }],
     }
 
-    const next = stepWorldSimulation(world, [], 0.1)
+    const inFlight = stepWorldSimulation(world, [], 0.2)
+    expect(inFlight.events.some((e) => e.type === 'projectile-impact')).toBe(false)
+    expect(inFlight.entities.find((e) => e.id === bystander.id)?.health).toBe(bystander.health)
+    const next = stepWorldSimulation(inFlight, [], 0.1)
+    const blasts = next.events.filter((e) => e.type === 'projectile-impact')
+    expect(blasts).toHaveLength(1)
+    expect(blasts[0]).toMatchObject({ id: 'stone-impact:stone-blast', projectileKind: 'stone', timeSeconds: next.elapsedSeconds })
+    expect(next.events.find((e) => e.type === 'damage' && e.targetId === bystander.id)?.timeSeconds).toBe(blasts[0].timeSeconds)
     const launchedBystander = next.entities.find((e) => e.id === bystander.id)!
+    expect(launchedBystander.health).toBeLessThan(bystander.health)
     expect(launchedBystander.physics).toBeDefined()
     expect(launchedBystander.transform.y).toBeGreaterThan(0.2)
     expect(launchedBystander.transform.x).toBeGreaterThan(2)
     let recovered = next
     for (let step = 0; step < 6; step += 1) recovered = stepWorldSimulation(recovered, [], 0.1)
+    expect(recovered.events.filter(e => e.type === 'projectile-impact')).toHaveLength(1)
     const landed = recovered.entities.find(e => e.id === bystander.id)!
     expect(landed.transform.y).toBe(0)
     expect(landed.combat.knockdown?.landedAtSeconds).toBeDefined()

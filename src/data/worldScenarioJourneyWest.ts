@@ -46,6 +46,8 @@ import type {
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { buildBaihuPass } from './journeyWestBaihuRidge'
 import { buildFirePassVerge, buildVolcanicRidge } from './journeyWestFirePass'
+import { openHuaguoWaterCurtain, reshapeHuaguoRim } from './journeyWestHuaguo'
+import { buildExpandedMeru } from './journeyWestMeru'
 import { buildMoyunApproach, buildMoyunChamber } from './journeyWestMoyunCave'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 
@@ -67,7 +69,7 @@ export const JOURNEY_WEST_CLASSIC_MAP_BOUNDS = {
 
 export const JOURNEY_WEST_MAP_BOUNDS = {
   ...JOURNEY_WEST_CLASSIC_MAP_BOUNDS,
-  maxX: 116,
+  maxX: 132,
   minZ: -62,
 } as const
 
@@ -262,6 +264,13 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
         descriptionEn: 'Follow the bronze lamps north from Black Pine Grove. Beyond the horned gate the Bull King receives guests by the hearth, opposite Jade’s green glass screen.',
       }
     }
+    if (spec.id === 'struct-xumi-mountain') {
+      return {
+        ...spec,
+        descriptionZh: '小须弥山由层叠岩脊、石阶山道和崖边小寺组成。悟空落在山脚平台，沿山道可见灵吉菩萨的禅院。',
+        descriptionEn: 'Layered ridges and a stone switchback lead to Lingji’s cliffside sanctuary. Wukong arrives on the lower landing.',
+      }
+    }
     if (spec.id === 'struct-flaming-mountain-north') {
       // Keep the barrier sealed to the new north edge; no way around the quest gate.
       return {
@@ -300,9 +309,9 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
   },
   {
     id: 'struct-xy-tea-pavilion', nameZh: '临水茶亭', nameEn: 'Waterside Tea Pavilion',
-    descriptionZh: '坐东朝西的青瓦茶亭，临池设长凳，俯视入亭可揭瓦。',
-    descriptionEn: 'A west-facing jade pavilion with a bench overlooking the pools.',
-    bounds: { minX: 104, maxX: 116, minZ: -43, maxZ: -27 },
+    descriptionZh: '从莲桥东岸沿石径穿过两片松坡，再到青瓦茶亭，回望莲池与古寺。',
+    descriptionEn: 'From the east bank, follow the stone path past two pine slopes to the jade pavilion overlooking the pools and temple.',
+    bounds: { minX: 120, maxX: 132, minZ: -43, maxZ: -27 },
   },
   {
     id: 'struct-xy-mountain-gate', nameZh: '三檐山门', nameEn: 'Mountain Gate',
@@ -914,8 +923,8 @@ const buildBowlCave = (expanded: boolean) => {
     s.place('hogwarts-ldraw-3678b', 'lego-72', 50, 8.4, z, 0)
   }
   // Cave bats perched on integer studs atop solid east/west walls (Z[24,28.18] strictly over Z[20,34] wall!)
-  s.place('hogwarts-ldraw-15082', 'lego-28', 31, 8.4, 24, 0)
-  s.place('hogwarts-ldraw-15082', 'lego-28', 50, 8.4, 24, 0)
+  s.place('hogwarts-ldraw-15082', 'lego-28', 31, expanded ? 12 : 8.4, 24, 0)
+  s.place('hogwarts-ldraw-15082', 'lego-28', 50, expanded ? 9.6 : 8.4, 24, 0)
 
   // Interior cavern torch & cauldron (keep (40,24), (36,28), (44,28), (43,29) completely clear!)
   s.pillar('hogwarts-ldraw-3062b', 'lego-70', 33, 22, PLATE_H, 3)
@@ -923,6 +932,19 @@ const buildBowlCave = (expanded: boolean) => {
   s.pillar('hogwarts-ldraw-3062b', 'lego-70', 48, 22, PLATE_H, 3)
   s.place('round-1x1-plate', 'orange', 48, 4.0, 22, 0)
   s.place('dish-3x3', 'black', 33, PLATE_H, 30, 0)
+
+  if (expanded) {
+    // Keep the cell and its two escape lanes open to the sky. The longer west
+    // ridge falls away towards the well; the low east spur frames its arch.
+    s.wallZ2(30, 22, 30, 8.4, 2, std2('gray'))
+    s.wallZ2(30, 22, 28, 10.8, 1, std2('gray'))
+    s.place('brick-2x2', 'lego-28', 30, 10.8, 28)
+    s.place('slope-2x2x3', 'gray', 30, 12, 22, 2)
+    s.wallZ2(50, 24, 30, 8.4, 1, std2('gray'))
+    s.place('slope-2x2x3', 'gray', 50, 8.4, 22, 0)
+    s.place('slope-2x2', 'gray', 30, 8.4, 32, 2)
+    s.place('slope-2x2', 'lego-72', 50, 8.4, 32, 2)
+  }
 
   return s.bricks
 }
@@ -1098,7 +1120,18 @@ const buildEarthGodTemple = (expanded = false) => {
   // Black incense burner in SE alcove
   s.place('dish-3x3', 'black', 13, PLATE_H, 3, 0)
 
-  return s.bricks
+  if (!expanded) return s.bricks
+  // Cross-bond the narrow eastern plates so the eave lifts with the deck.
+  for (const z of [-5, 4]) s.place('plate-1x4', 'tan', 14, 7.6, z)
+  // Turn the upper cap into a small hipped lantern. The entire roof above
+  // the lintels lifts as one, leaving all three arches and the altar in view.
+  for (const x of [7, 13]) {
+    s.place('slope-2x2', 'black', x, 10.8, -4, 0)
+    s.place('slope-2x2', 'black', x, 10.8, 2, 2)
+  }
+  for (const z of [-4, 3]) s.place('plate-1x4', 'tan', 9, 10.8, z)
+  const roofBrickIds = s.bricks.filter(brick => brick.pose.yStud >= 7.2).map(brick => brick.id)
+  return { bricks: s.bricks, roofBrickIds }
 }
 
 /**
@@ -1106,7 +1139,7 @@ const buildEarthGodTemple = (expanded = false) => {
  * Sole north mouth X[10,14] sealed by struct-banana-gate; interior features 6 towering stone pillars,
  * emerald light fissures, a grand 4-step stairway to Princess Iron Fan's southern throne dais, and 10 stalactites.
  */
-const buildBananaCave = (): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
+const buildBananaCave = (expanded: boolean): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
   const b = new ArchitectureBuilder('banana')
   // Full dark stone cavern floor X[2,26] Z[21,47] + north entrance threshold X[10,14] Z[19,21]
   b.plateFloor(2, 26, 21, 47, 0, (x, z) => (x >= 10 && x < 18 && z < 38 ? 'gray' : 'black'))
@@ -1130,9 +1163,15 @@ const buildBananaCave = (): { bricks: PlacedBrick[]; roofBrickIds: string[] } =>
   // Tall 2-stud-thick cavern walls (9 courses = 10.8 studs tall)
   const wallCourses = 9
   const wallTopY = normalizeYStud(wallCourses * ARCH_BRICK_H) // 10.8
-  const rockColor = (_pos: number, layer: number): BrickColor => (
-    layer % 2 === 0 ? 'gray' : 'black'
-  )
+  // Follow a seam that tilts through the cliff rather than striping all nine
+  // courses. The moving gate is a separate structure; its stone surround stays.
+  const rockColor = (pos: number, layer: number, length: number): BrickColor => {
+    if (!expanded) return layer % 2 === 0 ? 'gray' : 'black'
+    const center = pos + length / 2
+    const seam = Math.abs((center % 20) - 10) / 2
+    if (layer < 1 + seam * 0.65) return 'black'
+    return layer >= 6 + seam * 0.6 ? 'lego-28' : 'gray'
+  }
 
   // North wall X[0,28] Z[19,21] leaving sole 4-stud entrance X[10,14] (7.2H headroom, sealed by struct-banana-gate)
   b.wallSegment({
@@ -1143,7 +1182,10 @@ const buildBananaCave = (): { bricks: PlacedBrick[]; roofBrickIds: string[] } =>
     y0: 0,
     courses: wallCourses,
     thickness: 2,
-    color: rockColor,
+    color: (pos, layer, length) => {
+      if (expanded && layer === 6 && pos < 16 && pos + length > 8) return 'tan'
+      return rockColor(pos, layer, length)
+    },
     openings: [
       { from: 10, to: 14, yStart: 0, yEnd: 6 * ARCH_BRICK_H },
     ],
@@ -1380,7 +1422,7 @@ const buildXumiMountain = () => {
 }
 
 /** ⑩ 西去大道: X[-48,-22] Z[-8,18] (26x26), grand highway, milestone archway & 13.2H double-eaved Pavilion (ZERO floating!). */
-const buildWestRoad = () => {
+const buildWestRoad = (expanded: boolean) => {
   const s = createBrickSink('westroad')
   // Wide ceremonial westward highway Z[-4,2] (26x6) + green roadside verges anchoring exact X[-48,-22] Z[-8,18]
   s.plateStripX(-48, -22, -4, 2, 0, 'tan')
@@ -1390,17 +1432,25 @@ const buildWestRoad = () => {
   s.place('plate-4x6', 'green', -48, 0, 14, 0)
   s.place('plate-2x4', 'green', -24, 0, 14, 1)
 
-  // Grand Westward Milestone Archway (界碑牌楼) at X[-47,-41] Z[7,9] (6 studs wide, 100% grounded!)
-  s.place('plate-2x6', 'gray', -47, 0, 7, 0)
+  // Milestone arch: match the road at the sill, not the grey of the piers.
+  // Timber capitals lift both arches together from 4.8 to 6 studs clear.
+  const lift = expanded ? BRICK_H : 0
+  s.place('plate-2x6', expanded ? 'tan' : 'gray', -47, 0, 7, 0)
   s.pillar('brick-2x2', 'gray', -47, 7, PLATE_H, 4)
   s.pillar('brick-2x2', 'gray', -43, 7, PLATE_H, 4)
-  s.place('hogwarts-ldraw-92950', 'lego-19', -47, 5.2, 7, 0)
-  s.place('hogwarts-ldraw-92950', 'lego-19', -47, 5.2, 8, 0)
-  s.place('plate-2x6', 'red', -47, 6.4, 7, 0)
-  s.place('slope-2x2', 'yellow', -47, 6.8, 7, 3)
-  s.place('brick-2x2', 'red', -45, 6.8, 7, 0)
-  s.place('cone-2x2', 'yellow', -45, 8.0, 7, 0)
-  s.place('slope-2x2', 'yellow', -43, 6.8, 7, 1)
+  if (expanded) {
+    // Independent sequence keeps the road, crest and pavilion IDs stable.
+    const caps = createBrickSink('westroad-cap')
+    for (const x of [-47, -43]) caps.place('brick-2x2', 'brown', x, 5.2, 7)
+    s.bricks.push(...caps.bricks)
+  }
+  s.place('hogwarts-ldraw-92950', 'lego-19', -47, 5.2 + lift, 7, 0)
+  s.place('hogwarts-ldraw-92950', 'lego-19', -47, 5.2 + lift, 8, 0)
+  s.place('plate-2x6', 'red', -47, 6.4 + lift, 7, 0)
+  s.place('slope-2x2', 'yellow', -47, 6.8 + lift, 7, 3)
+  s.place('brick-2x2', 'red', -45, 6.8 + lift, 7, 0)
+  s.place('cone-2x2', 'yellow', -45, 8.0 + lift, 7, 0)
+  s.place('slope-2x2', 'yellow', -43, 6.8 + lift, 7, 1)
 
   // Grand 10x10 Double-Eaved Wayside Pavilion (重檐大凉亭) at X[-34,-24] Z[6,16] (height 13.2, ZERO floating!)
   s.plateStripX(-34, -24, 6, 16, 0, 'tan')
@@ -1506,6 +1556,32 @@ const pilgrimModule = (addition: SceneArchitectureAddition) => {
   return { bricks, roofBrickIds: structure.roofBrickIds }
 }
 
+const buildSutraStudy = () => {
+  const hall = pilgrimModule({ id: 'xy-sutra', intent: 'hall', scale: 'standard', palette: 'sandstone', x: 74, z: -62, rotation: 0 })
+  const s = createBrickSink('study')
+  // A lacquer case beneath the west windows and an open reading desk opposite.
+  // Leave a visitor aisle on either side of the original offering table.
+  const spines: BrickColor[] = ['red', 'tan', 'tan', 'brown', 'black', 'tan', 'red', 'red']
+  s.place('plate-2x8', 'brown', 77, 0.8, -58, 1)
+  spines.forEach((color, i) => s.place('brick-1x2', color, 77, 1.2, -58 + i))
+  s.place('plate-2x8', 'brown', 77, 2.4, -58, 1)
+  for (const y of [0.8, 2.4]) s.place('plate-2x4', 'brown', 89, y, -56, 1)
+  for (const z of [-56, -53]) s.place('brick-1x2', 'brown', 89, 1.2, z)
+  s.place('round-1x1-plate', 'black', 90, 2.8, -56)
+  s.place('brick-1x1', 'trans-orange', 90, 3.2, -56)
+  s.place('round-1x1-plate', 'red', 90, 4.4, -56)
+  // Contrasting bindings flank a pale sheet. Only the roof belongs to the
+  // cutaway; all three pieces of furniture should stay visible from above.
+  for (const [x, y, z] of [[82, 2.4, -58], [77, 2.8, -52]]) {
+    s.place('plate-1x2', 'red', x, y, z)
+    s.place('plate-1x2', 'tan', x, y + 0.4, z)
+    s.place('tile-1x2', 'brown', x, y + 0.8, z)
+  }
+  s.place('tile-1x2', 'white', 89, 2.8, -54)
+  s.place('tile-1x2', 'tan', 84, 2.4, -58)
+  return { ...hall, bricks: [...hall.bricks, ...s.bricks] }
+}
+
 const addStoneLantern = (s: BrickSink, x: number, z: number) => {
   s.place('brick-2x2', 'gray', x, PLATE_H, z)
   s.pillar('brick-1x1', 'brown', x, z, 1.6, 2)
@@ -1554,7 +1630,9 @@ const buildLotusCourt = () => {
   s.plateStripZ(68, 100, -46, -20, 0, 'blue')
   s.plateStripX(68, 100, -46, -44, PLATE_H, 'gray')
   s.plateStripX(68, 100, -24, -20, PLATE_H, 'gray')
-  s.plateStripX(80, 88, -44, -24, PLATE_H, 'red')
+  // Pale stone points to the sandstone study, vermilion to the mountain gate.
+  s.plateStripX(80, 88, -44, -38, PLATE_H, 'tan')
+  s.plateStripX(80, 88, -38, -24, PLATE_H, 'red')
   for (const x of [68, 88]) {
     s.plateStripX(x, x + 12, -38, -32, PLATE_H, 'tan')
     for (const z of [-38, -33]) {
@@ -1606,10 +1684,15 @@ const buildPeachTrail = () => {
   }
   for (const x of [74, 90]) addStoneLantern(s, x, -8)
   for (const x of [60, 74]) addStoneLantern(s, x, 8)
-  for (const [x, z] of [
-    [52, -9], [60, -9], [52, 6], [76, 5], [90, 0], [94, -8], [99, -5],
-    [90, 8], [96, 6], [102, 3], [91, 14], [99, 13], [105, 11],
-  ]) addFullTree(s, x, z, PLATE_H, { trunkLayers: 3 + (x % 3), peachFruits: true })
+  // Low fruit trees beside the bridges leave a view across the water. Tall
+  // blossom groups climb into the distant cliffs instead of a flat orchard.
+  for (const [x, z, layers, blossom] of [
+    [52, -9, 4], [60, -9, 3, true], [52, 6, 4], [76, 5, 4],
+    [90, 0, 3], [94, -8, 4], [99, -5, 6, true], [90, 8, 3],
+    [96, 6, 5], [102, 3, 4], [91, 14, 4], [99, 13, 3], [105, 11, 6, true],
+  ] as const) {
+    addFullTree(s, x, z, PLATE_H, { trunkLayers: layers, leafColor: blossom ? 'pink' : 'green', peachFruits: true })
+  }
   // Break the eastern skyline into a succession of staggered cliffs.
   for (const [x, z] of [[106, -10], [111, -4], [110, 8]]) {
     s.place('hogwarts-ldraw-6082', 'lego-28', x, PLATE_H, z, 1)
@@ -1639,6 +1722,16 @@ const buildTempleGardens = () => {
     s.place('hogwarts-ldraw-6082', 'lego-28', x, PLATE_H, z, 1)
     s.place('hogwarts-ldraw-47543', 'lego-72', x, 7.6, z + 1, 1)
   }
+  // East bank: the pavilion sits beyond a separate walk, not on the pool edge.
+  s.plateStripX(104, 120, -38, -32, 0, 'tan')
+  s.plateStripX(104, 112, -42, -38, 0, 'green')
+  s.plateStripX(108, 116, -32, -28, 0, 'green')
+  s.plateStripX(114, 120, -43, -39, 0, 'green')
+  s.plateStripX(116, 120, -32, -28, 0, 'green')
+  addFullTree(s, 108, -41, PLATE_H, { trunkLayers: 4 })
+  addStoneLantern(s, 105, -40)
+  addStoneLantern(s, 117, -30)
+
   // Close the bare seam between the south door and the ridge. The two
   // stone shoulders flank the original four-stud shortcut without a step.
   s.plateStripX(28, 38, -18, -12, 0, 'green')
@@ -1701,19 +1794,19 @@ export const buildJourneyWestMapPlan = (
     'struct-ancient-temple': () => buildAncientTemple(expanded),
     'struct-baihu-ridge': () => buildBaihuRidge(expanded),
     'struct-bowl-cave': () => buildBowlCave(expanded),
-    'struct-huaguo-mountain': buildHuaguoMountain,
+    'struct-huaguo-mountain': expanded ? () => openHuaguoWaterCurtain(reshapeHuaguoRim(buildHuaguoMountain())) : buildHuaguoMountain,
     'struct-earth-god-temple': () => buildEarthGodTemple(expanded),
-    'struct-banana-cave': buildBananaCave,
+    'struct-banana-cave': () => buildBananaCave(expanded),
     'struct-moyun-cave': expandedMoyun ? buildMoyunChamber : buildMoyunCave,
     'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6, expanded),
     'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, bounds.maxZ, expanded),
     'struct-fire-wall': buildFireWall,
-    'struct-xumi-mountain': buildXumiMountain,
-    'struct-west-road': buildWestRoad,
+    'struct-xumi-mountain': expanded ? buildExpandedMeru : buildXumiMountain,
+    'struct-west-road': () => buildWestRoad(expanded),
     'struct-banana-gate': buildBananaGate,
     'struct-xy-lotus-court': buildLotusCourt,
-    'struct-xy-sutra-hall': () => pilgrimModule({ id: 'xy-sutra', intent: 'hall', scale: 'standard', palette: 'sandstone', x: 74, z: -62, rotation: 0 }),
-    'struct-xy-tea-pavilion': () => pilgrimModule({ id: 'xy-tea', intent: 'pavilion', scale: 'standard', palette: 'jade', x: 104, z: -43, rotation: 1 }),
+    'struct-xy-sutra-hall': buildSutraStudy,
+    'struct-xy-tea-pavilion': () => pilgrimModule({ id: 'xy-tea', intent: 'pavilion', scale: 'standard', palette: 'jade', x: 120, z: -43, rotation: 1 }),
     'struct-xy-mountain-gate': () => pilgrimModule({ id: 'xy-gate', intent: 'gate', scale: 'grand', palette: 'vermilion', x: 70, z: -20, rotation: 0 }),
     'struct-xy-peach-trail': buildPeachTrail,
     'struct-xy-moonwell': buildMoonwell,
@@ -1930,40 +2023,40 @@ const buildJourneyWestCast = (locale: Locale): WorldEntity[] => {
     createCastEntity('disguise-villager', {
       id: E.maiden,
       name: zh ? '村姑' : 'Young Maiden',
-      description: zh ? '白虎岭上提着斋饭走来的年轻村姑，实为白骨精第一变。' : 'A young village woman carrying a meal basket on White Bone Ridge—the Bone Demon’s first disguise.',
+      description: zh ? '白虎岭上提着斋饭走来的年轻村姑，篮柄上拴着一根红绳。' : 'A young village woman on White Bone Ridge with a red cord tied to her meal basket.',
       factionId: 'neutral',
       x: 34, z: 1,
       spark: {
-        motive: zh ? '装作善心村姑向唐僧献斋，伺机将其诱离保护' : 'Pose as a charitable maiden offering food to draw Tang Sanzang off guard.',
-        temperament: zh ? '表面柔弱殷勤、暗藏狡黠' : 'Outwardly meek and courteous, inwardly cunning.',
-        voice: zh ? '轻声细语，假作虔诚' : 'Soft-spoken and feigning pious humility.',
+        motive: zh ? '给路过的几位师父送上斋饭' : 'Offer a meal to the pilgrims passing through.',
+        temperament: zh ? '柔弱有礼，遇到质问有些慌张' : 'Meek and polite, visibly unsettled when questioned.',
+        voice: zh ? '轻声细语，言辞恭敬' : 'Soft-spoken and respectful.',
         initiative: 0.4,
       },
     }),
     createCastEntity('disguise-villager', {
       id: E.oldwoman,
       name: zh ? '老妇' : 'Elderly Woman',
-      description: zh ? '拄着拐杖寻女的老妇，实为白骨精第二变。' : 'An elderly woman leaning on a cane searching for her daughter—the Bone Demon’s second disguise.',
+      description: zh ? '拄着拐杖寻女的老妇，杖上缠着一截红绳。' : 'An elderly woman searching for her daughter, with a red cord wrapped around her cane.',
       factionId: 'neutral',
       x: 32, z: -1,
       spark: {
-        motive: zh ? '借寻女之名激化唐僧与悟空的嫌隙' : 'Feign grief for a missing daughter to drive a wedge between Master and Wukong.',
+        motive: zh ? '打听迟迟未归的女儿去了哪里' : 'Ask where her daughter has gone and why she has not returned.',
         temperament: zh ? '步履蹒跚、言辞哀切' : 'Frail in manner and tearful in speech.',
-        voice: zh ? '颤巍巍地呼唤女儿，装作惊恐' : 'Quavering and plaintive.',
+        voice: zh ? '颤巍巍地呼唤女儿，言语焦急' : 'Quavering and anxious, calling for her daughter.',
         initiative: 0.4,
       },
     }),
     createCastEntity('disguise-villager', {
       id: E.boneDemon,
-      name: zh ? '白骨夫人' : 'Lady White Bone',
-      description: zh ? '白虎岭尸魔，先化老翁试探，被识破后现出白骨原形。' : 'The Bone Demon of White Bone Ridge, appearing first as an old man before unveiling her skeletal true form.',
+      name: zh ? '寻亲老翁' : 'Old Man Looking for His Family',
+      description: zh ? '白虎岭上一位寻亲的老翁，腕上系着一截红绳。' : 'An old man on White Bone Ridge searching for his family, with a red cord tied around his wrist.',
       factionId: 'neutral',
       x: 46, z: 2,
       maxHealth: 120,
       spark: {
-        motive: zh ? '三戏唐三藏以图长生，不惜以离间计逼走孙悟空' : 'Deceive Tang Sanzang thrice and fracture the pilgrims’ trust.',
-        temperament: zh ? '阴鸷善变、临危反扑' : 'Sinister, deceptive, and vicious when cornered.',
-        voice: zh ? '伪装时慈祥哀求，现形后冷厉森然' : 'Meek in disguise, icy and mocking in true form.',
+        motive: zh ? '向过路人打听走失的家人' : 'Ask travelers about his missing family.',
+        temperament: zh ? '忧心忡忡，问及红绳时语气迟疑' : 'Worried and hesitant when asked about the red cord.',
+        voice: zh ? '声音衰老，问话客气' : 'A frail voice and polite questions.',
         initiative: 0.55,
       },
     }),
@@ -2190,12 +2283,21 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       description: zh ? '让孙悟空与唐三藏交谈，集结师徒五人向南步入白虎岭。' : 'Speak with Tang Sanzang to gather all five pilgrims and head south toward White Bone Ridge.',
     })
     const m2 = g.wait('xy-m2', {
-      arrive: { label: zh ? '步入白虎岭' : 'Enter White Bone Ridge', value: enters(E.tang, 'xy-area-baihu-ridge') },
+      arrive: { label: zh ? '步入白虎岭' : 'Enter White Bone Ridge', value: enters(E.tang, 'xy-area-baihu-ridge', {
+        readyWhen: { mode: 'all', conditions: [
+          { type: 'in-area', entityId: E.tang, areaId: 'xy-area-baihu-ridge' },
+          { type: 'in-area', entityId: E.wukong, areaId: 'xy-area-baihu-ridge' },
+          { type: 'near-entity', entityId: E.wukong, targetId: E.tang, maxDistanceStuds: 8 },
+        ] },
+        cancelWhen: { mode: 'all', negate: true, conditions: [
+          { type: 'in-area', entityId: E.tang, areaId: 'xy-area-baihu-ridge' },
+        ] },
+      }) },
     }, {
       title: zh ? '白虎岭化斋' : 'Alms on White Bone Ridge',
       description: edition === 'expanded'
-        ? (zh ? '护送唐三藏去白虎岭。走南门直达，或从东门过莲桥、出山门，沿桃林驿道向西。' : 'Escort Tang to White Bone Ridge. Take the south door directly, or cross the east court and turn west after the mountain gate.')
-        : (zh ? '护送唐三藏走入白虎岭山道。' : 'Escort Tang Sanzang into White Bone Ridge Pass.'),
+        ? (zh ? '护送唐三藏去白虎岭，入岭后与他会合。走南门直达，或从东门过莲桥、出山门，沿桃林驿道向西。' : 'Escort Tang to White Bone Ridge and meet him inside. Take the south door directly, or cross the east court and turn west after the mountain gate.')
+        : (zh ? '护送唐三藏走入白虎岭山道，并在岭内与他会合。' : 'Escort Tang Sanzang into White Bone Ridge Pass and meet him inside.'),
     })
     const m3 = g.wait('xy-m3', {
       reveal: { label: zh ? '火眼揭穿村姑' : 'Expose the maiden', value: talkTo(E.wukong, E.maiden) },
@@ -2358,8 +2460,8 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     g.chain(
       g.port(m3, 'reveal'),
       g.say('xy-m3-reveal-say', [
-        [E.wukong, zh ? '大胆妖精！休想哄骗俺师父，看你罐里装的尽是蛆虫青蛙！' : 'Bold demon! Think you can fool my Master? Your basket is full of maggots and frogs!'],
-        [E.tang, zh ? '悟空，怎可无端惊吓施斋的良家女子，好生无礼。' : 'Wukong, why frighten a charitable young woman without cause?'],
+        [E.wukong, zh ? '大胆妖精！休想哄骗俺师父，看你罐里装的尽是蛆虫青蛙！' : 'Bold demon! Think you can fool my Master? Your basket is full of maggots and frogs!', { listenerId: E.maiden }],
+        [E.tang, zh ? '悟空，怎可无端惊吓施斋的良家女子，好生无礼。' : 'Wukong, why frighten a charitable young woman without cause?', { listenerId: E.wukong }],
       ]),
       g.act('xy-m3-reveal-rel', {
         type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: -10,
@@ -2396,8 +2498,8 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     g.chain(
       g.port(m4, 'reveal'),
       g.say('xy-m4-reveal-say', [
-        [E.wukong, zh ? '又是那妖精变作老妇来哄骗！快滚，莫再现眼！' : 'The same demon disguised as an old woman! Begone!'],
-        [E.tang, zh ? '悟空一再驱赶山中行人，实在令人寒心。' : 'Driving away mountain folk twice over troubles my heart deeply, Wukong.'],
+        [E.wukong, zh ? '又是那妖精变作老妇来哄骗！快滚，莫再现眼！' : 'The same demon disguised as an old woman! Begone!', { listenerId: E.oldwoman }],
+        [E.tang, zh ? '悟空一再驱赶山中行人，实在令人寒心。' : 'Driving away mountain folk twice over troubles my heart deeply, Wukong.', { listenerId: E.wukong }],
       ]),
       g.act('xy-m4-reveal-rel', {
         type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: -10,
@@ -2432,8 +2534,8 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     g.chain(
       g.port(m5, 'question'),
       g.say('xy-m5-question', [
-        [E.wukong, zh ? '老丈，这红绳是从篮子上解下来的，还是从拐杖上解下来的？' : 'Tell me, old man, did you untie that cord from a basket or a cane?'],
-        [E.tang, zh ? '他一听“拐杖”便去摸手腕……悟空，为师也看见了。' : 'His hand went straight to his wrist when you said “cane”. I saw it too, Wukong.'],
+        [E.wukong, zh ? '老丈，这红绳是从篮子上解下来的，还是从拐杖上解下来的？' : 'Tell me, old man, did you untie that cord from a basket or a cane?', { listenerId: E.boneDemon }],
+        [E.tang, zh ? '他一听“拐杖”便去摸手腕……悟空，为师也看见了。' : 'His hand went straight to his wrist when you said “cane”. I saw it too, Wukong.', { listenerId: E.wukong }],
       ]),
       g.act('xy-m5-question-trust', {
         type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: 10,
@@ -2450,7 +2552,13 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         [E.boneDemon, zh ? '可恨的弼马温，既然识破了我三变，便让你尝尝白骨刺的厉害！' : 'Cursed ape! Since you saw through all three guises, taste my bone shards!'],
       ]),
       g.acts('xy-m5-transform', [
-        { type: 'set-definition', entityId: E.boneDemon, definitionId: 'bone-demon', healthMode: 'full' },
+        {
+          type: 'set-definition', entityId: E.boneDemon, definitionId: 'bone-demon', healthMode: 'full',
+          identity: {
+            name: zh ? '白骨夫人' : 'Lady White Bone',
+            description: zh ? '白虎岭尸魔，伪装被识破后现出白骨原形。' : 'The demon of White Bone Ridge, unmasked in her skeletal form.',
+          },
+        },
         setFaction(E.boneDemon, 'red'),
         { type: 'issue-command', entityId: E.boneDemon, command: { type: 'attack', target: { kind: 'entity', id: E.wukong } } },
       ]),
@@ -2592,23 +2700,17 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       m9,
     )
 
-    // m9 -> Wukong resists fan with Wind-Fixing Pearl, turns into insect into cave, gets false fan -> m10
+    // m9: the standoff and handoff stay at the gate. The sealed gate is still
+    // solid; don't transport the player through it just to play the exchange.
     g.chain(
       g.port(m9, 'arrive'),
       g.say('xy-m9-say', [
         [E.ironFan, zh ? '怎么扇不动这猴子了？不好，快闭洞门！' : 'Why won’t this monkey budge?! Quick—seal the cave!'],
-        [E.wukong, zh ? '嘿嘿，俺有灵吉菩萨的定风丹，顺门缝化作小虫钻进你肚里翻腾翻腾！' : 'Ha! With Lingji’s Wind-Fixing Pearl, I will slip inside as a tiny gnat!'],
+        [E.wukong, zh ? '嘿嘿，有灵吉菩萨的定风丹，你可扇不动俺！再不借扇，老孙就化只小虫，从门缝钻进去！' : 'Ha! With Lingji’s Wind-Fixing Pearl, your wind can’t move me! Lend me the fan or I’ll turn into a gnat and slip through the crack!'],
       ]),
-      g.acts('xy-m9-act', [
-        teleportPoint(E.ironFan, 12, 26),
-        teleportPoint(E.wukong, 12, 26),
-        { type: 'set-health', entityId: E.ironFan, mode: 'damage', value: 80 },
-        grantTangClue('xy-clue-false-fan', '罗刹女交出一把芭蕉扇。去火焰山口试试，能否扇灭山火？', 'Princess Iron Fan handed over a fan. Will it put out the flames at the pass?', ['芭蕉扇', '试扇']),
-        // suppressAreaEvents avoids re-matching m9 on landing at gate front
-        teleportPoint(E.wukong, 12, 13, { suppressAreaEvents: true }),
-      ]),
+      g.act('xy-m9-act-4', grantTangClue('xy-clue-false-fan', '罗刹女交出一把芭蕉扇。去火焰山口试试，能否扇灭山火？', 'Princess Iron Fan handed over a fan. Will it put out the flames at the pass?', ['芭蕉扇', '试扇'])),
       g.say('xy-m9-done', [
-        [E.ironFan, zh ? '叔伯饶命！扇子拿去，快快出去！' : 'Mercy, Brother-in-law! Take the fan and leave at once!'],
+        [E.ironFan, zh ? '罢了！扇子从门缝递给你，拿了就走！' : 'Enough! I’ll pass the fan through the gate. Take it and go!'],
       ]),
       m10,
     )
@@ -2632,20 +2734,18 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       m11,
     )
 
-    // m11 -> Wukong transforms into Bull King, enters cave, obtains true fan -> m12
+    // m11: Wukong uses his disguise to get the true fan at the same gate.
     g.chain(
       g.port(m11, 'arrive'),
       g.acts('xy-m11-in', [
         { type: 'set-definition', entityId: E.wukong, definitionId: 'bull-demon-king', healthMode: 'keep-ratio' },
-        teleportPoint(E.wukong, 12, 26),
       ]),
       g.say('xy-m11-say', [
-        [E.wukong, zh ? '夫人，那猴头诡计多端，快把真芭蕉扇交与老牛亲自收好！' : 'Wife, that monkey is full of tricks—hand me the true Banana Fan for safekeeping!'],
-        [E.ironFan, zh ? '大王回来得正好，这真扇你务须贴身藏妥！' : 'Just in time, my lord—guard the true fan closely!'],
+        [E.wukong, zh ? '夫人，且别开门！那猴头诡计多端，快从门缝把真芭蕉扇递给老牛收好！' : 'Wife, keep the gate shut! That monkey is full of tricks. Pass me the true Banana Fan through the gate for safekeeping!'],
+        [E.ironFan, zh ? '大王回来得正好。接稳了，这真扇你务须贴身藏妥！' : 'Just in time, my lord. Here, take it and keep it close!'],
       ]),
       g.acts('xy-m11-out', [
         grantTangClue('xy-clue-true-fan', '孙悟空化身牛魔王，从罗刹女手中智取到真芭蕉扇。', 'Disguised as the Bull King, Wukong secured the true Banana Fan from Princess Iron Fan.', ['真芭蕉扇']),
-        teleportPoint(E.wukong, 12, 13, { suppressAreaEvents: true }),
       ]),
       g.delay('xy-m11-revert-delay', 2),
       g.acts('xy-m11-revert', [

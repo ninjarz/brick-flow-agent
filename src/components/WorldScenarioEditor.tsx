@@ -14,6 +14,7 @@ import {
   replaceGraphNode,
 } from '../lib/worldScenarioGraphAuthoring'
 import { SWIMLANE_ACCENTS } from '../lib/worldScenarioCanvasLayout'
+import { scenarioCampaignLabels } from '../lib/worldScenarioAuthoringOptions'
 import type { GraphTextContext } from '../lib/worldScenarioGraphText'
 import { ScenarioAreasEditor, type ScenarioAuthoringContext } from './WorldScenarioAuthoringControls'
 
@@ -72,6 +73,7 @@ export const WorldScenarioEditor = ({
   const pendingNewScenarioIds = useRef<Set<string> | null>(null)
   const scenarioIndex = scenarios.findIndex((item) => item.id === selectedScenarioId)
   const scenario = scenarioIndex >= 0 ? scenarios[scenarioIndex] : scenarios[0]
+  const campaignLabel = inspectorOpen && scenario?.campaignId && scenarioCampaignLabels(scenarios, zh).get(scenario.campaignId)
   const activeAccent = SWIMLANE_ACCENTS[(scenarioIndex >= 0 ? scenarioIndex : 0) % SWIMLANE_ACCENTS.length]
   const graph = authoredScenarioGraph(scenario)
   const selectedNode = graph?.nodes.find((node) => node.id === selectedNodeId)
@@ -246,7 +248,7 @@ export const WorldScenarioEditor = ({
         <div className={`scenario-inspector-lane-bar accent-${activeAccent}`}>
           <i aria-hidden="true" />
           <strong title={scenario.title}>{scenario.title}</strong>
-          {scenario.campaignId && <span>{scenario.campaignId}</span>}
+          {campaignLabel && <span title={campaignLabel}>{campaignLabel}</span>}
         </div>
         <div className="scenario-inspector-body">
             {inspectorTab === 'flow' ? (

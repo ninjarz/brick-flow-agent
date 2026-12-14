@@ -1,7 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { brickById } from './basicBricks'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
-import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
+import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
+import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
+import { createBuildGraph, getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
@@ -196,6 +198,72 @@ describe('King Arthur deterministic LEGO map builder (9 complexes + 3 gates + 2 
         if (oy <= 0.22) continue
         throw new Error(`3D brick overlap between ${a.id} (${a.brickId}) and ${c.id} (${c.brickId}): ${ox.toFixed(2)}x${oy.toFixed(2)}x${oz.toFixed(2)}`)
       }
+    }
+  })
+
+  it('keeps the three seals independent and walks the actual approaches in both directions', () => {
+    const paths = [
+      { name: 'coronation', points: [[0, 12], [0, -13]] },
+      { name: 'green chapel', points: [[0, -6], [-28, -6], [-28, -24], [-38, -24], [-38, -26]] },
+      { name: 'lake', points: [[-4, 14], [-28, 14], [-28, 18], [-36, 18]] },
+      { name: 'Camlann north lane', points: [[0, 18], [0, 31], [-10, 31]] },
+      { name: 'Fisher King', points: [[10, 10], [10, 30], [21, 30], [21, 22], [22, 22]] },
+    ]
+    const sealed = [
+      { name: 'struct-morgan-thorns', points: [[0, -6], [24, -6], [24, -26], [38, -26]] },
+      { name: 'struct-perilous-door', points: [[0, -6], [24, -6], [24, 0], [40, 0]] },
+      { name: 'struct-grail-bridge', points: [[22, 22], [22, 19], [40, 19]] },
+    ]
+    const height = Math.max(5.5, worldEntityDefinitionById.get('crowned-knight')!.visual.heightStuds)
+    for (const open of [undefined, ...sealed]) {
+      const hidden = new Set(plan.structures!.find(s => s.id === open?.name)?.brickIds)
+      const visible = plan.bricks.filter(b => !hidden.has(b.id))
+      const validate = createSceneRouteValidator(visible)
+      const collider = createThirdPersonCollider(visible)
+      for (const route of open ? sealed : [...paths, ...sealed]) {
+        const points = route.points.map(([x, z]) => ({ x, z, id: `${x},${z}` }))
+        for (const direction of [points, [...points].reverse()]) {
+          const result = validate(direction, { width: 2, height })
+          if (sealed.includes(route) && route !== open) {
+            expect(result.failure?.reason, route.name).toBe('blocked')
+            continue
+          }
+          expect(result.failure, route.name).toBeUndefined()
+          expect(result.maxStepStuds).toBeLessThanOrEqual(0.4)
+          const { x, y, z } = result.checkpoints[0]
+          let state = { x, y, z, vy: 0, grounded: true, moving: false, rotationRadians: 0 }
+          for (const stop of result.checkpoints.slice(1)) {
+            const dx = stop.x - state.x, dz = stop.z - state.z
+            const input = {
+              forward: true, backward: false, left: false, right: false, sprint: false, jump: false,
+              cameraForwardX: Math.sign(dx), cameraForwardZ: Math.sign(dz),
+            }
+            for (let tick = 0; tick < 8 * (Math.abs(dx) + Math.abs(dz)); tick++) {
+              state = stepThirdPersonPhysics(state, input, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), height)
+            }
+            for (let tick = 0; !state.grounded && tick < 30; tick++) {
+              state = stepThirdPersonPhysics(state, { ...input, forward: false }, collider, 1 / 60, height)
+            }
+            expect(state, route.name).toMatchObject({ x: stop.x, z: stop.z, grounded: true })
+            expect(state.y, route.name).toBeCloseTo(stop.y)
+          }
+        }
+      }
+    }
+  })
+
+  it('retains the embedded props and their supports in every reveal state', () => {
+    const ids = (name: string) => plan.structures!.find(s => s.id === name)!.brickIds
+    const blade = ids('struct-stone-sword-blade')
+    const relic = ids('struct-grail-relic')
+    expect(blade).toHaveLength(5)
+    expect(relic).toHaveLength(3)
+    const staticIds = [...ids('struct-sword-square'), ...ids('struct-corbenic')]
+    expect(staticIds.some(id => blade.includes(id) || relic.includes(id))).toBe(false)
+    for (const reveal of [[], blade, relic, [...blade, ...relic]]) {
+      const selected = new Set([...staticIds, ...reveal])
+      const pieces = plan.bricks.filter(b => selected.has(b.id))
+      expect(createBuildGraph(pieces).groundedIds.size).toBe(pieces.length)
     }
   })
 

@@ -184,7 +184,7 @@ const isTeleportSeparatedByWall = (
 // ---------------------------------------------------------------------------
 
 export const scenarioExtensionConditionTypes = [
-  'in-area', 'relationship', 'stage-status', 'party-size', 'definition', 'stage-elapsed', 'alive-count', 'entity-downed',
+  'in-area', 'near-entity', 'relationship', 'stage-status', 'party-size', 'definition', 'stage-elapsed', 'alive-count', 'entity-downed',
 ] as const
 
 export type ScenarioExtensionCondition = Extract<WorldScenarioCondition, { type: typeof scenarioExtensionConditionTypes[number] }>
@@ -271,6 +271,16 @@ export const evaluateScenarioExtensionCondition = (
     case 'in-area': {
       const entity = world.entities.find((candidate) => candidate.id === condition.entityId)
       return Boolean(entity?.areaIds?.includes(condition.areaId))
+    }
+    case 'near-entity': {
+      const actor = world.entities.find(entity => entity.id === condition.entityId)
+      const target = world.entities.find(entity => entity.id === condition.targetId)
+      if (!actor || !target || actor.id === target.id || actor.health <= 0 || target.health <= 0
+        || isEntityHidden(world, actor.id) || isEntityHidden(world, target.id)) return false
+      const { x, y, z } = actor.transform
+      const { x: dx, y: dy, z: dz } = target.transform
+      const max = condition.maxDistanceStuds
+      return (x - dx) ** 2 + (y - dy) ** 2 + (z - dz) ** 2 <= max ** 2
     }
     case 'relationship':
       return compare(
@@ -591,7 +601,12 @@ export const applyScenarioExtensionAction = (
     }))
   }
   if (action.type === 'set-definition') {
-    if (entity.definitionId === action.definitionId) return world
+    const name = action.identity?.name?.trim()
+    const description = action.identity?.description?.trim()
+    const identity = { ...(name ? { name } : {}), ...(description ? { description } : {}) }
+    if (entity.definitionId === action.definitionId) {
+      return name || description ? updateEntity(world, entity.id, (current) => ({ ...current, ...identity })) : world
+    }
     const definition = worldEntityDefinitionById.get(action.definitionId)
     if (!definition) return appendScenarioLog(world, scenario.id, event, 'Scenario action skipped', `set-definition: unknown ${action.definitionId}`)
     const nextMax = Math.max(1, definition.combat.maxHealth)
@@ -603,6 +618,7 @@ export const applyScenarioExtensionAction = (
         : clamp(Math.round((entity.health / Math.max(1, entity.maxHealth)) * nextMax), 1, nextMax)
     return updateEntity(world, entity.id, (current) => ({
       ...current,
+      ...identity,
       definitionId: definition.id,
       kind: definition.kind,
       maxHealth: nextMax,
@@ -718,9 +734,16 @@ export const applyScenarioExtensionAction = (
     updateWorldEntityOccupancy(occupancy, placedFollower, now)
   })
 
+  const { x, y, z } = entity.transform
+  const movedFarEnough = Math.hypot(x - primaryPoint.x, y - primaryPoint.y, z - primaryPoint.z) >= 1.5
   return {
     ...world,
     entities: world.entities.map((candidate) => placedById.get(candidate.id) ?? candidate),
+    // Only the lead actor seeds a burst; a whole party never multiplies the effects.
+    ...(movedFarEnough && !isEntityHidden(world, entity.id) ? { teleportCue: {
+      id: `${scenario.id}:${event.id}:${entity.id}:${now}:${primaryPoint.x},${primaryPoint.y},${primaryPoint.z}`,
+      atSeconds: now, from: { x, y, z }, to: primaryPoint,
+    } } : {}),
     ...(action.focusCamera === true ? { cameraFocusRequest: {
       id: `${event.id}:${entity.id}:${now}:arrival`,
       entityId: entity.id,
@@ -754,6 +777,12 @@ export const parseStoredScenarioExtensionCondition = (value: Record<string, unkn
     const entityId = shortString(value.entityId)
     const areaId = shortString(value.areaId)
     return entityId && areaId ? { type: 'in-area', entityId, areaId } : undefined
+  }
+  if (value.type === 'near-entity') {
+    const entityId = shortString(value.entityId)
+    const targetId = shortString(value.targetId)
+    if (!entityId || !targetId || !isFiniteNumber(value.maxDistanceStuds)) return undefined
+    return { type: 'near-entity', entityId, targetId, maxDistanceStuds: clamp(value.maxDistanceStuds, 0.5, 128) }
   }
   if (value.type === 'relationship') {
     const fromId = shortString(value.fromId)
@@ -868,8 +897,12 @@ export const parseStoredScenarioExtensionAction = (value: Record<string, unknown
     const entityId = shortString(value.entityId)
     const definitionId = shortString(value.definitionId)
     if (!entityId || !definitionId) return undefined
+    const identity = isRecord(value.identity) ? value.identity : {}
+    const name = shortString(identity.name, 120)
+    const description = shortString(identity.description, 500)
     return {
       type: 'set-definition',
+      ...(name || description ? { identity: { ...(name ? { name } : {}), ...(description ? { description } : {}) } } : {}),
       entityId,
       definitionId,
       ...(value.healthMode === 'full' || value.healthMode === 'keep-value' || value.healthMode === 'keep-ratio'
@@ -926,7 +959,12 @@ export const parseStoredScenarioAreas = (value: unknown): WorldScenarioArea[] =>
   if (!id) return []
   const name = typeof area.name === 'string' ? area.name.slice(0, 120) : id
   const shape = area.shape
-  const landing = isFiniteNumber(area.waypointY) ? { waypointY: area.waypointY } : {}
+  const offset = area.waypointOffset
+  const landing = {
+    ...(isFiniteNumber(area.waypointY) ? { waypointY: area.waypointY } : {}),
+    ...(isRecord(offset) && isFiniteNumber(offset.x) && isFiniteNumber(offset.z)
+      ? { waypointOffset: { x: offset.x, z: offset.z } } : {}),
+  }
   if (shape.kind === 'structure') {
     const structureId = shortString(shape.structureId)
     if (!structureId) return []
@@ -989,6 +1027,11 @@ export const remapScenarioExtensionCondition = (
     case 'entity-downed': {
       const entityId = refs.entity[condition.entityId]
       return entityId ? { ...condition, entityId } : undefined
+    }
+    case 'near-entity': {
+      const entityId = refs.entity[condition.entityId]
+      const targetId = refs.entity[condition.targetId]
+      return entityId && targetId ? { ...condition, entityId, targetId } : undefined
     }
     case 'relationship': {
       const fromId = refs.entity[condition.fromId]

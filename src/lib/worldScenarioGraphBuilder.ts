@@ -24,34 +24,40 @@ import type {
 } from '../types/world'
 import { graphNodePorts } from './worldScenarioGraph'
 import { layoutScenarioGraph } from './worldScenarioGraphAuthoring'
+import { parallelizeScenarioActions } from './worldScenarioParallelActions'
 
 /** A node id (connects from its `out` port) or a specific output port. */
 export type GraphFrom = string | { node: string; port: string }
 
 type Base = { title?: string; description?: string }
 type CaseInput<T> = T | { label?: string; value: T }
-/** `[speakerId, text]` or `[speakerId, text, seconds]`; seconds default to a reading time. */
-export type LineInput = [speakerId: string, text: string, seconds?: number] | WorldScenarioDialogueLine
+/** Seconds default to a reading time; options can name a silent as well as a speaking listener. */
+export type LineInput = [speakerId: string, text: string, timing?: number | { seconds?: number; listenerId?: string }] | WorldScenarioDialogueLine
 
 const readingSeconds = (text: string) => Math.max(2, Math.min(10, Math.round(text.length / 6 * 2) / 2))
 const isLabelled = <T,>(value: CaseInput<T>): value is { label?: string; value: T } => (
   typeof value === 'object' && value !== null && 'value' in value && Object.keys(value).every((key) => key === 'label' || key === 'value')
 )
 
-export const scenarioGraph = () => {
+export const scenarioGraph = ({ parallelActions = true }: { parallelActions?: boolean } = {}) => {
   const nodes: WorldScenarioGraphNode[] = []
   const edges: WorldScenarioGraphEdge[] = []
+  const actionLists: string[][] = []
   const add = (node: WorldScenarioGraphNode) => {
     if (nodes.some((existing) => existing.id === node.id)) throw new Error(`scenarioGraph: duplicate node id "${node.id}"`)
     nodes.push(node)
     return node.id
   }
   const fromRef = (from: GraphFrom) => typeof from === 'string' ? { nodeId: from, port: 'out' } : { nodeId: from.node, port: from.port }
-  const lines = (id: string, input: LineInput[]): WorldScenarioDialogueLine[] => input.map((line, index) => (
-    Array.isArray(line)
-      ? { id: `${id}-l${index + 1}`, speakerId: line[0], text: line[1], durationSeconds: line[2] ?? readingSeconds(line[1]) }
-      : line
-  ))
+  const lines = (id: string, input: LineInput[]): WorldScenarioDialogueLine[] => input.map((line, index) => {
+    if (!Array.isArray(line)) return line
+    const [speakerId, text, timing] = line
+    const durationSeconds = (typeof timing === 'number' ? timing : timing?.seconds) ?? readingSeconds(text)
+    return {
+      id: `${id}-l${index + 1}`, speakerId, text, durationSeconds,
+      ...(typeof timing === 'object' && timing.listenerId ? { listenerId: timing.listenerId } : {}),
+    }
+  })
 
   const builder = {
     start: (id = 'start') => add({ id, kind: 'start' }),
@@ -101,10 +107,11 @@ export const scenarioGraph = () => {
       ...(options.fallbackChoiceId ? { fallbackChoiceId: options.fallbackChoiceId } : {}),
     }),
     act: (id: string, action: WorldScenarioAction, options: Base = {}) => add({ id, kind: 'action', ...options, action }),
-    /** Several actions in a row: nodes `${prefix}-1`, `${prefix}-2`, … chained; returns their ids. */
+    /** Action IDs stay stable. At build time, independent peers branch and rejoin. */
     acts: (prefix: string, actions: WorldScenarioAction[]) => {
       const ids = actions.map((action, index) => add({ id: `${prefix}-${index + 1}`, kind: 'action', action }))
       for (let index = 1; index < ids.length; index += 1) builder.link(ids[index - 1], ids[index])
+      actionLists.push(ids)
       return ids
     },
     delay: (id: string, seconds: number, options: Base = {}) => add({ id, kind: 'delay', ...options, seconds }),
@@ -138,7 +145,8 @@ export const scenarioGraph = () => {
         if (!target) throw new Error(`scenarioGraph: connection to missing node "${edge.to}"`)
         if (target.kind === 'start') throw new Error(`scenarioGraph: "${edge.to}" is a start node and has no input`)
       }
-      const graph = { nodes: nodes.map((node) => ({ ...node })), edges: edges.map((edge) => ({ ...edge, from: { ...edge.from } })) }
+      const authored = { nodes: nodes.map((node) => ({ ...node })), edges: edges.map((edge) => ({ ...edge, from: { ...edge.from } })) }
+      const graph = parallelActions ? parallelizeScenarioActions(authored, actionLists) : authored
       const positions = layoutScenarioGraph(graph)
       return { ...graph, nodes: graph.nodes.map((node) => ({ ...node, position: positions[node.id] })) }
     },

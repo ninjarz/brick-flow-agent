@@ -138,6 +138,18 @@
   background: transparent;
 }
 
+.toolbar-group .editor-history-button {
+  width: auto;
+  min-width: 34px;
+  padding: 0 6px;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
 .toolbar-group .icon-button:hover {
   border-color: #cbd5e1;
   background: #fff;
@@ -513,6 +525,8 @@ button.status-pill:hover {
   font-size: 11px;
   font-weight: 800;
   backdrop-filter: blur(8px);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .world-simulation-toolbar > span,

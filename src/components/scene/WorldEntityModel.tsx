@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefOb
 import { useFrame, useThree } from '@react-three/fiber'
 import { Box3, Matrix4, Mesh, Vector3, type Group, type Object3D } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { resolveWorldEntityVisualRole } from '../../lib/minifigureCostumes'
 import { MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from '../../lib/minifigurePrints'
 import { catapultLoadedArmAngle, createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
 import type { WorldEntity } from '../../types/world'
@@ -67,6 +68,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   readFrame?: WorldEntityFrameReader
 }) {
   const { id, definitionId, factionId, visualScale = 1 } = entity
+  const visualRole = resolveWorldEntityVisualRole(entity)
   const [ready, setReady] = useState(false)
   const invalidate = useThree(state => state.invalidate)
   const batchAnchor = useRef<Group>(null)
@@ -100,7 +102,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     }).catch(() => { /* Keep the placement silhouette if local mould loading fails. */ })
     return () => { canceled = true }
   }, [invalidate, definitionId])
-  const model = useMemo(() => ready || definitionId === 'catapult' ? createWorldEntityVisual(definitionId, factionId, ghost, visualScale) : undefined, [ready, definitionId, factionId, ghost, visualScale])
+  const model = useMemo(() => ready || visualRole === 'catapult' ? createWorldEntityVisual(visualRole, factionId, ghost, visualScale) : undefined, [ready, visualRole, factionId, ghost, visualScale])
   const isCatapult = definitionId === 'catapult'
   const joints = useMemo(() => model && !isCatapult
     ? ['left-leg', 'right-leg', 'left-arm', 'right-arm'].map(name => model.getObjectByName(name) as Group)
@@ -120,13 +122,13 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     const visual = worldEntityDefinitionById.get(definitionId)?.visual
     const height = (visual?.heightStuds ?? 5) * visualScale
     const unregister = registerWorldEntityRig(registry, id, model, batchAnchor.current, animatedParts, {
-      role: definitionId, faction: factionId, height,
+      role: visualRole, faction: factionId, height,
       // Include swung weapons and the catapult's moving arm around the model center.
       visibilityRadius: .9 + Math.hypot(height, (visual?.widthStuds ?? 2) * visualScale, (visual?.depthStuds ?? 1.5) * visualScale) / 2,
     }, pose)
     invalidate()
     return unregister
-  }, [bodyPivot, cart, definitionId, factionId, id, invalidate, joints, model, motionRoot, registry, visualScale])
+  }, [bodyPivot, cart, definitionId, factionId, id, invalidate, joints, model, motionRoot, registry, visualRole, visualScale])
   const faceMeshes = useMemo(() => {
     if (!model || ghost) return undefined
     const faceGroup = model.getObjectByName('face-expressions')

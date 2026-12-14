@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest'
-import { issueWorldEntityCommand } from '../lib/worldEntity'
+import { issueWorldEntityCommand, parseStoredWorldState } from '../lib/worldEntity'
 import { getScenarioStructureBounds } from '../lib/worldScenarioExtensions'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import { getWorldStoryActions, getWorldStoryEnding, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
+import type { WorldEntity } from '../types/world'
 import { createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS as E } from './worldScenarioJourneyWest'
 
 // Exercise the real action buttons, queues, dialogue stops and automatic
@@ -111,8 +112,43 @@ function crossWhiteBoneRidge(game: ReturnType<typeof startJourney>, route: 'evid
   })
 }
 
+it('faces the silent maiden on the reveal line, then turns to Tang on his reply after reload', () => {
+  const game = startJourney(8, 0)
+  for (const label of ['古寺启程', '步入白虎岭', '火眼揭穿村姑']) game.click(label)
+  game.until('Wukong speaks to the maiden', () => game.actor(E.wukong).speech?.text?.startsWith('大胆妖精') === true)
+  const expectFacing = (speaker: WorldEntity, listener: WorldEntity) => {
+    const targetYaw = Math.atan2(listener.transform.x - speaker.transform.x, listener.transform.z - speaker.transform.z)
+    expect(Math.cos(speaker.transform.rotationRadians - targetYaw)).toBeCloseTo(1, 5)
+  }
+  const wukong = game.actor(E.wukong)
+  const maiden = game.actor(E.maiden)
+  expect(wukong.id).not.toBe(E.wukong)
+  expect(maiden.id).not.toBe(E.maiden)
+  expectFacing(wukong, maiden)
+  expectFacing(maiden, wukong)
+  expect(maiden.speech?.message).not.toBe('scenario-dialogue')
+
+  const restored = parseStoredWorldState(JSON.parse(JSON.stringify(game.state)), game.plan.id)!
+  const scenario = restored.scenarios[0]
+  const reveal = scenario.graph.nodes.find((node) => node.id === 'xy-m3-reveal-say')
+  expect(reveal).toMatchObject({
+    kind: 'dialogue', lines: [
+      { speakerId: wukong.id, listenerId: maiden.id },
+      { speakerId: game.actor(E.tang).id, listenerId: wukong.id },
+    ],
+  })
+  const reply = advanceWorldScenarioDialogue(restored, scenario.id, { enableAi: false, plan: game.plan })
+  const respondingTang = reply.entities.find((entity) => entity.id === game.actor(E.tang).id)!
+  const listeningWukong = reply.entities.find((entity) => entity.id === wukong.id)!
+  expect(respondingTang.speech?.text).toMatch(/^悟空，怎可/)
+  expectFacing(respondingTang, listeningWukong)
+  expectFacing(listeningWukong, respondingTang)
+}, 60_000)
+
 it('escorts Tang out of Moon-Wave Cave and into the shrine when Yellow Robe yields before Wukong returns', () => {
-  const game = startJourney(13, 4)
+  // Click as soon as the order is available. Different delays before retreat
+  // change which side of the wall the two autonomous combatants meet on.
+  const game = startJourney(13, 0)
   crossWhiteBoneRidge(game, 'force')
   expect(game.actions().map(a => a.label)).toEqual(['抵达土地庙', '黑松林遇妖'])
   game.click('黑松林遇妖')

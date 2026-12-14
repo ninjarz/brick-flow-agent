@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { brickById } from './basicBricks'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
-import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
+import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
+import { createSceneRouteValidator, validateSceneRoute } from '../lib/sceneArchitectureRoutes'
+import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
+import { createBuildGraph, getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
@@ -204,6 +207,107 @@ describe('Harry Potter Hogwarts deterministic LEGO map builder (8 complexes + sh
         if (oy <= 0.22) continue
         throw new Error(`3D brick overlap between ${a.id} (${a.brickId}) and ${c.id} (${c.brickId}): ${ox.toFixed(2)}x${oy.toFixed(2)}x${oz.toFixed(2)}`)
       }
+    }
+  })
+
+  it('keeps the slate shell connected, lifts it without its coloured windows, and leaves the hut untouched', () => {
+    const hall = plan.structures!.find(s => s.id === 'struct-great-hall')!
+    const roofIds = new Set(hall.roofBrickIds)
+    const shell = plan.bricks.filter(b => roofIds.has(b.id))
+    expect(shell).toHaveLength(roofIds.size)
+    expect(createBuildGraph(shell).components).toHaveLength(1)
+    expect(shell.every(b => hall.brickIds.includes(b.id) && b.pose.yStud >= 12.4)).toBe(true)
+    const windows = plan.bricks.filter(b => hall.brickIds.includes(b.id) && !roofIds.has(b.id)
+      && b.brickId === 'brick-1x4' && b.pose.yStud >= 7.2)
+    expect(new Set(windows.map(b => b.color))).toEqual(new Set(['red', 'yellow', 'blue', 'green']))
+    const { world } = createHarryPotterScenario()
+    const hero = world.entities.find(e => e.id === HP_ENTITY_IDS.harry)!
+    const hiddenAt = (x: number, z: number, controlled?: string) => getAutoHiddenRoofBrickIds(
+      plan.structures, plan.bricks,
+      { ...world, entities: [{ ...hero, transform: { ...hero.transform, x, z, y: .4 } }] }, controlled,
+    )
+    expect(hiddenAt(0, 2)).toEqual(hall.roofBrickIds)
+    expect(hiddenAt(0, 2, hero.id)).toEqual([])
+    for (const [x, z] of [[0, -10], [0, 10], [-12, 0], [12, 0]]) expect(hiddenAt(x, z)).toEqual([])
+  })
+
+  it('paves the missing road ends in both directions and clears each entrance only after its own seal opens', () => {
+    const openWalks = [
+      [[-26, -22], [8, -22]], // Library east entrance to the northern walk
+      [[0, -6], [0, -22], [10, -22]], // Great Hall north entrance
+      [[0, 2], [0, 22], [2, 22], [2, 24]], // Great Hall to the pitch
+      [[-32, 0], [-32, 14], [-25, 14], [-25, 22]], // Dungeons to the hut yard
+    ]
+    const entrances = [
+      { seal: 'struct-forbidden-gate', path: [[9, -22], [24, -22]] },
+      { seal: 'struct-trapdoor-seal', path: [[24, -22], [24, 2]] },
+      { seal: 'struct-flame-barrier', path: [[24, 2], [49, 2]] },
+    ]
+    const points = (path: number[][]) => path.map(([x, z], index) => ({ id: String(index), x, z, y: .4 }))
+    const check = (walk: ReturnType<typeof createSceneRouteValidator>, path: number[][]) => {
+      for (const direction of [path, [...path].reverse()]) {
+        const report = walk(points(direction), { width: 2, height: 6.5 })
+        expect(report.failure).toBeUndefined()
+        expect(report.maxStepStuds).toBe(0)
+        expect(report.minHeadroomStuds).toBeGreaterThanOrEqual(6.8)
+      }
+    }
+    let remaining = plan.bricks
+    let walk = createSceneRouteValidator(remaining)
+    for (const path of openWalks) check(walk, path)
+    for (const { seal, path } of entrances) {
+      const locked = new Set(plan.structures!.find(s => s.id === seal)!.brickIds)
+      expect(locked.has(walk(points(path)).failure?.brickId ?? ''), seal).toBe(true)
+      remaining = remaining.filter(b => !locked.has(b.id))
+      walk = createSceneRouteValidator(remaining)
+      check(walk, path)
+    }
+  })
+
+  it('walks the four-stud hut entrance both ways at hero and keeper scale, without jumping', () => {
+    const collider = createThirdPersonCollider(plan.bricks)
+    const { world } = createHarryPotterScenario()
+    for (const id of [HP_ENTITY_IDS.harry, HP_ENTITY_IDS.hagrid]) {
+      const actor = world.entities.find(e => e.id === id)!
+      const visual = worldEntityDefinitionById.get(actor.definitionId)!.visual
+      const height = visual.heightStuds * (actor.visualScale ?? 1)
+      const outside = { id: 'yard', x: -21, z: 24, y: 0.4 }
+      const inside = { id: 'hut', x: -21, z: 29, y: 0.4 }
+      for (const [from, to] of [[outside, inside], [inside, outside]]) {
+        const report = validateSceneRoute(plan.bricks, [from, to], { width: 4, height })
+        expect(report.failure).toBeUndefined()
+        expect(report.minHeadroomStuds).toBeGreaterThanOrEqual(7.2)
+        const move = {
+          forward: true, backward: false, left: false, right: false, sprint: false, jump: false,
+          cameraForwardX: 0, cameraForwardZ: Math.sign(to.z - from.z),
+        }
+        let state = { x: from.x, z: from.z, y: from.y, vy: 0, grounded: true, moving: false, rotationRadians: 0 }
+        for (let tick = 0; tick < 8 * Math.abs(to.z - from.z); tick++) {
+          state = stepThirdPersonPhysics(state, move, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), height)
+        }
+        expect(state, id).toMatchObject({ x: to.x, z: to.z, y: to.y, grounded: true })
+      }
+    }
+  })
+
+  it('lifts only the cottage gable inside, not at the yard, forest or retreat anchors', () => {
+    const hut = plan.structures!.find(s => s.id === 'struct-hagrid-hut')!
+    const roof = plan.bricks.filter(b => hut.roofBrickIds?.includes(b.id))
+    expect(createBuildGraph(roof).components).toHaveLength(1)
+    expect(roof.every(b => hut.brickIds.includes(b.id) && b.pose.yStud >= 8.8)).toBe(true)
+    const { world } = createHarryPotterScenario()
+    const hero = world.entities.find(e => e.id === HP_ENTITY_IDS.harry)!
+    const hiddenAt = (p: { x: number; z: number }, thirdPerson = false) => getAutoHiddenRoofBrickIds(
+      plan.structures, plan.bricks,
+      { ...world, entities: [{ ...hero, transform: { ...hero.transform, ...p, y: 0.4 } }] },
+      thirdPerson ? hero.id : undefined,
+    )
+    const inside = { x: -21, z: 29 }
+    expect(hiddenAt(inside)).toEqual(hut.roofBrickIds)
+    expect(hiddenAt(inside, true)).toEqual([])
+    for (const p of [HP_WAYPOINTS.hagridYard, HP_WAYPOINTS.hagridRetreat, HP_WAYPOINTS.norbertPatch,
+      HP_WAYPOINTS.forestClearing, { x: -21, z: 24 }]) {
+      expect(hiddenAt(p)).toEqual([])
     }
   })
 

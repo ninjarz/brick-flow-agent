@@ -34,6 +34,7 @@ import type {
   WorldScenarioRuntime,
 } from '../types/world'
 import type { WorldScenarioValidationIssue } from '../lib/worldScenarioValidation'
+import { scenarioCampaignLabels } from '../lib/worldScenarioAuthoringOptions'
 import {
   addGraphNode,
   canConnectGraph,
@@ -57,12 +58,10 @@ import {
   computeScenarioSwimlanes,
   countCrossLinksByNode,
   extractCrossScenarioLinks,
-  filterCrossScenarioLinks,
   findSwimlaneAtPoint,
   toLaneLocalPoint,
   type CanvasPoint,
   type ComputedSwimlane,
-  type CrossLinksDisplayMode,
 } from '../lib/worldScenarioCanvasLayout'
 import { graphNodeRowTexts, graphTokenStatusText, type GraphTextContext } from '../lib/worldScenarioGraphText'
 
@@ -201,8 +200,7 @@ export const WorldScenarioGraphEditor = ({
   const [zoom, setZoom] = useState(0.85)
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set())
-  const [crossLinksMode, setCrossLinksMode] = useState<CrossLinksDisplayMode>('focus')
-  const [hoveredTarget, setHoveredTarget] = useState<{ scenarioId: string; nodeId?: string } | null>(null)
+  const [showCrossLinks, setShowCrossLinks] = useState(false)
   const [selectedEdge, setSelectedEdge] = useState<{ scenarioId: string; edgeId: string } | null>(null)
   const [draftLanePositions, setDraftLanePositions] = useState<Record<string, CanvasPoint> | null>(null)
   const [draftNodePositions, setDraftNodePositions] = useState<{ scenarioId: string; positions: Record<string, CanvasPoint> } | null>(null)
@@ -289,17 +287,6 @@ export const WorldScenarioGraphEditor = ({
 
   const allCrossLinks = useMemo(() => extractCrossScenarioLinks(scenarios, zh), [scenarios, zh])
   const crossLinkCountByNodeKey = useMemo(() => countCrossLinksByNode(allCrossLinks), [allCrossLinks])
-  const activeCrossFocus = useMemo(() => {
-    if (hoveredTarget) return hoveredTarget
-    if (selectedScenarioId && selectedNodeId) return { scenarioId: selectedScenarioId, nodeId: selectedNodeId }
-    if (selectedScenarioId) return { scenarioId: selectedScenarioId }
-    return {}
-  }, [hoveredTarget, selectedNodeId, selectedScenarioId])
-  const visibleCrossLinks = useMemo(
-    () => filterCrossScenarioLinks(allCrossLinks, crossLinksMode, activeCrossFocus),
-    [activeCrossFocus, allCrossLinks, crossLinksMode],
-  )
-
   const portPoint = useCallback((lane: ComputedSwimlane, nodeId: string, port: string): CanvasPoint | undefined => {
     const position = lane.globalPositions[nodeId]
     const size = geometryByKey.get(`${lane.scenario.id}::${nodeId}`)
@@ -352,6 +339,7 @@ export const WorldScenarioGraphEditor = ({
   }, [geometryByKey, inputPoint, layout.lanes, nodeByKey, portPoint])
 
   const renderedCrossLinks = useMemo(() => {
+    if (!showCrossLinks) return []
     const resolveRect = (scenarioId: string, nodeId?: string) => {
       const lane = layout.laneById.get(scenarioId)
       if (!lane) return undefined
@@ -362,13 +350,13 @@ export const WorldScenarioGraphEditor = ({
       }
       return { x: lane.x + 28, y: lane.y + 4, width: Math.min(280, lane.width - 56), height: lane.height - 8 }
     }
-    return visibleCrossLinks.flatMap((link, index) => {
+    return allCrossLinks.flatMap((link, index) => {
       const src = resolveRect(link.fromScenarioId, link.fromNodeId)
       const dst = resolveRect(link.toScenarioId, link.toNodeId)
       if (!src || !dst) return []
       return [{ link, ...crossLinkPath(src, dst, index) }]
     })
-  }, [geometryByKey, layout.laneById, visibleCrossLinks])
+  }, [allCrossLinks, geometryByKey, layout.laneById, showCrossLinks])
 
   const clientToCanvas = useCallback((clientX: number, clientY: number): CanvasPoint => {
     const rect = canvasRef.current?.getBoundingClientRect()
@@ -770,16 +758,16 @@ export const WorldScenarioGraphEditor = ({
 
   // Group outline items by campaignId if any storyline defines one.
   const outlineSections = useMemo(() => {
-    const hasCampaign = scenarios.some((item) => Boolean(item.campaignId))
-    if (!hasCampaign) return [{ key: 'all', title: '', lanes: layout.lanes }]
+    const labels = scenarioCampaignLabels(scenarios, zh)
+    if (!labels.size) return [{ key: 'all', title: '', lanes: layout.lanes }]
     const groups = new Map<string, ComputedSwimlane[]>()
     for (const lane of layout.lanes) {
-      const key = lane.scenario.campaignId || '__standalone__'
+      const key = lane.scenario.campaignId || ''
       groups.set(key, [...(groups.get(key) ?? []), lane])
     }
     return [...groups.entries()].map(([key, lanes]) => ({
       key,
-      title: key === '__standalone__' ? (zh ? '独立剧情线' : 'Standalone') : key,
+      title: labels.get(key) ?? (zh ? '独立剧情线' : 'Standalone'),
       lanes,
     }))
   }, [layout.lanes, scenarios, zh])
@@ -813,21 +801,20 @@ export const WorldScenarioGraphEditor = ({
 
           <div className="scenario-flow-primary-actions">
             {scenarios.length > 1 && (
-              <div className="scenario-xlink-segment" role="group" aria-label={zh ? '跨线依赖显示' : 'Cross-line links'}>
-                <span className="scenario-xlink-label" title={zh ? `共检测到 ${allCrossLinks.length} 条跨剧情线依赖` : `${allCrossLinks.length} cross-storyline dependencies`}>
-                  <Link2 size={12} />{zh ? '跨线' : 'Links'}{allCrossLinks.length > 0 ? ` (${allCrossLinks.length})` : ''}
+              <button
+                type="button"
+                className="scenario-xlink-toggle"
+                role="switch"
+                aria-label={zh ? '跨线依赖显示' : 'Cross-line links'}
+                aria-checked={showCrossLinks}
+                onClick={() => setShowCrossLinks(current => !current)}
+              >
+                <Link2 size={12} aria-hidden="true" />
+                {zh ? '跨线' : 'Links'}{allCrossLinks.length > 0 ? ` (${allCrossLinks.length})` : ''}
+                <span className="scenario-xlink-state" aria-hidden="true">
+                  {showCrossLinks ? (zh ? '开' : 'On') : (zh ? '关' : 'Off')}
                 </span>
-                {(['off', 'focus', 'all'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    className={crossLinksMode === mode ? 'active' : ''}
-                    onClick={() => setCrossLinksMode(mode)}
-                  >
-                    {mode === 'off' ? (zh ? '关' : 'Off') : mode === 'focus' ? (zh ? '聚焦' : 'Focus') : (zh ? '全部' : 'All')}
-                  </button>
-                ))}
-              </div>
+              </button>
             )}
             <button
               type="button"
@@ -868,7 +855,7 @@ export const WorldScenarioGraphEditor = ({
                 )}
                 {outlineSections.map((section) => (
                   <div key={section.key} className="scenario-outline-group">
-                    {section.title && <small className="scenario-outline-group-title">{section.title}</small>}
+                    {section.title && <small className="scenario-outline-group-title" title={section.title}>{section.title}</small>}
                     {section.lanes.map((lane) => {
                       const item = lane.scenario
                       const issues = issuesByScenarioId[item.id] ?? []
@@ -879,8 +866,6 @@ export const WorldScenarioGraphEditor = ({
                         <div
                           key={item.id}
                           className={`scenario-outline-item accent-${lane.accent}${selected ? ' selected' : ''}${item.enabled === false ? ' paused' : ''}${lane.collapsed ? ' collapsed' : ''}`}
-                          onMouseEnter={() => setHoveredTarget({ scenarioId: item.id })}
-                          onMouseLeave={() => setHoveredTarget(null)}
                         >
                           <button
                             type="button"
@@ -988,8 +973,6 @@ export const WorldScenarioGraphEditor = ({
                       className={`scenario-swimlane accent-${lane.accent}${selected ? ' selected' : ''}${item.enabled === false ? ' paused' : ''}${lane.collapsed ? ' collapsed' : ''}${lane.hasCustomPosition ? ' custom-pos' : ''}`}
                       style={{ left: lane.x, top: lane.y, width: lane.width, height: lane.height }}
                       aria-label={item.title}
-                      onMouseEnter={() => setHoveredTarget((current) => current?.nodeId ? current : { scenarioId: item.id })}
-                      onMouseLeave={() => setHoveredTarget((current) => current?.scenarioId === item.id && !current.nodeId ? null : current)}
                     >
                       <header className="scenario-swimlane-header" onPointerDown={startLaneDrag(lane)}>
                         <div className="scenario-swimlane-header-sticky">
@@ -1321,7 +1304,6 @@ export const WorldScenarioGraphEditor = ({
                         connectedPorts={new Set(item.graph.edges.filter((edge) => edge.from.nodeId === node.id).map((edge) => edge.from.port))}
                         onPointerDown={startNodeDrag(lane, node.id)}
                         onStartConnect={(port) => startConnect(lane, { nodeId: node.id, port })}
-                        onHover={(entering) => setHoveredTarget(entering ? { scenarioId: item.id, nodeId: node.id } : null)}
                       />
                     )
                   })
@@ -1409,7 +1391,6 @@ const GraphNodeCard = ({
   connectedPorts,
   onPointerDown,
   onStartConnect,
-  onHover,
 }: {
   scenarioId: string
   node: WorldScenarioGraphNode
@@ -1428,7 +1409,6 @@ const GraphNodeCard = ({
   connectedPorts: Set<string>
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   onStartConnect: (port: string) => (event: ReactPointerEvent<HTMLButtonElement>) => void
-  onHover: (entering: boolean) => void
 }) => {
   const size = graphNodeGeometry(node)
   const hasError = issues.some((issue) => issue.severity === 'error')
@@ -1449,8 +1429,6 @@ const GraphNodeCard = ({
       data-node-id={node.id}
       style={{ left: position.x, top: position.y, width: size.width, height: size.height }}
       onPointerDown={onPointerDown}
-      onMouseEnter={() => onHover(true)}
-      onMouseLeave={() => onHover(false)}
     >
       {node.kind !== 'start' && <span className={`scenario-graph-input${dropTarget && canDrop ? ' active' : ''}`} style={{ top: size.inputY }} />}
       <header>

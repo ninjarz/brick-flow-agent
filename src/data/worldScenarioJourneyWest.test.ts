@@ -7,7 +7,7 @@ import { createWorldObstacleIndex, getWorldGroundBounds, queryWorldObstacleBound
 import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
 import { parseStoredWorldState } from '../lib/worldEntity'
 import { getWorldStoryDelay, getWorldStoryEnding } from '../lib/worldStoryActions'
-import { parseStoredScenarioAreas, remapScenarioAreas } from '../lib/worldScenarioExtensions'
+import { parseStoredScenarioAreas, parseStoredScenarioExtensionAction, remapScenarioAreas } from '../lib/worldScenarioExtensions'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
@@ -247,6 +247,22 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     }
   })
 
+  it('preserves the bilingual disguise and reveal action through graph serialization', () => {
+    for (const [locale, alias, revealed] of [
+      ['zh-CN', '寻亲老翁', '白骨夫人'], ['en-US', 'Old Man Looking for His Family', 'Lady White Bone'],
+    ] as const) {
+      const { world, scenario } = createJourneyWestScenario(locale)
+      expect(world.entities.find(e => e.id === JOURNEY_WEST_ENTITY_IDS.boneDemon)?.name).toBe(alias)
+      expect(world.entities.find(e => e.id === JOURNEY_WEST_ENTITY_IDS.boneDemon)?.description).not.toContain(revealed)
+      const node = scenario?.graph.nodes.find(n => n.id === 'xy-m5-transform-1')
+      expect(node?.kind).toBe('action')
+      if (node?.kind !== 'action') throw new Error('Missing reveal action')
+      const restored = parseStoredScenarioExtensionAction(JSON.parse(JSON.stringify(node.action)))
+      expect(restored).toEqual(node.action)
+      expect(restored).toMatchObject({ identity: { name: revealed } })
+    }
+  })
+
   it('connects the lotus bridge to both side buildings and the orchard loop in both directions', () => {
     const inspect = createSceneRouteValidator(plan.bricks)
     const route = JOURNEY_WEST_EXPANDED_ROUTE
@@ -254,7 +270,7 @@ describe('Journey to the West deterministic LEGO map builder', () => {
     const paths = [
       route,
       [cross, { id: 'sutra-hall', x: 84, z: -54 }],
-      [cross, { id: 'tea-pavilion', x: 110, z: -35 }],
+      [cross, { id: 'pine-path', x: 112, z: -35 }, { id: 'tea-pavilion', x: 126, z: -35 }],
       [{ id: 'orchard', x: 84, z: 0 }, { id: 'south', x: 84, z: 15 }, { id: 'brook', x: 58, z: 15 }, { id: 'return', x: 58, z: 0 }],
     ]
     for (const path of paths) {
@@ -445,6 +461,17 @@ const advanceStory = (
   return current
 }
 
+// These routes feed authored signals directly. Supply matching positions for
+// the wait's new spatial prerequisites; real navigation is tested separately.
+const withPartyAtRidge = (world: WorldState): WorldState => ({
+  ...world,
+  entities: world.entities.map(entity => {
+    if (entity.id !== E.tang && entity.id !== E.wukong) return entity
+    return { ...entity, areaIds: ['xy-area-baihu-ridge'], transform: {
+      ...entity.transform, x: entity.id === E.tang ? 38 : 40, y: 0.4, z: 0,
+    } }
+  }),
+})
 const ev = (id: string, timeSeconds: number, type: WorldEvent['type'], actorId: string, targetId?: string, extra: Partial<WorldEvent> = {}): WorldEvent => ({
   id, timeSeconds, type, actorId, ...(targetId ? { targetId } : {}), ...extra,
 })
@@ -543,7 +570,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     expect(w.parties.some((p) => p.leaderId === E.wukong && p.members.length === 5)).toBe(true)
 
     // m2: Tang enters Baihu Ridge
-    w = advanceStory(w, plan, tick(), ev('e-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
+    w = advanceStory(withPartyAtRidge(w), plan, tick(), ev('e-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
     expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.maiden)).toBe(false)
 
     // m3 & m4: expose maiden & old woman (trust intact!)
@@ -552,9 +579,18 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = advanceStory(w, plan, tick(), ev('e-m4', tick(), 'interaction', E.wukong, E.oldwoman))
     w = advanceStory(w, plan, tick(5))
 
+    // The active interaction and nameplate still see the disguised profile before the reveal.
+    expect(w.entities.find((e) => e.id === E.boneDemon)).toMatchObject({
+      definitionId: 'disguise-villager', name: '寻亲老翁',
+    })
+    w = parseStoredWorldState(w, w.planId)!
+    expect(w.entities.find((e) => e.id === E.boneDemon)?.name).toBe('寻亲老翁')
+
     // m5: expose old man -> transforms to bone-demon; m6: defeat bone-demon -> trust branch (NOT banished)
     w = advanceStory(w, plan, tick(), ev('e-m5', tick(), 'interaction', E.wukong, E.boneDemon))
-    expect(w.entities.find((e) => e.id === E.boneDemon)?.definitionId).toBe('bone-demon')
+    expect(w.entities.find((e) => e.id === E.boneDemon)).toMatchObject({ definitionId: 'bone-demon', name: '白骨夫人' })
+    w = parseStoredWorldState(w, w.planId)!
+    expect(w.entities.find((e) => e.id === E.boneDemon)?.name).toBe('白骨夫人')
     w = advanceStory(w, plan, tick(), ev('e-m6', tick(), 'defeated', E.wukong, E.boneDemon))
     expect(w.entities.find((e) => e.id === E.wukong)?.controller).toBe('player')
     expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-banishment-letter')).toBeFalsy()
@@ -578,8 +614,11 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = advanceStory(w, plan, tick(), ev('e-s42', tick(), 'interaction', E.wukong, E.lingji))
     w = advanceStory(w, plan, tick(3))
     expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-false-fan')).toBe(true)
-    // suppressAreaEvents on m9 return teleport must ensure m9 ran exactly once
+    // The return from Mount Meru is the only teleport; the fan exchange takes place at the gate.
     expect(w.scenarios.find((s) => s.id === 'xy-main-journey')?.graphState?.nodeRunCounts['xy-m9']).toBe(1)
+    const atGate = w.entities.find((e) => e.id === E.wukong)!
+    expect(atGate.areaIds).toContain('xy-area-banana-gate-front')
+    expect(w.teleportCue?.to).toMatchObject({ x: atGate.transform.x, z: atGate.transform.z })
 
     // m10: Wukong enters fire-front -> false fan revoked, seek-bull & red-boy-story granted
     w = advanceStory(w, plan, tick(), ev('e-m10', tick(), 'area-enter', E.wukong, 'xy-area-fire-front'))
@@ -596,7 +635,13 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-bull-away')).toBe(true)
 
     // m11: Wukong enters banana-gate-front -> gets true fan -> 2s reverts to monkey-king
+    const beforeHandoff = w.entities.find((e) => e.id === E.wukong)!.transform
+    const cueBeforeHandoff = w.teleportCue
     w = advanceStory(w, plan, tick(), ev('e-m11', tick(), 'area-enter', E.wukong, 'xy-area-banana-gate-front'))
+    expect(w.entities.find((e) => e.id === E.wukong)?.transform).toMatchObject({
+      x: beforeHandoff.x, y: beforeHandoff.y, z: beforeHandoff.z,
+    })
+    expect(w.teleportCue).toBe(cueBeforeHandoff)
     w = advanceStory(w, plan, tick(3))
     expect(w.entities.find((e) => e.id === E.wukong)?.definitionId).toBe('monkey-king')
     expect(w.scenarios.find((s) => s.id === 'xy-main-journey')?.graphState?.nodeRunCounts['xy-m11']).toBe(1)
@@ -627,7 +672,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
 
     // m1 -> m2 -> m3 strike (Bajie kill-steal still triggers!) -> m4 reveal -> m5 -> m6 banish
     w = advanceStory(w, plan, tick(), ev('s-m1', tick(), 'interaction', E.wukong, E.tang))
-    w = advanceStory(w, plan, tick(), ev('s-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
+    w = advanceStory(withPartyAtRidge(w), plan, tick(), ev('s-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
     w = advanceStory(w, plan, tick(), ev('s-m3', tick(), 'defeated', E.bajie, E.maiden))
     w = advanceStory(w, plan, tick(5))
     w = advanceStory(w, plan, tick(), ev('s-m4', tick(), 'interaction', E.wukong, E.oldwoman))
@@ -678,7 +723,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
 
     // Classic novel path: strike both maiden and oldwoman -> banished
     w = advanceStory(w, plan, tick(), ev('u-m1', tick(), 'interaction', E.wukong, E.tang))
-    w = advanceStory(w, plan, tick(), ev('u-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
+    w = advanceStory(withPartyAtRidge(w), plan, tick(), ev('u-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
     w = advanceStory(w, plan, tick(), ev('u-m3', tick(), 'defeated', E.wukong, E.maiden))
     w = advanceStory(w, plan, tick(5))
     w = advanceStory(w, plan, tick(), ev('u-m4', tick(), 'defeated', E.wukong, E.oldwoman))

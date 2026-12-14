@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { type InstancedMesh, Raycaster, ShaderLib, Vector3 } from 'three'
 import { getBrickBounds, makeBrick } from './planUtils'
-import { buildSceneMeadow, type SceneMeadowProps } from './sceneMeadow'
+import { buildSceneMeadow, isMeadowCloseView, type SceneMeadowProps } from './sceneMeadow'
 import { getSceneGridFade } from './sceneGridFade'
 
 const fade = getSceneGridFade({ minX: -15, maxX: 15, minZ: -15, maxZ: 15 })
@@ -42,6 +42,16 @@ describe('static meadow dressing', () => {
     expect(shader.uniforms.uMeadowShadeMap).toBe(meadowShadows.uMeadowShadeMap)
     meadowShadows.uMeadowShadeActive.value = 1
     expect(shader.uniforms.uMeadowShadeActive.value).toBe(1)
+  })
+
+  it('rejects the near density tail in distant views with a hysteresis band', () => {
+    expect([53, 56, 65, 66].map(distance => isMeadowCloseView(distance, false))).toEqual([true, false, false, false])
+    expect([53, 56, 65, 66].map(distance => isMeadowCloseView(distance, true))).toEqual([true, true, true, false])
+    const material = lawn().grass.material
+    const shader = { ...ShaderLib.basic, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0]
+    material.onBeforeCompile(shader, {} as Parameters<typeof material.onBeforeCompile>[1])
+    expect(shader.vertexShader).toContain('smoothstep(.85, 2.35, bladePixels)')
+    expect(shader.uniforms.uMeadowViewportHeight).toBeDefined()
   })
 
   it('uses genuinely upright, multidirectional blades and flowers without intercepting picking or shadow passes', () => {
@@ -144,6 +154,13 @@ describe('static meadow dressing', () => {
     expect(grass.instanceMatrix).toBe(matrix)
     expect(matrix.updateRanges[0].start).toBe(original.length * 16)
     expect(flowers.count).toBe(flowerCount)
+    const beforeOverview = matrix.version
+    expect(focus!(4, 0, false)).toBe(true)
+    expect(roots(grass)).toEqual(original)
+    expect(focus!(20, 14, false)).toBe(false)
+    expect(matrix.version).toBe(beforeOverview)
+    expect(focus!(4, 0, true)).toBe(true)
+    expect(grass.count).toBeGreaterThan(original.length)
     focus!(500, 500)
     expect(roots(grass)).toEqual(original)
   })

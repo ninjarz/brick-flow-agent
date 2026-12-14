@@ -33,6 +33,22 @@ describe('workspace transactions', () => {
     expect(session.getHistory().past).toHaveLength(0)
   })
 
+  it('keeps undo and redo branches for user edits only', () => {
+    const session = createWorkspaceSession(initial())
+    expect(session.undo()).toBe(false)
+    expect(session.redo()).toBe(false)
+    session.setPlan(current => ({ ...current, title: 'First edit' }))
+    session.setPlan(current => ({ ...current, title: 'Second edit' }))
+    expect(session.undo()).toBe(true)
+    const history = session.getHistory()
+    session.setWorld(current => ({ ...current, elapsedSeconds: 2 }))
+    expect(session.getHistory()).toBe(history)
+    session.setPlan(current => ({ ...current, title: 'Different edit' }))
+    expect(session.redo()).toBe(false)
+    session.undo()
+    expect(session.getSnapshot().plan.title).toBe('First edit')
+  })
+
   it('records explicit NPC edits without adding simulation ticks to history', () => {
     const a = initial()
     const session = createWorkspaceSession(a)

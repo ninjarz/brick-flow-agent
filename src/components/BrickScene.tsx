@@ -26,6 +26,7 @@ import { useSceneCallbacks } from './scene/useSceneCallbacks'
 import { getEditorSupport, getEditorStability, backgroundAnalysisThreshold } from '../lib/editorAnalysisClient'
 import { SceneGround } from './scene/SceneGround'
 import { SceneMeadow } from './scene/SceneMeadow'
+import { SceneTeleportCue } from './scene/SceneTeleportCue'
 import type { MeadowProjectedShade, SceneGroundMode } from '../lib/sceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
 import { BrickLighting, useBrickLighting } from './scene/useBrickLighting'
@@ -68,7 +69,7 @@ import {
   createSlope45Geometry,
 } from '../lib/slopeGeometries'
 import type { BrickDefinition, BrickPose, BrickStructure, PlacedBrick } from '../types/bricks'
-import type { WorldEntity, WorldEvent, WorldScenarioDialogueLine } from '../types/world'
+import type { WorldEntity, WorldEvent, WorldScenarioDialogueLine, WorldTeleportCue } from '../types/world'
 
 export type BrickSceneViewMode = 'border' | 'borderless' | 'xray' | 'voxel'
 
@@ -118,6 +119,7 @@ export type BrickSceneProps = {
   worldEntities?: WorldEntity[]
   worldStructures?: BrickStructure[]
   worldEvents?: WorldEvent[]
+  worldTeleportCue?: WorldTeleportCue
   worldElapsedSeconds?: number
   worldPaused?: boolean
   hiddenBrickIds?: string[]
@@ -125,6 +127,7 @@ export type BrickSceneProps = {
   showHiddenObjects?: boolean
   showWorldSpeechBubbles?: boolean
   showWorldNameplates?: boolean
+  forceWorldNameplates?: boolean
   worldEntityPlacementPreview?: WorldEntity | WorldEntity[]
   selectedWorldEntityId?: string
   actorViewportVisibility?: MutableRefObject<ActorViewportVisibility | undefined>
@@ -2565,6 +2568,7 @@ export const BrickScene = ({
   transformsByBrickId,
   worldEntities = emptySceneEntities,
   worldEvents = emptySceneEvents,
+  worldTeleportCue,
   worldElapsedSeconds = 0,
   worldPaused = false,
   hiddenBrickIds = emptySceneIds,
@@ -2572,6 +2576,7 @@ export const BrickScene = ({
   showHiddenObjects = false,
   showWorldSpeechBubbles = true,
   showWorldNameplates = true,
+  forceWorldNameplates = false,
   worldEntityPlacementPreview,
   selectedWorldEntityId,
   actorViewportVisibility,
@@ -3149,6 +3154,7 @@ export const BrickScene = ({
             onCancelPlacement={sceneCallbacks.onCancelPlacement}
           />
         )}
+        <SceneTeleportCue cue={worldTeleportCue} elapsedSeconds={worldElapsedSeconds} />
         <WorldEntityScene
           entities={worldEntities}
           events={worldEvents}
@@ -3163,6 +3169,7 @@ export const BrickScene = ({
           showSpeechBubbles={showWorldSpeechBubbles}
           storyDialogueLine={storyDialogueLine}
           showNameplates={showWorldNameplates}
+          forceNameplates={forceWorldNameplates}
           renderScale={battleRenderScale}
           cullOffscreenModels={worldEntities.length >= crowdedBattleEntityThreshold && !enableRealtimeShadows}
           onSelect={sceneCallbacks.onSelectWorldEntity}
@@ -3220,6 +3227,7 @@ export const BrickScene = ({
       <BattleFocusCamera key={cameraFrameRequestKey} focus={placementActive || controlledWorldEntityId ? undefined : battleFocus}
         onInterrupt={onBattleFocusInterrupt} onSettled={onBattleFocusSettled} />
       {storyFollowEnabled && <StoryFollowCamera key={`story:${cameraFrameRequestKey}`} enabled
+        clearSegment={storyOcclusionTest} dialogueLane={storyCameraCue?.dialogueLane}
         blocked={Boolean(battleFocus)} actors={storyActors} leadId={storyCameraCue?.leadId}
         dialogue={storyCameraCue?.conversation} dialogueLift={storyDockVisible ? .14 : .06}
         followLift={storyDockVisible ? .11 : 0} onShotChanged={setStoryShot} />}

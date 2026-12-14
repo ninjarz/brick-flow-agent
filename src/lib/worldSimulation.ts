@@ -2691,6 +2691,14 @@ const stepWorldSimulationCore = (
   for (const impact of dueImpacts) {
     const actorIndex = targetLookup.entityIndexById.get(impact.actorId)
     if (actorIndex === undefined) continue
+    if (impact.projectileKind === 'stone') {
+      events.push({
+        ...makeEvent(timeSeconds, 'projectile-impact', impact.actorId, impact.target.id, undefined, {
+          projectileKind: 'stone', impactPoint: impact.impactPoint,
+        }),
+        id: `stone-impact:${impact.id}`,
+      })
+    }
     const actorDef = worldEntityDefinitionById.get(entities[actorIndex].definitionId)
     const impactEffects = actorDef?.combat.alternateAttack?.projectileKind === impact.projectileKind
       ? actorDef.combat.alternateAttack.effects

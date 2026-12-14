@@ -246,6 +246,8 @@ const ScenarioActionFields = ({ action, onChange, context }: {
           <option value="full">{zh ? '满血' : 'Full health'}</option>
           <option value="keep-value">{zh ? '保持血量数值' : 'Keep value'}</option>
         </select>
+        <input value={action.identity?.name ?? ''} aria-label={zh ? '变身后名称' : 'Name after transformation'} placeholder={zh ? '变身后名称（可选）' : 'Name after transformation (optional)'} maxLength={120} onChange={(event) => onChange({ ...action, identity: { ...action.identity, name: event.target.value || undefined } })} />
+        <input value={action.identity?.description ?? ''} aria-label={zh ? '变身后简介' : 'Description after transformation'} placeholder={zh ? '变身后简介（可选）' : 'Description after transformation (optional)'} maxLength={500} onChange={(event) => onChange({ ...action, identity: { ...action.identity, description: event.target.value || undefined } })} />
       </>
     case 'set-health':
       return <>
@@ -336,6 +338,7 @@ const extensionActionTypes: WorldScenarioAction['type'][] = ['teleport', 'adjust
 
 const ExtensionConditionOptions = ({ zh }: { zh: boolean }) => <>{([
   ['in-area', zh ? '在区域内' : 'In area'],
+  ['near-entity', zh ? '两角色距离' : 'Distance between characters'],
   ['relationship', zh ? '关系数值' : 'Relationship'],
   ['stage-status', zh ? '节点进度' : 'Stage progress'],
   ['party-size', zh ? '队伍人数' : 'Party size'],
@@ -357,6 +360,15 @@ const ExtensionConditionFields = ({ condition, onChange, context, currentScenari
       return <>
         <EntitySelect value={condition.entityId} entities={entities} onChange={(entityId) => onChange({ ...condition, entityId })} />
         <AreaSelect value={condition.areaId} areas={areas} zh={zh} onChange={(areaId) => onChange({ ...condition, areaId })} />
+      </>
+    case 'near-entity':
+      return <>
+        <EntitySelect value={condition.entityId} entities={entities} label={zh ? '角色' : 'Character'} onChange={(entityId) => onChange({ ...condition, entityId })} />
+        <EntitySelect value={condition.targetId} entities={entities} label={zh ? '另一角色' : 'Other character'} onChange={(targetId) => onChange({ ...condition, targetId })} />
+        <label>{zh ? '距离不超过（格）' : 'Within (studs)'}
+          <input type="number" min="0.5" max="128" step="0.5" value={condition.maxDistanceStuds}
+            onChange={(event) => onChange({ ...condition, maxDistanceStuds: num(event.target.value, 0.5, 128, 8) })} />
+        </label>
       </>
     case 'relationship':
       return <>
@@ -602,6 +614,7 @@ const makeCondition = (
   if (type === 'scenario-outcome') return { type, scenarioId: '' }
   if (type === 'visibility') return { type, target: firstStructureId ? { kind: 'structure', id: firstStructureId } : { kind: 'entity', id: firstEntityId }, visible: true }
   if (type === 'in-area') return { type, entityId: firstEntityId, areaId: '' }
+  if (type === 'near-entity') return { type, entityId: firstEntityId, targetId: secondEntityId, maxDistanceStuds: 8 }
   if (type === 'relationship') return { type, fromId: firstEntityId, toId: secondEntityId || firstEntityId, metric: 'trust', comparison: 'gte', value: 30 }
   if (type === 'stage-status') return { type, scenarioId: '', stageId: '', status: 'completed' }
   if (type === 'party-size') return { type, leaderId: firstEntityId, comparison: 'gte', value: 2 }
@@ -616,11 +629,15 @@ export const ScenarioConditionEditor = ({
   group,
   context,
   currentScenarioId,
+  summaryLabel,
+  hint,
   onChange,
 }: {
   group?: WorldScenarioConditionGroup
   context: ScenarioAuthoringContext
   currentScenarioId?: string
+  summaryLabel?: string
+  hint?: string
   onChange: (group: WorldScenarioConditionGroup | undefined) => void
 }) => {
   const { entities, structures, zh } = context
@@ -635,7 +652,8 @@ export const ScenarioConditionEditor = ({
   })
   return (
     <details className="scenario-condition-editor" open={conditions.length > 0}>
-      <summary>{zh ? `组合条件（${conditions.length}）` : `Combined conditions (${conditions.length})`}</summary>
+      <summary>{zh ? `${summaryLabel ?? '组合条件'}（${conditions.length}）` : `${summaryLabel ?? 'Combined conditions'} (${conditions.length})`}</summary>
+      {hint && <p className="scenario-graph-hint">{hint}</p>}
       <div className="scenario-condition-toolbar">
         <select value={group?.mode ?? 'all'} onChange={(event) => onChange({
           mode: event.target.value as 'all' | 'any',
@@ -749,19 +767,35 @@ export const ScenarioTriggerEditor = ({ trigger, onChange, context, currentScena
       </label>
     )}
     <ScenarioTriggerParams trigger={trigger} zh={zh} onChange={onChange} />
-    {trigger.eventType === 'interaction' && (
-      <label>{zh ? '最低好感（可选）' : 'Minimum affinity (optional)'}
-        <input type="number" min="-100" max="100" value={trigger.minimumAffinity ?? ''} placeholder={zh ? '不限制' : 'No limit'}
-          onChange={(event) => onChange({ ...trigger, minimumAffinity: event.target.value === '' ? undefined : num(event.target.value, -100, 100) })} />
-      </label>
-    )}
-    <ScenarioConditionEditor group={trigger.conditions} context={context} currentScenarioId={currentScenarioId} onChange={(conditions) => onChange({ ...trigger, conditions })} />
-    <ScenarioAlternativeTriggers
-      trigger={trigger}
-      context={context}
-      onChange={onChange}
-      renderConditions={(group, onGroupChange) => <ScenarioConditionEditor group={group} context={context} currentScenarioId={currentScenarioId} onChange={onGroupChange} />}
-    />
+    <details className="scenario-trigger-advanced" open={Boolean(
+      trigger.minimumAffinity !== undefined || trigger.conditions?.conditions.length
+      || trigger.readyWhen?.conditions.length || trigger.cancelWhen?.conditions.length || trigger.alternatives?.length,
+    )}>
+      <summary>{zh ? '高级条件与备选触发' : 'Advanced conditions and alternatives'}</summary>
+      <div className="scenario-inspector-detail-fields">
+        {trigger.eventType === 'interaction' && (
+          <label>{zh ? '最低好感（可选）' : 'Minimum affinity (optional)'}
+            <input type="number" min="-100" max="100" value={trigger.minimumAffinity ?? ''} placeholder={zh ? '不限制' : 'No limit'}
+              onChange={(event) => onChange({ ...trigger, minimumAffinity: event.target.value === '' ? undefined : num(event.target.value, -100, 100) })} />
+          </label>
+        )}
+        <ScenarioConditionEditor group={trigger.conditions} context={context} currentScenarioId={currentScenarioId} onChange={(conditions) => onChange({ ...trigger, conditions })} />
+        <ScenarioConditionEditor group={trigger.readyWhen} context={context} currentScenarioId={currentScenarioId}
+          summaryLabel={zh ? '触发后等待条件' : 'Wait after trigger'}
+          hint={zh ? '事件只记一次，条件满足前不走出口。' : 'Remember the event and only take this port once the conditions hold.'}
+          onChange={(readyWhen) => onChange({ ...trigger, readyWhen })} />
+        <ScenarioConditionEditor group={trigger.cancelWhen} context={context} currentScenarioId={currentScenarioId}
+          summaryLabel={zh ? '取消本次触发条件' : 'Cancel this trigger when'}
+          hint={zh ? '等待期间如果成立，就取消本次触发，重新等待事件。' : 'If true while waiting, discard this occurrence and wait for a new event.'}
+          onChange={(cancelWhen) => onChange({ ...trigger, cancelWhen })} />
+        <ScenarioAlternativeTriggers
+          trigger={trigger}
+          context={context}
+          onChange={onChange}
+          renderConditions={(group, onGroupChange) => <ScenarioConditionEditor group={group} context={context} currentScenarioId={currentScenarioId} onChange={onGroupChange} />}
+        />
+      </div>
+    </details>
   </>
 }
 
@@ -790,14 +824,14 @@ export const ScenarioDialogueLinesEditor = ({ lines, onChange, context, idPrefix
     {lines.map((line, index) => (
       <div className="scenario-dialogue-row" key={line.id}>
         <span>{index + 1}</span>
-        <EntitySelect value={line.speakerId} entities={entities} onChange={(speakerId) => patch(index, { ...line, speakerId })} />
-        <textarea rows={2} value={line.text} onChange={(event) => patch(index, { ...line, text: event.target.value })} />
-        <label><input type="number" min="0.5" max="30" step="0.5" value={line.durationSeconds} onChange={(event) => patch(index, { ...line, durationSeconds: num(event.target.value, 0.5, 30, 3) })} />{zh ? '秒' : 's'}</label>
+        <EntitySelect value={line.speakerId} entities={entities} label={zh ? `第 ${index + 1} 句说话角色` : `Line ${index + 1} speaker`} onChange={(speakerId) => patch(index, { ...line, speakerId })} />
+        <label><input aria-label={zh ? `第 ${index + 1} 句时长（秒）` : `Line ${index + 1} duration (seconds)`} type="number" min="0.5" max="30" step="0.5" value={line.durationSeconds} onChange={(event) => patch(index, { ...line, durationSeconds: num(event.target.value, 0.5, 30, 3) })} />{zh ? '秒' : 's'}</label>
         <div className="scenario-dialogue-row-tools">
           <button type="button" className="icon-button" title={zh ? '上移' : 'Move up'} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
           <button type="button" className="icon-button" title={zh ? '下移' : 'Move down'} disabled={index === lines.length - 1} onClick={() => move(index, 1)}>↓</button>
           <button type="button" className="icon-button" title={zh ? '删除台词' : 'Delete line'} onClick={() => onChange(lines.filter((_, itemIndex) => itemIndex !== index))}><Trash2 size={14} /></button>
         </div>
+        <textarea aria-label={zh ? `第 ${index + 1} 句台词` : `Line ${index + 1} text`} rows={2} value={line.text} onChange={(event) => patch(index, { ...line, text: event.target.value })} />
       </div>
     ))}
     <button type="button" disabled={!entities[0]} onClick={() => onChange([...lines, {

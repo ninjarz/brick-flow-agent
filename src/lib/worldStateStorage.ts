@@ -260,7 +260,7 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
 }
 
 const eventTypes = new Set<WorldState['events'][number]['type']>([
-  'attack', 'damage', 'miss', 'defeated', 'heal', 'revive', 'brick-hit', 'structure-hit', 'interaction', 'object-interaction', 'command-issued', 'command-complete',
+  'attack', 'projectile-impact', 'damage', 'miss', 'defeated', 'heal', 'revive', 'brick-hit', 'structure-hit', 'interaction', 'object-interaction', 'command-issued', 'command-complete',
   'area-enter', 'area-exit', 'health-threshold', 'stage-timer', 'downed',
 ])
 
@@ -271,6 +271,12 @@ const parseStoredTrigger = (value: Record<string, unknown>, allowAlternatives = 
   ...(typeof value.commandType === 'string' ? { commandType: value.commandType as WorldEntityCommand['type'] } : {}),
   ...(isFiniteNumber(value.minimumAffinity)
     ? { minimumAffinity: Math.max(-100, Math.min(100, value.minimumAffinity)) }
+    : {}),
+  ...(allowAlternatives && parseStoredScenarioConditions(value.readyWhen)
+    ? { readyWhen: parseStoredScenarioConditions(value.readyWhen) }
+    : {}),
+  ...(allowAlternatives && parseStoredScenarioConditions(value.cancelWhen)
+    ? { cancelWhen: parseStoredScenarioConditions(value.cancelWhen) }
     : {}),
   ...(parseStoredScenarioConditions(value.conditions)
     ? { conditions: parseStoredScenarioConditions(value.conditions) }
@@ -594,11 +600,19 @@ const parseStoredScenarioAction = (action: unknown): WorldScenarioAction[] => {
   return extension ? [{ ...extension, ...parseStoredScenarioActionTiming(action) }] : []
 }
 
-const parseStoredDialogueLines = (value: unknown): WorldScenarioDialogueLine[] | undefined => Array.isArray(value)
+const parseStoredDialogueLines = (value: unknown, entityIds: Set<string>): WorldScenarioDialogueLine[] | undefined => Array.isArray(value)
   ? value.flatMap((line) => {
       if (!isRecord(line) || typeof line.id !== 'string' || typeof line.speakerId !== 'string' ||
         typeof line.text !== 'string' || !line.text.trim() || !isFiniteNumber(line.durationSeconds)) return []
-      return [{ id: line.id.slice(0, 180), speakerId: line.speakerId.slice(0, 180), text: line.text.slice(0, 500), durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)) }]
+      const speakerId = line.speakerId.slice(0, 180)
+      const listenerId = typeof line.listenerId === 'string' ? line.listenerId.slice(0, 180) : undefined
+      return [{
+        id: line.id.slice(0, 180),
+        speakerId,
+        ...(listenerId && listenerId !== speakerId && entityIds.has(listenerId) ? { listenerId } : {}),
+        text: line.text.slice(0, 500),
+        durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)),
+      }]
     })
   : undefined
 
@@ -669,7 +683,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
       const [parsed] = parseStoredScenarioAction(action)
       return parsed ? [parsed] : []
     },
-    lines: parseStoredDialogueLines,
+    lines: (lines) => parseStoredDialogueLines(lines, entityIds),
     ai: (ai) => parseStoredAiConfig(ai, entityIds),
   }
   const scenarios: WorldState['scenarios'] = Array.isArray(value.scenarios)
@@ -831,6 +845,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
         autoOpenStoryDock: typeof value.settings.autoOpenStoryDock === 'boolean' ? value.settings.autoOpenStoryDock : false,
         gravityCollapseEnabled: typeof value.settings.gravityCollapseEnabled === 'boolean' ? value.settings.gravityCollapseEnabled : true,
         showSpeechBubbles: typeof value.settings.showSpeechBubbles === 'boolean' ? value.settings.showSpeechBubbles : true,
+        ...(typeof value.settings.showAllNameplates === 'boolean' ? { showAllNameplates: value.settings.showAllNameplates } : {}),
         showNameplates: typeof value.settings.showNameplates === 'boolean' ? value.settings.showNameplates : true,
         playerControlScope: parsedControlScope,
         controllableEntityIds: Array.isArray(value.settings.controllableEntityIds)

@@ -23,10 +23,12 @@ export const createWorkspaceSerializer = (
     const promptJson = stringify(prompt)
     const prefix = `{"schemaVersion":2,"savedAt":${savedAt},"prompt":${promptJson},"plan":`
     const middle = ',"world":'
-    const value: WorkspaceStorageValue = { schemaVersion: 2, savedAt, prompt, plan, world }
+    const storedWorld = world.teleportCue ? { ...world } : world
+    if (storedWorld !== world) delete storedWorld.teleportCue
+    const value: WorkspaceStorageValue = { schemaVersion: 2, savedAt, prompt, plan, world: storedWorld }
     const available = inlineLimit - prefix.length - cachedPlanJson.length - middle.length - 1
     if (available < 2) return { value, serialized: undefined }
-    const worldJson = stringify(world)
+    const worldJson = stringify(storedWorld)
     return {
       value,
       serialized: worldJson.length <= available

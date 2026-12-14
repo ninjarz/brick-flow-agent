@@ -4,6 +4,8 @@ import { dialogueLines } from './worldScenarioGraph'
 
 export type StoryCameraCue = {
   leadId?: string
+  /** The dialogue lane, including its scripted post-line countdown, if any. */
+  dialogueLane?: string
   conversation?: { key: string; actorIds: readonly string[] }
   /** Actual speakers, not limited by how far apart they are for camera composition. */
   dialogueActorIds?: readonly string[]
@@ -45,6 +47,9 @@ export function getStoryCameraCue(world: WorldState, previousLeadId?: string): S
     const state = scenario.graphState
     if (!state || state.ended || scenario.enabled === false || isWorldScenarioHalted(scenario)) continue
     for (const token of state.tokens) {
+      if (token.status === 'delay' && token.readyAtSeconds !== undefined && token.readyAtSeconds > world.elapsedSeconds) {
+        cue.dialogueLane ??= scenario.id
+      }
       if (token.status !== 'dialogue' || !token.dialogue) continue
       const node = scenario.graph.nodes.find(candidate => candidate.id === token.nodeId)
       if (node?.kind !== 'dialogue') continue
@@ -52,6 +57,8 @@ export function getStoryCameraCue(world: WorldState, previousLeadId?: string): S
       const actors = new Map(world.entities.filter(e => speakers.has(e.id) && live(e)).map(e => [e.id, e]))
       if (actors.size === 0) continue
       cue.dialogueActorIds = [...speakers].filter(id => actors.has(id))
+      // A one-person line is not a continuation of an earlier two-shot.
+      delete cue.dialogueLane
       const group: WorldEntity[] = []
       if (lead && actors.has(lead.id)) group.push(lead)
       for (const id of speakers) {
@@ -59,6 +66,7 @@ export function getStoryCameraCue(world: WorldState, previousLeadId?: string): S
         if (actor && actor !== lead && group.every(other => withinDialogueSpan(actor, other))) group.push(actor)
       }
       if (group.length >= 2) {
+        cue.dialogueLane = scenario.id
         cue.conversation = {
           key: JSON.stringify([scenario.id, node.id, token.id]),
           actorIds: group.map(actor => actor.id),

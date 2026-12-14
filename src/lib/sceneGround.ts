@@ -17,3 +17,20 @@ export type MeadowProjectedShade = {
   uMeadowShadeFrame: { value: Vector3 }
   uMeadowShadeActive: { value: number }
 }
+
+/** Integrate the visible stripe over its projected pixel instead of sampling
+ * a point. Filter each axis independently so grazing one axis does not make
+ * the other vanish. Fade periodic detail before it reaches two pixels/cell. */
+export const groundGridCoverageGLSL = `
+  float gridLine(vec2 coordinate, vec2 worldPerPixel, float spacing) {
+    vec2 scaled = coordinate / spacing;
+    vec2 footprint = max(worldPerPixel / spacing, vec2(0.0001));
+    vec2 distanceToLine = abs(fract(scaled - .5) - .5);
+    vec2 stripeHalfWidth = clamp(footprint * .44, vec2(.003), vec2(.16));
+    vec2 low = max(distanceToLine - footprint * .5, -stripeHalfWidth);
+    vec2 high = min(distanceToLine + footprint * .5, stripeHalfWidth);
+    vec2 coverage = clamp((high - low) / footprint, 0., 1.);
+    coverage *= 1. - smoothstep(vec2(.23), vec2(.5), footprint);
+    return 1. - (1. - coverage.x) * (1. - coverage.y);
+  }
+`

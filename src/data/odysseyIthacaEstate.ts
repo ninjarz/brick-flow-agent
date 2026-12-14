@@ -118,6 +118,25 @@ function stall(b: ArchitectureBuilder, x: number, z: number, canvas: BrickColor,
   b.place('plate-2x8', 'white', x, 9.6, z + 2, 0, roof)
   b.place('brick-2x4', 'brown', x + 2, P, z + 2)
   b.place('plate-2x6', 'tan', x + 1, 1.6, z + 2)
+  // The wine merchant has squat terracotta jars and a tiny tasting cup.
+  // The dyer's folded bolts of cloth are lower than the striped awning.
+  if (canvas === 'blue') {
+    for (const dx of [1, 5]) {
+      b.place('brick-round-2x2-axle', 'orange', x + dx, 2, z + 2)
+      b.place('plate-round-2x2-axle', 'brown', x + dx, 3.2, z + 2)
+      b.place('brick-round-1x1', 'orange', x + dx, 3.6, z + 2)
+    }
+    b.place('hogwarts-ldraw-2343', 'lego-297', x + 3, 2, z + 3)
+    return
+  }
+  if (canvas === 'orange') {
+    for (const [dx, shade] of [[1, 'red'], [3, 'white'], [5, 'blue']] as const) {
+      b.place('plate-2x2', shade, x + dx, 2, z + 2)
+      b.place('plate-2x2', 'tan', x + dx, 2.4, z + 2)
+      b.place('plate-2x2', shade, x + dx, 2.8, z + 2)
+    }
+    return
+  }
   for (const dx of [1, 3, 5]) {
     b.place('brick-round-1x1', 'brown', x + dx, 2, z + 2)
     b.place('round-1x1-plate', goods, x + dx, 3.2, z + 2)
@@ -199,12 +218,14 @@ function court(b: ArchitectureBuilder) {
   b.place('brick-2x2', 'trans-cyan', 41, 4.8, 56)
   b.place('cone-2x2', 'yellow', 41, 6, 56)
 
-  // Broad seating banks flank actual one-plate risers to the rear of the theatre.
-  for (const x of [32, 44]) {
+  // The outer wings sweep one stud toward the fountain; the four-stud
+  // aisle and both straight inner blocks stay level with the six risers.
+  for (const x of [32, 36, 44, 48]) {
+    const front = x === 32 || x === 48 ? 64 : 65
     for (let tier = 0; tier < 3; tier += 1) {
       for (const dy of [0, P]) {
-        const part = ['plate-6x8', 'plate-4x8', 'plate-2x8'][tier]
-        b.place(part, dy ? 'white' : 'tan', x, P + tier * 2 * P + dy, 65 + tier * 2)
+        const part = ['plate-4x6', 'plate-4x4', 'plate-2x4'][tier]
+        b.place(part, dy ? 'white' : 'tan', x, P + tier * 2 * P + dy, front + tier * 2, tier === 0 ? 1 : 0)
       }
     }
   }
@@ -280,6 +301,12 @@ function ship(b: ArchitectureBuilder) {
   b.place('plate-2x8', 'brown', 64, 10.8, 65)
   b.place('brick-2x2', 'brown', 67, 11.2, 65)
   b.place('plate-2x4', 'red', 67, 12.4, 65)
+  // A raised stern and short golden beak echo the returning black ship.
+  for (const x of [61, 73]) b.place('brick-2x2', 'black', x, 2.8, 65)
+  b.place('brick-2x3', 'brown', 60, 4, 65)
+  b.place('slope-2x2', 'black', 60, 5.2, 65, slopeFacingRotation['+x'])
+  b.place('brick-2x3', 'brown', 73, 4, 65)
+  b.place('slope-2x2', 'yellow', 74, 5.2, 65, slopeFacingRotation['+x'])
 }
 
 function beacon(b: ArchitectureBuilder) {

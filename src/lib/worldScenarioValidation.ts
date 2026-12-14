@@ -96,6 +96,10 @@ export const validateWorldScenario = (
     if (condition.type === 'definition' && !worldEntityDefinitionById.has(condition.definitionId)) {
       issues.push({ code: 'missing-definition', severity: 'error', stageIndex, branchIndex, nodeId, referenceId: condition.definitionId })
     }
+    if (condition.type === 'near-entity') {
+      addMissingEntity(condition.entityId, stageIndex, branchIndex, nodeId)
+      addMissingEntity(condition.targetId, stageIndex, branchIndex, nodeId)
+    }
     if (condition.type === 'relationship') {
       addMissingEntity(condition.fromId, stageIndex, branchIndex, nodeId)
       addMissingEntity(condition.toId, stageIndex, branchIndex, nodeId)
@@ -152,6 +156,8 @@ export const validateWorldScenario = (
       issues.push({ code: 'defeated-essential-target', severity: 'error', stageIndex, branchIndex, nodeId, referenceId: trigger.targetId })
     }
     validateConditionGroup(trigger.conditions, stageIndex, branchIndex, nodeId)
+    validateConditionGroup(trigger.readyWhen, stageIndex, branchIndex, nodeId)
+    validateConditionGroup(trigger.cancelWhen, stageIndex, branchIndex, nodeId)
   }
   const validateAction = (action: WorldScenarioAction, stageIndex?: number, branchIndex?: number, nodeId?: string) => {
     if (action.delaySeconds !== undefined && (!Number.isFinite(action.delaySeconds) || action.delaySeconds < 0 || action.delaySeconds > 120)) {
@@ -204,6 +210,7 @@ export const validateWorldScenario = (
       if (lineIds.has(line.id)) issues.push({ code: 'duplicate-dialogue-id', severity: 'error', stageIndex, branchIndex, nodeId, referenceId: line.id })
       lineIds.add(line.id)
       addMissingEntity(line.speakerId, stageIndex, branchIndex, nodeId)
+      if (line.listenerId) addMissingEntity(line.listenerId, stageIndex, branchIndex, nodeId)
       if (!line.text.trim() || !Number.isFinite(line.durationSeconds) || line.durationSeconds < 0.5) {
         issues.push({ code: 'invalid-dialogue', severity: 'warning', stageIndex, branchIndex, nodeId, referenceId: line.id })
       }

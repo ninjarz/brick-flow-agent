@@ -468,7 +468,7 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
 
 export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v9'
 export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v9'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v9'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v10'
 
 /** The same local box drives a detailed mould, a quick preview box and its wire. */
 export const createCameraPeekStandardCompile = (localBox?: Box3, wire = false) => {
@@ -599,7 +599,19 @@ const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?:
     )
 }
 
-export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => compilePeekLines(shader)
+export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => {
+  compilePeekLines(shader)
+  // LineSegments2 expands an edge across its supporting faces without
+  // changing depth. At glancing angles that cuts holes in the 1px stroke.
+  // Pull only the mould ink forward by 0.45 screen pixels in view depth,
+  // capped at .035 stud so distant back edges stay behind the front wall.
+  // Keep clip.xy, depth testing, selection and the camera cutaway intact.
+  shader.vertexShader = shader.vertexShader.replace('gl_Position = clip;', `
+    if (perspective && clip.w > 0.0) {
+      clip.z += projectionMatrix[3][2] * min(0.9 / (projectionMatrix[1][1] * resolution.y), 0.035 / clip.w);
+    }
+    gl_Position = clip;`)
+}
 export const createCameraPeekLocalLineCompile = (localBox: Box3) =>
   (shader: WebGLProgramParametersWithUniforms) => compilePeekLines(shader, localBox)
 

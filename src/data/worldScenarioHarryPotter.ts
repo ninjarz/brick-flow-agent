@@ -86,16 +86,16 @@ export const HP_STRUCTURE_SPECS: readonly HarryPotterStructureSpec[] = [
     id: 'struct-great-hall',
     nameZh: '霍格沃茨大礼堂',
     nameEn: 'The Great Hall',
-    descriptionZh: '沙色尖拱高窗与四角尖塔环绕的霍格沃茨核心大厅，内置红黄蓝绿四学院长桌与北端教职工高台，四向开四格拱门。',
-    descriptionEn: 'Heart of Hogwarts with gothic windows, four corner turrets, four House tables, northern staff dais, and four 4-stud archways.',
+    descriptionZh: '灰瓦尖顶下，四学院彩窗与长桌一一相映。四面拱门各宽四格，俯视入内时只掀开主殿屋盖。',
+    descriptionEn: 'A steep slate roof above four House windows, tables and a northern dais. Four 4-stud archways lead inside; only the central roof lifts in overhead play.',
     bounds: { minX: -11, maxX: 11, minZ: -9, maxZ: 9 },
   },
   {
     id: 'struct-library-tower',
     nameZh: '图书馆与塔楼',
     nameEn: 'Library & North-West Tower',
-    descriptionZh: '西北角矗立双层圆柱高塔与深蓝灰尖顶，内设四组棕红书架与阅览台，南门与东门连通城堡主廊。',
-    descriptionEn: 'Crowned by a tall cylindrical northwest tower, housing four mahogany bookshelves and a reading desk.',
+    descriptionZh: '西北圆塔以四面透光的琥珀灯楼为冠。南门与东门连通主廊，四组棕红书架环抱阅览台。',
+    descriptionEn: 'An amber lantern crowns the cylindrical northwest tower. Two entrances lead to four mahogany bookshelves and a reading desk.',
     bounds: { minX: -36, maxX: -20, minZ: -29, maxZ: -15 },
   },
   {
@@ -412,6 +412,46 @@ const addHogwartsTree = (
 // ---------------------------------------------------------------------------
 // 8 Hogwarts landmark complexes + 1 enclosed Trapdoor Shaft + 3 mechanisms
 
+/** One removable, open-bottomed slate shell. The two eave courses lap
+ * each other's joints, then each slope steps back onto the studded half
+ * of the last. Leave the window jambs and all four arches on the walls. */
+const buildHallRoof = () => {
+  const roof = createBrickSink('hall-slate')
+  for (const z of [-8, 6]) {
+    for (const x of [-9, -3, 3]) roof.place('plate-2x6', 'lego-72', x, 12.4, z)
+    roof.place('plate-2x6', 'black', -7, 12.8, z)
+    roof.place('plate-2x8', 'black', -1, 12.8, z)
+  }
+  for (const x of [-9, 7]) {
+    for (const z of [-6, 0]) roof.place('plate-2x6', 'brown', x, 12.4, z, 1)
+    for (const z of [-8, 0]) roof.place('plate-2x8', 'black', x, 12.8, z, 1)
+  }
+  for (let course = 0; course < 7; course++) {
+    const y = normalizeYStud(13.2 + course * BRICK_H)
+    for (const [z, rotation] of [[-8 + course, 0], [6 - course, 2]]) {
+      for (const x of [-9, -5, 1, 5]) roof.place('slope-2x4', 'lego-72', x, y, z, rotation)
+      roof.place('slope-2x2', 'black', -1, y, z, rotation)
+    }
+    const halfSpan = 6 - course
+    if (!halfSpan) continue
+    for (const x of [-9, 8]) {
+      // Amber lancets in the gable ends.
+      const lit = course >= 1 && course <= 3
+      if (lit) {
+        roof.wallZ1(x, -halfSpan, -1, y, 1, 'tan')
+        roof.place('brick-1x2', 'yellow', x, y, -1, 1)
+        roof.wallZ1(x, 1, halfSpan, y, 1, 'tan')
+      } else roof.wallZ1(x, -halfSpan, halfSpan, y, 1, 'tan')
+    }
+  }
+  for (const x of [-9, -3, 3]) roof.place('plate-2x6', 'black', x, 21.6, -1)
+  for (const x of [-9, 7]) {
+    roof.place('plate-2x2', 'tan', x, 22, -1)
+    roof.place('cone-2x2', 'lego-72', x, 22.4, -1)
+  }
+  return roof.bricks
+}
+
 /** ① 霍格沃茨大礼堂: X[-11,+11] Z[-9,+9] (22x18). Four 13.2H corner turrets, gothic windows, 4 House tables & 4 bridged gates. */
 const buildGreatHall = () => {
   const s = createBrickSink('hall')
@@ -493,21 +533,47 @@ const buildGreatHall = () => {
     s.place('round-1x1-plate', 'trans-orange', cx, 2.8, cz, 0)
   }
 
-  return s.bricks
+  // Enamel backings on the inner ledge behind the four tracery panels.
+  // Opaque House colour reads through the stonework and keeps these in
+  // the existing instanced batches instead of sorting 32 glass meshes.
+  const lights = createBrickSink('hall-glass')
+  for (const [x, z, tint] of [
+    [-9, -8, 'red'], [3, -8, 'blue'],
+    [-9, 7, 'yellow'], [3, 7, 'green'],
+  ] as const) {
+    for (const y of [7.2, 8.4, 9.6, 10.8]) {
+      lights.place('brick-1x1', 'tan', x, y, z)
+      lights.place('brick-1x4', tint, x + 1, y, z)
+      lights.place('brick-1x1', 'tan', x + 5, y, z)
+    }
+    lights.place('plate-1x4', 'brown', x + 1, 12, z)
+  }
+  return [...s.bricks, ...lights.bricks]
 }
 
-/** ② 图书馆与塔楼: X[-36,-20] Z[-29,-15] (16x14). 13.2H NW cylindrical tower, 4 mahogany bookshelves & reading desk. */
+/** ② 图书馆与塔楼: X[-36,-20] Z[-29,-15] (16x14). Lantern tower, 4 mahogany bookshelves & reading desk. */
 const buildLibraryTower = () => {
   const s = createBrickSink('lib')
 
-  // NW 4x4 cylindrical Hogwarts tower X[-36,-32] Z[-29,-25] (double 6259 + blue collar + 4742 dark-gray spire = 13.2H!)
+  // NW 4x4 cylindrical tower. A four-sided lantern behind stone piers
+  // makes the library visible above the gates without moving its footprint.
   s.place('hogwarts-ldraw-6259', 'lego-19', -36, 0, -29, 0)
   s.place('hogwarts-ldraw-6259', 'lego-19', -36, 0, -27, 2)
   s.place('hogwarts-ldraw-6259', 'lego-19', -36, 4.8, -29, 0)
   s.place('hogwarts-ldraw-6259', 'lego-19', -36, 4.8, -27, 2)
   s.place('brick-2x4', 'blue', -36, 9.6, -29, 0)
   s.place('brick-2x4', 'blue', -36, 9.6, -27, 0)
-  s.place('hogwarts-ldraw-4742', 'lego-72', -36, 10.8, -29, 0)
+  const lantern = createBrickSink('lib-lantern')
+  for (const x of [-36, -34]) lantern.place('plate-2x4', 'tan', x, 10.8, -29, 1)
+  for (const y of [11.2, 12.4]) {
+    for (const x of [-36, -33]) {
+      for (const z of [-29, -26]) lantern.place('brick-1x1', 'tan', x, y, z)
+      lantern.place('brick-1x2', 'trans-yellow', x, y, -28, 1)
+    }
+    for (const z of [-29, -26]) lantern.place('brick-1x2', 'trans-yellow', -35, y, z)
+  }
+  for (const z of [-29, -27]) lantern.place('plate-2x4', 'black', -36, 13.6, z)
+  s.place('hogwarts-ldraw-4742', 'lego-72', -36, 14, -29, 0)
 
   // Interior floor (carved cleanly around the 4x4 NW tower) + South & East gate thresholds
   s.plateRect(-32, -22, -27, -25, 0, 'tan')
@@ -561,7 +627,7 @@ const buildLibraryTower = () => {
   s.place('tile-1x2', 'tan', -30, 1.6, -22, 0)
   s.place('round-1x1-plate', 'trans-orange', -29, 1.6, -21, 0)
 
-  return s.bricks
+  return [...s.bricks, ...lantern.bricks]
 }
 
 /** ③ 魔药地下教室: X[-39,-25] Z[-7,+7] (14x14). Dark dungeon walls, 3 black cauldrons & emerald potion flames. */
@@ -614,6 +680,17 @@ const buildPotionsDungeon = () => {
   s.place('round-1x1-plate', 'trans-lime', -37, 1.6, -1, 0)
   s.place('round-1x1-plate', 'trans-green', -37, 1.6, 0, 0)
 
+  // Two flues of unequal height pierce the north parapet above the pots.
+  for (const [x, courses] of [[-37, 4], [-29, 3]]) {
+    for (let level = 0; level < courses; level++) {
+      s.place('brick-2x2', level === 1 ? 'gray' : 'black', x, 7.2 + level * BRICK_H, -7)
+    }
+    const crown = normalizeYStud(7.2 + courses * BRICK_H)
+    s.place('plate-2x2', 'lego-72', x, crown, -7)
+    s.place('brick-round-1x1', 'green', x, crown + PLATE_H, -6)
+    s.place('cone-1x1-stop', 'green', x + 1, crown + PLATE_H, -7)
+  }
+
   return s.bricks
 }
 
@@ -636,7 +713,9 @@ const buildQuidditchPitch = () => {
   for (const x of [-9, -7, -5, -3, -1]) s.place('slope-2x2', 'blue', x, 2.8, 32, 0)
   for (const x of [3, 5, 7, 9, 11]) s.place('slope-2x2', 'yellow', x, 2.8, 32, 0)
 
-  // Four House flag corner towers (6.4H)
+  // Four open viewing boxes with checkerboard valances. Each roof leans
+  // over the stands, never over the two central entrances or goal hoops.
+  const galleries = createBrickSink('quid-stand')
   for (const [tx, tz, houseColor] of [
     [-11, 18, 'red'],
     [13, 18, 'green'],
@@ -644,7 +723,17 @@ const buildQuidditchPitch = () => {
     [13, 32, 'yellow'],
   ] as const) {
     s.place('brick-2x2', houseColor, tx, 2.8, tz, 0)
-    s.place('cone-2x2', houseColor, tx, 4.0, tz, 0)
+    const left = tx < 0 ? tx : tx - 2
+    const front = tz === 18 ? tz + 1 : tz
+    galleries.place('plate-2x4', 'black', left, 4, tz)
+    galleries.place('brick-1x4', houseColor, left, 4.4, tz === 18 ? tz : tz + 1)
+    for (let i = 0; i < 4; i++) {
+      galleries.place('brick-1x1', i % 2 ? 'white' : houseColor, left + i, 4.4, front)
+    }
+    for (const x of [left, left + 3]) galleries.place('brick-1x2', 'brown', x, 5.6, tz, 1)
+    galleries.place('plate-2x4', houseColor, left, 6.8, tz)
+    s.place('cone-2x2', houseColor, tx, 7.2, tz)
+    galleries.place('slope-2x2', 'white', tx < 0 ? tx + 2 : tx - 2, 7.2, tz, tz === 18 ? 2 : 0)
   }
 
   // Three staggered golden Quidditch goal hoops at both West (X=-10) and East (X=13) ends (100% stud-supported!)
@@ -669,7 +758,7 @@ const buildQuidditchPitch = () => {
     addGoalHoop(13, 14, z, layers)
   }
 
-  return s.bricks
+  return [...s.bricks, ...galleries.bricks]
 }
 
 /** ⑤ 海格小屋与禁林边缘: X[-38,-18] Z[+16,+32] (20x16). Stone-timber cottage, pumpkin patch, crags & forest clearing. */
@@ -689,20 +778,56 @@ const buildHagridHut = () => {
   s.wallX1(-24, -18, 31, PLATE_H, 3, 'gray', 'tan')
   s.wallZ1(-19, 26, 31, PLATE_H, 3, 'gray', 'tan')
   s.wallZ1(-24, 26, 31, PLATE_H, 3, 'gray', 'tan')
-  s.wallX1(-23, -22, 26, PLATE_H, 3, 'gray', 'tan')
-  s.wallX1(-20, -19, 26, PLATE_H, 3, 'gray', 'tan')
-  // Pitched timber roof & stone chimney (height 8.0H)
-  s.place('plate-4x6', 'brown', -24, 4.0, 26, 0)
-  s.place('plate-2x6', 'brown', -24, 4.0, 30, 0)
-  for (const x of [-24, -22, -20]) {
-    s.place('slope-2x2', 'brown', x, 4.4, 26, 0)
-    s.place('slope-2x2', 'brown', x, 4.4, 30, 2)
+  // The four-stud north door stays centred at X=-21. Six courses below
+  // the arch clear even the keeper's 1.3 × 5 stud figure, not just the hero.
+  // Keep the original sink for the jambs and roof moulds so the surrounding
+  // pumpkin and tree IDs remain stable when we add joinery and roof details.
+  const timber = createBrickSink('hagrid-timber')
+  const upperY = PLATE_H + 3 * BRICK_H
+  const archY = PLATE_H + 6 * BRICK_H
+  for (const x of [-24, -19]) {
+    s.place('brick-1x2', 'brown', x, upperY, 25, 1)
+    s.wallX1(x, x + 1, 26, upperY + BRICK_H, 2, 'brown')
+    timber.place('round-1x1-plate', 'black', x, 5.2, 25)
+    timber.place('brick-round-1x1', 'trans-orange', x, 5.6, 25)
+    timber.place('cone-1x1-stop', 'black', x, 6.8, 25)
+    timber.place('brick-1x4', 'brown', x, upperY, 27, 1)
+    timber.place('brick-1x1', 'tan', x, 5.2, 27)
+    timber.place('brick-1x2', 'trans-yellow', x, 5.2, 28, 1)
+    timber.place('brick-1x1', 'tan', x, 5.2, 30)
+    timber.place('brick-1x4', 'brown', x, 6.4, 27, 1)
+    timber.place('brick-1x4', 'tan', x, archY, 27, 1)
   }
-  s.place('brick-2x4', 'brown', -24, 4.4, 28, 0)
-  s.place('slope-2x2', 'brown', -23, 5.6, 28, 0)
-  s.place('brick-1x1', 'gray', -19, 4.4, 28, 0)
-  s.place('brick-1x1', 'gray', -19, 5.6, 28, 0)
-  s.place('brick-1x1', 'gray', -19, 6.8, 28, 0)
+  timber.wallX1(-24, -18, 31, upperY, 4, 'brown', 'tan')
+  timber.place('hogwarts-ldraw-92950', 'lego-70', -24, archY, 26)
+
+  // A low settle at the back leaves the whole 4 × 4 entrance bay free.
+  timber.place('brick-1x4', 'brown', -23, PLATE_H, 30)
+  timber.place('tile-1x4', 'tan', -23, 1.6, 30)
+
+  // One removable timber gable, not a cutaway over the entire forest plot.
+  const roofStart = s.bricks.length
+  const roof = createBrickSink('hagrid-roof')
+  const roofY = archY + BRICK_H
+  s.place('plate-4x6', 'brown', -24, roofY, 26)
+  s.place('plate-2x6', 'brown', -24, roofY, 30)
+  for (const x of [-24, -22, -20]) roof.place('plate-2x6', 'black', x, 9.2, 26, 1)
+  for (const z of [26, 28, 30]) {
+    s.place('slope-2x2', 'brown', -24, 9.6, z, 3)
+    s.place('slope-2x2', 'brown', -20, 9.6, z, 1)
+  }
+  s.place('brick-2x4', 'brown', -22, 9.6, 27, 1)
+  roof.place('brick-1x2', 'trans-yellow', -22, 9.6, 26)
+  roof.place('brick-1x2', 'tan', -22, 9.6, 31)
+  s.place('slope-2x2', 'brown', -23, 10.8, 26, 3)
+  roof.place('slope-2x4', 'brown', -23, 10.8, 28, 3)
+  roof.place('slope-2x4', 'brown', -21, 10.8, 26, 1)
+  roof.place('brick-1x2', 'brown', -21, 10.8, 30, 1)
+  roof.place('brick-1x1', 'brown', -20, 10.8, 30)
+  for (const y of [10.8, 12, 13.2]) s.place('brick-1x1', 'gray', -20, y, 31)
+  roof.place('plate-2x6', 'black', -22, 12, 26, 1)
+  roof.place('round-1x1-plate', 'black', -20, 14.4, 31)
+  const roofBrickIds = [...s.bricks.slice(roofStart), ...roof.bricks].map(b => b.id)
 
   // Orange pumpkin patch (clear of Norbert (-33,26) and Forest Shadow (-36,30))
   for (const [px, pz] of [[-29, 26], [-28, 29], [-30, 30]] as const) {
@@ -714,7 +839,7 @@ const buildHagridHut = () => {
   addHogwartsTree(s, -22, 16, PLATE_H, { trunkLayers: 3 })
   addHogwartsTree(s, -37, 20, PLATE_H, { trunkLayers: 3 })
 
-  return s.bricks
+  return { bricks: [...s.bricks, ...timber.bricks, ...roof.bricks], roofBrickIds }
 }
 
 /** ⑥ 四楼禁区走廊: X[+11,+29] Z[-28,-16] (18x12). Sealed except West Forbidden Gate & South Trapdoor. */
@@ -756,6 +881,14 @@ const buildForbiddenCorridor = () => {
   s.place('hogwarts-ldraw-13965', 'lego-19', 16, 7.2, -28, 1)
   s.place('hogwarts-ldraw-13965', 'lego-19', 22, 7.2, -28, 1)
 
+  // Three narrow amber watch lights along the long northern gallery.
+  // The paired doorways stay the only entrances.
+  for (const x of [14, 20, 26]) {
+    s.place('brick-1x2', 'black', x, 7.2, -28, 1)
+    s.place('brick-round-1x1', 'orange', x, 8.4, -27)
+    s.place('cone-1x1-stop', 'black', x, 9.6, -27)
+  }
+
   return s.bricks
 }
 
@@ -766,6 +899,8 @@ const buildForbiddenGate = () => {
   for (const z of [-24, -21]) {
     s.place('round-1x1-plate', 'trans-orange', 11, 6.4, z, 0)
   }
+  // Keep all visible lock pieces on the removable mechanism, not the arch.
+  s.place('tile-1x2', 'lego-297', 11, 6.4, -23, 1)
   return s.bricks
 }
 
@@ -775,6 +910,7 @@ const buildTrapdoorSeal = () => {
   s.wallX2(22, 26, -18, PLATE_H, 5, 'brown', 'black')
   s.place('round-1x1-plate', 'yellow', 23, 6.4, -18, 0)
   s.place('round-1x1-plate', 'yellow', 24, 6.4, -18, 0)
+  for (const x of [22, 25]) s.place('tile-1x2', 'lego-72', x, 6.4, -18, 1)
   return s.bricks
 }
 
@@ -792,6 +928,12 @@ const buildTrapdoorShaft = () => {
     s.place('brick-1x4', 'gray', 22, 7.2, z, 0)
   }
   s.place('plate-2x4', 'gray', 22, 8.4, -14, 0)
+  // Brass tread marks on the two parapets lead across the open ribs.
+  for (const x of [22, 25]) {
+    s.place('tile-1x1', 'tan', x, 7.2, -15)
+    s.place('tile-1x2', 'lego-297', x, 7.2, -12, 1)
+    s.place('round-1x1-plate', 'orange', x, 7.2, -10)
+  }
   return s.bricks
 }
 
@@ -828,7 +970,8 @@ const buildWizardChess = () => {
   s.place('plate-2x6', 'gray', 32, 8.4, -1, 1)
   s.place('brick-2x4', 'black', 32, 8.8, 0, 1)
 
-  // Four corner rook turrets (12.0H) & tall gothic windows along West & South walls
+  // Replace the ordinary conical spires with broad, crenellated rook crowns.
+  const battlements = createBrickSink('chess-rook')
   for (const [tx, tz, cap] of [
     [14, -8, 'white'],
     [32, -8, 'black'],
@@ -837,14 +980,17 @@ const buildWizardChess = () => {
   ] as const) {
     s.place('brick-2x2', 'gray', tx, 7.2, tz, 0)
     s.place('brick-2x2', cap, tx, 8.4, tz, 0)
-    s.place('cone-2x2', cap, tx, 9.6, tz, 0)
+    const left = tx === 14 ? tx : tx - 2
+    s.place('plate-2x4', cap, left, 9.6, tz)
+    for (const x of [left, left + 3]) battlements.place('brick-1x2', cap, x, 10, tz, 1)
+    battlements.place('plate-2x2', 'lego-72', left + 1, 10, tz)
   }
   s.place('hogwarts-ldraw-60808', 'lego-19', 14, 7.2, -2, 1)
   s.place('hogwarts-ldraw-60808', 'lego-19', 14, 7.2, 4, 1)
   s.place('hogwarts-ldraw-60808', 'lego-19', 19, 7.2, 11, 0)
   s.place('hogwarts-ldraw-60808', 'lego-19', 25, 7.2, 11, 0)
 
-  return s.bricks
+  return [...s.bricks, ...battlements.bricks]
 }
 
 /** 机关③ 魔法火焰门槛: X[+34,+38] Z[0,+4] (4x4). Purple-and-black magical wall of fire seated on passage floor y=0.4. */
@@ -870,6 +1016,10 @@ const buildFlameBarrier = () => {
     for (let z = 0; z < 4; z += 1) {
       s.place('round-1x1-plate', (x + z) % 2 === 0 ? 'trans-pink' : 'trans-orange', x, 5.2, z, 0)
     }
+  }
+  // Keep flame tips away from the permanent arches on X=34 and X=37.
+  for (const [x, z] of [[35, 0], [36, 1], [35, 2], [36, 3]]) {
+    s.place('cone-1x1-stop', z % 2 ? 'trans-orange' : 'trans-pink', x, 5.6, z)
   }
   return s.bricks
 }
@@ -920,6 +1070,17 @@ const buildMirrorChamber = () => {
   s.place('hogwarts-ldraw-13965', 'lego-19', 51, 5.2, 0, 0)
   s.place('round-1x1-plate', 'yellow', 51, 5.2, 3, 0)
 
+  // Twin azure lanterns frame the eastern apse above the two crags.
+  // Nothing new encroaches on the confrontation and rescue positions.
+  for (const z of [-4, 6]) {
+    s.place('brick-2x2', 'tan', 52, 7.2, z)
+    s.place('brick-2x2', 'blue', 52, 8.4, z)
+    s.place('plate-2x2', 'tan', 52, 9.6, z)
+    for (const x of [52, 53]) s.place('brick-1x2', 'cyan', x, 10, z, 1)
+    s.place('plate-2x2', 'black', 52, 11.2, z)
+    s.place('cone-2x2', 'blue', 52, 11.6, z)
+  }
+
   return s.bricks
 }
 
@@ -950,6 +1111,17 @@ const buildHogwartsRoadsAndPassages = () => {
   s.place('hogwarts-ldraw-92950', 'lego-19', 34, 7.2, -1, 1)
   s.place('hogwarts-ldraw-92950', 'lego-19', 37, 7.2, -1, 1)
 
+  // plateRect tiles even dimensions. Finish the odd-width thresholds
+  // separately to preserve all existing road IDs, then complete the
+  // missing eastbound stretch between the library and northern walk.
+  s.place('plate-1x4', 'tan', -12, 0, -24, 1)
+  s.place('plate-1x4', 'tan', -2, 0, -10)
+  s.place('plate-1x4', 'tan', 10, 0, -24, 1)
+  s.place('tile-1x6', 'tan', -2, 0, 17)
+  s.place('plate-1x4', 'tan', -34, 0, 15)
+  s.plateRect(-11, -3, -24, -20, 0, 'tan')
+  s.place('plate-1x4', 'tan', -3, 0, -24, 1)
+
   return s.bricks
 }
 
@@ -959,12 +1131,14 @@ const buildHogwartsRoadsAndPassages = () => {
 export const buildHarryPotterMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => {
   const zh = locale === 'zh-CN'
 
+  const hut = buildHagridHut()
+  const hallRoof = buildHallRoof()
   const builders: Record<HarryPotterStructureId, () => PlacedBrick[]> = {
-    'struct-great-hall': buildGreatHall,
+    'struct-great-hall': () => [...buildGreatHall(), ...hallRoof],
     'struct-library-tower': buildLibraryTower,
     'struct-potions-dungeon': buildPotionsDungeon,
     'struct-quidditch-pitch': buildQuidditchPitch,
-    'struct-hagrid-hut': buildHagridHut,
+    'struct-hagrid-hut': () => hut.bricks,
     'struct-forbidden-corridor': buildForbiddenCorridor,
     'struct-forbidden-gate': buildForbiddenGate,
     'struct-trapdoor-seal': buildTrapdoorSeal,
@@ -987,6 +1161,8 @@ export const buildHarryPotterMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => 
       name: zh ? spec.nameZh : spec.nameEn,
       description: zh ? spec.descriptionZh : spec.descriptionEn,
       brickIds,
+      ...(spec.id === 'struct-great-hall' ? { roofBrickIds: hallRoof.map(b => b.id) } : {}),
+      ...(spec.id === 'struct-hagrid-hut' ? { roofBrickIds: hut.roofBrickIds } : {}),
     })
     steps.push({
       id: `step-${spec.id}`,

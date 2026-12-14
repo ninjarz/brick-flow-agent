@@ -82,12 +82,19 @@ function layoutPlates({ labels, visible, point }: Plates, camera: Camera, width:
     label.width = label.height * label.aspect
     label.dx = 0
     label.lift = pixels * .08 + 3
+    // Keep off-screen actors out of the overlap pass, including in All mode.
+    const marginX = label.width + label.bar
+    const marginY = label.height * 3 + label.lift + 4
+    if (label.x < -marginX || label.x > width + marginX || label.y < -marginY || label.y > height + marginY) {
+      sprite.visible = false
+      continue
+    }
     sprite.material.opacity = focused ? 1 : Math.min(1, (pixels - 8) / 8)
     sprite.scale.set(label.width / pixels, label.height / pixels, 1)
     visible.push(label)
   }
 
-  // Only mounted nameplates participate (<=24, or just focus/hover in crowds).
+  // Only on-screen, mounted nameplates participate.
   // Nudge sideways first, then try one higher lane, never an unbounded stack.
   for (let i = 0; i < visible.length; i++) {
     const a = visible[i]

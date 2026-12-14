@@ -1,4 +1,5 @@
 import { Box3, BoxGeometry, Color, InstancedMesh, Matrix3, Matrix4, Raycaster, Vector3, Vector4 } from 'three'
+import { LineMaterial } from 'three-stdlib'
 import { describe, expect, it } from 'vitest'
 import {
   CAMERA_PEEK_CUT_DEPTH,
@@ -43,6 +44,24 @@ const createTestUniforms = (): CameraPeekUniforms => ({
 })
 
 describe('cameraPeekShader', () => {
+  it('biases only mould-line depth after the actual LineMaterial expands the stroke and retains peek clipping', () => {
+    const material = new LineMaterial({ linewidth: 1 })
+    const shader = {
+      uniforms: { ...material.uniforms },
+      vertexShader: material.vertexShader,
+      fragmentShader: material.fragmentShader,
+    } as Parameters<typeof applyCameraPeekToLineShader>[0]
+    applyCameraPeekToLineShader(shader)
+    const bias = shader.vertexShader.indexOf('clip.z += projectionMatrix[3][2]')
+    expect(shader.vertexShader).toContain('clip.xy += offset;')
+    expect(bias).toBeGreaterThan(shader.vertexShader.indexOf('clip.xy += offset;'))
+    expect(bias).toBeLessThan(shader.vertexShader.indexOf('gl_Position = clip;'))
+    expect(shader.vertexShader).toContain('if (perspective && clip.w > 0.0)')
+    expect(shader.vertexShader).toContain('min(0.9 / (projectionMatrix[1][1] * resolution.y), 0.035 / clip.w)')
+    expect(shader.fragmentShader).toContain('vPeekAlpha <= 0.001')
+    material.dispose()
+  })
+
   it('opens the whole projected OBB interval across the lens and subject, never the genuine back wall', () => {
     const uniforms = createTestUniforms()
     const unit = new Box3(new Vector3(-.5, -.5, -.5), new Vector3(.5, .5, .5))

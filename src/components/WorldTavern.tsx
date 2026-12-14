@@ -2,9 +2,12 @@ import { Activity, Beer, BookOpen, RotateCcw, Settings, Trash2, Users, X } from 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useI18n } from '../lib/i18n'
 import { formatWorldEvent } from '../lib/worldNarrative'
+import { getWorldStoryEnding } from '../lib/worldStoryActions'
+import { scenarioOutcomeCause } from '../lib/worldScenarioObjectives'
 import { duplicateWorldScenarioFlow, resetWorldScenarioFlow } from '../lib/worldScenarioAuthoring'
 import { createWorldScenarioGraphFlow } from '../lib/worldScenarioGraphAuthoring'
-import { defaultWorldSettings, type WorldScenarioRuntime, type WorldSettings, type WorldState } from '../types/world'
+import type { WorldScenarioRuntime, WorldSettings, WorldState } from '../types/world'
+import { getDefaultWorldSettings } from '../lib/worldSettings'
 import { WorldScenarioEditor } from './WorldScenarioEditor'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 
@@ -21,6 +24,7 @@ type WorldTavernProps = {
   bricks: PlacedBrick[]
   onSetTargetVisibility: (target: WorldState['hiddenTargets'][number], visible: boolean) => void
   onPlaytestStage: (scenario: WorldScenarioRuntime, stageId: string) => void
+  onRestartStory?: () => void
   onContinueStory: () => void
   onClose: () => void
 }
@@ -95,11 +99,19 @@ export const WorldTavern = ({
   bricks,
   onSetTargetVisibility,
   onPlaytestStage,
+  onRestartStory,
   onContinueStory,
   onClose,
 }: WorldTavernProps) => {
   const { locale, t } = useI18n()
   const zh = locale === 'zh-CN'
+  const resolvedStory = getWorldStoryEnding(world)
+  const ending = resolvedStory?.outcomeId ? resolvedStory : undefined
+  const outcomeCause = ending ? scenarioOutcomeCause(ending) : undefined
+  const trigger = outcomeCause?.trigger
+  const recoveredActor = trigger?.eventType === 'defeated'
+    ? world.entities.find(entity => entity.id === trigger.targetId && entity.health > 0)
+    : undefined
   const [tab, setTab] = useState<TavernTab>('story')
   const [selectedEntityId, setSelectedEntityId] = useState(world.entities[0]?.id ?? '')
   const [characterQuery, setCharacterQuery] = useState('')
@@ -370,7 +382,14 @@ export const WorldTavern = ({
             </aside>
           )}
 
-          <div className={`tavern-content tavern-view-${tab}${tab === 'story' ? ' is-authoring' : ''}`}>
+          <div className={`tavern-content tavern-view-${tab}${tab === 'story' ? ' is-authoring' : ''}${tab === 'story' && ending ? ' has-story-ending' : ''}`}>
+            {tab === 'story' && ending && <section className="world-story-outcome" role="status">
+              <div className="world-story-outcome-summary">
+                <strong>{outcomeCause?.title ?? (zh ? '本章完成' : 'Chapter complete')}</strong>
+                {recoveredActor && <span>{zh ? `${recoveredActor.name}已复活` : `${recoveredActor.name} has been revived`}</span>}
+              </div>
+              {onRestartStory && <button type="button" onClick={onRestartStory}><RotateCcw size={12} />{zh ? '重新挑战' : 'Play again'}</button>}
+            </section>}
             {tab === 'story' && (
               <WorldScenarioEditor
                 scenarios={world.scenarios}
@@ -536,11 +555,7 @@ export const WorldTavern = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onUpdateWorldSettings(
-                        world.scenarios.length > 0
-                          ? { ...defaultWorldSettings, autoOpenStoryDock: true, playerControlScope: 'player-only' }
-                          : defaultWorldSettings,
-                      )}
+                      onClick={() => onUpdateWorldSettings(getDefaultWorldSettings(world))}
                     >
                       <RotateCcw size={13} />
                       {zh ? '恢复默认' : 'Reset defaults'}
@@ -587,19 +602,28 @@ export const WorldTavern = ({
                       onChange={(event) => onUpdateWorldSettings({ showSpeechBubbles: event.target.checked })}
                     />
                   </label>
-                  <label className="tavern-setting-row">
-                    <div>
-                      <strong>{zh ? '显示 3D 角色姓名牌' : 'Show 3D character nameplates'}</strong>
-                      <small>{zh
-                        ? '关闭后隐藏头顶悬浮姓名，保留阵营光环与血条。'
-                        : 'Hide floating names while keeping faction rings and health bars.'}</small>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={worldSettings.showNameplates}
-                      onChange={(event) => onUpdateWorldSettings({ showNameplates: event.target.checked })}
-                    />
-                  </label>
+                  <div className="tavern-setting-control-group">
+                    <label className="tavern-setting-row">
+                      <div>
+                        <strong>{zh ? '角色姓名牌' : 'Character nameplates'}</strong>
+                        <small>{zh
+                          ? '自动：超过 24 名角色时，只显示选中和指向的角色。全部：不受人数限制。远景仍淡出，隐藏姓名不影响血条。'
+                          : 'Auto shows only selected or hovered names above 24 characters. All removes the crowd limit. Distant labels still fade, and health bars stay visible.'}</small>
+                      </div>
+                      <select
+                        aria-label={zh ? '角色姓名牌' : 'Character nameplates'}
+                        value={!worldSettings.showNameplates ? 'off' : worldSettings.showAllNameplates ? 'all' : 'auto'}
+                        onChange={(event) => onUpdateWorldSettings({
+                          showNameplates: event.target.value !== 'off',
+                          showAllNameplates: event.target.value === 'all',
+                        })}
+                      >
+                        <option value="auto">{zh ? '自动' : 'Auto'}</option>
+                        <option value="all">{zh ? '全部' : 'All'}</option>
+                        <option value="off">{zh ? '关闭' : 'Off'}</option>
+                      </select>
+                    </label>
+                  </div>
                   <div className="tavern-setting-control-group">
                     <label className="tavern-setting-row">
                       <div>

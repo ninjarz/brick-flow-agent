@@ -324,6 +324,14 @@ const remapScenarioWorld = (
       && trigger.targetId !== undefined && sourceAreaIds.has(trigger.targetId)
     const targetId = trigger.targetId ? (areaTarget ? trigger.targetId : remapKnownId(trigger.targetId)) : undefined
     if ((trigger.actorId && !actorId) || (trigger.targetId && !targetId)) return undefined
+    const remapGate = (group?: WorldScenarioConditionGroup) => group && remapScenarioConditions(
+      group, entityIdMap, maps.brickIdMap, maps.structureIdMap, importedScenarioIdBySourceId, maps.placementOffset,
+    )
+    const readyWhen = remapGate(trigger.readyWhen)
+    const cancelWhen = remapGate(trigger.cancelWhen)
+    // A missing prerequisite must not become an unconditional trigger on import.
+    if ((trigger.readyWhen && readyWhen?.conditions.length !== trigger.readyWhen.conditions.length)
+      || (trigger.cancelWhen && cancelWhen?.conditions.length !== trigger.cancelWhen.conditions.length)) return undefined
     const alternatives = trigger.alternatives?.flatMap((alternative) => {
       const remapped = remapTrigger(alternative)
       return remapped ? [remapped] : []
@@ -340,12 +348,17 @@ const remapScenarioWorld = (
         importedScenarioIdBySourceId,
         maps.placementOffset,
       ),
+      ...(readyWhen ? { readyWhen } : {}),
+      ...(cancelWhen ? { cancelWhen } : {}),
       ...(trigger.alternatives ? { alternatives } : {}),
     }
   }
-  const remapLines = (lines: WorldScenarioDialogueLine[]) => lines.flatMap((line) => {
+  const remapLines = (lines: WorldScenarioDialogueLine[]) => lines.flatMap(({ listenerId, ...line }) => {
     const speakerId = entityIdMap[line.speakerId]
-    return speakerId ? [{ ...line, speakerId }] : []
+    const importedListener = listenerId ? entityIdMap[listenerId] : undefined
+    return speakerId
+      ? [{ ...line, speakerId, ...(importedListener && importedListener !== speakerId ? { listenerId: importedListener } : {}) }]
+      : []
   })
   const remapAi = (ai: WorldScenarioAiConfig | undefined) => ai ? {
     ...ai,

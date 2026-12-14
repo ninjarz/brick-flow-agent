@@ -204,6 +204,15 @@ function headland(b: ArchitectureBuilder) {
     b.place('hogwarts-ldraw-38317', 'lego-72', -19, P, z, 3)
     b.place('slope-2x2', 'gray', z === -41 ? -22 : -26, P, z, 3)
   }
+  // Layer the mouth asymmetrically without narrowing the giant's four-stud
+  // threshold or bridging the removable boulder. These fins stop before the
+  // lookout stairs and are still visible with the stone roof cut away.
+  for (const y of [P, 1.6, 2.8]) b.place('brick-2x2', 'gray', -19, y, -37)
+  b.place('slope-2x2x3', 'gray', -19, 4, -37, 3)
+  b.place('slope-2x2', 'green', -21, P, -37, 3)
+  b.place('brick-2x2', 'gray', -19, P, -24)
+  b.place('slope-2x2x3', 'gray', -19, 1.6, -24, 3)
+  b.place('slope-2x2', 'green', -19, P, -22, 2)
   // Four 0.4-stud risers to a full-width stone overlook.
   b.stairs({ x0: -24, z0: -26, width: 4, steps: 4, y0: P, climbDirection: '+z', color: 'gray', stepTrimColor: 'tan' })
   for (const z of [-22, -20]) b.place('brick-2x4', 'gray', -24, P, z)

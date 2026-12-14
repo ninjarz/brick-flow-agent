@@ -131,7 +131,7 @@ export const ingestWorldEvents = (
     processedIds.add(event.id)
     nextProcessedIds.push(event.id)
     // Scenario-only signals (area / threshold / timer) are not character experiences.
-    if (scenarioSignalEventTypes.has(event.type)) continue
+    if (event.type === 'projectile-impact' || scenarioSignalEventTypes.has(event.type)) continue
     memories = appendMemory(memories, event.actorId, {
       id: `memory-${event.id}-${event.actorId}`,
       eventId: event.id,
@@ -196,6 +196,7 @@ export const formatWorldEvent = (event: WorldEvent, locale: 'zh-CN' | 'en-US') =
       const source = event.commandSource === 'ai' ? 'AI' : event.commandSource === 'player' ? 'the player' : 'the rule controller'
       return `${source} ordered ${actor} to ${commandName(event.commandType, locale)}${event.targetId ? ` toward ${target}` : ''}.`
     }
+    if (event.type === 'projectile-impact') return `A stone launched by ${actor} landed.`
     if (event.type === 'attack') return `${actor} attacked ${target}.`
     if (event.type === 'damage') return `${target} took ${event.amount ?? 0} damage from ${actor}.`
     if (event.type === 'miss') return `${actor}'s attack missed ${target}.`
@@ -212,6 +213,7 @@ export const formatWorldEvent = (event: WorldEvent, locale: 'zh-CN' | 'en-US') =
     const source = event.commandSource === 'ai' ? 'AI' : event.commandSource === 'player' ? '玩家' : '规则控制器'
     return `${source}命令${actor}执行“${commandName(event.commandType, locale)}”${event.targetId ? `，目标是${target}` : ''}。`
   }
+  if (event.type === 'projectile-impact') return `${actor}投出的石弹落地了。`
   if (event.type === 'attack') return `${actor}向${target}发起了攻击。`
   if (event.type === 'damage') return `${target}受到${actor}造成的 ${event.amount ?? 0} 点伤害。`
   if (event.type === 'miss') return `${actor}的攻击没有命中${target}。`

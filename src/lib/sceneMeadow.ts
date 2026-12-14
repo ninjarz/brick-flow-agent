@@ -1,6 +1,6 @@
 import {
   BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedMesh, Matrix4,
-  MeshBasicMaterial, Sphere, Vector3,
+  MeshBasicMaterial, Sphere, Vector2, Vector3,
 } from 'three'
 import type { PlacedBrick } from '../types/bricks'
 import { getBrickBounds } from './planUtils'
@@ -128,11 +128,21 @@ const groundMask = (footprints: Footprint[], cx: number, cz: number, radius: num
   return (x: number, z: number) => cells[row(z) * side + col(x)] === 1
 }
 
-// Match the ground's world-space projection. Both plant batches borrow the
-// existing mask; its uniforms and texture lifetime belong to SceneGround.
-function shadePlants(material: MeshBasicMaterial, shade: MeadowProjectedShade) {
-  material.customProgramCacheKey = () => 'meadow-projected-shade-v1'
+// Thin ribbons can be smaller than one CSS pixel in an overview. Collapse
+// them gradually into their root instead of leaving high-contrast dark dots.
+function tunePlants(material: MeshBasicMaterial, viewportHeight: { value: number }, shade?: MeadowProjectedShade) {
+  material.customProgramCacheKey = () => shade ? 'meadow-screen-lod-shade-v2' : 'meadow-screen-lod-v2'
   material.onBeforeCompile = shader => {
+    shader.uniforms.uMeadowViewportHeight = viewportHeight
+    shader.vertexShader = 'uniform float uMeadowViewportHeight;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      vec4 plantRoot = modelViewMatrix * instanceMatrix[3];
+      float pixelsPerStud = .5 * uMeadowViewportHeight * abs(projectionMatrix[1][1]) / max(1., -plantRoot.z);
+      float bladePixels = .55 * length(instanceMatrix[1].xyz) * pixelsPerStud;
+      transformed *= smoothstep(.85, 2.35, bladePixels);
+    `)
+    if (!shade) return
+    // Borrow the ground mask; no new shadow texture or pass.
     Object.assign(shader.uniforms, shade)
     shader.vertexShader = `
       uniform vec3 uMeadowShadeFrame;
@@ -156,6 +166,9 @@ function shadePlants(material: MeshBasicMaterial, shade: MeadowProjectedShade) {
   }
 }
 
+export const isMeadowCloseView = (distance: number, wasClose: boolean) =>
+  Number.isFinite(distance) && distance < (wasClose ? 66 : 54)
+
 /** Two draws. The far field is fixed; large low-detail maps reserve a
  * bounded tail in the same grass buffer to bring back detail near the eye. */
 export function buildSceneMeadow({ fade, bricks, detail = 'medium', meadowShadows }: SceneMeadowProps) {
@@ -166,12 +179,15 @@ export function buildSceneMeadow({ fade, bricks, detail = 'medium', meadowShadow
   const footprints = bricks.map(getBrickBounds).filter((b): b is Footprint => !!b && b.minY <= 1.2 && b.maxY >= 0)
   const blocked = groundMask(footprints, cx, cz, radius)
   const material = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, toneMapped: false })
-  if (meadowShadows) shadePlants(material, meadowShadows)
+  const viewportHeight = { value: 1 }
+  const rendererSize = new Vector2()
+  tunePlants(material, viewportHeight, meadowShadows)
   const makeBatch = (name: 'grass' | 'flowers') => {
     const extra = name === 'grass' && enrich ? nearCapacity : 0
     const mesh = new InstancedMesh(makePlant(name === 'flowers'), material, budget[name] + extra)
     mesh.name = 'scene-meadow-' + name
     mesh.raycast = () => {}
+    mesh.onBeforeRender = renderer => { viewportHeight.value = renderer.getSize(rendererSize).y }
     mesh.boundingSphere = new Sphere(new Vector3(cx, 0, cz), radius + 2)
     mesh.count = 0
     return mesh
@@ -248,7 +264,14 @@ export function buildSceneMeadow({ fade, bricks, detail = 'medium', meadowShadow
   flowers.visible = flowers.count > 0
   const globalCount = grass.count
   let anchorX = NaN, anchorZ = NaN
-  const focus = (x: number, z: number) => {
+  const focus = (x: number, z: number, close = true) => {
+    if (!close) {
+      if (Number.isNaN(anchorX)) return false
+      anchorX = anchorZ = NaN
+      grass.count = globalCount
+      grass.visible = globalCount > 0
+      return true
+    }
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false
     // Four-stud snap with a small dead band prevents flicker at a seam.
     if (Math.abs(x - anchorX) < 2.65 && Math.abs(z - anchorZ) < 2.65) return false

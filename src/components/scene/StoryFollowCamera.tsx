@@ -13,6 +13,8 @@ type StoryFollowCameraProps = {
   actors: readonly WorldEntity[]
   leadId?: string
   dialogue?: StoryDialogue
+  dialogueLane?: string
+  clearSegment?: import('../../lib/storyCameraPeek').StoryPeekProps['storyOcclusionTest']
   dialogueLift?: number
   followLift?: number
   blocked?: boolean
@@ -20,7 +22,7 @@ type StoryFollowCameraProps = {
 }
 
 export const StoryFollowCamera = ({
-  enabled, actors, leadId, dialogue, dialogueLift, followLift, blocked, onShotChanged,
+  enabled, actors, leadId, dialogue, dialogueLift, followLift, blocked, onShotChanged, clearSegment, dialogueLane,
 }: StoryFollowCameraProps) => {
   const { camera, controls, invalidate } = useThree()
   const aspect = useThree(state => state.size.width / Math.max(1, state.size.height))
@@ -88,7 +90,7 @@ export const StoryFollowCamera = ({
       state.resumeAt = performance.now() + storyManualGraceMs
       wakeAt(state.resumeAt)
     } else if (enabled) invalidate()
-  }, [enabled, blocked, actors, leadId, dialogue, dialogueLift, followLift, aspect, orbit, invalidate, report, wakeAt])
+  }, [enabled, blocked, actors, leadId, dialogue, dialogueLift, followLift, aspect, orbit, invalidate, report, wakeAt, clearSegment, dialogueLane])
 
   useFrame((_, dt) => {
     const state = status.current
@@ -97,7 +99,7 @@ export const StoryFollowCamera = ({
     if (now < state.resumeAt) { wakeAt(state.resumeAt); return }
     if (state.dirty || now >= (rig.current.pending?.at ?? Infinity)) {
       rig.current = sampleStoryCamera(rig.current, {
-        actors, leadId, dialogue, dialogueLift, followLift, now, aspect, verticalFov: camera.getEffectiveFOV(),
+        actors, leadId, dialogue, dialogueLift, followLift, clearSegment, dialogueLane, now, aspect, verticalFov: camera.getEffectiveFOV(),
         offset: camera.position.clone().sub(orbit.target), manualResume: state.manualResume,
       })
       state.manualResume = state.dirty = false

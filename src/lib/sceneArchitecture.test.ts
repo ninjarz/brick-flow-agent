@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { withoutRescueCopy } from '../../tests/odysseyRescue'
 import { compileSceneArchitecture, inspectSceneArchitecture, parseSceneArchitectureSpec } from './sceneArchitecture'
 import { compileArchitecture } from './semanticArchitecture'
 import { boundsOf, placeModule } from './semanticArchitecture/placeInScene'
@@ -40,7 +41,7 @@ describe('story scene authoring', () => {
         expect(extra.map(node => node.id).sort()).toEqual(i === 0 ? [...inserted].filter(id => id !== 'od-t2-gate').sort() : stages)
         expect(extra.every(node => node.kind === 'action')).toBe(true)
         const normalized = (nodes?: typeof classicStory.nodes) =>
-          nodes?.filter(node => !inserted.has(node.id)).map(node => ({ ...node, position: undefined }))
+          nodes?.filter(node => !inserted.has(node.id)).map(withoutRescueCopy).map(node => ({ ...node, position: undefined }))
         // The expanded voyage follows these landings only. Assert the exact
         // flags before comparing all other action fields, including targets.
         const allowed = classicStory.id === 'od-main-nostos' ? cameraLandings : []
@@ -107,6 +108,10 @@ describe('story scene authoring', () => {
         // A new rescue branch may extend a decision and insert an action
         // at the cell; old entry, dialogue and outcome anchors must survive.
         for (const node of classicStory.nodes ?? []) {
+          // A branch extension can split one immediate batch into two, or
+          // insert an action that stops it being parallel. Its generated
+          // join is not an authored anchor; the original actions still are.
+          if (node.kind === 'join' && /-parallel-all(?:-\d+)?$/.test(node.id)) continue
           expect(expandedStory.nodes).toContainEqual(expect.objectContaining({ id: node.id, kind: node.kind }))
         }
       }

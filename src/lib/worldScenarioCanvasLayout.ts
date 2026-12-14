@@ -176,7 +176,6 @@ export const findSwimlaneAtPoint = (lanes: ComputedSwimlane[], point: CanvasPoin
 // Cross-storyline dependency links
 
 export type CrossScenarioLinkKind = 'clue' | 'stage' | 'outcome' | 'control'
-export type CrossLinksDisplayMode = 'off' | 'focus' | 'all'
 
 export type CrossScenarioLink = {
   id: string
@@ -197,6 +196,8 @@ const collectNodeConditions = (node: WorldScenarioGraphNode): WorldScenarioCondi
   if (node.kind === 'wait') {
     for (const item of node.cases) {
       pushGroup(item.trigger.conditions)
+      pushGroup(item.trigger.readyWhen)
+      pushGroup(item.trigger.cancelWhen)
       for (const alt of item.trigger.alternatives ?? []) pushGroup(alt.conditions)
     }
   } else if (node.kind === 'check') {
@@ -350,26 +351,6 @@ export const extractCrossScenarioLinks = (
   }
 
   return links
-}
-
-/** Filters cross-storyline links according to display mode and current hover/selection focus. */
-export const filterCrossScenarioLinks = (
-  links: CrossScenarioLink[],
-  mode: CrossLinksDisplayMode,
-  focus: { scenarioId?: string; nodeId?: string },
-): CrossScenarioLink[] => {
-  if (mode === 'off') return []
-  if (mode === 'all') return links
-  if (focus.nodeId && focus.scenarioId) {
-    return links.filter((link) => (
-      (link.fromScenarioId === focus.scenarioId && link.fromNodeId === focus.nodeId)
-      || (link.toScenarioId === focus.scenarioId && link.toNodeId === focus.nodeId)
-    ))
-  }
-  if (focus.scenarioId) {
-    return links.filter((link) => link.fromScenarioId === focus.scenarioId || link.toScenarioId === focus.scenarioId)
-  }
-  return []
 }
 
 /** Counts cross-storyline links attached to each `(scenarioId, nodeId)` for node badges. */

@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { withoutRescueCopy } from '../../tests/odysseyRescue'
 import { brickById } from './basicBricks'
 import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
@@ -318,6 +319,67 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     expect(canWalkWithinMap(plan.bricks, chamber, dais, 'wanderer-beggar')).toBe(true)
   })
 
+  it.each([
+    { name: 'Ithaca cottage', x: 14, z: 37, dx: -1, dz: 0, distance: 9, clearance: 5.6 },
+    // The far side of the portico has one stud before the sealed island
+    // boundary. Walk the last half stud beyond the integer route by hand.
+    { name: 'Helios portico', x: -42, z: 21, dx: 0, dz: -1, distance: 5.5, clearance: 6 },
+  ])('walks into the $name and back at full height', ({ x, z, dx, dz, distance, clearance }) => {
+    const route = validateSceneRoute(plan.bricks, [
+      { id: 'outside', x, z }, { id: 'inside', x: x + dx * Math.floor(distance), z: z + dz * Math.floor(distance) },
+    ])
+    expect(route.failure).toBeUndefined()
+    expect(route.minHeadroomStuds).toBeCloseTo(clearance)
+    const collider = createThirdPersonCollider(plan.bricks)
+    const y = route.checkpoints[0].y
+    let player = { x, y, z, vy: 0, rotationRadians: 0, moving: false, grounded: true }
+    for (const direction of [1, -1]) {
+      const move = {
+        forward: true, backward: false, left: false, right: false, jump: false, sprint: false,
+        cameraForwardX: dx * direction, cameraForwardZ: dz * direction,
+      }
+      for (let tick = 0; tick < 8 * distance; tick++) {
+        player = stepThirdPersonPhysics(player, move, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), 5.5)
+      }
+      const d = direction > 0 ? distance : 0
+      expect(player).toMatchObject({ x: x + d * dx, z: z + d * dz, y, grounded: true })
+    }
+  })
+
+  it('cuts away the cottage roof only when the hero enters, not while crossing the yard', () => {
+    const { world } = createOdysseyScenario()
+    const hero = world.entities.find(e => e.controller === 'player')!
+    const roof = plan.structures!.find(s => s.id === 'struct-ithaca-shore')!.roofBrickIds!
+    const hidden = (x: number) => getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, {
+      ...world, entities: [{ ...hero, transform: { ...hero.transform, x, y: .4, z: 37 } }],
+    })
+    expect(roof.length).toBeGreaterThan(0)
+    expect(hidden(14)).toEqual([])
+    expect(hidden(5)).toEqual(roof)
+  })
+
+  it.each(['zh-CN', 'en-US'] as const)('directs the timed rescue to the lower gallery in %s', locale => {
+    const site = locale === 'zh-CN' ? '东廊' : 'east gallery'
+    const roof = locale === 'zh-CN' ? '屋顶' : 'roof'
+    const classic = createOdysseyScenario(locale, 'classic')
+    const expanded = createOdysseyScenario(locale)
+    const countdown = (asset: typeof classic) => asset.scenario!.graph.nodes.find(n => n.id === 'od-m5-sail-wait')
+    expect(countdown(classic)?.description).toContain(roof)
+    expect(countdown(expanded)?.description).toContain(site)
+    const crew = expanded.additionalScenarios!.find(s => s.id === 'od-side-crew')!.graph.nodes
+    const task = crew.find(n => n.id === 'od-c2')
+    expect(task?.description).toContain(site)
+    expect(task?.kind === 'wait' && task.cases.find(c => c.id === 'wake')?.label).toContain(site)
+    const hints = [...expanded.scenario!.graph.nodes, ...crew].filter(n =>
+      ['od-m5-act-13', 'od-c2-say', 'od-c2-act-1'].includes(n.id))
+    expect(hints).toHaveLength(3)
+    for (const hint of hints) {
+      const text = JSON.stringify(hint).toLowerCase()
+      expect(text).toContain(site)
+      expect(text).not.toMatch(/屋顶|宫顶|roof/)
+    }
+  })
+
   it('keeps a playable classic edition and opens the four new districts only in the expanded edition', () => {
     const classic = createOdysseyScenario('zh-CN', 'classic')
     expect(classic.plan.structures!.map(s => s.id)).toEqual(ODYSSEY_CLASSIC_STRUCTURE_SPECS.map(s => s.id))
@@ -342,7 +404,7 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
       'od-m1-tp', 'od-m2-tp-aeolia', 'od-m3-tp', 'od-m4-tp-aeaea', 'od-m5-tp-underworld', 'od-m6-tp-siren',
       'od-m7-tp-strait', 'od-m8-tp-thrinacia', 'od-m9-tp-ogygia', 'od-m9-tp-ithaca', 'od-m10-tp-ithaca',
     ])
-    const content = (asset: typeof classic) => asset.scenario!.graph.nodes
+    const content = (asset: typeof classic) => asset.scenario!.graph.nodes.map(withoutRescueCopy)
       .filter(node => !staging.includes(node.id)).map(node => {
         if (node.kind === 'dialogue' && node.id === 'od-m11-say') {
           expect(node.lines[0].text).toContain(asset === classic ? '北方欧迈俄斯' : '南方欧迈俄斯')
@@ -360,7 +422,10 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     expect(content(expanded)).toEqual(content(classic))
     expect(classic.scenario!.graph.nodes.some(node => staging.includes(node.id))).toBe(false)
     expect(expanded.scenario!.graph.nodes.filter(node => staging.includes(node.id)).map(node => node.id)).toEqual(staging)
-    expect(expanded.additionalScenarios!.slice(0, 3)).toEqual(classic.additionalScenarios!.slice(0, 3))
+    const sideContent = (asset: typeof classic) => asset.additionalScenarios!.slice(0, 3).map(s => ({
+      ...s, graph: { ...s.graph, nodes: s.graph.nodes.map(withoutRescueCopy) },
+    }))
+    expect(sideContent(expanded)).toEqual(sideContent(classic))
     const house = (asset: typeof classic) => asset.additionalScenarios!.find(s => s.id === 'od-side-ithaca')!.graph
     expect(house(classic).nodes.find(n => n.id === 'od-t1-show-son-2')).toMatchObject({
       action: { command: { type: 'move', target: { kind: 'structure', id: 'struct-ithaca-shore' } } },

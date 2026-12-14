@@ -118,7 +118,7 @@ function ramparts(b: ArchitectureBuilder) {
 }
 
 /** Open deck faces east. A rising stern and a long bronze-tipped beak
- * distinguish the hull from the rectangular Black Ship gameplay stage. */
+ * face east, as on the later full-size Black Ship gameplay stage. */
 function galley(b: ArchitectureBuilder) {
   for (const x of [-56, -48]) {
     for (const z of [-22, -20]) b.place('brick-2x8', 'black', x, P, z)

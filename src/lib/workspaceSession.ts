@@ -50,13 +50,14 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
   const travel = (direction: 'undo' | 'redo') => {
     const source = direction === 'undo' ? history.past : history.future
     const entry = source.at(-1)
-    if (!entry) return
+    if (!entry) return false
     const inverse = { snapshot, scope: entry.scope }
     history = direction === 'undo'
       ? { past: source.slice(0, -1), future: [...history.future.slice(-49), inverse] }
       : { past: [...history.past.slice(-49), inverse], future: source.slice(0, -1) }
     invalidate()
     commit(entry.scope === 'workspace' ? entry.snapshot : { ...snapshot, plan: entry.snapshot.plan })
+    return true
   }
   const setPlan = (value: PlanUpdate, editing: boolean) => {
     const plan = synchronizePlanVoxelBlockStates(typeof value === 'function' ? value(snapshot.plan) : value)

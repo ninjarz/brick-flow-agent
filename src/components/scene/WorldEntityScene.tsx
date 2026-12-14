@@ -206,6 +206,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, g
   const previous = before.entity
   const next = after.entity
   return previous.id === next.id && previous.definitionId === next.definitionId
+    && previous.autonomy.decisionKey === next.autonomy.decisionKey
     && previous.factionId === next.factionId && previous.name === next.name
     && (!(after.selected || after.hovered || after.showNameplate) || (previous.health > 0) === (next.health > 0))
 })
@@ -661,7 +662,7 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused }: { entities: Wo
   )
 }
 
-export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, storyDialogueLine, showNameplates = true, renderScale, cullOffscreenModels, onSelect }: {
+export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, storyDialogueLine, showNameplates = true, forceNameplates = false, renderScale, cullOffscreenModels, onSelect }: {
   entities: WorldEntity[]
   events: WorldEvent[]
   elapsedSeconds: number
@@ -675,6 +676,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   showSpeechBubbles?: boolean
   storyDialogueLine?: WorldScenarioDialogueLine
   showNameplates?: boolean
+  forceNameplates?: boolean
   renderScale: number
   cullOffscreenModels: boolean
   onSelect?: (id: string) => void
@@ -688,7 +690,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
     [hiddenEntityIdSet, renderedEntities],
   )
   const [hoveredEntityId, setHoveredEntityId] = useState<string | undefined>(undefined)
-  const showAllNameplates = showNameplates && solidRenderedEntities.length <= 24
+  const showAllNameplates = showNameplates && (forceNameplates || solidRenderedEntities.length <= 24)
   const hoverNameplateEnabled = showNameplates && !showAllNameplates && !placementActive
   const activeHoveredEntityId = hoverNameplateEnabled ? hoveredEntityId : undefined
   const handleEntityHover = useCallback((id: string | undefined, leavingId?: string) => {

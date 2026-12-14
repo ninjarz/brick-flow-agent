@@ -7,6 +7,21 @@ export const sunDirection = { x: -1.12, y: 1, z: .62 } as const
 export const sceneLightingLevels = ['off', 'standard', 'building'] as const
 export type SceneLightingLevel = typeof sceneLightingLevels[number]
 
+export const defaultSceneLightingLevel: SceneLightingLevel = 'building'
+const sceneLightingStorageKey = 'brick-flow-agent:scene-lighting:v1'
+
+export function readSceneLightingPreference(): SceneLightingLevel {
+  try {
+    const saved = window.localStorage.getItem(sceneLightingStorageKey)
+    if (saved === 'off' || saved === 'standard' || saved === 'building') return saved
+  } catch { /* Storage access is optional. */ }
+  return defaultSceneLightingLevel
+}
+
+export function writeSceneLightingPreference(level: SceneLightingLevel) {
+  try { window.localStorage.setItem(sceneLightingStorageKey, level) } catch { /* In-session changes still work. */ }
+}
+
 export const getLightMode = (enabled: boolean, mode: string, brickCount: number) => {
   if (!enabled || mode === 'voxel' || mode === 'xray') return 'studio'
   return brickCount < shadowBrickThreshold ? 'sun' : 'projected'

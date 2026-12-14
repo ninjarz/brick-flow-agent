@@ -37,7 +37,10 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
       const deck = new Set(scene.plan.structures!.find(s => s.id === 'struct-black-ship')!.brickIds)
       return scene.plan.bricks.filter(b => deck.has(b.id))
     }
-    expect(ship(asset)).toEqual(ship(classic))
+    // An independent deck variant must not change when the slipway alone
+    // is replaced through the scene compiler.
+    expect(ship(asset)).toEqual(ship(createOdysseyScenario('zh-CN', 'expanded', 'classic')))
+    expect(ship(classic)).toEqual(ship(createOdysseyScenario('zh-CN', 'classic', 'expanded')))
     expect(validateSceneRoute(classic.plan.bricks, route).valid).toBe(false)
     expect(validateSceneRoute(plan.bricks, [prow, { id: 'water', x: prow.x, z: -14 }]).valid).toBe(false)
   })

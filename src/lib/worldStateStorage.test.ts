@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createEmptyWorldState, createWorldEntity, parseStoredWorldState } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { stepWorldSimulation } from './worldSimulation'
+import { resolveWorldSettings } from './worldSettings'
 
 describe('stored world health', () => {
   const entity = createWorldEntity(worldEntityDefinitionById.get('knight')!, { id: 'actor' })
@@ -38,4 +39,18 @@ describe('stored world event validation', () => {
     expect(restored.events[0]).toEqual({ id: 'event', type: 'interaction', timeSeconds: 0, actorId: 'actor', dialogueText: 'valid' })
     expect(() => stepWorldSimulation(restored, [])).not.toThrow()
   })
+})
+
+it('restores the crowd override and keeps legacy show or hide settings', () => {
+  const world = { ...createEmptyWorldState('nameplate-test'), scenarioAssetId: 'scenario-odyssey-nostos' }
+  const restore = (settings: Record<string, unknown>) => resolveWorldSettings(
+    parseStoredWorldState(JSON.parse(JSON.stringify({ ...world, settings })), world.planId)!,
+  )
+  expect(restore({ showNameplates: true, showAllNameplates: true })).toMatchObject({
+    showNameplates: true, showAllNameplates: true,
+  })
+  expect(restore({ showNameplates: false }).showNameplates).toBe(false)
+  expect(restore({ showNameplates: true }).showAllNameplates).toBe(true)
+  expect(restore({ showNameplates: true, showAllNameplates: false }).showAllNameplates).toBe(false)
+  expect(restore({ showNameplates: true, showAllNameplates: 'false' }).showAllNameplates).toBe(true)
 })

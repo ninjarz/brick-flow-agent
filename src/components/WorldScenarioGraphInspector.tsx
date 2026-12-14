@@ -69,25 +69,32 @@ const WaitFields = ({ node, context, scenarioId, onChange }: { node: WaitNode; c
             onMove={(delta) => onChange({ ...node, cases: moveItem(node.cases, index, delta) })}
             onDelete={() => onChange({ ...node, cases: node.cases.filter((candidate) => candidate.id !== item.id) })} />
         </summary>
-        <label>{zh ? '出口名称（可选）' : 'Port name (optional)'}
-          <input value={item.label ?? ''} onChange={(event) => onChange({ ...node, cases: node.cases.map((candidate) => candidate.id === item.id ? { ...candidate, label: event.target.value || undefined } : candidate) })} />
-        </label>
-        <ScenarioTriggerEditor trigger={item.trigger} context={context} currentScenarioId={scenarioId}
-          onChange={(trigger) => onChange({ ...node, cases: node.cases.map((candidate) => candidate.id === item.id ? { ...candidate, trigger } : candidate) })} />
+        <div className="scenario-graph-trigger-fields">
+          <label>{zh ? '出口名称（可选）' : 'Port name (optional)'}
+            <input value={item.label ?? ''} onChange={(event) => onChange({ ...node, cases: node.cases.map((candidate) => candidate.id === item.id ? { ...candidate, label: event.target.value || undefined } : candidate) })} />
+          </label>
+          <ScenarioTriggerEditor trigger={item.trigger} context={context} currentScenarioId={scenarioId}
+            onChange={(trigger) => onChange({ ...node, cases: node.cases.map((candidate) => candidate.id === item.id ? { ...candidate, trigger } : candidate) })} />
+        </div>
       </details>
     ))}
     <button type="button" onClick={() => onChange({ ...node, cases: [...node.cases, { id: nextGraphCaseId(node), trigger: { eventType: 'interaction', ...(entities[0] ? { actorId: entities[0].id } : {}) } }] })}>
       <Plus size={13} />{zh ? '添加情况' : 'Add case'}
     </button>
-    <label className="scenario-graph-toggle">
-      <span><input type="checkbox" checked={node.timeoutSeconds !== undefined} onChange={(event) => onChange({ ...node, timeoutSeconds: event.target.checked ? 30 : undefined })} />{zh ? '超时出口' : 'Timeout port'}</span>
-      {node.timeoutSeconds !== undefined && (
-        <small><input type="number" min="0" max="3600" value={node.timeoutSeconds} onChange={(event) => onChange({ ...node, timeoutSeconds: num(event.target.value, 0, 3600, 30) })} />{zh ? '秒内没有情况满足就走「超时」' : 's without a match → "timeout"'}</small>
-      )}
-    </label>
-    <label>{zh ? '冷却（再次进入后多少秒内的事件不算）' : 'Cooldown on re-entry (seconds)'}
-      <input type="number" min="0" max="3600" value={node.cooldownSeconds ?? 0} onChange={(event) => onChange({ ...node, cooldownSeconds: num(event.target.value, 0, 3600) || undefined })} />
-    </label>
+    <details className="scenario-trigger-advanced" open={node.timeoutSeconds !== undefined || Boolean(node.cooldownSeconds)}>
+      <summary>{zh ? '超时与冷却' : 'Timeout and cooldown'}</summary>
+      <div className="scenario-inspector-detail-fields">
+        <label className="scenario-graph-toggle">
+          <span><input type="checkbox" checked={node.timeoutSeconds !== undefined} onChange={(event) => onChange({ ...node, timeoutSeconds: event.target.checked ? 30 : undefined })} />{zh ? '超时出口' : 'Timeout port'}</span>
+          {node.timeoutSeconds !== undefined && (
+            <small><input type="number" min="0" max="3600" value={node.timeoutSeconds} onChange={(event) => onChange({ ...node, timeoutSeconds: num(event.target.value, 0, 3600, 30) })} />{zh ? '秒内没有情况满足就走「超时」' : 's without a match → "timeout"'}</small>
+          )}
+        </label>
+        <label>{zh ? '冷却（再次进入后多少秒内的事件不算）' : 'Cooldown on re-entry (seconds)'}
+          <input type="number" min="0" max="3600" value={node.cooldownSeconds ?? 0} onChange={(event) => onChange({ ...node, cooldownSeconds: num(event.target.value, 0, 3600) || undefined })} />
+        </label>
+      </div>
+    </details>
   </>
 }
 
@@ -221,9 +228,12 @@ export const WorldScenarioGraphInspector = ({
     <div className="scenario-graph-inspector">
       <header className="scenario-graph-inspector-title">
         <span className={`scenario-graph-kind kind-${node.kind}`}>{graphNodeKindLabel(node.kind, zh)}</span>
-        <input value={node.title ?? ''} placeholder={zh ? '节点标题（可选）' : 'Node title (optional)'}
+        <input value={node.title ?? ''} aria-label={zh ? '节点标题' : 'Node title'} placeholder={zh ? '节点标题（可选）' : 'Node title (optional)'}
           onChange={(event) => onChange({ ...node, title: event.target.value || undefined })} />
-        <small title={zh ? '节点 ID（「节点进度」条件用它）' : 'Node ID (used by node-progress conditions)'}>{node.id}</small>
+        <details className="scenario-node-reference">
+          <summary>{zh ? '节点引用 ID' : 'Node reference ID'}</summary>
+          <code>{node.id}</code>
+        </details>
       </header>
 
       {(tokens.length > 0 || runCount > 0) && (

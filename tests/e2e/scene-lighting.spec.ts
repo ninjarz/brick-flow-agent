@@ -7,7 +7,7 @@ const choose = async (trigger: Locator, name: string) => {
   await expect(trigger).toBeFocused()
 }
 
-test('display controls stay in the viewer across Edit and Play without saving the display settings', async ({ page }) => {
+test('display controls stay in the viewer across Edit and Play and remember lighting only', async ({ page }) => {
   test.setTimeout(120_000)
   await page.addInitScript(() => {
     localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
@@ -37,12 +37,12 @@ test('display controls stay in the viewer across Edit and Play without saving th
   const state = toggle.locator('.scene-lighting-state')
   const mode = group.getByRole('button', { name: '显示模式' })
   const canvas = page.locator('.viewer [data-lighting]')
-  await expect(canvas).toHaveAttribute('data-lighting', 'studio', { timeout: 30_000 })
+  await expect(canvas).toHaveAttribute('data-shadow-mode', 'surface', { timeout: 30_000 })
   await expect(canvas).toHaveAttribute('data-ground', 'grid')
   await expect.poll(() => page.evaluate(() => (window as Window & { localSceneLabelCount?: number }).localSceneLabelCount ?? 0)).toBeGreaterThan(0)
   await expect(page.locator('.topbar .scene-view-mode')).toHaveCount(0)
   await expect(state).toBeVisible()
-  await expect(state).toHaveText('关')
+  await expect(state).toHaveText('建筑阴影')
   await choose(mode, '无边框')
   await expect(mode).toContainText('无边框')
   await choose(toggle, '标准')
@@ -86,9 +86,9 @@ test('display controls stay in the viewer across Edit and Play without saving th
   await choose(toggle, '标准')
   await expect(canvas).toHaveAttribute('data-lighting-level', 'standard')
   await page.reload()
-  await expect(canvas).toHaveAttribute('data-lighting', 'studio', { timeout: 30_000 })
+  await expect(canvas).toHaveAttribute('data-lighting-level', 'standard', { timeout: 30_000 })
   await expect(canvas).toHaveAttribute('data-ground', 'grid')
-  await expect(state).toHaveText('关')
+  await expect(state).toHaveText('标准')
   expect(errors).toEqual([])
   expect(externalFonts).toEqual([])
 })

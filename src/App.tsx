@@ -1,8 +1,8 @@
-import type { SceneLightingLevel } from './lib/sceneLighting'
+import { readSceneLightingPreference, writeSceneLightingPreference, type SceneLightingLevel } from './lib/sceneLighting'
 import type { SceneGroundMode } from './lib/sceneGround'
 import { SceneDisplayToolbar } from './components/SceneDisplayToolbar'
 import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type BattleFocusShot, type PendingBattleFocus } from './lib/worldBattleFocus'
-import { countBattleFactions, getWorldBattleResult } from './lib/worldBattleResult'
+import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
 import { getStoryCameraCue, type StoryCameraCue } from './lib/storyCameraCue'
 import { createCumulativeManualView } from './lib/manualPresentation'
@@ -98,6 +98,7 @@ import { getWorldScenarioObjectives, scenarioTriggerActorIds } from './lib/world
 import { beginWorldScenarioPlaytest } from './lib/worldScenarioPlaytest'
 import { clearWorkspaceDraft, loadWorkspaceDraft } from './lib/workspaceDraft'
 import type { WorkspaceHistory } from './lib/workspaceSession'
+import { createPlayRunStorage } from './lib/playRunStorage'
 import { applyVoxelPlacementSurface, isVoxelDoorStateClear, isVoxelPlantSupported, synchronizePlanVoxelBlockStates, synchronizeVoxelBlockStates, type VoxelPlacementSurface } from './lib/voxelBlockState'
 import { createWorldHiddenTargetIndex } from './lib/worldVisibility'
 import { createFeedbackUrl } from './lib/appDiagnostics'
@@ -371,6 +372,8 @@ function App() {
   const { worldSettings, updateWorldSettings, gravityCollapseEnabled } = useWorldSettings(world, editWorld)
   const [workspaceMode, setWorkspaceMode] = useState<'edit' | 'play'>('edit')
   const playModeSnapshotRef = useRef<{ plan: BuildPlan; world: WorldState; prompt: string; history: WorkspaceHistory } | undefined>(undefined)
+  const [playRunStorage] = useState(createPlayRunStorage)
+  const ownsEditorPlayCheckpoint = useRef(false)
   const isPlayMode = workspaceMode === 'play'
   const isImmersivePlayLocked = isPlayMode
   const [storyFollowEnabled, setStoryFollowEnabled] = useState(false)
@@ -428,6 +431,55 @@ function App() {
   // streams. Other editor plans retain their existing staged replacement.
   const progressiveScenePreview = scenarioPlaytest?.linked || (!generationPreview && plan.id === 'lego-71043-hogwarts-castle')
   const activeProjectId = workspaceStorage.current?.id
+  const playRunScope = scenarioPlaytest?.linked && linkedScenario
+    ? `linked:${linkedScenario.id}`
+    : !linkedPreview && !scenarioPlaytest && activeProjectId ? `project:${activeProjectId}` : undefined
+  useEffect(() => {
+    if (!workspaceStorage.hydrated || !playRunScope) return
+    let canceled = false
+    const epoch = workspaceSession.getEpoch()
+    void playRunStorage.read(playRunScope).then(run => {
+      if (!run || canceled || playModeSnapshotRef.current || workspaceSession.getEpoch() !== epoch
+        || (!scenarioPlaytest?.linked && workspaceSession.getSnapshot().plan.id !== run.base.plan.id)) return
+      const history = workspaceSession.getHistory()
+      playModeSnapshotRef.current = { ...run.base, history }
+      if (!scenarioPlaytest?.linked) {
+        ownsEditorPlayCheckpoint.current = true
+        workspaceSession.beginPlaytest(run.live.world)
+      }
+      workspaceSession.restoreEditingSnapshot(run.live, workspaceSession.getHistory())
+      playRunStorage.begin(playRunScope, run.id)
+      setWorkspaceMode('play')
+      if (resolveWorldSettings(run.live.world).autoOpenStoryDock) setIsWorldStoryDockOpen(true)
+    })
+    return () => { canceled = true }
+  }, [playRunScope, playRunStorage, scenarioPlaytest?.linked, workspaceSession, workspaceStorage.hydrated])
+  useEffect(() => {
+    if (!isPlayMode || !playRunScope) return
+    const persist = () => {
+      const base = playModeSnapshotRef.current
+      if (base) {
+        const { plan, world, prompt } = base
+        playRunStorage.save({ plan, world, prompt }, workspaceSession.getSnapshot())
+      }
+    }
+    let previous = workspaceSession.getSnapshot().world
+    const unsubscribe = workspaceSession.subscribe(() => {
+      const current = workspaceSession.getSnapshot().world
+      if (current.paused !== previous.paused || current.elapsedSeconds < previous.elapsedSeconds) persist()
+      previous = current
+    })
+    persist()
+    const interval = window.setInterval(persist, 1500)
+    window.addEventListener('pagehide', persist)
+    document.addEventListener('visibilitychange', persist)
+    return () => {
+      unsubscribe()
+      window.clearInterval(interval)
+      window.removeEventListener('pagehide', persist)
+      document.removeEventListener('visibilitychange', persist)
+    }
+  }, [isPlayMode, playRunScope, playRunStorage, workspaceSession])
   useAiTaskContext(workspaceSession, activeProjectId ?? 'loading', llmConfig)
 
   const [isAssetStorageHydrated, setIsAssetStorageHydrated] = useState(() => !needsFinishedAssetsRecovery())
@@ -459,7 +511,11 @@ function App() {
     void request.catch(() => {})
   }
   const [sceneViewMode, setSceneViewMode] = useState<BrickSceneViewMode>('border')
-  const [sceneLightingLevel, setSceneLightingLevel] = useState<SceneLightingLevel>('off')
+  const [sceneLightingLevel, setSceneLightingLevel] = useState<SceneLightingLevel>(readSceneLightingPreference)
+  const changeSceneLightingPreference = useCallback((level: SceneLightingLevel) => {
+    setSceneLightingLevel(level)
+    writeSceneLightingPreference(level)
+  }, [])
   const [sceneGroundMode, setSceneGroundMode] = useState<SceneGroundMode>('grid')
   const diagnosticView = sceneViewMode === 'voxel' || sceneViewMode === 'xray'
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
@@ -543,7 +599,6 @@ function App() {
       const snap = playModeSnapshotRef.current
       const restoredWorld = JSON.parse(JSON.stringify(snap.world)) as WorldState
       restoredWorld.paused = true
-      restoredWorld.elapsedSeconds = 0
       workspaceSession.restoreEditingSnapshot({
         plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
         world: restoredWorld,
@@ -731,8 +786,12 @@ function App() {
     setSelectedWorldEntityId('')
   }, [setPlacementSession])
   useEffect(() => { setScenarioPlaytest(undefined); clearWorkspaceSelection(); closeManual() }, [workspaceStorage.current?.id, clearWorkspaceSelection, closeManual])
-  const undoPlan = useCallback(() => { workspaceSession.undo(); clearWorkspaceSelection() }, [workspaceSession, clearWorkspaceSelection])
-  const redoPlan = useCallback(() => { workspaceSession.redo(); clearWorkspaceSelection() }, [workspaceSession, clearWorkspaceSelection])
+  const undoPlan = useCallback(() => {
+    if (workspaceSession.undo()) clearWorkspaceSelection()
+  }, [workspaceSession, clearWorkspaceSelection])
+  const redoPlan = useCallback(() => {
+    if (workspaceSession.redo()) clearWorkspaceSelection()
+  }, [workspaceSession, clearWorkspaceSelection])
   const canUndo = workspaceSession.getHistory().past.length > 0
   const canRedo = workspaceSession.getHistory().future.length > 0
 
@@ -825,12 +884,13 @@ function App() {
       : world.entities.filter((entity) => !worldHiddenTargets.hiddenEntityIds.has(entity.id)),
     [showHiddenScenarioObjects, world.entities, worldHiddenTargets],
   )
+  const scriptedBattleOutcome = useMemo(() => hasScriptedBattleOutcome(world.scenarios), [world.scenarios])
   const battleResult = useMemo(() => {
     const combatants = worldHiddenTargets.hiddenEntityIds.size > 0
       ? world.entities.filter(entity => !worldHiddenTargets.hiddenEntityIds.has(entity.id))
       : world.entities
-    return getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts)
-  }, [world.entities, world.pendingImpacts, worldHiddenTargets.hiddenEntityIds])
+    return getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts, scriptedBattleOutcome)
+  }, [world.entities, world.pendingImpacts, scriptedBattleOutcome, worldHiddenTargets.hiddenEntityIds])
   const battleResultLabel = battleResult === 'draw' ? t('worldEntity.rosterDraw')
     : battleResult ? t('worldEntity.rosterVictory', { faction: t(`worldEntity.faction.${battleResult}`) }) : undefined
   const replaySnapshot = worldResetSnapshotRef.current
@@ -1412,7 +1472,8 @@ function App() {
   useEffect(() => {
     if (isImmersivePlayLocked) return
     const handleHistoryKeyDown = (event: KeyboardEvent) => {
-      if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isStabilityLabOpen || isTavernOpen) return
+      if (event.defaultPrevented || event.isComposing || event.altKey) return
+      if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isManualPreparing || isStabilityLabOpen || isTavernOpen) return
       if (isTypingElement(event.target)) return
       if (!event.metaKey && !event.ctrlKey) return
 
@@ -1570,6 +1631,8 @@ function App() {
             }))) return
           // A later exit from Play must not bring back the previous canvas.
           playModeSnapshotRef.current = undefined
+          playRunStorage.clear()
+          ownsEditorPlayCheckpoint.current = false
           worldResetSnapshotRef.current = null
           setWorkspaceMode('edit')
           setIsWorldStoryDockOpen(false)
@@ -1634,7 +1697,7 @@ function App() {
       }
     }
     reader.readAsText(file)
-  }, [clearDestructionHistory, clearGenerationFeedback, importText, locale, scenarioPlaytest?.linked, selectBrick, setControlledWorldEntityId, setGenerationFailure, setGenerationWarning, setIsLoadingAsset, setPlacementSession, t, workspaceSession, workspaceStorage.hydrated])
+  }, [clearDestructionHistory, clearGenerationFeedback, importText, locale, playRunStorage, scenarioPlaytest?.linked, selectBrick, setControlledWorldEntityId, setGenerationFailure, setGenerationWarning, setIsLoadingAsset, setPlacementSession, t, workspaceSession, workspaceStorage.hydrated])
 
   useEffect(() => {
     if (!workspaceStorage.hydrated || !pendingImportRef.current) return
@@ -3969,11 +4032,14 @@ function App() {
 
   const enterPlayMode = useCallback(() => {
     if (workspaceMode === 'play') return
-    playModeSnapshotRef.current = {
-      plan: JSON.parse(JSON.stringify(planRef.current)) as BuildPlan,
-      world: JSON.parse(JSON.stringify(worldRef.current)) as WorldState,
-      prompt: promptRef.current,
-      history: workspaceSession.getHistory(),
+    const base = workspaceSession.getSnapshot()
+    playModeSnapshotRef.current = { ...base, history: workspaceSession.getHistory() }
+    if (playRunScope) {
+      playRunStorage.begin(playRunScope)
+      if (!scenarioPlaytest) {
+        ownsEditorPlayCheckpoint.current = true
+        workspaceSession.beginPlaytest({ ...base.world, paused: false })
+      }
     }
     setPlacementSession(undefined)
     setWorldEntityPlacement(undefined)
@@ -3989,7 +4055,7 @@ function App() {
     } else {
       setIsWorldStoryDockOpen(false)
     }
-  }, [planRef, promptRef, setPlacementSession, setWorld, workspaceMode, workspaceSession, worldRef])
+  }, [playRunScope, playRunStorage, scenarioPlaytest, setPlacementSession, setWorld, workspaceMode, workspaceSession, worldRef])
 
   const exitPlayMode = useCallback(() => {
     if (workspaceMode !== 'play') return
@@ -4006,7 +4072,12 @@ function App() {
     setSelectedWorldEntityId('')
     const snapshot = playModeSnapshotRef.current
     playModeSnapshotRef.current = undefined
-    if (snapshot) {
+    playRunStorage.clear()
+    if (ownsEditorPlayCheckpoint.current) {
+      ownsEditorPlayCheckpoint.current = false
+      workspaceSession.restorePlaytest()
+      setWorld(current => current.paused ? current : { ...current, paused: true })
+    } else if (snapshot) {
       workspaceSession.restoreEditingSnapshot({
         plan: JSON.parse(JSON.stringify(snapshot.plan)) as BuildPlan,
         world: {
@@ -4019,7 +4090,7 @@ function App() {
       setWorld((current) => ({ ...current, paused: true }))
     }
     setWorkspaceMode('edit')
-  }, [clearDestructionHistory, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
+  }, [clearDestructionHistory, playRunStorage, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
 
   const playableHeroEntity = useMemo(() => (
     world.entities.find((entity) => entity.id === selectedWorldEntityId && canPlayerIssueOrderToWorldEntity(entity, worldSettings))
@@ -4052,24 +4123,28 @@ function App() {
               <span className="toolbar-group-label">{t('top.editingTools')}</span>
               <div className="engine-actions">
                 <button
-                  className="icon-button"
+                  className="icon-button editor-history-button"
                   type="button"
                   aria-label={t('top.undo')}
-                  title={t('top.undo')}
+                  aria-keyshortcuts="Meta+Z Control+Z"
+                  title={`${t('top.undo')} (⌘Z / Ctrl+Z)`}
                   disabled={!canUndo}
                   onClick={undoPlan}
                 >
-                  <Undo2 size={18} />
+                  <Undo2 size={16} aria-hidden="true" />
+                  <span>{t('top.undo')}</span>
                 </button>
                 <button
-                  className="icon-button"
+                  className="icon-button editor-history-button"
                   type="button"
                   aria-label={t('top.redo')}
-                  title={t('top.redo')}
+                  aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y Meta+Y"
+                  title={`${t('top.redo')} (⇧⌘Z / Ctrl+Shift+Z)`}
                   disabled={!canRedo}
                   onClick={redoPlan}
                 >
-                  <Redo2 size={18} />
+                  <Redo2 size={16} aria-hidden="true" />
+                  <span>{t('top.redo')}</span>
                 </button>
                 <button
                   className={`icon-button ${isAutoSnapEnabled ? 'active' : ''}`}
@@ -4182,6 +4257,7 @@ function App() {
                 else setWorld((current) => ({ ...current, paused: !current.paused }))
               }}>{!isPlayMode || world.paused ? (locale === 'zh-CN' ? '开始试演' : 'Start') : (locale === 'zh-CN' ? '暂停' : 'Pause')}</button>
               <button type="button" onClick={() => {
+                if (scenarioPlaytest.linked) playRunStorage.clear()
                 workspaceSession.restorePlaytest()
                 setScenarioPlaytest(undefined)
                 if (scenarioPlaytest.linked) {
@@ -4218,7 +4294,7 @@ function App() {
           )}
           <SceneDisplayToolbar
             view={sceneViewMode} onView={setSceneViewMode}
-            lighting={sceneLightingLevel} onLighting={setSceneLightingLevel} lightingPaused={diagnosticView}
+            lighting={sceneLightingLevel} onLighting={changeSceneLightingPreference} lightingPaused={diagnosticView}
             ground={sceneGroundMode} onGround={setSceneGroundMode}
           />
           {(world.entities.length > 0 || world.hiddenTargets.length > 0) && (
@@ -4379,6 +4455,7 @@ function App() {
                     </button>
                   </header>
                   <WorldUnitRoster
+                    showBattleResult={!scriptedBattleOutcome}
                     resultLabel={battleResultLabel}
                     onReplay={canReplayBattle ? resetWorldScene : undefined}
                     entities={visibleWorldEntities}
@@ -4543,6 +4620,7 @@ function App() {
               blockedCollisionIds={blockedCollisionIds}
               worldEntities={generationPreview ? [] : world.entities}
               worldEvents={world.events}
+              worldTeleportCue={isPlayMode ? world.teleportCue : undefined}
               worldStructures={plan.structures}
               worldElapsedSeconds={world.elapsedSeconds}
               worldPaused={world.paused || !isPlayMode}
@@ -4551,6 +4629,7 @@ function App() {
               showHiddenObjects={showHiddenScenarioObjects}
               showWorldSpeechBubbles={worldSettings.showSpeechBubbles}
               showWorldNameplates={worldSettings.showNameplates}
+              forceWorldNameplates={worldSettings.showAllNameplates}
               onUnsupportedBricksChange={gravityCollapseEnabled && !world.paused && !placementSession && world.entities.length > 0 ? handleUnsupportedBricksDetected : undefined}
               worldEntityPlacementPreview={worldEntityPlacement?.entities}
               selectedWorldEntityId={selectedWorldEntityId}
@@ -4628,9 +4707,6 @@ function App() {
                 onReplayDirectorTurn={replayTavernDirectorTurn}
                 onReplayDirectorEntry={replayTavernDirectorTurn}
                 onSelectEntity={selectWorldEntity}
-                onRestartStory={worldScenarios.some(asset => asset.id === world.scenarios[0]?.assetId)
-                  ? () => applyWorldScenario('start', world.scenarios[0].assetId)
-                  : undefined}
                 onStoryAction={(actionId) => {
                   const storyWorld = worldRef.current
                   const storyPlan = planRef.current
@@ -4913,6 +4989,12 @@ function App() {
         <Suspense fallback={null}>
           <WorldTavern
             world={world}
+            onRestartStory={worldScenarios.some(asset => asset.id === world.scenarios[0]?.assetId)
+              ? () => {
+                applyWorldScenario('start', world.scenarios[0].assetId)
+                setIsTavernOpen(false)
+              }
+              : undefined}
             llmConfigured={llmConfigComplete}
             worldSettings={worldSettings}
             onUpdateWorldSettings={updateWorldSettings}

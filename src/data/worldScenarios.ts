@@ -1,4 +1,4 @@
-import { generateBuildPlan } from '../lib/localGenerator'
+import { buildBlackrockOutpost, buildGrayRavenTavern, buildGrayRavenYard, buildOldQuarryDoor } from './grayRavenArchitecture'
 import { createSingleBrickSteps, makeBrick } from '../lib/planUtils'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
 import type { Locale } from '../lib/i18n'
@@ -26,45 +26,10 @@ const relationship = (targetEntityId: string, affinity: number): WorldRelationsh
 const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
   const prompt = zh ? '一座有角色和开场剧情的边境酒馆' : 'a frontier tavern with characters and an opening story'
-  const house = generateBuildPlan({ prompt: zh ? '一个小房子' : 'a small house' })
-  const courtyard = [
-    makeBrick('plate-4x6', 'green', 8, 0, 0),
-    makeBrick('brick-1x1', 'brown', 9, 0.4, 1),
-    makeBrick('brick-1x1', 'brown', 12, 0.4, 1),
-    makeBrick('plate-2x4', 'tan', 9, 1.6, 1),
-    makeBrick('brick-1x4', 'brown', 9, 0.4, 3),
-    makeBrick('tile-1x2', 'tan', 9, 1.6, 3, 1),
-    makeBrick('tile-1x2', 'tan', 11, 1.6, 3, 1),
-    makeBrick('brick-1x1', 'brown', 13, 0.4, 0),
-    makeBrick('round-1x1-plate', 'yellow', 13, 1.6, 0),
-  ]
-  const quarryEntrance = [
-    makeBrick('plate-4x6', 'gray', 17, 0, 5),
-    makeBrick('slope-2x2', 'gray', 17, 0.4, 5, 1),
-    makeBrick('slope-2x2', 'gray', 19, 0.4, 5, 3),
-    makeBrick('brick-1x1', 'black', 17, 0.4, 8),
-    makeBrick('brick-1x1', 'black', 20, 0.4, 8),
-    makeBrick('tile-1x2', 'black', 18, 0.4, 8, 1),
-    makeBrick('brick-1x4', 'gray', 17, 1.6, 8),
-    makeBrick('tile-1x2', 'gray', 18, 2.8, 8),
-    makeBrick('round-1x1-plate', 'yellow', 20, 2.8, 8),
-  ]
-  const blackrockOutpostSource = generateBuildPlan({
-    prompt: zh ? '一座废弃的灰色小房子' : 'an abandoned small gray house',
-  })
-  const blackrockOutpost = blackrockOutpostSource.bricks.map((brick) => ({
-    ...brick,
-    color: brick.color === 'red'
-      ? 'black' as const
-      : brick.color === 'tan'
-        ? 'gray' as const
-        : brick.color,
-    pose: {
-      ...brick.pose,
-      xStud: brick.pose.xStud + 2,
-      zStud: brick.pose.zStud + 8,
-    },
-  }))
+  const tavern = buildGrayRavenTavern()
+  const courtyard = buildGrayRavenYard()
+  const quarryEntrance = buildOldQuarryDoor()
+  const blackrockOutpost = buildBlackrockOutpost()
   const tavernStructureId = 'scenario-border-tavern-structure'
   const courtyardStructureId = 'scenario-border-tavern-courtyard'
   const quarryEntranceStructureId = 'scenario-border-tavern-quarry-entrance'
@@ -75,9 +40,9 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
     makeBrick('tile-1x2', 'tan', 15, 0, 3),
     makeBrick('tile-1x2', 'gray', 16, 0, 4),
   ]
-  const bricks = [...house.bricks, ...courtyard, ...path, ...quarryEntrance, ...blackrockOutpost]
+  const bricks = [...tavern.bricks, ...courtyard.bricks, ...path, ...quarryEntrance.bricks, ...blackrockOutpost]
   const plan = {
-    ...house,
+    source: 'template-local' as const,
     id: 'scenario-border-tavern-plan',
     title: zh ? '灰鸦边境酒馆' : 'Gray Raven Frontier Tavern',
     prompt,
@@ -88,19 +53,22 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
         id: tavernStructureId,
         name: zh ? '灰鸦酒馆' : 'Gray Raven Tavern',
         description: zh ? '旅人交换消息、佣兵等待委托的边境酒馆。' : 'A frontier inn where travelers trade news and mercenaries wait for work.',
-        brickIds: house.bricks.map((brick) => brick.id),
+        brickIds: tavern.bricks.map((brick) => brick.id),
+        roofBrickIds: tavern.roofBrickIds,
       },
       {
         id: courtyardStructureId,
         name: zh ? '酒馆马厩与庭院' : 'Tavern Stable and Yard',
         description: zh ? '酒馆东侧的马厩、长桌与路灯，是角色集结和交谈的开放区域。' : 'The stable, long table, and lantern yard east of the tavern where characters gather.',
-        brickIds: courtyard.map((brick) => brick.id),
+        brickIds: courtyard.bricks.map((brick) => brick.id),
+        roofBrickIds: courtyard.roofBrickIds,
       },
       {
         id: quarryEntranceStructureId,
         name: zh ? '旧采石场密门' : 'Old Quarry Hidden Door',
         description: zh ? '被碎石伪装的地下入口；调查断箭后才会显露，通往扣押商队的旧采石场。' : 'A rubble-disguised underground entrance revealed by investigating the broken arrow.',
-        brickIds: quarryEntrance.map((brick) => brick.id),
+        brickIds: quarryEntrance.bricks.map((brick) => brick.id),
+        roofBrickIds: quarryEntrance.roofBrickIds,
       },
       {
         id: blackrockOutpostStructureId,
@@ -780,71 +748,49 @@ const createSiegeTeamBattleScenario = (locale: Locale): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
   const prompt = zh ? '红蓝要塞 5v5 攻城团战' : 'Red vs Blue 5v5 fortress siege team battle'
 
-  // Blue fortress crenellated wall (west) — every base course grounded at y = 0 (zero floating bricks)
-  const blueFortress = [
-    // North wall wing (x: -10..-8, z: -8..0)
-    makeBrick('brick-2x4', 'gray', -10, 0, -8, 1),
-    makeBrick('brick-2x4', 'gray', -10, 1.2, -8, 1),
-    makeBrick('brick-2x4', 'gray', -10, 2.4, -8, 1),
-    makeBrick('brick-2x2', 'blue', -10, 3.6, -8),
-    makeBrick('slope-2x2', 'blue', -10, 4.8, -8),
-    makeBrick('brick-2x2', 'blue', -10, 3.6, -6),
-    makeBrick('brick-2x4', 'gray', -10, 0, -4, 1),
-    makeBrick('brick-2x4', 'gray', -10, 1.2, -4, 1),
-    makeBrick('tile-1x2', 'blue', -10, 2.4, -3, 1),
-    // South wall wing (x: -10..-8, z: 2..10)
-    makeBrick('brick-2x4', 'gray', -10, 0, 2, 1),
-    makeBrick('brick-2x4', 'gray', -10, 1.2, 2, 1),
-    makeBrick('tile-1x2', 'blue', -10, 2.4, 3, 1),
-    makeBrick('brick-2x4', 'gray', -10, 0, 6, 1),
-    makeBrick('brick-2x4', 'gray', -10, 1.2, 6, 1),
-    makeBrick('brick-2x4', 'gray', -10, 2.4, 6, 1),
-    makeBrick('brick-2x2', 'blue', -10, 3.6, 6),
-    makeBrick('slope-2x2', 'blue', -10, 4.8, 6),
-    // Blue banner lamps grounded at y = 0
-    makeBrick('brick-1x1', 'blue', -12, 0, -2),
-    makeBrick('brick-1x1', 'blue', -12, 1.2, -2),
-    makeBrick('round-1x1-plate', 'yellow', -12, 2.4, -2),
-    makeBrick('brick-1x1', 'blue', -12, 0, 2),
-    makeBrick('brick-1x1', 'blue', -12, 1.2, 2),
-    makeBrick('round-1x1-plate', 'yellow', -12, 2.4, 2),
-  ]
+  // The two bases reflect across x=0, matching the roster. The rear lanterns
+  // sit a stud off each approach; the old east lamp overlapped the red spawn.
+  const gatehouse = (team: 'blue' | 'red') => {
+    const west = team === 'blue'
+    const x = west ? -10 : 8
+    const lampX = west ? -12 : 11
+    const stone = west ? 'gray' : 'black'
+    return [-1, 1].flatMap((side) => {
+      const tower = side < 0 ? -9 : 5
+      const wall = side < 0 ? -5 : 1
+      const lamp = side < 0 ? -3 : 2
+      return [
+        makeBrick('brick-2x4', stone, x, 0, tower, 1),
+        makeBrick('brick-2x4', stone, x, 1.2, tower, 1),
+        makeBrick('brick-1x2', 'tan', x, 2.4, tower),
+        makeBrick('brick-2x2', 'black', x, 2.4, tower + 1),
+        makeBrick('brick-1x2', 'tan', x, 2.4, tower + 3),
+        makeBrick('brick-2x4', team, x, 3.6, tower, 1),
+        makeBrick('slope-2x2', team, x, 4.8, tower),
+        makeBrick('slope-2x2', team, x, 4.8, tower + 2, 2),
+        // Low wing and coping stop short of the two-stud axial passage.
+        makeBrick('brick-2x4', stone, x, 0, wall, 1),
+        makeBrick('brick-2x4', 'tan', x, 1.2, wall, 1),
+        makeBrick('tile-1x2', team, west ? x + 1 : x, 2.4, wall + 1, 1),
+        makeBrick('brick-1x1', 'brown', lampX, 0, lamp),
+        makeBrick('brick-1x1', team, lampX, 1.2, lamp),
+        makeBrick('round-1x1-plate', west ? 'yellow' : 'orange', lampX, 2.4, lamp),
+      ]
+    })
+  }
+  const blueFortress = gatehouse('blue')
+  const redSiegeCamp = gatehouse('red')
 
-  // Central destructible ruined cover barricades (grounded at y = 0)
-  const centerCover = [
-    makeBrick('plate-4x6', 'tan', -2, 0, -7),
-    makeBrick('brick-2x4', 'gray', -1, 0.4, -6),
-    makeBrick('brick-2x4', 'gray', -1, 1.6, -6),
-    makeBrick('slope-2x2', 'gray', -1, 2.8, -6),
-    makeBrick('plate-4x6', 'tan', -2, 0, 3),
-    makeBrick('brick-2x4', 'gray', -1, 0.4, 4),
-    makeBrick('brick-2x4', 'gray', -1, 1.6, 4),
-    makeBrick('slope-2x2', 'gray', 1, 2.8, 4),
-  ]
-
-  // Red siege barricades & crimson watchtowers (east) — every base course grounded at y = 0
-  const redSiegeCamp = [
-    makeBrick('brick-2x4', 'black', 9, 0, -8, 1),
-    makeBrick('brick-2x4', 'black', 9, 1.2, -8, 1),
-    makeBrick('brick-2x4', 'red', 9, 2.4, -8, 1),
-    makeBrick('brick-2x2', 'red', 9, 3.6, -8),
-    makeBrick('slope-2x2', 'red', 9, 4.8, -8, 2),
-    makeBrick('brick-2x4', 'black', 9, 0, -4, 1),
-    makeBrick('brick-2x4', 'black', 9, 1.2, -4, 1),
-    makeBrick('brick-2x4', 'black', 9, 0, 2, 1),
-    makeBrick('brick-2x4', 'black', 9, 1.2, 2, 1),
-    makeBrick('brick-2x4', 'black', 9, 0, 6, 1),
-    makeBrick('brick-2x4', 'black', 9, 1.2, 6, 1),
-    makeBrick('brick-2x4', 'red', 9, 2.4, 6, 1),
-    makeBrick('brick-2x2', 'red', 9, 3.6, 6),
-    makeBrick('slope-2x2', 'red', 9, 4.8, 6, 2),
-    makeBrick('brick-1x1', 'red', 12, 0, -2),
-    makeBrick('brick-1x1', 'red', 12, 1.2, -2),
-    makeBrick('round-1x1-plate', 'orange', 12, 2.4, -2),
-    makeBrick('brick-1x1', 'red', 12, 0, 2),
-    makeBrick('brick-1x1', 'red', 12, 1.2, 2),
-    makeBrick('round-1x1-plate', 'orange', 12, 2.4, 2),
-  ]
+  // Two neutral ruins, with the high stone on the centerline rather than
+  // offset toward one team. Keep the full six-stud lane between the paving.
+  const centerCover = [-5, 5].flatMap(z => [
+    makeBrick('plate-4x6', 'tan', -3, 0, z - 2),
+    makeBrick('brick-2x4', 'gray', -2, 0.4, z - 1),
+    makeBrick('brick-2x4', 'lego-28', -2, 1.6, z - 1),
+    makeBrick('slope-2x2', 'gray', -1, 2.8, z - 1, z < 0 ? 2 : 0),
+    makeBrick('tile-1x2', 'lego-72', -2, 2.8, z - 1, 1),
+    makeBrick('tile-1x2', 'lego-72', 1, 2.8, z - 1, 1),
+  ])
 
   const bricks = [...blueFortress, ...centerCover, ...redSiegeCamp]
   const plan = {
@@ -1099,8 +1045,9 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     layCourse(castleWall, [minX, maxX, minZ, maxZ], returnCourses + 4, 'tan')
     for (const x of [minX, minX + 2, minX + 4]) {
       const y = (returnCourses + 5) * courseHeight
-      castleWall.push(makeBrick('slope-2x2', 'blue', x, y, minZ, 2))
-      castleWall.push(makeBrick('slope-2x2', 'blue', x, y, maxZ - 2))
+      // The high stud rows meet on the ridge, not on the outside eaves.
+      castleWall.push(makeBrick('slope-2x2', 'blue', x, y, minZ))
+      castleWall.push(makeBrick('slope-2x2', 'blue', x, y, maxZ - 2, 2))
     }
   }
 
@@ -1152,8 +1099,11 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     const bricks: Bricks = []
     const mainGate = gate.width === 6
     for (let course = 0; course < (mainGate ? 5 : 4); course += 1) {
-      const color = course === 1 || course === 3 ? 'black' : 'brown'
+      // One dark strap on the side doors; two straps and distinct timber
+      // leaves on the main door. Keep exactly the existing breakable pieces.
       for (const leafZ of mainGate ? [gate.z, gate.z + 3] : [gate.z]) {
+        const strapped = course === 1 || (mainGate && course === 3)
+        const color = strapped ? 'black' : leafZ === gate.z ? 'brown' : 'lego-70'
         for (const depth of [2, 4]) {
           bricks.push(makeBrick(mainGate ? 'brick-2x3' : 'brick-2x4', color, frontFace - depth, course * courseHeight, leafZ, 1))
         }
@@ -1310,36 +1260,38 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
     ],
   }))
 
-  // Red siege camp mantlets and braziers
-  const battlefieldCover: ReturnType<typeof makeBrick>[] = [
-    // 左边营地
-    makeBrick('brick-2x4', 'black', 10, 0, -36, 1),
-    makeBrick('brick-2x4', 'red', 10, 1.2, -36, 1),
-    makeBrick('brick-2x2', 'red', 10, 2.4, -35),
-    makeBrick('brick-2x4', 'black', 10, 0, -28, 1),
-    makeBrick('brick-2x4', 'red', 10, 1.2, -28, 1),
-    makeBrick('brick-2x2', 'red', 10, 2.4, -27),
-    // 右边营地
-    makeBrick('brick-2x4', 'black', 10, 0, 32, 1),
-    makeBrick('brick-2x4', 'red', 10, 1.2, 32, 1),
-    makeBrick('brick-2x2', 'red', 10, 2.4, 33),
-    makeBrick('brick-2x4', 'black', 10, 0, 24, 1),
-    makeBrick('brick-2x4', 'red', 10, 1.2, 24, 1),
-    makeBrick('brick-2x2', 'red', 10, 2.4, 25),
-    // 烽火台
-    makeBrick('brick-1x1', 'red', 14, 0, -34),
-    makeBrick('brick-1x1', 'red', 14, 1.2, -34),
-    makeBrick('round-1x1-plate', 'orange', 14, 2.4, -34),
-    makeBrick('brick-1x1', 'red', 14, 0, -26),
-    makeBrick('brick-1x1', 'red', 14, 1.2, -26),
-    makeBrick('round-1x1-plate', 'orange', 14, 2.4, -26),
-    makeBrick('brick-1x1', 'red', 14, 0, 30),
-    makeBrick('brick-1x1', 'red', 14, 1.2, 30),
-    makeBrick('round-1x1-plate', 'orange', 14, 2.4, 30),
-    makeBrick('brick-1x1', 'red', 14, 0, 22),
-    makeBrick('brick-1x1', 'red', 14, 1.2, 22),
-    makeBrick('round-1x1-plate', 'orange', 14, 2.4, 22),
-  ]
+  // Span each pair of existing camp piers with a striped shelter. Every new
+  // support is on an existing red block; the lane beneath the beam stays open
+  // to y=7.2. No new ground footprint, objectives or moulds in the 200-unit map.
+  const battlefieldCover: Bricks = []
+  for (const middle of [-30, 30]) {
+    for (const z of [middle - 4, middle + 4]) {
+      battlefieldCover.push(
+        makeBrick('brick-2x4', 'black', 10, 0, z - 2, 1),
+        makeBrick('brick-2x4', 'red', 10, 1.2, z - 2, 1),
+        makeBrick('brick-2x2', 'red', 10, 2.4, z - 1),
+        makeBrick('brick-2x2', 'brown', 10, 3.6, z - 1),
+        makeBrick('brick-2x2', 'brown', 10, 4.8, z - 1),
+        makeBrick('brick-2x2', 'tan', 10, 6, z - 1),
+      )
+    }
+    battlefieldCover.push(makeBrick('brick-2x8', 'brown', 10, 7.2, middle - 4, 1))
+    for (let z = middle - 4; z < middle + 4; z += 2) {
+      const cloth = z === middle - 2 ? 'white' : 'red'
+      battlefieldCover.push(
+        makeBrick('brick-2x4', 'tan', 9, 8.4, z),
+        makeBrick('slope-2x2', cloth, 9, 9.6, z, 3),
+        makeBrick('slope-2x2', cloth, 11, 9.6, z, 1),
+      )
+    }
+  }
+  for (const z of [-34, -26, 30, 22]) {
+    battlefieldCover.push(
+      makeBrick('brick-1x1', 'red', 14, 0, z),
+      makeBrick('brick-1x1', 'red', 14, 1.2, z),
+      makeBrick('round-1x1-plate', 'orange', 14, 2.4, z),
+    )
+  }
 
   const bricks = [...castleWall, ...[...gates, ...wallBreachSites, ...forwardOutposts, ...barricades].flatMap(({ bricks }) => bricks), ...battlefieldCover]
   const plan = {
@@ -1383,7 +1335,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
       {
         id: 'scenario-castle-siege-field',
         name: zh ? '红方攻城营地' : 'Red Siege Camp',
-        description: zh ? '红方攻城阵地掩体与烽火台。' : 'Red siege camp palisades and braziers.',
+        description: zh ? '红白篷顶标出南北两座营棚，棚下通路与后排灯柱之间留有空地。' : 'Twin red and white shelters mark the camp flanks, with open passages beside the lanterns.',
         brickIds: battlefieldCover.map((b) => b.id),
       },
     ],

@@ -7,12 +7,13 @@ import type { WorldCombatTotals, WorldEntity, WorldParty } from '../types/world'
 const factions = ['all', 'neutral', 'blue', 'red'] as const
 const metrics = ['damage', 'healing', 'defeats'] as const
 
-export function WorldUnitRoster({ entities, parties, selectedId, onSelect, children, resultLabel, onReplay }: {
+export function WorldUnitRoster({ entities, parties, selectedId, onSelect, children, showBattleResult = true, resultLabel, onReplay }: {
   entities: readonly WorldEntity[]
   parties: readonly WorldParty[]
   selectedId?: string
   onSelect: (id: string) => void
   children: ReactNode
+  showBattleResult?: boolean
   resultLabel?: string
   onReplay?: () => void
 }) {
@@ -55,12 +56,12 @@ export function WorldUnitRoster({ entities, parties, selectedId, onSelect, child
                 )
               })}
             </div>
-            {resultLabel ? (
+            {showBattleResult && (resultLabel ? (
               <div className="world-roster-result">
                 <strong role="status">{resultLabel}</strong>
                 {onReplay && <button type="button" onClick={onReplay}><RotateCcw size={14} />{t('worldEntity.rosterReplay')}</button>}
               </div>
-            ) : <div className="world-roster-battle-status" role="status">{battleStatus}</div>}
+            ) : <div className="world-roster-battle-status" role="status">{battleStatus}</div>)}
           </>
         )}
         <div className="world-roster-filters">
