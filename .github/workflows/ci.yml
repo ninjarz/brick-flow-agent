@@ -34,7 +34,8 @@ jobs:
           npm run audit:dependencies
           npm run lint
           npm run build
-          npm test
+          # Full LDraw geometry audits exceed the runner's default 2 GiB V8 heap.
+          NODE_OPTIONS=--max-old-space-size=4096 npm test
           npm run verify:replicas
           npm run audit:ldraw
           npm run audit:obj-connectivity

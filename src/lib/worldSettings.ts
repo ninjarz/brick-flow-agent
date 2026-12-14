@@ -43,16 +43,34 @@ const hasStoryScenarios = (world: { scenarios?: Array<{ assetId?: string }> }) =
   (world.scenarios?.length ?? 0) > 0
 )
 
-export const loadWorldSettings = (
-  scopeKey?: string,
-  fallbackAutoOpenStoryDock = defaultWorldSettings.autoOpenStoryDock,
-  fallbackControlScope: WorldPlayerControlScope = defaultWorldSettings.playerControlScope,
-): WorldSettings => {
-  const defaults: WorldSettings = {
+type WorldSettingsContext = {
+  scenarioAssetId?: string
+  scenarios?: Array<{ assetId?: string }>
+  planId: string
+}
+
+const nameplateDefaultByScenario = new Map<string, boolean>([
+  ['scenario-border-tavern', true],
+  ['scenario-journey-west-flaming-mountain', true],
+  ['scenario-odyssey-nostos', true],
+  ['scenario-arthur-holy-grail', true],
+  ['scenario-harry-potter-philosophers-stone', true],
+  ['scenario-siege-team-battle', false],
+  ['scenario-castle-siege', false],
+])
+
+export const getDefaultWorldSettings = (world: WorldSettingsContext): WorldSettings => {
+  const isStory = hasStoryScenarios(world)
+  const scopeKey = getWorldSettingsScopeKey(world)
+  return {
     ...defaultWorldSettings,
-    autoOpenStoryDock: fallbackAutoOpenStoryDock,
-    playerControlScope: fallbackControlScope,
+    autoOpenStoryDock: isStory,
+    playerControlScope: isStory ? 'player-only' : 'all',
+    showAllNameplates: nameplateDefaultByScenario.get(scopeKey) ?? isStory,
   }
+}
+
+const loadWorldSettings = (scopeKey: string, defaults: WorldSettings): WorldSettings => {
   if (!scopeKey) return defaults
   const map = readSettingsMap()
   const entry = map[scopeKey]
@@ -61,21 +79,15 @@ export const loadWorldSettings = (
     autoOpenStoryDock: typeof entry.autoOpenStoryDock === 'boolean' ? entry.autoOpenStoryDock : defaults.autoOpenStoryDock,
     gravityCollapseEnabled: typeof entry.gravityCollapseEnabled === 'boolean' ? entry.gravityCollapseEnabled : defaults.gravityCollapseEnabled,
     showSpeechBubbles: typeof entry.showSpeechBubbles === 'boolean' ? entry.showSpeechBubbles : defaults.showSpeechBubbles,
+    showAllNameplates: typeof entry.showAllNameplates === 'boolean' ? entry.showAllNameplates : defaults.showAllNameplates,
     showNameplates: typeof entry.showNameplates === 'boolean' ? entry.showNameplates : defaults.showNameplates,
     playerControlScope: isPlayerControlScope(entry.playerControlScope) ? entry.playerControlScope : defaults.playerControlScope,
     controllableEntityIds: normalizeEntityIdList(entry.controllableEntityIds),
   }
 }
 
-export const resolveWorldSettings = (world: {
-  scenarioAssetId?: string
-  scenarios?: Array<{ assetId?: string }>
-  planId: string
-  settings?: WorldSettings
-}): WorldSettings => {
-  const scopeKey = getWorldSettingsScopeKey(world)
-  const isStory = hasStoryScenarios(world)
-  const stored = loadWorldSettings(scopeKey, isStory, isStory ? 'player-only' : 'all')
+export const resolveWorldSettings = (world: WorldSettingsContext & { settings?: WorldSettings }): WorldSettings => {
+  const stored = loadWorldSettings(getWorldSettingsScopeKey(world), getDefaultWorldSettings(world))
   return {
     ...defaultWorldSettings,
     ...stored,
@@ -92,6 +104,7 @@ export const saveWorldSettings = (settings: WorldSettings, scopeKey?: string): b
     gravityCollapseEnabled: settings.gravityCollapseEnabled,
     showSpeechBubbles: settings.showSpeechBubbles,
     showNameplates: settings.showNameplates,
+    showAllNameplates: settings.showAllNameplates ?? defaultWorldSettings.showAllNameplates,
     playerControlScope: isPlayerControlScope(settings.playerControlScope) ? settings.playerControlScope : defaultWorldSettings.playerControlScope,
     controllableEntityIds: normalizeEntityIdList(settings.controllableEntityIds),
   }

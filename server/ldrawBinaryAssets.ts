@@ -13,7 +13,19 @@ import type { Plugin } from 'vite'
 import { encodeLDrawBinary, packLDrawBinary } from '../src/lib/ldrawBinaryFormat'
 
 const compress = promisify(gzip)
-const formatVersion = 'BFL1-v3'
+const formatVersion = 'BFL1-v4'
+
+// Compare on the wire, not just before gzip: interleaving still wins for
+// some moulds. Only the chosen asset is emitted and requested at runtime.
+const compressVisual = async (raw: ArrayBuffer) => {
+  const planar = packLDrawBinary(raw)
+  if (planar === raw) return compress(new Uint8Array(raw))
+  const [candidate, legacy] = await Promise.all([
+    compress(new Uint8Array(planar)),
+    compress(new Uint8Array(packLDrawBinary(raw, 'legacy'))),
+  ])
+  return candidate.length < legacy.length ? candidate : legacy
+}
 
 const footprints = new Map<string, BrickFootprint | null>()
 for (const definition of brickDefinitions.filter(definition => definition.pack === 'lego')) {
@@ -65,9 +77,9 @@ export const prepareLDrawBinaryAssets = async (root: string) => {
     if (!coordinates || !prints) throw new Error(`Missing visual data in ${name}`)
     const values = JSON.parse(JSON.parse(coordinates[1])) as Record<string, number[]>
     const artwork = JSON.parse(JSON.parse(prints[1])) as Record<string, LDrawFixedColorLayer[]>
-    const buffer = packLDrawBinary(encodeLDrawBinary(values, artwork, prepareEdges(values, artwork)))
+    const buffer = encodeLDrawBinary(values, artwork, prepareEdges(values, artwork))
     const temporary = `${output}.${randomUUID()}.tmp`
-    await writeFile(temporary, await compress(new Uint8Array(buffer)))
+    await writeFile(temporary, await compressVisual(buffer))
     await rename(temporary, output)
     await writeFile(`${output}.sha256`, hash)
   }

@@ -4,6 +4,7 @@ import { getBrickLocalBounds } from './ldrawBounds'
 import { getLDrawSceneMatrix } from './ldrawSceneBatches'
 import { getWorldBrickBodyBounds } from './worldObstacleIndex'
 import { worldWalkingStepStuds } from './worldCoordinates'
+import { THIRD_PERSON_RADIUS } from './worldPlayerDimensions'
 
 export type ThirdPersonObb = {
   ox: number; oy: number; oz: number
@@ -58,7 +59,7 @@ export const THIRD_PERSON_SPRINT_SPEED = 11.5
 export const THIRD_PERSON_JUMP_VELOCITY = 10.2
 export const THIRD_PERSON_GRAVITY = -26
 export const THIRD_PERSON_STEP_UP_HEIGHT = worldWalkingStepStuds
-export const THIRD_PERSON_RADIUS = 0.42
+export { THIRD_PERSON_RADIUS }
 
 const COLLIDER_CELL_SIZE = 4
 const EPS = 1e-4

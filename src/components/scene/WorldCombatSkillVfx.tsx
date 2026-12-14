@@ -54,6 +54,7 @@ type ScheduledWorldSkillFx = {
   masonryShape?: SkillVfxEvent['masonryShape']
   end?: SkillVfxEvent['end']
   playLightningCast?: boolean
+  confirmedImpact?: boolean
 }
 
 const emptyProjectiles: ActiveBoulder[] = []
@@ -102,7 +103,7 @@ export const WorldCombatSkillVfx = ({
       const ev = events[i]
       const lightningDamage = ev.type === 'damage' && ev.projectileKind === 'spell' && ev.origin && ev.impactPoint
       const shieldBlocked = ev.type === 'damage' && Boolean(ev.blocked)
-      if ((ev.type !== 'attack' && ev.type !== 'revive' && ev.type !== 'heal' && !lightningDamage && !shieldBlocked) || elapsedSeconds - ev.timeSeconds > 3) continue
+      if ((ev.type !== 'attack' && ev.type !== 'revive' && ev.type !== 'heal' && ev.type !== 'projectile-impact' && !lightningDamage && !shieldBlocked) || elapsedSeconds - ev.timeSeconds > 3) continue
       const actor = entityById.get(ev.actorId)
       const target = ev.targetId ? entityById.get(ev.targetId) : undefined
       const actorDef = actor ? worldEntityDefinitionById.get(actor.definitionId) : undefined
@@ -111,6 +112,20 @@ export const WorldCombatSkillVfx = ({
       let numericId = 0
       for (let c = 0; c < ev.id.length; c++) numericId = (numericId * 31 + ev.id.charCodeAt(c)) | 0
       numericId = Math.abs(numericId) + 1
+
+      if (ev.type === 'projectile-impact') {
+        if (ev.projectileKind === 'stone' && ev.impactPoint && elapsedSeconds - ev.timeSeconds <= 1.2) {
+          const spec = getWorldProjectileProfile('stone').impactVfx
+          items.push({
+            eventId: ev.id, id: numericId, kind: spec.kind,
+            startTimeSeconds: ev.timeSeconds, durationSeconds: getSkillDuration(spec.kind),
+            ...ev.impactPoint, yaw: 0, radius: spec.radiusStuds ?? CATAPULT_BLAST_RADIUS + 0.6,
+            color: spec.color, accentColor: spec.accentColor, sound: spec.sound,
+            confirmedImpact: true,
+          })
+        }
+        continue
+      }
 
       if (shieldBlocked && target && target.health > 0) {
         const duration = getSkillDuration('shield-block')
@@ -171,6 +186,8 @@ export const WorldCombatSkillVfx = ({
       const yaw = Math.atan2(dx, dz)
 
       const projectileKind = ev.projectileKind ?? actorDef?.combat.projectileKind
+      // Stone blast comes from the resolved simulation event, never launch prediction.
+      if (projectileKind === 'stone') continue
       if (projectileKind) {
         const profile = getWorldProjectileProfile(projectileKind)
         if (profile.meshStyle === 'instant-beam') {
@@ -210,7 +227,7 @@ export const WorldCombatSkillVfx = ({
             y: vfxKind === 'fire-blast' ? Math.max(0.2, impact.y - 0.6) : vfxKind === 'quake-slam' ? Math.max(0.08, (target?.transform.y ?? impact.y - 1.5)) : impact.y,
             z: impact.z,
             yaw,
-            radius: profile.impactVfx.radiusStuds ?? (projectileKind === 'stone' ? CATAPULT_BLAST_RADIUS + 0.6 : 2.2),
+            radius: profile.impactVfx.radiusStuds ?? 2.2,
             color: profile.impactVfx.color,
             accentColor: profile.impactVfx.accentColor,
             sound: profile.impactVfx.sound,
@@ -253,6 +270,8 @@ export const WorldCombatSkillVfx = ({
   const { camera, invalidate } = useThree()
   const visualTimeRef = useRef(elapsedSeconds)
   const lastWorldTime = useRef(elapsedSeconds)
+  const flightClock = useRef(elapsedSeconds)
+  const impactPresentation = useRef(new Map<string, { worldTime: number; age: number }>())
   const lastPausedFrame = useRef<{ events: WorldEvent[]; debrisVersion: number; elapsedSeconds: number }>()
 
   const battleAudioRef = useRef<ReturnType<typeof createBattleAudioMixer>>()
@@ -290,6 +309,8 @@ export const WorldCombatSkillVfx = ({
     const dt = Math.min(delta, 0.05)
     if (elapsedSeconds < lastWorldTime.current) {
       visualTimeRef.current = elapsedSeconds
+      flightClock.current = elapsedSeconds
+      impactPresentation.current.clear()
       battleAudioRef.current = createBattleAudioMixer()
       debrisRef.current = []
       debrisDust.current = []
@@ -306,6 +327,9 @@ export const WorldCombatSkillVfx = ({
     // Allow visualTimeRef to coast up to 1.2s past elapsedSeconds so active VFX always finish and vanish cleanly
     // even if simulation ticks slow down or stop at battle end.
     visualTimeRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.2, visualTimeRef.current + (paused ? 0 : dt)))
+    // Cosmetic flight may coast through a full stone flight (profile max 1.45s)
+    // between worker snapshots. The blast still awaits a confirmed impact.
+    flightClock.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.6, flightClock.current + (paused ? 0 : dt)))
     const tNow = visualTimeRef.current
     const audioCues: BattleSoundCue[] = []
     const queueAudio = (id: string, kind: BattleSound, point: { x: number; y: number; z: number }) => {
@@ -318,11 +342,12 @@ export const WorldCombatSkillVfx = ({
     const nextProjectiles: ActiveBoulder[] = []
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i]
-      const age = tNow - p.createdAtSeconds
+      const projectileTime = p.kind === 'stone' ? flightClock.current : tNow
+      const age = projectileTime - p.createdAtSeconds
       if (age < 0 || age >= p.lifetimeSeconds) continue
-      const pos = sampleWorldProjectilePosition(p, tNow)
+      const pos = sampleWorldProjectilePosition(p, projectileTime)
       if (!paused && age < .25) queueAudio(`launch:${p.id}`, getWorldProjectileProfile(p.kind).launchSound, p.start)
-      const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, tNow + 0.02))
+      const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, projectileTime + 0.02))
       const invStep = 1 / 0.02
       let numericId = 0
       for (let c = 0; c < p.id.length; c++) numericId = (numericId * 31 + p.id.charCodeAt(c)) | 0
@@ -340,9 +365,23 @@ export const WorldCombatSkillVfx = ({
     }
 
     const nextEffects: SkillVfxEvent[] = []
+    for (const [id, shown] of impactPresentation.current) {
+      if (elapsedSeconds - shown.worldTime > 1.2) impactPresentation.current.delete(id)
+    }
     for (let i = 0; i < scheduled.length; i++) {
       const fx = scheduled[i]
-      const age = tNow - fx.startTimeSeconds
+      let age = tNow - fx.startTimeSeconds
+      if (fx.confirmedImpact) {
+        let shown = impactPresentation.current.get(fx.eventId)
+        if (!shown) {
+          if (elapsedSeconds - fx.startTimeSeconds > 0.25) continue
+          shown = { worldTime: fx.startTimeSeconds, age: 0 }
+          impactPresentation.current.set(fx.eventId, shown)
+        } else if (!paused) {
+          shown.age += dt
+        }
+        age = shown.age
+      }
       if (age >= 0 && age < fx.durationSeconds) {
         if (!paused && age < .25) {
           const kind: BattleSound | undefined = fx.sound ?? (

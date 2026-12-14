@@ -151,7 +151,12 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
     controller: isController(value.controller) && value.controller !== 'ai' ? value.controller : 'rule',
     transform: value.transform,
   })
-  const health = isFiniteNumber(value.health) ? Math.max(0, Math.min(definition.combat.maxHealth, value.health)) : definition.combat.maxHealth
+  // Story bosses can override their unit template. Preserve that denominator
+  // for health-threshold triggers, using the same ceiling as set-health.
+  const maxHealth = isFiniteNumber(value.maxHealth) && value.maxHealth >= 1 && value.maxHealth <= 100_000
+    ? value.maxHealth
+    : definition.combat.maxHealth
+  const health = isFiniteNumber(value.health) ? Math.max(0, Math.min(maxHealth, value.health)) : maxHealth
   const behaviorStates: WorldEntity['behaviorState'][] = ['idle', 'moving', 'following', 'guarding', 'attacking', 'reviving', 'blocked', 'dead']
   const behaviorState = health <= 0
     ? 'dead'
@@ -190,6 +195,7 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
     ...entity,
     ...(typeof value.storylineId === 'string' && value.storylineId.trim() ? { storylineId: value.storylineId.slice(0, 160) } : {}),
     ...(isFiniteNumber(value.visualScale) && value.visualScale >= 0.5 && value.visualScale <= 2.5 ? { visualScale: value.visualScale } : {}),
+    maxHealth,
     health,
     commandQueue,
     ...(activeCommand ? { activeCommand } : {}),
@@ -231,6 +237,8 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
       : {}),
     autonomy: {
       ...entity.autonomy,
+      ...(isRecord(value.autonomy) && value.autonomy.holdPositionWhenIdle === true ? { holdPositionWhenIdle: true } : {}),
+      ...(isRecord(value.autonomy) && value.autonomy.longPlayerRoutes === true ? { longPlayerRoutes: true } : {}),
       nextDecisionAtSeconds: isRecord(value.autonomy) && isFiniteNumber(value.autonomy.nextDecisionAtSeconds)
         ? Math.max(0, value.autonomy.nextDecisionAtSeconds)
         : entity.autonomy.nextDecisionAtSeconds,
@@ -252,7 +260,7 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
 }
 
 const eventTypes = new Set<WorldState['events'][number]['type']>([
-  'attack', 'damage', 'miss', 'defeated', 'heal', 'revive', 'brick-hit', 'structure-hit', 'interaction', 'object-interaction', 'command-issued', 'command-complete',
+  'attack', 'projectile-impact', 'damage', 'miss', 'defeated', 'heal', 'revive', 'brick-hit', 'structure-hit', 'interaction', 'object-interaction', 'command-issued', 'command-complete',
   'area-enter', 'area-exit', 'health-threshold', 'stage-timer', 'downed',
 ])
 
@@ -263,6 +271,12 @@ const parseStoredTrigger = (value: Record<string, unknown>, allowAlternatives = 
   ...(typeof value.commandType === 'string' ? { commandType: value.commandType as WorldEntityCommand['type'] } : {}),
   ...(isFiniteNumber(value.minimumAffinity)
     ? { minimumAffinity: Math.max(-100, Math.min(100, value.minimumAffinity)) }
+    : {}),
+  ...(allowAlternatives && parseStoredScenarioConditions(value.readyWhen)
+    ? { readyWhen: parseStoredScenarioConditions(value.readyWhen) }
+    : {}),
+  ...(allowAlternatives && parseStoredScenarioConditions(value.cancelWhen)
+    ? { cancelWhen: parseStoredScenarioConditions(value.cancelWhen) }
     : {}),
   ...(parseStoredScenarioConditions(value.conditions)
     ? { conditions: parseStoredScenarioConditions(value.conditions) }
@@ -522,7 +536,11 @@ const parseStoredDirectorTurns = (value: unknown, planId: string): WorldState['n
 const parseStoredScenarioAction = (action: unknown): WorldScenarioAction[] => {
   if (!isRecord(action) || typeof action.type !== 'string') return []
   if (action.type === 'set-faction' && typeof action.entityId === 'string' && typeof action.factionId === 'string') {
-    return [{ type: 'set-faction' as const, entityId: action.entityId, factionId: action.factionId, ...parseStoredScenarioActionTiming(action) }]
+    return [{
+      type: 'set-faction' as const, entityId: action.entityId, factionId: action.factionId,
+      ...(action.ceasefire === true ? { ceasefire: true } : {}),
+      ...parseStoredScenarioActionTiming(action),
+    }]
   }
   if (action.type === 'join-party' && typeof action.entityId === 'string' && typeof action.leaderId === 'string') {
     return [{
@@ -582,11 +600,19 @@ const parseStoredScenarioAction = (action: unknown): WorldScenarioAction[] => {
   return extension ? [{ ...extension, ...parseStoredScenarioActionTiming(action) }] : []
 }
 
-const parseStoredDialogueLines = (value: unknown): WorldScenarioDialogueLine[] | undefined => Array.isArray(value)
+const parseStoredDialogueLines = (value: unknown, entityIds: Set<string>): WorldScenarioDialogueLine[] | undefined => Array.isArray(value)
   ? value.flatMap((line) => {
       if (!isRecord(line) || typeof line.id !== 'string' || typeof line.speakerId !== 'string' ||
         typeof line.text !== 'string' || !line.text.trim() || !isFiniteNumber(line.durationSeconds)) return []
-      return [{ id: line.id.slice(0, 180), speakerId: line.speakerId.slice(0, 180), text: line.text.slice(0, 500), durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)) }]
+      const speakerId = line.speakerId.slice(0, 180)
+      const listenerId = typeof line.listenerId === 'string' ? line.listenerId.slice(0, 180) : undefined
+      return [{
+        id: line.id.slice(0, 180),
+        speakerId,
+        ...(listenerId && listenerId !== speakerId && entityIds.has(listenerId) ? { listenerId } : {}),
+        text: line.text.slice(0, 500),
+        durationSeconds: Math.max(0.5, Math.min(30, line.durationSeconds)),
+      }]
     })
   : undefined
 
@@ -657,7 +683,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
       const [parsed] = parseStoredScenarioAction(action)
       return parsed ? [parsed] : []
     },
-    lines: parseStoredDialogueLines,
+    lines: (lines) => parseStoredDialogueLines(lines, entityIds),
     ai: (ai) => parseStoredAiConfig(ai, entityIds),
   }
   const scenarios: WorldState['scenarios'] = Array.isArray(value.scenarios)
@@ -819,6 +845,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
         autoOpenStoryDock: typeof value.settings.autoOpenStoryDock === 'boolean' ? value.settings.autoOpenStoryDock : false,
         gravityCollapseEnabled: typeof value.settings.gravityCollapseEnabled === 'boolean' ? value.settings.gravityCollapseEnabled : true,
         showSpeechBubbles: typeof value.settings.showSpeechBubbles === 'boolean' ? value.settings.showSpeechBubbles : true,
+        ...(typeof value.settings.showAllNameplates === 'boolean' ? { showAllNameplates: value.settings.showAllNameplates } : {}),
         showNameplates: typeof value.settings.showNameplates === 'boolean' ? value.settings.showNameplates : true,
         playerControlScope: parsedControlScope,
         controllableEntityIds: Array.isArray(value.settings.controllableEntityIds)
@@ -837,6 +864,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     elapsedSeconds: isFiniteNumber(value.elapsedSeconds) ? Math.max(0, value.elapsedSeconds) : 0,
     paused: value.paused === true,
     ...(scenarioAssetId ? { scenarioAssetId } : {}),
+    ...(value.scenarioSource === 'file' ? { scenarioSource: 'file' as const } : {}),
     ...(parsedSettings ? { settings: parsedSettings } : {}),
     entities: restoredEntities,
     parties,

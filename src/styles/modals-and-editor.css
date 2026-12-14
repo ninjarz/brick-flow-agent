@@ -809,7 +809,7 @@
 
 .asset-kind-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding: 4px;
   border: 1px solid var(--line);
@@ -840,6 +840,98 @@
   background: #fff;
   color: #1d4ed8;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.architecture-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.architecture-figure {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  min-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: radial-gradient(#d8e0ea .75px, transparent .9px) center / 16px 16px, #f8fafc;
+  text-align: center;
+  font-size: 12px;
+}
+
+.architecture-figure svg {
+  display: block;
+  width: 100%;
+  height: clamp(180px, 31svh, 264px);
+}
+
+.architecture-figure figcaption,
+.architecture-figure label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+
+.architecture-figure label {
+  cursor: pointer;
+  gap: 6px;
+}
+
+.architecture-figure input { width: 15px; height: 15px; margin: 0; }
+.architecture-figure [role="alert"] p { color: #b91c1c; }
+
+.architecture-controls,
+.architecture-options {
+  display: grid;
+  gap: 12px;
+}
+
+.architecture-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.architecture-controls select { font-size: 14px; font-weight: 600; }
+.architecture-controls p { margin: 0; line-height: 1.5; }
+.architecture-controls summary { cursor: pointer; font-size: 13px; font-weight: 700; }
+.architecture-controls details p { margin: 8px 0; }
+.architecture-controls textarea { min-height: 66px; font: 12px/1.5 ui-monospace, monospace; }
+.architecture-controls textarea[aria-invalid="true"] { border-color: #b91c1c; }
+.architecture-controls .primary { margin-top: 2px; }
+
+.scene-renovation {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.scene-renovation :is(h3, p) { margin: 0; }
+.scene-renovation [role="alert"] { color: #b91c1c; }
+.scene-renovation .compact-primary { width: auto; margin: 0; }
+.renovation-comparison {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.renovation-comparison .architecture-figure {
+  grid-template-rows: auto 1fr auto;
+  min-height: 0;
+  gap: 7px;
+  padding: 10px;
+}
+.renovation-comparison .architecture-figure:last-child { border-color: #93c5fd; background-color: #eff6ff; }
+.renovation-comparison svg { height: clamp(96px, 23svh, 154px); }
+.renovation-comparison figcaption { display: grid; gap: 4px; }
+.renovation-summary {
+  display: grid;
+  gap: 4px;
+  border-radius: 8px;
+  background: #f0fdfa;
+  padding: 10px;
+  color: #115e59;
+  font-size: 13px;
 }
 
 .asset-create-fields {
@@ -2592,6 +2684,48 @@ details.world-character-spark:not([open]) > summary::after {
   bottom: auto;
 }
 
+/* The full line is in the story dock. Keep the in-world echo compact and
+   visually distinct from the white nameplates and incidental combat lines. */
+.world-entity-speech-bubble[data-scripted-dialogue] {
+  box-sizing: border-box;
+  height: 44px;
+  padding: 5px 9px;
+  align-items: center;
+  color: #fffdf7;
+  line-height: 16px;
+  background: #172535f2;
+  border-color: #d7b676;
+  box-shadow: 0 3px 9px #0f172a30;
+}
+.world-entity-speech-bubble[data-scripted-dialogue] strong { color: #ffdc94; }
+.world-entity-speech-bubble[data-scripted-dialogue][data-compact] { padding-inline: 4px; font-size: 11px; }
+.world-entity-speech-bubble[data-scripted-dialogue][data-compact] strong { display: none; }
+.world-entity-speech-bubble[data-scripted-dialogue] p {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.world-entity-speech-bubble[data-scripted-dialogue]::after {
+  left: var(--speech-pointer);
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  border-color: inherit;
+}
+.world-entity-speech-bubble[data-scripted-dialogue][data-tail-side='right']::after {
+  left: auto;
+  right: -6px;
+  top: var(--speech-pointer);
+  transform: translateY(-50%) rotate(-45deg);
+}
+.world-entity-speech-bubble[data-scripted-dialogue][data-tail-side='left']::after {
+  left: -6px;
+  top: var(--speech-pointer);
+  transform: translateY(-50%) rotate(135deg);
+}
+
 .world-combat-number-overlay {
   position: absolute;
   inset: 0;
@@ -3271,8 +3405,14 @@ details.world-character-spark:not([open]) > summary::after {
   }
 
   .asset-kind-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 4px;
   }
+
+  .architecture-panel { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .architecture-figure svg { height: 160px; }
+  .renovation-comparison .architecture-figure { font-size: 11px; padding: 6px; }
+  .renovation-comparison svg { height: 96px; }
 
   .asset-kind-tabs button {
     padding: 0 6px;

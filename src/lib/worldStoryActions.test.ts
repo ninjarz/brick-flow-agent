@@ -1,8 +1,10 @@
 import type { WorldEvent, WorldState } from '../types/world'
 import { stepWorldSimulation } from './worldSimulation'
-import { parseStoredWorldState } from './worldEntity'
+import { issueWorldEntityCommand, parseStoredWorldState } from './worldEntity'
 import { describe, expect, it } from 'vitest'
 import { createDefaultWorldScenarios } from '../data/worldScenarios'
+import { createArthurScenario } from '../data/worldScenarioArthur'
+import { advanceWorldSimulationSteps } from './worldSimulationRuntime'
 import { startWorldScenario } from './worldScenarioImport'
 import { graphActiveDialogue, graphHasDialogueToken } from './worldScenarioGraph'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from './worldScenarioRuntime'
@@ -13,11 +15,12 @@ import {
   canPlayerControlWorldEntity,
   canPlayerIssueOrderToWorldEntity,
   canPlayerSquadCommandEntity,
+  getDefaultWorldSettings,
   getPlayerControlledWorldEntities,
   resolveWorldSettings,
   saveWorldSettings,
 } from './worldSettings'
-import { getWorldStoryActions, getWorldStoryPendingTimer } from './worldStoryActions'
+import { getWorldStoryActions, getWorldStoryEnding, getWorldStoryPendingTimer } from './worldStoryActions'
 
 /** Reusable driver that advances any flagship scenario strictly via getWorldStoryActions & getWorldStoryPendingTimer. */
 const createOneClickStoryDriver = (assetId: string) => {
@@ -249,19 +252,26 @@ describe('player-facing story actions', () => {
     expect(getWorldStoryActions(parseStoredWorldState(approaching, approaching.planId)!).map(action => action.label)).toContain('邀请艾琳同行')
   })
 
-  it('defaults autoOpenStoryDock to true for story scenarios and false for non-story worlds while respecting saved overrides', () => {
+  it('resolves scene-specific story dock and nameplate defaults without overriding saved preferences', () => {
     const scenarios = createDefaultWorldScenarios('zh-CN')
     const jttw = startWorldScenario(scenarios.find(item => item.id === 'scenario-journey-west-flaming-mountain')!)!
     const arthur = startWorldScenario(scenarios.find(item => item.id === 'scenario-arthur-holy-grail')!)!
     const odyssey = startWorldScenario(scenarios.find(item => item.id === 'scenario-odyssey-nostos')!)!
     const harryPotter = startWorldScenario(scenarios.find(item => item.id === 'scenario-harry-potter-philosophers-stone')!)!
     const siege = startWorldScenario(scenarios.find(item => item.id === 'scenario-castle-siege')!)!
+    const arena = startWorldScenario(scenarios.find(item => item.id === 'scenario-siege-team-battle')!)!
 
     expect(resolveWorldSettings(jttw.world).autoOpenStoryDock).toBe(true)
     expect(resolveWorldSettings(arthur.world).autoOpenStoryDock).toBe(true)
     expect(resolveWorldSettings(odyssey.world).autoOpenStoryDock).toBe(true)
     expect(resolveWorldSettings(harryPotter.world).autoOpenStoryDock).toBe(true)
     expect(resolveWorldSettings(siege.world).autoOpenStoryDock).toBe(false)
+    for (const { world } of [jttw, arthur, odyssey, harryPotter]) {
+      expect(resolveWorldSettings(world)).toMatchObject({ showNameplates: true, showAllNameplates: true })
+    }
+    for (const { world } of [arena, siege]) {
+      expect(resolveWorldSettings(world)).toMatchObject({ showNameplates: true, showAllNameplates: false })
+    }
 
     // Explicit world.settings override always takes precedence
     expect(resolveWorldSettings({
@@ -284,6 +294,12 @@ describe('player-facing story actions', () => {
       expect(resolveWorldSettings(jttw.world).autoOpenStoryDock).toBe(false)
       expect(saveWorldSettings({ ...resolveWorldSettings(jttw.world), autoOpenStoryDock: true }, jttw.world.scenarioAssetId)).toBe(true)
       expect(resolveWorldSettings(jttw.world).autoOpenStoryDock).toBe(true)
+      expect(saveWorldSettings({ ...resolveWorldSettings(siege.world), showAllNameplates: true }, siege.world.scenarioAssetId)).toBe(true)
+      expect(resolveWorldSettings(siege.world).showAllNameplates).toBe(true)
+      expect(getDefaultWorldSettings(siege.world).showAllNameplates).toBe(false)
+      expect(saveWorldSettings({ ...resolveWorldSettings(odyssey.world), showNameplates: false, showAllNameplates: false }, odyssey.world.scenarioAssetId)).toBe(true)
+      expect(resolveWorldSettings(odyssey.world)).toMatchObject({ showNameplates: false, showAllNameplates: false })
+      expect(getDefaultWorldSettings(odyssey.world)).toMatchObject({ showNameplates: true, showAllNameplates: true })
     } finally {
       if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window
       else (globalThis as { window?: unknown }).window = originalWindow
@@ -291,7 +307,7 @@ describe('player-facing story actions', () => {
   })
 
   it('plays Journey to the West continuously from Ancient Temple to xy-ending-root-extinguished using only one-click story actions', () => {
-    const { started, mainScenarioId, settle, actionsOf, clickAction } = createOneClickStoryDriver('scenario-journey-west-flaming-mountain')
+    const { started, mainScenarioId, settle, actionsOf, clickAction, waitTimer } = createOneClickStoryDriver('scenario-journey-west-flaming-mountain')
     let w = settle(started.world, 0)
     const byKey = (key: string) => w.entities.find(e => e.autonomy.decisionKey === key)!
 
@@ -315,10 +331,16 @@ describe('player-facing story actions', () => {
     expect(actionsOf(w).map(a => a.label)).toEqual(['火眼揭穿老妇', '二棒打死老妇'])
     w = clickAction(w, '火眼揭穿老妇')
 
-    // m5: health-threshold on old man produces an attack action -> drops HP to 50% -> unmasks Bone Demon
-    expect(actionsOf(w).map(a => a.label)).toEqual(['逼出尸魔原形'])
-    expect(actionsOf(w)[0].command.type).toBe('attack')
-    w = clickAction(w, '逼出尸魔原形')
+    // The third disguise now offers both approaches. Only showing Master the evidence earns trust.
+    expect(actionsOf(w).map(a => [a.label, a.command.type])).toEqual([['盘问老翁的红绳', 'interact'], ['逼出尸魔原形', 'attack']])
+    const tang = byKey('xy-tang').id
+    const monkey = byKey('xy-wukong').id
+    const trust = (state: WorldState) => state.narrative.relationshipsByEntityId[tang][monkey].trust
+    const forced = clickAction(w, '逼出尸魔原形')
+    w = clickAction(w, '盘问老翁的红绳')
+    expect(trust(forced)).toEqual(expect.any(Number))
+    expect(trust(w)).toBe((trust(forced) ?? 0) + 10)
+    expect(actionsOf(forced).map(a => a.label)).toEqual(['击杀白骨夫人'])
 
     // m6: defeat Bone Demon -> trust intact -> m7
     expect(actionsOf(w).map(a => a.label)).toEqual(['击杀白骨夫人'])
@@ -334,7 +356,7 @@ describe('player-facing story actions', () => {
     const bananaArea = w.scenarios.flatMap(sc => sc.areas ?? []).find(area => area.id === 'xy-area-banana-gate-front')!
     expect(bananaArea.shape.kind).toBe('box')
     const box = bananaArea.shape as Extract<typeof bananaArea.shape, { kind: 'box' }>
-    const expectedPoint = `point:${Number(((box.minX + box.maxX) / 2).toFixed(2))},0,${Number(((box.minZ + box.maxZ) / 2).toFixed(2))}`
+    const expectedPoint = `point:${Number(((box.minX + box.maxX) / 2).toFixed(2))},0.4,${Number(((box.minZ + box.maxZ) / 2).toFixed(2))}`
     const m8Actions = actionsOf(w)
     expect(m8Actions.map(a => a.label)).toEqual(['一借芭蕉扇'])
     expect(m8Actions[0].command).toMatchObject({ type: 'move', target: { kind: 'waypoint', id: expectedPoint } })
@@ -351,19 +373,27 @@ describe('player-facing story actions', () => {
     // s5-1 -> s5-2 (share Red Boy news -> xy-clue-red-boy-peace!) -> s5-3 (press Bull King below 60% -> departs for banquet)
     expect(actionsOf(w).map(a => a.label)).toEqual(['访摩云洞'])
     w = clickAction(w, '访摩云洞')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['转告红孩儿近况'])
+    w = parseStoredWorldState(w, w.planId)!
+    expect(actionsOf(w).map(a => a.label)).toEqual(['转告红孩儿近况', '向玉面公主强索芭蕉扇'])
+    expect(getWorldStoryPendingTimer(w, actionsOf(w))).toMatchObject({ label: '兄弟反目', remainingSeconds: 20 })
+    const pressed = clickAction(w, '向玉面公主强索芭蕉扇')
+    expect(pressed.elapsedSeconds - w.elapsedSeconds).toBeLessThan(20)
+    expect(pressed.narrative.cluesByEntityId[tang]?.some(clue => clue.id === 'xy-clue-red-boy-peace')).toBe(false)
+    expect(actionsOf(pressed).map(a => a.label)).toEqual(['与牛王过招'])
+    const invited = waitTimer(pressed, '牛王赴碧波潭宴')
+    expect(actionsOf(invited).map(a => a.label)).toEqual(['化身牛王智取真扇'])
     w = clickAction(w, '转告红孩儿近况')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['牛王赴碧波潭宴'])
+    expect(actionsOf(w).map(a => a.label)).toEqual(['与牛王过招'])
     expect(actionsOf(w)[0].command.type).toBe('attack')
-    w = clickAction(w, '牛王赴碧波潭宴')
+    w = clickAction(w, '与牛王过招')
 
     // m11: Disguise as Bull King at Banana Gate to claim true fan
     expect(actionsOf(w).map(a => a.label)).toEqual(['化身牛王智取真扇'])
     w = clickAction(w, '化身牛王智取真扇')
 
     // s5-4: Return to Earth-God Shrine -> False Bajie ambush -> s5-5: subdue Bull King below 20% -> xy-bull-redeemed!
-    expect(actionsOf(w).map(a => a.label)).toEqual(['假八戒半路夺扇'])
-    w = clickAction(w, '假八戒半路夺扇')
+    expect(actionsOf(w).map(a => a.label)).toEqual(['携扇回土地庙会合'])
+    w = clickAction(w, '携扇回土地庙会合')
     expect(actionsOf(w).map(a => a.label)).toEqual(['降伏牛魔王'])
     expect(actionsOf(w)[0].command.type).toBe('attack')
     w = clickAction(w, '降伏牛魔王')
@@ -372,6 +402,7 @@ describe('player-facing story actions', () => {
     expect(actionsOf(w).map(a => a.label)).toEqual(['三扇熄火过山'])
     w = clickAction(w, '三扇熄火过山')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.outcomeId).toBe('xy-ending-root-extinguished')
+    expect(getWorldStoryEnding(w)?.outcomeId).toBe('xy-ending-root-extinguished')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.graphState?.ended).toBe(true)
   })
 
@@ -393,13 +424,76 @@ describe('player-facing story actions', () => {
     expect(byKey(w, 'xy-bajie').controller).toBe('player')
     expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙', '黑松林遇妖'])
 
-    // Step into Black Pine Forest -> Yellow Robe kidnaps Master -> Bowl Cave offers direct fight OR retreat
-    w = clickAction(w, '黑松林遇妖')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['力克黄袍怪直救师父', '八戒败阵·小白龙劝请大圣'])
+    // The door starts open for exploration and locks only after the abduction.
+    const door = w.hiddenTargets.find(t => t.kind === 'brick')!
+    expect(started.plan.bricks.some(b => b.id === door.id)).toBe(true)
+    // Reproduce the live player handoff at the north bend of the ridge.
+    // The fast-forward driver used to teleport both actors through this
+    // segment, masking a permanent path failure below the road at y=0.
+    const pine = w.scenarios.flatMap(sc => sc.areas ?? []).find(a => a.id === 'xy-area-black-pine')!
+    if (pine.shape.kind !== 'box') throw new Error('Missing Black Pine box')
+    const dx = pine.shape.minX - 19
+    const dz = pine.shape.minZ + 6
+    const bajie = byKey(w, 'xy-bajie')
+    w = { ...w, entities: w.entities.map(e => e.id === bajie.id
+      ? { ...e, transform: { ...e.transform, x: dx + 42.868, y: 0.4, z: dz - 3.843 } } : e) }
+    w = parseStoredWorldState(JSON.parse(JSON.stringify(w)), w.planId)!
+    const escort = actionsOf(w).find(a => a.label === '黑松林遇妖')!
+    expect(escort.command).toMatchObject({ type: 'move', target: { kind: 'waypoint', id: `point:${dx + 22.5},0.4,${dz}` } })
+    expect(escort.companionCommands).toEqual([{ entityId: byKey(w, 'xy-tang').id, command: escort.command }])
+    const legacy = JSON.parse(JSON.stringify(w)) as WorldState
+    for (const area of legacy.scenarios.flatMap(sc => sc.areas ?? [])) delete area.waypointY
+    expect(actionsOf(legacy).find(a => a.label === '黑松林遇妖')?.command)
+      .toMatchObject({ target: { id: `point:${dx + 22.5},0,${dz}` } })
+
+    // Issue both the actor and escort's actions as in the Story Dock,
+    // leaving NPCs active rather than injecting area-enter or talk events.
+    const playToNextChoice = (state: WorldState, label: string, nextLabel: string, maxSeconds = 58) => {
+      const action = actionsOf(state).find(a => a.label === label)!
+      let current = state
+      for (const { entityId, command } of [{ entityId: action.actorId, command: action.command }, ...(action.companionCommands ?? [])]) {
+        const issued = issueWorldEntityCommand(current, entityId, command, target =>
+          target.kind === 'structure' ? started.plan.structures!.some(s => s.id === target.id)
+            : target.kind === 'waypoint' ? target.id.startsWith('point:')
+              : target.kind === 'entity' && state.entities.some(e => e.id === target.id), 'replace')
+        expect(issued.ok).toBe(true)
+        current = { ...issued.world, paused: false }
+      }
+      for (let i = 0; i < maxSeconds / 0.16; i++) {
+        const step = stepWorldSimulation(current, started.plan.bricks, 0.16, started.plan.structures)
+        current = settle(step, step.elapsedSeconds)
+        if (actionsOf(current).some(a => a.label === nextLabel)) return current
+      }
+      throw new Error(`Failed to reach ${nextLabel} from ${label}`)
+    }
+    w = playToNextChoice(w, '黑松林遇妖', '绕到后洞照月井', 30)
+    expect(byKey(w, 'xy-bajie').transform.x).toBeLessThan(dx + 38)
+    expect(w.hiddenTargets).not.toContainEqual(door)
+    expect(actionsOf(w).map(a => a.label)).toEqual(['力克黄袍怪直救师父', '八戒败阵·小白龙劝请大圣', '绕到后洞照月井'])
+
+    // The peaceful route is actionable only after arriving at the well. A
+    // save between reading the reflection and speaking preserves the clue.
+    {
+      const diverted = playToNextChoice(w, '绕到后洞照月井', '沿青灯走到照月井')
+      expect(actionsOf(diverted).map(a => a.label)).toEqual(['沿青灯走到照月井'])
+      const atWell = playToNextChoice(diverted, '沿青灯走到照月井', '唤出奎木狼真名')
+      expect(byKey(atWell, 'xy-bajie').areaIds).toContain('xy-area-moonwell')
+      expect(atWell.hiddenTargets).not.toContainEqual(door)
+      const restored = parseStoredWorldState(JSON.parse(JSON.stringify(atWell)), atWell.planId)!
+      expect(findLine(restored, 'xy-s2-1')?.graphState?.tokens.some(t => t.nodeId === 'xy-s2-2-summon')).toBe(true)
+      expect(restored.narrative.cluesByEntityId[byKey(restored, 'xy-tang').id]).toContainEqual(expect.objectContaining({ id: 'xy-clue-moonwell' }))
+      expect(actionsOf(restored).map(a => a.label)).toEqual(['唤出奎木狼真名'])
+      const freed = playToNextChoice(restored, '唤出奎木狼真名', '抵达土地庙')
+      expect(freed.hiddenTargets).toContainEqual(door)
+      expect(byKey(freed, 'xy-yellow-robe').health).toBe(byKey(w, 'xy-yellow-robe').health)
+      expect(findLine(freed, 'xy-s2-1')?.outcomeId).toBe('xy-bowl-without-monkey')
+      expect(actionsOf(freed).map(a => a.label)).toEqual(['抵达土地庙'])
+    }
 
     // Branch A: Direct rescue without Wukong -> xy-bowl-without-monkey -> Earth-God Shrine -> xy-ending-scattered!
     {
       let directW = clickAction(w, '力克黄袍怪直救师父')
+      expect(directW.hiddenTargets).toContainEqual(door)
       expect(findLine(directW, 'xy-s2-1')?.outcomeId).toBe('xy-bowl-without-monkey')
       expect(actionsOf(directW).map(a => a.label)).toEqual(['抵达土地庙'])
       directW = clickAction(directW, '抵达土地庙')
@@ -411,6 +505,8 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '八戒败阵·小白龙劝请大圣')
     expect(byKey(w, 'xy-white-horse').definitionId).toBe('dragon')
     expect(actionsOf(w).map(a => a.label)).toEqual(['重创黄袍怪救出师父', '腾云赴花果山'])
+    expect(getWorldStoryPendingTimer(w)?.nodeId).toBe('xy-s2-2-horse-revert-wait')
+    expect(getWorldStoryPendingTimer(w, actionsOf(w))).toBeUndefined()
 
     w = clickAction(w, '腾云赴花果山')
     expect(actionsOf(w).map(a => a.label)).toEqual(['重创黄袍怪救出师父', '义激美猴王'])
@@ -420,11 +516,13 @@ describe('player-facing story actions', () => {
     expect(actionsOf(w).map(a => a.label)).toEqual(['重创黄袍怪救出师父'])
 
     w = clickAction(w, '重创黄袍怪救出师父')
+    expect(w.hiddenTargets).toContainEqual(door)
     expect(findLine(w, 'xy-s2-1')?.outcomeId).toBe('xy-bowl-with-monkey')
     expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙', '师徒和好'])
 
     w = clickAction(w, '师徒和好')
     expect(findLine(w, 'xy-s3-1')?.outcomeId).toBe('xy-return-reconciled')
+    expect(getWorldStoryEnding(w)).toBeUndefined()
     expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙'])
 
     // Continue through Flaming Mountain taking the anger/Heavenly Troops route (xy-bull-subdued -> xy-ending-united)
@@ -434,9 +532,9 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '火焰墙前试扇')
     w = clickAction(w, '访摩云洞')
     w = waitTimer(w, '兄弟反目')
-    w = clickAction(w, '牛王赴碧波潭宴')
+    w = clickAction(w, '与牛王过招')
     w = clickAction(w, '化身牛王智取真扇')
-    w = clickAction(w, '假八戒半路夺扇')
+    w = clickAction(w, '携扇回土地庙会合')
     w = clickAction(w, '降伏牛魔王')
     expect(findLine(w, 'xy-s5-1')?.outcomeId).toBe('xy-bull-subdued')
     expect(actionsOf(w).map(a => a.label)).toEqual(['三扇熄火过山'])
@@ -444,7 +542,41 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '三扇熄火过山')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.outcomeId).toBe('xy-ending-united')
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.graphState?.ended).toBe(true)
-  })
+  }, 30_000)
+
+  it('walks the full Arthur cast opening past the plinth and to the throne without injecting events', () => {
+    let seq = 1
+    const { world, plan } = startWorldScenario(createArthurScenario(), prefix => `${prefix}-${seq++}`)!
+    expect(world.entities).toHaveLength(25)
+    const options = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false }
+    let state = advanceWorldScenarios({ ...world, paused: false }, { enableAi: false, plan })
+    const arthur = () => state.entities.find(e => e.autonomy.decisionKey === 'ar-arthur')!
+    const actions = () => getWorldStoryActions(state, plan.structures)
+    const play = (label: string, next: string) => {
+      const action = actions().find(a => a.label === label)!
+      const issued = issueWorldEntityCommand(state, action.actorId, action.command, target =>
+        target.kind === 'waypoint' ? target.id.startsWith('point:')
+          : target.kind === 'entity' && state.entities.some(e => e.id === target.id && e.health > 0), 'replace')
+      expect(issued.ok, label).toBe(true)
+      state = advanceWorldScenarios(issued.world, { enableAi: false, plan })
+      const until = state.elapsedSeconds + 25
+      while (state.elapsedSeconds < until) {
+        const speaking = state.scenarios.find(s => graphHasDialogueToken(s))
+        if (!speaking && actions().some(a => a.label === next)) return
+        state = advanceWorldSimulationSteps({ ...state, paused: false }, plan, speaking ? 4 : 1, options)
+        if (speaking) state = advanceWorldScenarioDialogue(state, speaking.id, { enableAi: false, plan })
+      }
+      throw new Error(`${label} → ${next}: ${arthur().navigation.status}`)
+    }
+    play('询问石中剑预言', '拔出石中剑')
+    expect(arthur().areaIds).not.toContain('ar-area-sword-stone')
+    state = parseStoredWorldState(JSON.parse(JSON.stringify(state)), state.planId)!
+    play('拔出石中剑', '卡美洛加冕')
+    expect(arthur().areaIds).toContain('ar-area-sword-stone')
+    expect(actions().map(a => a.label)).toContain('湖中仙女授剑')
+    play('卡美洛加冕', '高文入席')
+    expect(arthur().areaIds).toContain('ar-area-throne')
+  }, 30_000)
 
   it('plays King Arthur continuously from Sword Square to ar-ending-golden-age using only one-click story actions and timer waits', () => {
     const { started, mainScenarioId, settle, actionsOf, clickAction, waitTimer } = createOneClickStoryDriver('scenario-arthur-holy-grail')
@@ -457,7 +589,7 @@ describe('player-facing story actions', () => {
     const swordArea = w.scenarios.flatMap(sc => sc.areas ?? []).find(area => area.id === 'ar-area-sword-stone')!
     expect(swordArea.shape.kind).toBe('circle')
     const circle = swordArea.shape as Extract<typeof swordArea.shape, { kind: 'circle' }>
-    const expectedSwordPoint = `point:${Number(circle.x.toFixed(2))},0,${Number(circle.z.toFixed(2))}`
+    const expectedSwordPoint = `point:${circle.x},0.4,${circle.z - 2}`
     const m2Actions = actionsOf(w)
     expect(m2Actions.map(a => a.label)).toEqual(['拔出石中剑'])
     expect(m2Actions[0].command).toMatchObject({ type: 'move', target: { kind: 'waypoint', id: expectedSwordPoint } })
@@ -703,8 +835,8 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '向赫耳墨斯求取魔草')
     expect(actionsOf(w).map(a => a.label)).toEqual(['携魔草进见喀耳刻'])
     w = clickAction(w, '携魔草进见喀耳刻')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['唤醒醉卧屋顶的埃尔佩诺尔'])
-    w = clickAction(w, '唤醒醉卧屋顶的埃尔佩诺尔')
+    expect(actionsOf(w).map(a => a.label)).toEqual(['唤醒醉卧东廊的埃尔佩诺尔'])
+    w = clickAction(w, '唤醒醉卧东廊的埃尔佩诺尔')
     w = waitTimer(w, '启航前往冥府入口')
 
     // m6: Underworld Pit -> sail to Siren Reef

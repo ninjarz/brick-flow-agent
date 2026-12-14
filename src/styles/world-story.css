@@ -8,8 +8,10 @@
   bottom: 12px;
   left: 50%;
   width: min(760px, calc(100% - 24px));
+  container: story-dock / inline-size;
   max-height: min(520px, 62%);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
   border: 1px solid rgba(120, 83, 41, 0.35);
@@ -109,6 +111,8 @@
 }
 
 .world-story-dock > header > div {
+  min-width: 0;
+  white-space: nowrap;
   color: #5b3518;
   font-size: 11px;
 }
@@ -117,6 +121,30 @@
   color: #9a7b55;
   font-size: 9px;
   font-weight: 700;
+}
+
+.world-story-dock > header > div > strong,
+.world-story-dock > header > span,
+.world-story-dock > header svg { flex: none; }
+.world-story-dock > header > div > small,
+.world-story-header-control > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.world-story-compact-timer {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: #7c2d12;
+  background: #ffedd5;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  white-space: nowrap;
 }
 
 .world-story-header-control {
@@ -131,41 +159,53 @@
   font-size: 10px;
   font-style: normal;
   font-weight: 700;
+  min-width: 0;
+  flex: none;
+  max-width: 45%;
+}
+
+/* The deadline takes priority over a long name in the collapsed title. */
+.world-story-compact-timer ~ .world-story-header-control {
+  flex-shrink: 1;
   max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .world-story-control-bar {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 5px 10px;
-  border-bottom: 1px solid #efe4cf;
-  background: #fffaf0;
-  font-size: 11px;
+  gap: 5px;
+  min-width: 0;
+  margin-left: 5px;
+  padding-left: 9px;
+  border-left: 1px solid #dfcba9;
 }
 
 .world-story-control-label {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: #785f42;
+  font-size: 10px;
   font-weight: 700;
-  white-space: nowrap;
 }
 
 .world-story-control-list {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
+  min-width: 0;
+  gap: 4px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
 }
 
 .world-story-control-pill {
-  min-height: 22px;
+  flex: none;
+  min-height: 24px;
+  max-width: min(150px, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 1px 8px;
   border: 1px solid #bfdbfe;
   border-radius: 999px;
@@ -174,6 +214,16 @@
   font-size: 11px;
   font-weight: 700;
   cursor: pointer;
+}
+
+/* Leave a glimpse of the next character when the strip can scroll. */
+.world-story-control-pill:not(:only-child) {
+  max-width: min(150px, 80%);
+}
+
+.world-story-control-pill:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: -2px;
 }
 
 .world-story-control-pill:hover {
@@ -188,14 +238,36 @@
 }
 
 .world-story-control-empty {
-  color: #9a7b55;
+  color: #785f42;
   font-size: 11px;
 }
 
 .world-story-control-party {
-  color: #64748b;
+  color: #785f42;
   font-size: 10px;
   font-weight: 700;
+}
+
+/* Respect the user-resized panel, not just the browser viewport. */
+@container story-dock (max-width: 500px) {
+  .world-story-control-label > span,
+  .world-story-dock:not(.collapsed) > header > div > small,
+  .world-story-compact-timer + small { display: none; }
+  .world-story-control-bar { margin-left: 1px; padding-left: 5px; }
+  .story-follow-toggle b,
+  .world-story-auto-director b,
+  .world-story-auto-director i {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+}
+
+@container story-dock (max-width: 355px) {
+  .world-story-dock > header > div > strong,
+  .world-story-dock > header > div > small { display: none; }
 }
 
 .world-story-debug-badge {
@@ -213,7 +285,7 @@
   letter-spacing: 0.04em;
 }
 
-.world-story-dock > header button {
+.world-story-dock > header > span button {
   min-height: 28px;
   display: inline-flex;
   align-items: center;
@@ -225,13 +297,13 @@
   font-size: 10px;
 }
 
-.world-story-dock > header button.active {
+.world-story-dock > header > span button.active {
   border-color: #d6c4a2;
   background: #fff;
   color: #7c3f12;
 }
 
-.world-story-dock > header .world-story-auto-director {
+.world-story-dock > header :is(.story-follow-toggle, .world-story-auto-director) {
   min-height: 25px;
   gap: 4px;
   padding: 0 6px;
@@ -240,6 +312,7 @@
   background: rgba(255, 255, 255, 0.52);
 }
 
+.story-follow-toggle b,
 .world-story-auto-director b,
 .world-story-auto-director i {
   white-space: nowrap;
@@ -252,7 +325,7 @@
   font-weight: 750;
 }
 
-.world-story-dock > header .world-story-auto-director.active {
+.world-story-dock > header :is(.story-follow-toggle, .world-story-auto-director).active {
   border-color: rgba(13, 148, 136, 0.42);
   background: #ecfdf5;
   color: #0f766e;
@@ -276,7 +349,10 @@
 .world-story-director {
   min-height: 0;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(54px, 1fr);
+  grid-auto-rows: max-content;
+  overflow-y: auto;
   gap: 7px;
   padding: 8px;
 }
@@ -530,25 +606,34 @@
 .world-story-block-row.execution-failed { border-left: 2px solid #ef4444; padding-left: 8px; }
 .world-story-block-row.execution-skipped { opacity: 0.62; }
 
+.topbar:has(.scenario-playtest-bar) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  row-gap: 8px;
+}
+
+@media (max-width: 1180px) {
+  .topbar:has(.scenario-playtest-bar) { grid-template-columns: minmax(0, 1fr); }
+}
+
 .scenario-playtest-bar {
-  position: fixed;
-  top: 18px;
-  left: 50%;
-  z-index: 80;
+  grid-column: 1 / -1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: calc(100vw - 32px);
-  padding: 8px 10px 8px 14px;
-  border: 1px solid #a78bfa;
-  border-radius: 999px;
-  background: color-mix(in srgb, #f5f3ff 94%, transparent);
-  box-shadow: 0 8px 28px rgb(76 29 149 / 16%);
-  transform: translateX(-50%);
+  padding: 4px 6px 4px 12px;
+  border: 1px solid #ddd6fe;
+  border-radius: 8px;
+  background: #f5f3ff;
+  color: #5b21b6;
+  font-size: 12px;
+  font-weight: 700;
 }
 
-.scenario-playtest-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scenario-playtest-bar button { white-space: nowrap; }
+.scenario-playtest-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scenario-playtest-bar button { min-height: 28px; padding-inline: 9px; border-color: #ddd6fe; background: #fff; color: #5b21b6; white-space: nowrap; }
+.scenario-playtest-bar button:hover { background: #ede9fe; }
 
 .world-story-entry-replay {
   display: inline-grid;
@@ -880,6 +965,14 @@
 }
 
 .world-story-actions > span { color: #785f42; font-size: 11px; }
+.world-story-actions > [role="timer"] {
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: #f5e6ca;
+  color: #714416;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 .world-story-actions > button {
   min-height: 34px;
   padding: 7px 11px;
@@ -1046,10 +1139,11 @@
 .world-entity-roster {
   position: absolute;
   z-index: 6;
-  top: 54px;
+  grid-row: 3 / 5;
+  top: 0;
   right: 12px;
   width: min(290px, calc(100% - 24px));
-  max-height: min(420px, calc(100% - 70px));
+  max-height: min(420px, calc(100% - 12px));
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
@@ -1062,20 +1156,19 @@
 
 .world-entity-roster[hidden] { display: none; }
 
-.viewer--roster-detail {
+.viewer:has(.world-entity-roster:not([hidden])):has(.brick-editor-window) {
   --paired-roster-width: min(290px, calc(50% - 18px));
 }
 
-.viewer--roster-detail .world-entity-roster {
+.viewer:has(.brick-editor-window) .world-entity-roster {
   width: var(--paired-roster-width);
 }
 
-.viewer--roster-detail .world-entity-editor {
-  top: 54px;
+.viewer:has(.world-entity-roster:not([hidden])) .brick-editor-window {
+  top: 0;
   right: calc(var(--paired-roster-width) + 24px);
   bottom: auto;
   width: min(360px, calc(100% - var(--paired-roster-width) - 36px));
-  max-height: calc(100% - 70px);
 }
 
 .world-entity-roster > header {
@@ -1088,6 +1181,7 @@
 
 .world-entity-roster-body {
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .world-roster-toolbar {
@@ -1099,6 +1193,13 @@
   padding: 8px;
   border-bottom: 1px solid #e2e8f0;
   background: #fff;
+}
+
+@container scene (height < 490px) {
+  .world-roster-toolbar { position: static; }
+}
+@container scene (width < 330px) {
+  .world-entity-roster > header { padding-inline: 7px; font-size: 14px; }
 }
 
 .world-roster-factions {

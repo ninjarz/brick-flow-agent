@@ -4,6 +4,7 @@ import {
   computeDepthZoomStep,
   computeScreenSpacePanDelta,
   MIN_CAMERA_ORBIT_DISTANCE,
+  MAX_CAMERA_ORBIT_DISTANCE,
   sampleViewportFocusDepth,
 } from './cameraDepthNavigation'
 
@@ -52,6 +53,35 @@ describe('cameraDepthNavigation', () => {
     const nearTravel = nearCam.position.distanceTo(nearStep.position)
     const farTravel = farCam.position.distanceTo(farStep.position)
     expect(farTravel).toBeCloseTo(nearTravel * 5, 2)
+  })
+
+  it('clamps the whole off-center wheel step at the far limit and never pans on further ticks', () => {
+    const target = new Vector3()
+    const camera = makeCamera(0, 0, MAX_CAMERA_ORBIT_DISTANCE - 1, target)
+    const pointer = new Vector2(.8, -.45)
+    const clamped = computeDepthZoomStep(camera, target, pointer, 360, [])
+    const unconstrained = computeDepthZoomStep(camera, target, pointer, .9, [])
+    expect(clamped.position.distanceTo(clamped.target)).toBeCloseTo(MAX_CAMERA_ORBIT_DISTANCE, 6)
+    // Axial and lateral motion are limited by the same ratio.
+    expect(clamped.target.length()).toBeLessThan(2)
+    expect(clamped.target.clone().normalize().dot(unconstrained.target.clone().normalize())).toBeCloseTo(1, 6)
+
+    const settled = makeCamera(clamped.position.x, clamped.position.y, clamped.position.z, clamped.target)
+    for (const cursor of [pointer, new Vector2(-.9, .9), new Vector2()]) {
+      const extra = computeDepthZoomStep(settled, clamped.target, cursor, 360, [])
+      expect(extra.position.toArray()).toEqual(settled.position.toArray())
+      expect(extra.target.toArray()).toEqual(clamped.target.toArray())
+    }
+    const inward = computeDepthZoomStep(settled, clamped.target, pointer, -120, [])
+    expect(inward.position.distanceTo(inward.target)).toBeLessThan(MAX_CAMERA_ORBIT_DISTANCE)
+  })
+
+  it('does not move an overview deliberately framed beyond the wheel maximum', () => {
+    const target = new Vector3(0, 5, 2)
+    const camera = makeCamera(15, 60, 280, target)
+    const extra = computeDepthZoomStep(camera, target, new Vector2(.99, .7), 120, [])
+    expect(extra.position).toEqual(camera.position)
+    expect(extra.target).toEqual(target)
   })
 
   it('computes exact 1:1 screen-space pan delta proportional to sampled depth', () => {

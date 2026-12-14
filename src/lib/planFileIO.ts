@@ -2,6 +2,7 @@ import { isValidImportedPose, normalizeImportedPose, normalizeImportedVoxelState
 import type { BuildPlan, PlacedBrick } from '../types/bricks'
 import type { WorldState } from '../types/world'
 import { parseStoredWorldState } from './worldEntity'
+import { validateWorldScenario } from './worldScenarioValidation'
 
 export type ImportText = {
   importedPlanTitle: string
@@ -106,12 +107,72 @@ export type ImportedProject = {
   world?: WorldState
 }
 
+// Scenario assets store authored graphs alongside the world. Ordinary project
+// snapshots store running graphs inside it, and must keep their existing path.
+export const isWorldScenarioFile = (value: unknown): value is Record<string, unknown> =>
+  isRecord(value) && ('scenario' in value || 'additionalScenarios' in value ||
+    ('plan' in value && 'world' in value && 'category' in value))
+
+const sameIds = (source: unknown, parsed: { id: string }[]) =>
+  Array.isArray(source) && source.length === parsed.length &&
+  new Set(parsed.map(item => item.id)).size === parsed.length &&
+  parsed.every((item, i) => item.id.trim() && source[i]?.id === item.id)
+
+/** Restore an authored scene in its own coordinate frame. Do not run additive
+ * import: it regenerates IDs and can move actors, props and area triggers. */
+const parseScenarioWorld = (value: Record<string, unknown>, plan: BuildPlan): WorldState | undefined => {
+  const { id, world, scenario, additionalScenarios = [] } = value
+  if (typeof id !== 'string' || !id.trim() || id.length > 160 ||
+      typeof value.title !== 'string' || typeof value.category !== 'string' || typeof value.description !== 'string' ||
+      !isBuildPlan(value.plan) || !isRecord(world) || !Array.isArray(additionalScenarios)) return
+  const stories = [...(scenario === undefined ? [] : [scenario]), ...additionalScenarios]
+  if (!stories.length && Array.isArray(world.scenarios)) stories.push(...world.scenarios)
+  if (stories.length > 20 || stories.some(story => !isRecord(story) || story.graphState !== undefined)) return
+  const parsed = parseStoredWorldState({
+    ...world, scenarioAssetId: id, scenarioSource: 'file', scenarios: stories, paused: true,
+  }, plan.id)
+  // Persistence tolerates partial saves. A new file must not silently lose
+  // scripts, interactions, roofs or references while replacing a healthy world.
+  if (!parsed || !sameIds(world.entities, parsed.entities) || !sameIds(stories, parsed.scenarios) ||
+      !sameIds(value.plan.structures ?? [], plan.structures ?? []) ||
+      !sameIds(value.plan.bricks, plan.bricks)) return
+  const structures = value.plan.structures ?? []
+  if (structures.some((structure, i) =>
+    structure.brickIds.length !== plan.structures![i].brickIds.length ||
+    (structure.roofBrickIds?.length ?? 0) !== (plan.structures![i].roofBrickIds?.length ?? 0))) return
+  if (value.plan.bricks.some((brick, i) => brick.voxelState?.storyContents &&
+    !sameIds(brick.voxelState.storyContents, plan.bricks[i].voxelState?.storyContents ?? []))) return
+  const refs = {
+    entity: new Set(parsed.entities.map(entity => entity.id)),
+    structure: new Set(structures.map(structure => structure.id)),
+    brick: new Set(plan.bricks.map(brick => brick.id)),
+  }
+  if (!Array.isArray(world.hiddenTargets) || world.hiddenTargets.length !== parsed.hiddenTargets.length ||
+    parsed.hiddenTargets.some(target => !refs[target.kind].has(target.id))) return
+  const areaIds = parsed.scenarios.flatMap(story => (story.areas ?? []).map(area => area.id))
+  for (const [index, story] of parsed.scenarios.entries()) {
+    const source = stories[index]
+    if (!sameIds(source.graph.nodes, story.graph.nodes) || !sameIds(source.graph.edges, story.graph.edges) ||
+      story.graph.nodes.some((node, i) => source.graph.nodes[i].kind !== node.kind) ||
+      (source.castEntityIds && source.castEntityIds.length !== story.castEntityIds?.length)) return
+    const issues = validateWorldScenario(story, {
+      entityIds: refs.entity, structureIds: refs.structure, brickIds: refs.brick, areaIds,
+    })
+    if (issues.some(issue => issue.severity === 'error')) return
+  }
+  return parsed
+}
+
 export const parseImportedProject = (
   value: unknown,
   text: ImportText = defaultImportText,
 ): ImportedProject | undefined => {
   const plan = parseImportedPlan(value, text)
   if (!plan) return undefined
+  if (isWorldScenarioFile(value)) {
+    const world = parseScenarioWorld(value, plan)
+    return world ? { plan, world } : undefined
+  }
   const world = isRecord(value) && value.world !== undefined
     ? parseStoredWorldState(value.world, plan.id)
     : undefined

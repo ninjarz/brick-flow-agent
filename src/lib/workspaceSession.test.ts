@@ -33,6 +33,22 @@ describe('workspace transactions', () => {
     expect(session.getHistory().past).toHaveLength(0)
   })
 
+  it('keeps undo and redo branches for user edits only', () => {
+    const session = createWorkspaceSession(initial())
+    expect(session.undo()).toBe(false)
+    expect(session.redo()).toBe(false)
+    session.setPlan(current => ({ ...current, title: 'First edit' }))
+    session.setPlan(current => ({ ...current, title: 'Second edit' }))
+    expect(session.undo()).toBe(true)
+    const history = session.getHistory()
+    session.setWorld(current => ({ ...current, elapsedSeconds: 2 }))
+    expect(session.getHistory()).toBe(history)
+    session.setPlan(current => ({ ...current, title: 'Different edit' }))
+    expect(session.redo()).toBe(false)
+    session.undo()
+    expect(session.getSnapshot().plan.title).toBe('First edit')
+  })
+
   it('records explicit NPC edits without adding simulation ticks to history', () => {
     const a = initial()
     const session = createWorkspaceSession(a)
@@ -90,6 +106,40 @@ describe('workspace transactions', () => {
     expect(session.getSnapshot().plan.id).toBe('replay')
     expect(session.getPersistentSnapshot().plan.id).toBe(saved.plan.id)
     expect(onReplace).not.toHaveBeenCalled()
+    session.restorePlaytest()
+    expect(session.getSnapshot()).toEqual(saved)
+  })
+
+  it('preserves original undo and redo when exiting play in an imported scene', () => {
+    const saved = initial()
+    const session = createWorkspaceSession(saved)
+    const imported = { ...saved, plan: { ...plan, id: 'import', title: 'Mixed scene' } }
+    session.replace(imported)
+    session.setPlan({ ...imported.plan, title: 'Future edit' })
+    session.undo()
+    const previous = session.getHistory()
+    session.applyBattleDamage(current => ({ ...current, bricks: [] }))
+    session.setWorld(world => ({ ...world, elapsedSeconds: 42 }))
+    session.restoreEditingSnapshot(imported, previous)
+    expect(session.getHistory()).toBe(previous)
+    session.undo()
+    expect(session.getSnapshot()).toEqual(saved)
+    session.redo()
+    expect(session.getSnapshot()).toEqual(imported)
+    session.redo()
+    expect(session.getSnapshot().plan.title).toBe('Future edit')
+  })
+
+  it('keeps the outer saved project checkpoint when leaving play inside a linked preview', () => {
+    const saved = initial()
+    const session = createWorkspaceSession(saved)
+    const preview = { ...saved, plan: { ...plan, id: 'preview', title: 'Linked scene' } }
+    session.beginPlaytest(preview.world, preview)
+    const history = session.getHistory()
+    session.applyBattleDamage(current => ({ ...current, bricks: [] }))
+    session.restoreEditingSnapshot(preview, history)
+    expect(session.getSnapshot()).toEqual(preview)
+    expect(session.getPersistentSnapshot()).toEqual(saved)
     session.restorePlaytest()
     expect(session.getSnapshot()).toEqual(saved)
   })

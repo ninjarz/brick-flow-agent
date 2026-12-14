@@ -4,15 +4,15 @@ import { getBrickBounds } from '../planUtils'
 
 type FootprintBox = { minX: number; maxX: number; minZ: number; maxZ: number }
 
-const computeStructureFootprint = (
-  structure: BrickStructure,
+const computeFootprint = (
+  brickIds: readonly string[],
   brickByIdMap: Map<string, PlacedBrick>,
 ): FootprintBox | undefined => {
   let minX = Infinity
   let maxX = -Infinity
   let minZ = Infinity
   let maxZ = -Infinity
-  for (const id of structure.brickIds) {
+  for (const id of brickIds) {
     const brick = brickByIdMap.get(id)
     if (!brick) continue
     const bounds = getBrickBounds(brick)
@@ -79,12 +79,15 @@ export const getAutoHiddenRoofBrickIds = (
   )
 
   for (const structure of structures) {
-    const hasRoof = (structure.roofBrickIds?.length ?? 0) > 0
-    const box = computeStructureFootprint(structure, brickByIdMap)
-    if (!box) continue
-
-    const selectedInside = Boolean(selectedEntity && isInside(selectedEntity, box))
-    const playerInside = hasRoof && playerEntities.some((entity) => isInside(entity, box))
+    // A structure can include a courtyard, shore or jetty. Only the actual
+    // roof footprint should trigger automatic cutaway while walking outside.
+    // Explicit actor selection in the editor still offers the wider cutaway.
+    const roofBox = (selectedEntity || playerEntities.length) && structure.roofBrickIds?.length
+      ? computeFootprint(structure.roofBrickIds, brickByIdMap) : undefined
+    const selectionBox = selectedEntity && cutawaySelectedBuilding
+      ? computeFootprint(structure.brickIds, brickByIdMap) : roofBox
+    const selectedInside = Boolean(selectedEntity && selectionBox && isInside(selectedEntity, selectionBox))
+    const playerInside = Boolean(roofBox && playerEntities.some(entity => isInside(entity, roofBox)))
 
     if (!selectedInside && !playerInside) continue
 

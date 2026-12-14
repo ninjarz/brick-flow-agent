@@ -1,4 +1,5 @@
 import { CanvasTexture, SRGBColorSpace } from 'three'
+import { getMinifigureCostume } from './minifigureCostumes'
 
 export type MinifigureExpression =
   | 'idle'
@@ -22,6 +23,13 @@ export const MINIFIGURE_EXPRESSIONS: readonly MinifigureExpression[] = [
   'hurt',
   'dead',
 ]
+
+// Match the painted face to the head mould and distant figure.
+export const rakeWarriorComplexion = {
+  skin: '#f3c3a9',
+  snout: '#e5a396',
+  ears: '#eeb19e',
+} as const
 
 const cache = new Map<string, CanvasTexture>()
 
@@ -71,6 +79,7 @@ export const getMinifigurePrint = (
   }
   const gold = '#d2b370'
   const ink = '#272622'
+  const costume = getMinifigureCostume(role)
   if (surface === 'shield') {
     dot(256, 256, 248, '#b49657')
     dot(256, 256, 230, '#57212b')
@@ -86,13 +95,14 @@ export const getMinifigurePrint = (
     line([[256, 180], [283, 247], [256, 325], [229, 247], [256, 180]], gold, 12)
     dot(256, 244, 12, '#f3df9a')
   } else if (surface === 'face') {
-    const brow = role === 'priest' || role === 'court-wizard' || role === 'wanderer-beggar' || role === 'shade' || role === 'archmage'
+    const brow = costume ? costume.brow : role === 'priest' || role === 'court-wizard' || role === 'wanderer-beggar' || role === 'shade' || role === 'archmage'
       ? '#cbd5e1'
       : role === 'monkey-king' ? '#7c2d12'
         : role === 'rake-warrior' || role === 'potions-master' || role === 'gryffindor-wizard' ? '#18181b'
           : role === 'enchantress' || role === 'dark-wizard' ? '#1e1b4b'
             : '#553b2d'
-    const browW = role === 'priest' || role === 'rake-warrior' || role === 'court-wizard' || role === 'wanderer-beggar' || role === 'archmage' ? 14 : 11
+    const browW = role === 'earth-god' ? 23
+      : role === 'priest' || role === 'rake-warrior' || role === 'court-wizard' || role === 'wanderer-beggar' || role === 'archmage' ? 14 : 11
 
     // Subtle role traits (freckles, lashes, stubble, priest beard, monkey mask, cinnabar mark)
     if (role === 'monkey-king') {
@@ -109,8 +119,8 @@ export const getMinifigurePrint = (
       line([[98, 280], [128, 294]], '#9a5b2c', 10)
       line([[414, 280], [384, 294]], '#9a5b2c', 10)
     } else if (role === 'rake-warrior') {
-      // Dark charcoal-slate pig-demon face backdrop
-      ctx.fillStyle = '#4b4952'
+      // The painted expression uses the same warm peach as the head mould.
+      ctx.fillStyle = rakeWarriorComplexion.skin
       ctx.fillRect(0, 0, 512, 512)
     } else if (role === 'fan-princess') {
       // Crimson cinnabar forehead ornament (花钿)
@@ -142,6 +152,15 @@ export const getMinifigurePrint = (
       ctx.fillStyle = 'rgba(219, 234, 254, 0.45)'
       ctx.fillRect(0, 0, 512, 512)
       line([[196, 362], [256, 412], [316, 362]], 'rgba(241, 245, 249, 0.85)', 22)
+    } else if (role === 'earth-god') {
+      // Silver whiskers around the mouth leave space for talking and blinking.
+      for (const sign of [-1, 1]) {
+        line([[256 + sign * 118, 232], [256 + sign * 138, 223]], '#ac7951', 6)
+        line([[256 + sign * 116, 245], [256 + sign * 140, 249]], '#ac7951', 6)
+        line([[256 + sign * 12, 285], [256 + sign * 68, 301], [256 + sign * 96, 342], [256 + sign * 122, 352]], '#fff7de', 24)
+      }
+    } else if (role === 'pilgrim-monk') {
+      dot(256, 121, 13, '#bb3225')
     } else if (role === 'gryffindor-wizard') {
       // Iconic round spectacles (圆框眼镜) & subtle forehead lightning mark
       ctx.strokeStyle = '#18181b'; ctx.lineWidth = 10
@@ -401,8 +420,13 @@ export const getMinifigurePrint = (
       ctx.ellipse(256, 312, 52, 25, 0, .14, Math.PI - .14)
       ctx.stroke()
     }
+    if (role === 'ginger-student') {
+      for (const [x, y] of [[116, 274], [140, 301], [162, 280], [349, 282], [371, 304], [392, 273]]) {
+        dot(x, y, 7, '#a14c29')
+      }
+    }
   } else {
-    ctx.fillStyle = role === 'skeleton' ? '#e8e4d8'
+    ctx.fillStyle = costume ? costume.shirt : role === 'skeleton' ? '#e8e4d8'
       : role === 'bone-demon' ? '#e2e8f0'
         : role === 'monkey-king' ? '#d9a441'
           : role === 'rake-warrior' ? '#2e5d74'
@@ -613,6 +637,41 @@ export const getMinifigurePrint = (
         line([[x, 128], [x - 10, 492]], 'rgba(186, 230, 253, 0.65)', 10)
       }
       ctx.fillStyle = 'rgba(224, 242, 254, 0.72)'; ctx.fillRect(0, 396, 512, 36)
+    } else if (role === 'ginger-student') {
+      // A knitted V-neck, loosened school tie and a little chequered badge.
+      ctx.fillStyle = '#fff6df'
+      ctx.beginPath(); ctx.moveTo(110, 0); ctx.lineTo(256, 202); ctx.lineTo(402, 0); ctx.closePath(); ctx.fill()
+      line([[256, 18], [256, 162]], '#ad2423', 52)
+      for (const y of [60, 114]) line([[235, y], [277, y - 16]], '#ffbf36', 12)
+      line([[110, 0], [256, 202], [402, 0]], '#4d1924', 24)
+      line([[110, 0], [256, 202], [402, 0]], '#f5bf58', 8)
+      line([[0, 442], [512, 442]], '#4d1924', 46)
+      line([[0, 442], [512, 442]], '#f5bf58', 8)
+      ctx.fillStyle = '#f5bf58'; ctx.fillRect(336, 214, 66, 66)
+      ctx.fillStyle = '#382331'; ctx.fillRect(336, 214, 33, 33); ctx.fillRect(369, 247, 33, 33)
+    } else if (role === 'earth-god') {
+      line([[92, 0], [288, 354]], '#103c36', 44)
+      line([[420, 0], [216, 354]], '#103c36', 44)
+      line([[420, 0], [216, 354]], gold, 8)
+      for (const x of [90, 422]) {
+        line([[x - 40, 296], [x, 224], [x + 40, 296], [x - 40, 296]], '#f5ce76', 11)
+      }
+      ctx.fillStyle = '#533526'; ctx.fillRect(0, 364, 512, 76)
+      for (const x of [58, 144, 368, 454]) dot(x, 402, 12, gold)
+      dot(256, 402, 53, gold); dot(256, 402, 35, '#99d6ab')
+    } else if (role === 'pilgrim-monk') {
+      // Stitched red kasaya across one shoulder, with saffron collar and mala.
+      ctx.fillStyle = '#b52721'; ctx.fillRect(0, 0, 512, 512)
+      for (const x of [80, 256, 432]) line([[x, 0], [x, 512]], gold, 9)
+      for (const y of [94, 234, 374]) line([[0, y], [512, y]], gold, 9)
+      ctx.fillStyle = '#eda63d'
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(428, 0); ctx.lineTo(0, 346); ctx.closePath(); ctx.fill()
+      line([[428, 0], [0, 346]], '#ffe096', 22)
+      for (let i = 0; i <= 12; i++) {
+        const a = i * Math.PI / 12
+        dot(256 + 148 * Math.cos(a), 32 + 218 * Math.sin(a), 18, '#4e2a20')
+      }
+      dot(256, 282, 24, '#ffcd57')
     } else if (role === 'gryffindor-wizard') {
       // Black school robe over gray jumper, crimson-gold striped scarf & house crest
       ctx.fillStyle = '#e2e8f0'

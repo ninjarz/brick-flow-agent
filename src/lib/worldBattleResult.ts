@@ -1,4 +1,4 @@
-import type { WorldEntity, WorldPendingImpact } from '../types/world'
+import type { WorldEntity, WorldPendingImpact, WorldScenarioRuntime } from '../types/world'
 
 export const battleFactions = ['blue', 'red'] as const
 type BattleFaction = typeof battleFactions[number]
@@ -13,11 +13,21 @@ export const countBattleFactions = (entities: readonly WorldEntity[]) => {
   return counts
 }
 
+/** In a scripted world, an eliminated faction can be only one act of the story. */
+export const hasScriptedBattleOutcome = (scenarios: readonly WorldScenarioRuntime[]) =>
+  scenarios.some(scenario => scenario.campaignId || scenario.graph.nodes.some(node =>
+    node.kind === 'outcome' || (node.kind === 'action' && node.action.type === 'set-outcome')))
+
 export const getWorldBattleResult = (
   counts: ReturnType<typeof countBattleFactions>,
   entities: readonly WorldEntity[],
   pendingImpacts: readonly WorldPendingImpact[],
+  scripted = false,
 ): BattleFaction | 'draw' | undefined => {
+  // A story can clear a wave before the next act, even if its graph is paused.
+  // Only authored outcomes are final in these worlds. Sandbox combat still
+  // uses faction counts.
+  if (scripted) return
   if (!counts.blue.total || !counts.red.total || (counts.blue.alive && counts.red.alive)) return
   // Let stones and arrows already in flight land before announcing a result.
   if (pendingImpacts.length > 0) return

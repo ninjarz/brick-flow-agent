@@ -46,6 +46,7 @@ const elevatedFiringRetrySeconds = 0.65
 const elevatedFiringTarget = { kind: 'waypoint', id: 'elevated-firing-position' } as const
 const maxWalkingStepStuds = worldWalkingStepStuds + 0.01
 const maximumStairSearchNodes = 1_600
+const maximumPlayerStairSearchNodes = 4_096
 const maximumStairSearchStuds = 40
 const priestEscortRangeStuds = 4.2
 const supportRepositionStallSeconds = 1.5
@@ -1023,6 +1024,7 @@ const getWalkingStep = (entity: WorldEntity, from: Point, point: GridNode, brick
 const findWalkingStepPath = (
   entity: WorldEntity, bricks: PlacedBrick[], occupancy: WorldEntityOccupancyIndex,
   bounds: WorldGroundBounds, radius: number, accepts: (point: Point) => boolean,
+  maxNodes = maximumStairSearchNodes,
 ) => {
   const from = entity.transform
   const start = getWalkingStep(entity, from, { x: fromGrid(toGrid(from.x)), z: fromGrid(toGrid(from.z)) }, bricks)
@@ -1033,7 +1035,7 @@ const findWalkingStepPath = (
   const traversable = (point: Point) => !isWorldEntityPositionOccupied(occupancy, {
     ...entity, transform: { ...entity.transform, y: point.y },
   }, point, { allowSeparatingFromCurrent: true })
-  for (let index = 0; index < Math.min(queue.length, maximumStairSearchNodes); index += 1) {
+  for (let index = 0; index < Math.min(queue.length, maxNodes); index += 1) {
     const { point } = queue[index]
     if (index > 0 && accepts(point)) {
       const path: Point[] = []
@@ -1903,6 +1905,7 @@ const moveEntityToward = (
   steeringContext?: { entityById: ReadonlyMap<string, WorldEntity>; allowWallSlide: boolean },
   goalRange?: NavigationRange,
   isUnsafeStep?: (x: number, z: number) => boolean,
+  playerGoalRadius?: number,
 ) => {
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   if (!definition) return { entity: { ...entity, behaviorState: 'blocked' as const }, arrived: false }
@@ -1911,10 +1914,24 @@ const moveEntityToward = (
   const stagingMove = entity.controller === 'rule' && entity.activeCommand?.type === 'move'
     && target.kind === 'waypoint' && !entity.activeCommand.engage && steeringContext?.allowWallSlide
   const retryCrowdedWaypoint = stagingMove && !targetChanged && entity.navigation.status === 'blocked'
+  // A flat route at the height of a raised dais cannot pass a low arch on
+  // the floor below. Descend the step and stop within actual speaking range,
+  // never inside the listener's occupied cell.
+  const stepDownToTalk = playerGoalRadius !== undefined && playerGoalRadius > 0
+    && entity.transform.y > targetPoint.y && entity.transform.y - targetPoint.y <= maxWalkingStepStuds
+    && distance2d(entity.transform, boundedTargetPoint) < maximumStairSearchStuds
   const usesSteps = (!targetChanged && entity.navigation.usesSteps) || (
-    entity.kind === 'actor' && entity.activeCommand?.type === 'move' && target.kind === 'waypoint'
+    (stepDownToTalk || (entity.kind === 'actor' && entity.activeCommand?.type === 'move' && target.kind === 'waypoint'))
     && Math.abs(entity.transform.y - targetPoint.y) > 0.05
   )
+  // A long escort route can drop off a paved path onto bare ground. Replan
+  // against the destination deck in that case: at y=0 a flat A* probe sees
+  // even a single plate as a wall and can finish *outside* the structure.
+  // Only opt in for party walks to a supported, ground-level entrance.
+  const entryDeckY = entity.kind === 'actor' && entity.partyId && target.kind === 'structure'
+    && entity.activeCommand?.type === 'move' && !entity.activeCommand.engage && entity.transform.y === 0
+    ? getEntitySupportSurfaceY(boundedTargetPoint.x, boundedTargetPoint.z, 0, bricks, 0)
+    : 0
   // Units can clear a staging point as a group, but only from its open side.
   if (stagingMove && !usesSteps && !goalRange
     && distance2d(entity.transform, boundedTargetPoint) <= 1.65
@@ -1957,12 +1974,17 @@ const moveEntityToward = (
   let pathIndex = shouldReplan ? 0 : entity.navigation.pathIndex
   let nextPlannedTargetPoint = shouldReplan ? undefined : plannedTargetPoint
   if (usesSteps && (path.length === 0 || pathIndex >= path.length)) {
-    path = findWalkingStepPath(entity, bricks, entityOccupancy, groundBounds, maximumStairSearchStuds, (point) =>
-      Math.abs(point.y - targetPoint.y) < 0.05 && distance2d(point, boundedTargetPoint) <= arrivalDistanceStuds)
+    path = findWalkingStepPath(
+      entity, bricks, entityOccupancy, groundBounds, maximumStairSearchStuds,
+      point => Math.abs(point.y - targetPoint.y) < 0.05
+        && distance2d(point, boundedTargetPoint) <= arrivalDistanceStuds + (playerGoalRadius ?? 0),
+      playerGoalRadius === undefined ? maximumStairSearchNodes : maximumPlayerStairSearchNodes,
+    )
     pathIndex = 0
     nextPlannedTargetPoint = { x: boundedTargetPoint.x, z: boundedTargetPoint.z }
   } else if (path.length === 0 || pathIndex >= path.length) {
-    const blocked = createObstacleTest(bricks, entity, entityOccupancy, groundBounds)
+    const planner = entryDeckY > 0 ? { ...entity, transform: { ...entity.transform, y: entryDeckY } } : entity
+    const blocked = createObstacleTest(bricks, planner, entityOccupancy, groundBounds)
     path = findWorldPath(entity.transform, boundedTargetPoint, blocked,
       goalRange ? Math.max(maxPathNodes, goalRange.searchNodes ?? 1_200) : maxPathNodes, goalRange)
     if (path.length === 0 && (goalRange || steeringContext?.allowWallSlide)) {
@@ -2037,10 +2059,15 @@ const moveEntityToward = (
     z: entity.transform.z + dz / Math.max(distance, 0.0001) * step,
   }
   const nextPoint = clampEntityPointToGround(entity, unboundedNextPoint, groundBounds)
-  const walkingStep = usesSteps ? getWalkingStep(entity, entity.transform, nextPoint, bricks) : undefined
+  // Only a lip no higher than the entry plate can use the ordinary walking
+  // step test. Keep walls, low ceilings, gates and unit occupancy solid.
+  const blockedAtFeet = !usesSteps && isWorldEntityGroundPointBlockedByBricks(entity, nextPoint, bricks)
+  const steppingOntoDeck = blockedAtFeet && entryDeckY > 0
+    && !isWorldEntityGroundPointBlockedByBricks({ definitionId: entity.definitionId, transform: { y: entryDeckY } }, nextPoint, bricks)
+  const walkingStep = usesSteps || steppingOntoDeck ? getWalkingStep(entity, entity.transform, nextPoint, bricks) : undefined
   const nextY = walkingStep?.y ?? entity.transform.y
   if ((isUnsafeStep && !isClearNavigationSegment(entity.transform, { ...nextPoint, y: entity.transform.y }, isUnsafeStep))
-    || (usesSteps ? !walkingStep : isWorldEntityGroundPointBlockedByBricks(entity, nextPoint, bricks)) || isWorldEntityPositionOccupied(
+    || ((usesSteps || blockedAtFeet) && !walkingStep) || isWorldEntityPositionOccupied(
     entityOccupancy,
     walkingStep ? { ...entity, transform: { ...entity.transform, y: nextY } } : entity,
     nextPoint,
@@ -2664,6 +2691,14 @@ const stepWorldSimulationCore = (
   for (const impact of dueImpacts) {
     const actorIndex = targetLookup.entityIndexById.get(impact.actorId)
     if (actorIndex === undefined) continue
+    if (impact.projectileKind === 'stone') {
+      events.push({
+        ...makeEvent(timeSeconds, 'projectile-impact', impact.actorId, impact.target.id, undefined, {
+          projectileKind: 'stone', impactPoint: impact.impactPoint,
+        }),
+        id: `stone-impact:${impact.id}`,
+      })
+    }
     const actorDef = worldEntityDefinitionById.get(entities[actorIndex].definitionId)
     const impactEffects = actorDef?.combat.alternateAttack?.projectileKind === impact.projectileKind
       ? actorDef.combat.alternateAttack.effects
@@ -3288,7 +3323,8 @@ const stepWorldSimulationCore = (
       } else if (entity.transform.y >= 1.5) {
         // Elevated wall defenders hold their battlement post instead of wandering off the wall
         entity = { ...entity, behaviorState: 'guarding' }
-      } else if (!activeCombatFactions.has(entity.factionId) && timeSeconds >= entity.autonomy.nextDecisionAtSeconds) {
+      } else if (!entity.autonomy.holdPositionWhenIdle && !activeCombatFactions.has(entity.factionId)
+        && timeSeconds >= entity.autonomy.nextDecisionAtSeconds) {
         const socialTarget = findNearestSocialTarget(entity, entities, downedAtSeconds)
         const decisionSeed = Math.floor(timeSeconds * 10)
         const socialTargetIsClose = socialTarget && distance2d(entity.transform, socialTarget.transform)
@@ -4019,6 +4055,16 @@ const stepWorldSimulationCore = (
         continue
       }
     }
+    // Crowd throttling is for automatic orders. A single explicit player
+    // walk/talk must still cross a full district, even with 37 cast members.
+    const playerGoal = entity.autonomy.longPlayerRoutes && entity.controller === 'player' && entity.kind === 'actor' && !isAttack
+      && ((activeCommand.type === 'move' && !activeCommand.autonomous && !activeCommand.engage && target.kind === 'waypoint')
+        || (activeCommand.type === 'interact' && target.kind === 'entity'))
+    if (playerGoal && entity.navigation.status === 'blocked' && entity.navigation.target?.kind === target.kind
+      && entity.navigation.target.id === target.id && Math.floor(timeSeconds * 2) === Math.floor((timeSeconds - deltaSeconds) * 2)) {
+      entities[index] = entity
+      continue
+    }
     const movementTargetPoint = firingRange || supportRange || contactRange ? targetPoint : isAttack && targetEntity && definition && !definition.combat.projectileKind
       ? getContactAttackApproachPoint(
           entity,
@@ -4042,10 +4088,12 @@ const stepWorldSimulationCore = (
       entityOccupancy,
       deltaSeconds * chargeBoost,
       groundBounds,
-      stepMaxPathNodes,
+      playerGoal ? maxNavigationNodes : stepMaxPathNodes,
       stepReplanDistance,
       steeringContext,
       firingRange ?? supportRange ?? contactRange,
+      undefined,
+      playerGoal ? combinedBodyRadius : undefined,
     )
     const previousNavigation = entity.navigation
     entity = movement.entity

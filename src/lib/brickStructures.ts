@@ -68,10 +68,14 @@ export const dissolveBrickStructure = (plan: BuildPlan, structureId: string): Bu
 export const pruneBrickStructures = (plan: BuildPlan): BuildPlan => {
   const liveIds = new Set(plan.bricks.map((brick) => brick.id))
   const structures = getPlanStructures(plan)
-    .map((structure) => ({
-      ...structure,
-      brickIds: structure.brickIds.filter((brickId) => liveIds.has(brickId)),
-    }))
+    .map(({ roofBrickIds, ...structure }) => {
+      const brickIds = structure.brickIds.filter((brickId) => liveIds.has(brickId))
+      const memberIds = new Set(brickIds)
+      const roofIds = Array.isArray(roofBrickIds)
+        ? [...new Set(roofBrickIds.filter(brickId => memberIds.has(brickId)))]
+        : []
+      return { ...structure, brickIds, ...(roofIds.length ? { roofBrickIds: roofIds } : {}) }
+    })
     .filter((structure) => structure.brickIds.length > 0)
   return pruneConstructionData({ ...plan, structures })
 }

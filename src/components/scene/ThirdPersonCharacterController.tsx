@@ -113,6 +113,9 @@ export type FirstPersonCombatHit = {
   brickId?: string
 }
 
+const emptyPlayerProjectiles: ActiveBoulder[] = []
+const emptyPlayerDebris: DebrisFragment[] = []
+
 export const ThirdPersonCharacterController = ({
   sceneFrameKey,
   entity,
@@ -246,9 +249,7 @@ export const ThirdPersonCharacterController = ({
   const bouldersRef = useRef<ActiveBoulder[]>([])
   const effectsRef = useRef<SkillVfxEvent[]>([])
   const debrisRef = useRef<DebrisFragment[]>([])
-  const [renderBoulders, setRenderBoulders] = useState<ActiveBoulder[]>([])
-  const [renderEffects, setRenderEffects] = useState<SkillVfxEvent[]>([])
-  const [renderDebris, setRenderDebris] = useState<DebrisFragment[]>([])
+  const [renderPings, setRenderPings] = useState<SkillVfxEvent[]>([])
   const nextProjectileIdRef = useRef(1)
   const nextSkillAtRef = useRef(new Map<string, number>())
   const footstepTimerRef = useRef(0)
@@ -311,9 +312,7 @@ export const ThirdPersonCharacterController = ({
       bouldersRef.current = []
       effectsRef.current = []
       debrisRef.current = []
-      setRenderBoulders([])
-      setRenderEffects([])
-      setRenderDebris([])
+      setRenderPings([])
       lastPreviewKeyRef.current = ''
       onPreviewSurfaceChangeRef.current?.(undefined)
       onPointerLockChangeRef.current?.(false)
@@ -1107,14 +1106,15 @@ export const ThirdPersonCharacterController = ({
       visualsDirty = true
     }
 
-    if (visualsDirty) {
-      setRenderBoulders([...bouldersRef.current])
-      setRenderEffects([...effectsRef.current])
-      setRenderDebris([...debrisRef.current])
+    // The instanced meshes read refs. Only the React-drawn tactical pings need state.
+    const isPing = (fx: SkillVfxEvent) => fx.kind === 'ping-move' || fx.kind === 'ping-attack'
+    if (visualsDirty && (renderPings.length || effectsRef.current.some(isPing))) {
+      setRenderPings(effectsRef.current.filter(isPing))
     }
 
     if (
-      next.moving
+      visualsDirty
+      || next.moving
       || !next.grounded
       || Math.abs(dx) > 1e-5
       || Math.abs(dy) > 1e-5
@@ -1142,7 +1142,14 @@ export const ThirdPersonCharacterController = ({
           <meshBasicMaterial color={isPriest ? '#facc15' : '#f59e0b'} transparent opacity={0.65} depthWrite={false} />
         </mesh>
       )}
-      <ThirdPersonSkillVfx projectiles={renderBoulders} effects={renderEffects} debris={renderDebris} />
+      <ThirdPersonSkillVfx
+        projectiles={emptyPlayerProjectiles}
+        effects={renderPings}
+        debris={emptyPlayerDebris}
+        projectilesRef={bouldersRef}
+        effectsRef={effectsRef}
+        debrisRef={debrisRef}
+      />
     </group>
   )
 }

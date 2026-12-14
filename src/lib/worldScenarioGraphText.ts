@@ -57,6 +57,8 @@ export const graphTriggerText = (trigger: WorldScenarioTrigger, context: GraphTe
     default: text = scenarioTriggerLabel(trigger.eventType, zh)
   }
   if (trigger.conditions?.conditions.length) text += zh ? ' · 有条件' : ' · if'
+  if (trigger.readyWhen?.conditions.length) text += zh ? ' · 等待到位' : ' · wait until'
+  if (trigger.cancelWhen?.conditions.length) text += zh ? ' · 可取消' : ' · cancelable'
   if (trigger.alternatives?.length) text += zh ? ` · 或 ${trigger.alternatives.length} 种` : ` · or ${trigger.alternatives.length}`
   return text
 }
@@ -78,6 +80,7 @@ const conditionText = (condition: WorldScenarioCondition, context: GraphTextCont
       if (condition.minRuns !== undefined) parts.push(zh ? `≥ ${condition.minRuns} 次` : `≥ ${condition.minRuns}×`)
       return parts.join(' ')
     }
+    case 'near-entity': return zh ? `${nameOf(context, condition.entityId)} 距 ${nameOf(context, condition.targetId)} ≤ ${condition.maxDistanceStuds} 格` : `${nameOf(context, condition.entityId)} within ${condition.maxDistanceStuds} studs of ${nameOf(context, condition.targetId)}`
     case 'in-area': return zh ? `${nameOf(context, condition.entityId)} 在 ${nameOf(context, condition.areaId)}` : `${nameOf(context, condition.entityId)} in ${nameOf(context, condition.areaId)}`
     case 'party-size': return zh ? `${nameOf(context, condition.leaderId)} 队伍人数` : `${nameOf(context, condition.leaderId)} party size`
     case 'alive-count': return zh ? `存活 ${condition.entityIds.length} 人中` : `alive of ${condition.entityIds.length}`
@@ -179,7 +182,8 @@ export const graphNodeRowTexts = (node: WorldScenarioGraphNode, context: GraphTe
 export const graphTokenStatusText = (token: WorldScenarioGraphToken, zh: boolean, now: number | undefined) => {
   const waited = now === undefined ? undefined : Math.max(0, Math.round(now - token.activatedAtSeconds))
   switch (token.status) {
-    case 'waiting': return waited === undefined ? (zh ? '等待中' : 'Waiting') : (zh ? `已等待 ${waited} 秒` : `Waiting ${waited}s`)
+    case 'waiting': return token.queuedCaseId ? (zh ? '已触发 · 等待条件' : 'Triggered · waiting for conditions')
+      : waited === undefined ? (zh ? '等待中' : 'Waiting') : (zh ? `已等待 ${waited} 秒` : `Waiting ${waited}s`)
     case 'dialogue': return zh ? '对话播放中' : 'Playing dialogue'
     case 'delay': return token.readyAtSeconds !== undefined && now !== undefined
       ? (zh ? `还有 ${Math.max(0, Math.ceil(token.readyAtSeconds - now))} 秒` : `${Math.max(0, Math.ceil(token.readyAtSeconds - now))}s left`)

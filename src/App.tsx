@@ -1,6 +1,10 @@
+import { readSceneLightingPreference, writeSceneLightingPreference, type SceneLightingLevel } from './lib/sceneLighting'
+import type { SceneGroundMode } from './lib/sceneGround'
+import { SceneDisplayToolbar } from './components/SceneDisplayToolbar'
 import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type BattleFocusShot, type PendingBattleFocus } from './lib/worldBattleFocus'
-import { countBattleFactions, getWorldBattleResult } from './lib/worldBattleResult'
+import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
+import { getStoryCameraCue, type StoryCameraCue } from './lib/storyCameraCue'
 import { createCumulativeManualView } from './lib/manualPresentation'
 import { createKeyboardMoveSession } from './lib/keyboardMoveSession'
 import { getEditorKeyboardMove } from './lib/editorAnalysisClient'
@@ -11,6 +15,7 @@ import { rotateRigidBrickGroup, rotateRigidBrickGroupByMatrix, translateRigidBri
 import { createManualHtmlBlob, createLDrawBlob } from './lib/manualExportClient'
 import { useIntentState } from './hooks/useIntentState'
 import { yieldToBrowser } from './lib/yieldToBrowser'
+import { localRenovationScene, previewEditorRenovation } from './lib/editorSceneRenovation'
 import { useModalFocus } from './hooks/useModalFocus'
 import { importLDrawInWorker } from './lib/ldrawImportWorkerClient'
 import { aiTasks } from './lib/aiTasks'
@@ -19,7 +24,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, Box, Boxes, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Pencil, Play, Redo2, RotateCcw, ScanLine, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Pencil, Play, Redo2, RotateCcw, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { PlayLocationCard } from './components/PlayLocationCard'
@@ -33,7 +38,11 @@ import { useWorkspace } from './hooks/useWorkspace'
 import { useWorldSimulationLoop } from './hooks/useWorldSimulationLoop'
 import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
-import { createDefaultWorldScenarios } from './data/worldScenarios'
+import type { ActorViewportVisibility } from './lib/actorViewportFocus'
+import { getWorldEntityCollisionRadius } from './lib/worldEntityCollision'
+import { createDefaultWorldScenario, createDefaultWorldScenarios } from './data/worldScenarios'
+import { DeferBrickGlyphs } from './lib/deferBrickGlyphs'
+import { frameSceneLandmark, frameStoryTravel, getSceneLandmarks } from './lib/sceneLandmarks'
 import { dropBrickGroupAtPoint, findNearestOpenBrickGroupAround, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint, rotationRepositionSearchRadiusStuds, type HorizontalDropPoint, type StationaryPlanSpatialData } from './lib/brickGroupPlacement'
 import { copyBrickGroupToClipboard, findClipboardInventoryViolation, instantiateBrickClipboard, type BrickClipboardPayload } from './lib/brickClipboard'
 import {
@@ -56,7 +65,8 @@ import { loadCatalogPreferences, type CatalogPackPreference } from './lib/catalo
 import { getBrickWorldFrame, normalizeHorizontalStud, normalizeYStud, roundToGrid, STUD_PITCH_WORLD, translateBrickPose } from './lib/brickUnits'
 import { useI18n } from './lib/i18n'
 import type { ObjImportResult } from './lib/objImport'
-import { parseImportedProject, type ImportText } from './lib/planFileIO'
+import { isWorldScenarioFile, parseImportedProject, type ImportText } from './lib/planFileIO'
+import { isSceneProject } from './lib/sceneProject'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
 import { playBrickPlaceSound, setSoundMuted } from './lib/soundEffects'
@@ -78,15 +88,17 @@ import { ldrawImportLimits, parseLDrawPlan } from './lib/ldrawPlan'
 import { getEffectiveInventory, loadInventoryOverrides, saveInventoryOverrides } from './lib/userInventory'
 import { importAssetPlanIncrementally } from './lib/incrementalAssetImport'
 import { addWorldScenario, startWorldScenario } from './lib/worldScenarioImport'
-import { isWorldEntityDowned } from './lib/worldScenarioExtensions'
+import { isWorldEntityDowned, isWorldScenarioHalted } from './lib/worldScenarioExtensions'
 import { canPlayerControlWorldEntity, canPlayerIssueOrderToWorldEntity, resolveWorldSettings } from './lib/worldSettings'
 import { getAutoHiddenRoofBrickIds } from './lib/brickArchitecture'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
-import { graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
+import { getStoryDockDialogue, graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
 import { getWorldScenarioObjectives, scenarioTriggerActorIds } from './lib/worldScenarioObjectives'
 import { beginWorldScenarioPlaytest } from './lib/worldScenarioPlaytest'
 import { clearWorkspaceDraft, loadWorkspaceDraft } from './lib/workspaceDraft'
+import type { WorkspaceHistory } from './lib/workspaceSession'
+import { createPlayRunStorage } from './lib/playRunStorage'
 import { applyVoxelPlacementSurface, isVoxelDoorStateClear, isVoxelPlantSupported, synchronizePlanVoxelBlockStates, synchronizeVoxelBlockStates, type VoxelPlacementSurface } from './lib/voxelBlockState'
 import { createWorldHiddenTargetIndex } from './lib/worldVisibility'
 import { createFeedbackUrl } from './lib/appDiagnostics'
@@ -104,7 +116,8 @@ import { useWorldSettings } from './hooks/useWorldSettings'
 import { firstPersonHudStore } from './stores/firstPersonHudStore'
 import './App.css'
 
-const BrickScene = lazy(() => import('./components/BrickScene').then((module) => ({ default: module.BrickScene })))
+const loadBrickScene = () => import('./components/BrickScene').then((module) => ({ default: module.BrickScene }))
+const BrickScene = lazy(loadBrickScene)
 const ObjImportModal = lazy(() => import('./components/ObjImportModal').then((module) => ({ default: module.ObjImportModal })))
 const StabilityLab = lazy(() => import('./components/StabilityLab').then((module) => ({ default: module.StabilityLab })))
 const ImportDiagnosticsModal = lazy(() => import('./components/ImportDiagnosticsModal').then((module) => ({ default: module.ImportDiagnosticsModal })))
@@ -143,16 +156,19 @@ type WorldEntityPlacementSession = {
 type ClipboardNotice =
   | { kind: 'bricks'; count: number }
   | { kind: 'entity'; factionId: string; name: string }
-type ScenarioPlaytestSession = { world: WorldState; plan: BuildPlan; scenarioTitle: string; stageTitle: string }
+type ScenarioPlaytestSession = {
+  world: WorldState
+  plan: BuildPlan
+  scenarioTitle: string
+  stageTitle: string
+  linked?: boolean
+  openingShot?: BattleFocusShot
+}
 const tavernDirectorPlaybackTimeoutMs = 15_000
 const tavernScenarioDialogueTimeoutMs = 60_000
-const sceneViewModeOrder: BrickSceneViewMode[] = ['border', 'borderless', 'xray', 'voxel']
 // The robot's eyes and grille are on its negative-Z side.
 const robotFrontCameraAzimuthDegrees = 198
 const ignoreSceneInteraction = () => {}
-
-const getNextSceneViewMode = (mode: BrickSceneViewMode) =>
-  sceneViewModeOrder[(sceneViewModeOrder.indexOf(mode) + 1) % sceneViewModeOrder.length]
 
 const localizeFinishedAsset = (
   asset: FinishedAsset,
@@ -231,7 +247,8 @@ const isTypingElement = (target: EventTarget | null) => {
 }
 
 const findResettableScenario = (locale: Parameters<typeof createDefaultWorldScenarios>[0], planId: string, title: string, assetId?: string) =>
-  createDefaultWorldScenarios(locale).find(scenario => scenario.id === assetId || scenario.plan.id === planId || scenario.plan.title === title)
+  createDefaultWorldScenario(locale, assetId)
+    ?? createDefaultWorldScenarios(locale).find(scenario => scenario.plan.id === planId || scenario.plan.title === title)
 
 function App() {
   useModalFocus()
@@ -246,8 +263,14 @@ function App() {
     importedStepTitle: (stepNumber) => t('manual.importedStepTitle', { step: stepNumber }),
   }), [t])
   const [launchParams] = useState(() => new URLSearchParams(window.location.search))
-  const worldScenarios = useMemo(() => createDefaultWorldScenarios(locale), [locale])
-  const linkedScenario = worldScenarios.find(scenario => scenario.id === launchParams.get('scenario'))
+  const linkedScenario = useMemo(() => createDefaultWorldScenario(locale, launchParams.get('scenario')), [launchParams, locale])
+  const [linkStage, setLinkStage] = useState<'opening' | 'refining' | 'ready'>(linkedScenario ? 'opening' : 'ready')
+  const openingLink = linkStage === 'opening'
+  useEffect(() => {
+    // Fetch the renderer in parallel with storage. Do not mount it on the
+    // robot or the previous project's parts while the playtest is opening.
+    if (openingLink) void loadBrickScene().catch(() => { /* React.lazy handles a failed import. */ })
+  }, [openingLink])
   const useRobotPreset = launchParams.get('preset') === 'robot'
   const shouldLoadDefaultHogwarts = !workspaceDraft && !useRobotPreset && !linkedScenario
   const [initialPlan] = useState(() => synchronizePlanVoxelBlockStates(
@@ -284,6 +307,7 @@ function App() {
   const stationarySpatialStateCacheRef = useRef<StationaryPlanSpatialData>()
   const placementPointerKeyRef = useRef('')
   const connectedSelectionRequest = useRef(0)
+  const actorViewportVisibility = useRef<ActorViewportVisibility | undefined>(undefined)
   const [selectedId, setSelectedId] = useState('')
   const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>([])
   const [selectedWorldEntityId, setSelectedWorldEntityId] = useState('')
@@ -331,6 +355,11 @@ function App() {
   }, [])
   const [isPromptPreviewOpen, setIsPromptPreviewOpen] = useState(false)
   const [isAssetLibraryOpen, setIsAssetLibraryOpen] = useState(false)
+  const linkedPreview = openingLink || Boolean(scenarioPlaytest?.linked)
+  const deferGlyphs = linkedPreview && linkStage !== 'ready'
+  const deferAssetLibrary = linkedPreview && !isAssetLibraryOpen
+  const worldScenarios = useMemo(() => deferAssetLibrary && linkedScenario
+    ? [linkedScenario] : createDefaultWorldScenarios(locale), [deferAssetLibrary, linkedScenario, locale])
   const [isLoadingAsset, setIsLoadingAsset, isLoadingAssetRef] = useIntentState(false)
   const [isObjImportOpen, setIsObjImportOpen] = useState(false)
   const debugMode = isDebugModeEnabled(window.location.search)
@@ -342,20 +371,27 @@ function App() {
   const [isStabilityLabOpen, setIsStabilityLabOpen] = useState(false)
   const { worldSettings, updateWorldSettings, gravityCollapseEnabled } = useWorldSettings(world, editWorld)
   const [workspaceMode, setWorkspaceMode] = useState<'edit' | 'play'>('edit')
-  const playModeSnapshotRef = useRef<{ plan: BuildPlan; world: WorldState; prompt: string } | undefined>(undefined)
+  const playModeSnapshotRef = useRef<{ plan: BuildPlan; world: WorldState; prompt: string; history: WorkspaceHistory } | undefined>(undefined)
+  const [playRunStorage] = useState(createPlayRunStorage)
+  const ownsEditorPlayCheckpoint = useRef(false)
   const isPlayMode = workspaceMode === 'play'
   const isImmersivePlayLocked = isPlayMode
+  const [storyFollowEnabled, setStoryFollowEnabled] = useState(false)
+  const storyLead = useRef<{ planId: string; actorId?: string }>()
   const [isTavernOpen, setIsTavernOpen] = useState(false)
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(false)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
   const [battleFocus, setBattleFocus] = useState<BattleFocusFrame & { planId: string }>()
-  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot }>()
+  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot; entityId?: string; manual?: boolean }>()
   const lastCameraFocusRequestIdRef = useRef('')
   const [hasBattleFocus, setHasBattleFocus] = useState(false)
   const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
   const stopCameraFocus = useCallback(() => {
     setBattleFocus(undefined)
     setScenarioCameraFocus(undefined)
+  }, [])
+  const finishManualStoryCameraShot = useCallback((shot: BattleFocusShot) => {
+    setScenarioCameraFocus((current) => current?.manual && current.shot === shot ? undefined : current)
   }, [])
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
   const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
@@ -391,7 +427,59 @@ function App() {
     shouldLoadDefaultHogwarts ? resolveDefaultHogwartsSnapshot : undefined,
   )
   const isLoadingDefaultHogwarts = shouldLoadDefaultHogwarts && !workspaceStorage.hydrated && plan.bricks.length === 0
+  // The known bundled castle can show its lightweight frame while detail
+  // streams. Other editor plans retain their existing staged replacement.
+  const progressiveScenePreview = scenarioPlaytest?.linked || (!generationPreview && plan.id === 'lego-71043-hogwarts-castle')
   const activeProjectId = workspaceStorage.current?.id
+  const playRunScope = scenarioPlaytest?.linked && linkedScenario
+    ? `linked:${linkedScenario.id}`
+    : !linkedPreview && !scenarioPlaytest && activeProjectId ? `project:${activeProjectId}` : undefined
+  useEffect(() => {
+    if (!workspaceStorage.hydrated || !playRunScope) return
+    let canceled = false
+    const epoch = workspaceSession.getEpoch()
+    void playRunStorage.read(playRunScope).then(run => {
+      if (!run || canceled || playModeSnapshotRef.current || workspaceSession.getEpoch() !== epoch
+        || (!scenarioPlaytest?.linked && workspaceSession.getSnapshot().plan.id !== run.base.plan.id)) return
+      const history = workspaceSession.getHistory()
+      playModeSnapshotRef.current = { ...run.base, history }
+      if (!scenarioPlaytest?.linked) {
+        ownsEditorPlayCheckpoint.current = true
+        workspaceSession.beginPlaytest(run.live.world)
+      }
+      workspaceSession.restoreEditingSnapshot(run.live, workspaceSession.getHistory())
+      playRunStorage.begin(playRunScope, run.id)
+      setWorkspaceMode('play')
+      if (resolveWorldSettings(run.live.world).autoOpenStoryDock) setIsWorldStoryDockOpen(true)
+    })
+    return () => { canceled = true }
+  }, [playRunScope, playRunStorage, scenarioPlaytest?.linked, workspaceSession, workspaceStorage.hydrated])
+  useEffect(() => {
+    if (!isPlayMode || !playRunScope) return
+    const persist = () => {
+      const base = playModeSnapshotRef.current
+      if (base) {
+        const { plan, world, prompt } = base
+        playRunStorage.save({ plan, world, prompt }, workspaceSession.getSnapshot())
+      }
+    }
+    let previous = workspaceSession.getSnapshot().world
+    const unsubscribe = workspaceSession.subscribe(() => {
+      const current = workspaceSession.getSnapshot().world
+      if (current.paused !== previous.paused || current.elapsedSeconds < previous.elapsedSeconds) persist()
+      previous = current
+    })
+    persist()
+    const interval = window.setInterval(persist, 1500)
+    window.addEventListener('pagehide', persist)
+    document.addEventListener('visibilitychange', persist)
+    return () => {
+      unsubscribe()
+      window.clearInterval(interval)
+      window.removeEventListener('pagehide', persist)
+      document.removeEventListener('visibilitychange', persist)
+    }
+  }, [isPlayMode, playRunScope, playRunStorage, workspaceSession])
   useAiTaskContext(workspaceSession, activeProjectId ?? 'loading', llmConfig)
 
   const [isAssetStorageHydrated, setIsAssetStorageHydrated] = useState(() => !needsFinishedAssetsRecovery())
@@ -423,13 +511,19 @@ function App() {
     void request.catch(() => {})
   }
   const [sceneViewMode, setSceneViewMode] = useState<BrickSceneViewMode>('border')
+  const [sceneLightingLevel, setSceneLightingLevel] = useState<SceneLightingLevel>(readSceneLightingPreference)
+  const changeSceneLightingPreference = useCallback((level: SceneLightingLevel) => {
+    setSceneLightingLevel(level)
+    writeSceneLightingPreference(level)
+  }, [])
+  const [sceneGroundMode, setSceneGroundMode] = useState<SceneGroundMode>('grid')
+  const diagnosticView = sceneViewMode === 'voxel' || sceneViewMode === 'xray'
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const worldResetSnapshotRef = useRef<{ planId: string; plan: BuildPlan; world: WorldState } | null>(null)
-  const linkedScenarioStarted = useRef(false)
   const clearFirstPersonSelections = useCallback(() => {
     setBattleFocus(undefined)
     setScenarioCameraFocus(undefined)
@@ -505,12 +599,11 @@ function App() {
       const snap = playModeSnapshotRef.current
       const restoredWorld = JSON.parse(JSON.stringify(snap.world)) as WorldState
       restoredWorld.paused = true
-      restoredWorld.elapsedSeconds = 0
-      workspaceSession.replace({
+      workspaceSession.restoreEditingSnapshot({
         plan: JSON.parse(JSON.stringify(snap.plan)) as BuildPlan,
         world: restoredWorld,
         prompt: snap.prompt,
-      })
+      }, snap.history)
       return
     }
 
@@ -518,7 +611,8 @@ function App() {
     const currentPlanId = planRef.current.id
     const currentPlanTitle = planRef.current.title
     const activeScenarioAssetId = worldRef.current.scenarioAssetId ?? worldRef.current.scenarios[0]?.assetId
-    const matchedScenario = findResettableScenario(locale, currentPlanId, currentPlanTitle, activeScenarioAssetId)
+    const matchedScenario = worldRef.current.scenarioSource !== 'file' &&
+      findResettableScenario(locale, currentPlanId, currentPlanTitle, activeScenarioAssetId)
     if (matchedScenario) {
       const fresh = startWorldScenario(matchedScenario)
       if (fresh) {
@@ -692,8 +786,12 @@ function App() {
     setSelectedWorldEntityId('')
   }, [setPlacementSession])
   useEffect(() => { setScenarioPlaytest(undefined); clearWorkspaceSelection(); closeManual() }, [workspaceStorage.current?.id, clearWorkspaceSelection, closeManual])
-  const undoPlan = useCallback(() => { workspaceSession.undo(); clearWorkspaceSelection() }, [workspaceSession, clearWorkspaceSelection])
-  const redoPlan = useCallback(() => { workspaceSession.redo(); clearWorkspaceSelection() }, [workspaceSession, clearWorkspaceSelection])
+  const undoPlan = useCallback(() => {
+    if (workspaceSession.undo()) clearWorkspaceSelection()
+  }, [workspaceSession, clearWorkspaceSelection])
+  const redoPlan = useCallback(() => {
+    if (workspaceSession.redo()) clearWorkspaceSelection()
+  }, [workspaceSession, clearWorkspaceSelection])
   const canUndo = workspaceSession.getHistory().past.length > 0
   const canRedo = workspaceSession.getHistory().future.length > 0
 
@@ -728,7 +826,24 @@ function App() {
     setSelectedId('')
     setSelectedGroupIds([])
     setSelectedWorldEntityId(id)
-  }, [])
+
+    const isInViewport = actorViewportVisibility.current
+    if (!id || !isInViewport) return
+    const entity = worldRef.current.entities.find((actor) => actor.id === id)
+    if (!entity || worldRef.current.hiddenTargets.some((target) => target.kind === 'entity' && target.id === id)) return
+    const { x, y, z } = entity.transform
+    const definition = worldEntityDefinitionById.get(entity.definitionId)
+    const scale = entity.visualScale ?? 1
+    const height = (definition?.visual.heightStuds ?? 4.8) * scale
+    const radius = Math.max(getWorldEntityCollisionRadius(entity), (definition?.body.heightStuds ?? 4.8) * 0.25) * scale
+    if (isInViewport({ x, y, z, height, radius })) return
+    setScenarioCameraFocus({
+      requestId: `selection:${id}:${connectedSelectionRequest.current}`,
+      manual: true,
+      planId: planRef.current.id,
+      shot: { x, y: y + height * 0.5, z, radius: Math.max(6, height * 1.1) },
+    })
+  }, [planRef, worldRef])
 
   const selectConnectedGroup = useCallback((id: string) => {
     if (!id) {
@@ -769,21 +884,22 @@ function App() {
       : world.entities.filter((entity) => !worldHiddenTargets.hiddenEntityIds.has(entity.id)),
     [showHiddenScenarioObjects, world.entities, worldHiddenTargets],
   )
+  const scriptedBattleOutcome = useMemo(() => hasScriptedBattleOutcome(world.scenarios), [world.scenarios])
   const battleResult = useMemo(() => {
     const combatants = worldHiddenTargets.hiddenEntityIds.size > 0
       ? world.entities.filter(entity => !worldHiddenTargets.hiddenEntityIds.has(entity.id))
       : world.entities
-    return getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts)
-  }, [world.entities, world.pendingImpacts, worldHiddenTargets.hiddenEntityIds])
+    return getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts, scriptedBattleOutcome)
+  }, [world.entities, world.pendingImpacts, scriptedBattleOutcome, worldHiddenTargets.hiddenEntityIds])
   const battleResultLabel = battleResult === 'draw' ? t('worldEntity.rosterDraw')
     : battleResult ? t('worldEntity.rosterVictory', { faction: t(`worldEntity.faction.${battleResult}`) }) : undefined
   const replaySnapshot = worldResetSnapshotRef.current
   const replayCounts = battleResult && replaySnapshot?.planId === plan.id
     ? countBattleFactions(replaySnapshot.world.entities) : undefined
   const resetScenarioAssetId = world.scenarioAssetId ?? world.scenarios[0]?.assetId
-  const canReplayBuiltInBattle = useMemo(() => Boolean(battleResult
+  const canReplayBuiltInBattle = useMemo(() => Boolean(battleResult && world.scenarioSource !== 'file'
     && findResettableScenario(locale, plan.id, plan.title, resetScenarioAssetId)),
-  [battleResult, locale, plan.id, plan.title, resetScenarioAssetId])
+  [battleResult, locale, plan.id, plan.title, resetScenarioAssetId, world.scenarioSource])
   const canReplayBattle = Boolean(battleResult && (canReplayBuiltInBattle || (replayCounts?.blue.alive && replayCounts.red.alive)))
   const canFollowBattle = viewerFullscreen && !activeControlledWorldEntityId && !placementSession
   const followingBattle = canFollowBattle && battleFocus?.planId === plan.id
@@ -820,10 +936,28 @@ function App() {
     const interval = window.setInterval(sample, 500)
     return () => window.clearInterval(interval)
   }, [battleFocus, canFollowBattle, followingBattle, plan.id, readBattleFocus, stopBattleFocus])
+  const ambientStoryCamera = isPlayMode && !diagnosticView && !isManualOpen
+  const storyDockVisible = isPlayMode && isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement
+  const storyDialogue = useMemo(() => storyDockVisible ? getStoryDockDialogue(world) : undefined, [storyDockVisible, world])
+  const storyFollowInPlay = storyFollowEnabled && ambientStoryCamera
+  const storyCameraCue = useMemo<StoryCameraCue | undefined>(() => {
+    if (!ambientStoryCamera) return undefined
+    const activeScenario = world.scenarios.some(scenario => scenario.enabled !== false
+      && !scenario.graphState?.ended && !isWorldScenarioHalted(scenario))
+    if (!storyFollowInPlay && !activeScenario) return undefined
+    return getStoryCameraCue(world, storyLead.current?.planId === plan.id ? storyLead.current.actorId : undefined)
+  }, [ambientStoryCamera, plan.id, storyFollowInPlay, world])
+  const hasStoryCameraCue = Boolean(storyCameraCue)
+  const storyCameraLeadId = storyCameraCue?.leadId
+  useEffect(() => {
+    if (storyCameraLeadId) storyLead.current = { planId: plan.id, actorId: storyCameraLeadId }
+    else if (!hasStoryCameraCue || storyLead.current?.planId !== plan.id) storyLead.current = undefined
+  }, [hasStoryCameraCue, plan.id, storyCameraLeadId])
   const activeScenarioCameraFocus = !activeControlledWorldEntityId && !placementSession && scenarioCameraFocus?.planId === plan.id
+    && (!storyFollowInPlay || scenarioCameraFocus.manual)
     ? scenarioCameraFocus.shot
     : undefined
-  const activeCameraFocus = activeScenarioCameraFocus ?? (followingBattle ? battleFocus.point : undefined)
+  const activeCameraFocus = activeScenarioCameraFocus ?? (!storyFollowInPlay && followingBattle ? battleFocus.point : undefined)
   useEffect(() => {
     const request = world.cameraFocusRequest
     if (!request || request.id === lastCameraFocusRequestIdRef.current) return
@@ -839,14 +973,20 @@ function App() {
       switchThirdPersonControlTarget(target.id)
       return
     }
+    if (storyFollowInPlay) return
     setBattleFocus(undefined)
-    setSelectedWorldEntityId(target.id)
+    // A linked preview's cutscene focuses the camera without opening an
+    // inspector over the set. A player can still click a character explicitly.
+    if (!scenarioPlaytest?.linked && request.kind !== 'arrival') setSelectedWorldEntityId(target.id)
     setScenarioCameraFocus({
       requestId: request.id,
       planId: plan.id,
-      shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: 6 },
+      // Keep the arrival vista intact. Only a targeted character focus
+      // (or explicit selection) opens the local wireframe cutaway.
+      ...(request.kind !== 'arrival' ? { entityId: target.id } : {}),
+      shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: request.kind === 'arrival' ? 10 : 6 },
     })
-  }, [activeControlledWorldEntityId, plan.id, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
+  }, [activeControlledWorldEntityId, plan.id, scenarioPlaytest?.linked, storyFollowInPlay, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, worldHiddenTargets.hiddenEntityIds, worldRef])
   const worldCommandTargets = useMemo<WorldCommandTargetOption[]>(() => [
     ...visibleWorldEntities.map((entity) => {
       const downed = isWorldEntityDowned(entity, world.elapsedSeconds)
@@ -912,6 +1052,7 @@ function App() {
   const activeWorldScenarios = useMemo(() => getWorldScenarioObjectives(world), [world])
   const hiddenScenarioEntityIds = useMemo(() => [...worldHiddenTargets.hiddenEntityIds], [worldHiddenTargets])
   const prevHiddenScenarioBrickIdsRef = useRef<string[]>([])
+  const storyCameraKeepsRoofs = Boolean(storyCameraCue?.dialogueActorIds?.length || storyCameraCue?.leadId) && !activeScenarioCameraFocus
   const hiddenScenarioBrickIds = useMemo(() => {
     const base = new Set(worldHiddenTargets.hiddenBrickIds)
     for (const cutawayId of getAutoHiddenRoofBrickIds(
@@ -920,7 +1061,11 @@ function App() {
       world,
       activeControlledWorldEntityId,
       selectedWorldEntityId || undefined,
-      { includePlayerHero: isPlayMode, cutawaySelectedBuilding: true },
+      // Scripted focus also selects a character in Play. Do not mistake that
+      // for an editor inspection and remove the open-air set above their head.
+      // Follow uses the narrower occlusion-driven camera window instead of
+      // removing a protagonist's entire roof. Explicit selection stays intact.
+      { includePlayerHero: isPlayMode && !storyCameraKeepsRoofs, cutawaySelectedBuilding: !isPlayMode },
     )) {
       base.add(cutawayId)
     }
@@ -931,7 +1076,20 @@ function App() {
     }
     prevHiddenScenarioBrickIdsRef.current = next
     return next
-  }, [activeControlledWorldEntityId, isPlayMode, plan.bricks, plan.structures, selectedWorldEntityId, world, worldHiddenTargets])
+  }, [activeControlledWorldEntityId, isPlayMode, plan.bricks, plan.structures, selectedWorldEntityId, storyCameraKeepsRoofs, world, worldHiddenTargets])
+  const scenarioLandmarks = useMemo(() => {
+    const asset = worldScenarios.find(scenario => scenario.id === world.scenarioAssetId)
+    return getSceneLandmarks(world.scenarioAssetId, plan.structures, asset?.plan.structures, worldHiddenTargets.hiddenStructureIds)
+  }, [plan.structures, world.scenarioAssetId, worldHiddenTargets.hiddenStructureIds, worldScenarios])
+  const focusSceneLandmark = (id: string) => {
+    if (!id || activeControlledWorldEntityId || placementSession || generationPreview) return
+    const landmark = scenarioLandmarks.find(point => point.id === id)
+    if (id !== 'overview' && !landmark) return
+    const shot = frameSceneLandmark(plan, id, new Set(hiddenScenarioBrickIds), landmark?.canonicalId)
+    if (!shot) return
+    setBattleFocus(undefined)
+    setScenarioCameraFocus({ requestId: id, planId: plan.id, manual: true, shot: { ...shot, azimuthDegrees: landmark?.azimuthDegrees } })
+  }
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
   useEffect(() => {
     setEditorAnalysisActive(plan.bricks.length >= backgroundAnalysisThreshold || (manualSourcePlan?.bricks.length ?? 0) >= backgroundAnalysisThreshold || isManualPreparing)
@@ -1046,12 +1204,29 @@ function App() {
     })
   }, [assetCategoryFilter, assetQuery, localizedFinishedAssets])
   useEffect(() => {
-    if (!linkedScenario || !workspaceStorage.hydrated || linkedScenarioStarted.current) return
+    if (!linkedScenario || !workspaceStorage.hydrated || !openingLink) return
     const result = startWorldScenario(linkedScenario)
-    linkedScenarioStarted.current = true
+    setLinkStage(result ? 'refining' : 'ready')
     if (!result) return
     clearDestructionHistory()
-    workspaceSession.replace({ plan: result.plan, world: result.world, prompt: result.plan.prompt })
+    // A scene opened in another tab is a disposable playtest, not a write to
+    // the active project shared by both tabs.
+    const original = workspaceSession.getSnapshot()
+    workspaceSession.beginPlaytest(result.world, { plan: result.plan, prompt: result.plan.prompt })
+    let openingShot: BattleFocusShot | undefined
+    const landmarkId = launchParams.get('landmark')
+    if (landmarkId) {
+      const hidden = createWorldHiddenTargetIndex(result.world.hiddenTargets, result.plan.structures ?? [])
+      const landmark = getSceneLandmarks(linkedScenario.id, result.plan.structures, linkedScenario.plan.structures, hidden.hiddenStructureIds)
+        .find(item => item.canonicalId === landmarkId)
+      const shot = landmark && frameSceneLandmark(result.plan, landmark.id, hidden.hiddenBrickIds, landmark.canonicalId)
+      if (shot) openingShot = { ...shot, azimuthDegrees: landmark.azimuthDegrees }
+    }
+    // A linked destination is the initial composition, not travel from the map.
+    setScenarioPlaytest({
+      world: original.world, plan: original.plan, scenarioTitle: linkedScenario.title,
+      stageTitle: locale === 'zh-CN' ? '场景预览' : 'Scene preview', linked: true, openingShot,
+    })
     worldResetSnapshotRef.current = {
       planId: result.plan.id,
       plan: JSON.parse(JSON.stringify(result.plan)) as BuildPlan,
@@ -1065,7 +1240,7 @@ function App() {
     } else {
       setIsWorldStoryDockOpen(false)
     }
-  }, [clearDestructionHistory, isPlayMode, linkedScenario, workspaceSession, workspaceStorage.hydrated])
+  }, [clearDestructionHistory, isPlayMode, launchParams, linkedScenario, locale, openingLink, workspaceSession, workspaceStorage.hydrated])
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
     if (!query) return worldScenarios
@@ -1081,6 +1256,7 @@ function App() {
   }, [inventoryOverrides])
 
   useEffect(() => {
+    if (deferAssetLibrary) return
     let isCanceled = false
 
     loadAllDefaultFinishedAssets({ deferPlans: true }).then((defaultAssets) => {
@@ -1091,7 +1267,7 @@ function App() {
     return () => {
       isCanceled = true
     }
-  }, [])
+  }, [deferAssetLibrary])
 
   useEffect(() => {
     if (isAssetStorageHydrated) return
@@ -1296,7 +1472,8 @@ function App() {
   useEffect(() => {
     if (isImmersivePlayLocked) return
     const handleHistoryKeyDown = (event: KeyboardEvent) => {
-      if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isStabilityLabOpen || isTavernOpen) return
+      if (event.defaultPrevented || event.isComposing || event.altKey) return
+      if (isConfigOpen || isGuideOpen || isPromptPreviewOpen || isAssetLibraryOpen || isObjImportOpen || isImportDiagnosticsOpen || isManualOpen || isManualPreparing || isStabilityLabOpen || isTavernOpen) return
       if (isTypingElement(event.target)) return
       if (!event.metaKey && !event.ctrlKey) return
 
@@ -1343,6 +1520,12 @@ function App() {
   const pendingImportRef = useRef<File>()
   const handleImportPlan = useCallback((file?: File) => {
     if (!file) return
+    if (scenarioPlaytest?.linked) {
+      setGenerationFailure(locale === 'zh-CN'
+        ? '这是临时场景。请先点「退出并还原」，再导入文件。'
+        : 'This scene is temporary. Choose “Exit and restore” before importing a file.')
+      return
+    }
     // Hydration replaces the initial session epoch. Start the user's import
     // afterwards so storage restoration cannot silently cancel it.
     if (!workspaceStorage.hydrated) { pendingImportRef.current = file; return }
@@ -1385,18 +1568,52 @@ function App() {
         if (workspaceSession.getEpoch() !== importEpoch) return
         const ldrawResult = workerResult?.result
         parsedLDraw = ldrawResult
+        let json: unknown = isLDrawFile ? undefined : JSON.parse(text)
+        if (isSceneProject(json)) {
+          try {
+            const { compileSceneArchitecture } = await import('./lib/sceneArchitecture')
+            if (workspaceSession.getEpoch() !== importEpoch) return
+            json = compileSceneArchitecture(json.spec).scene
+          } catch (error) {
+            if (workspaceSession.getEpoch() !== importEpoch) return
+            const message = error instanceof Error
+              ? t('error.importSceneSpec', { reason: error.message })
+              : t('error.importScenarioInvalid')
+            recordFailure(message)
+            setGenerationFailure(message)
+            return
+          }
+        }
+        const scenarioFile = isWorldScenarioFile(json)
         const importedProject = isLDrawFile
           ? ldrawResult?.plan ? { plan: ldrawResult.plan } : undefined
-          : parseImportedProject(JSON.parse(text) as unknown, importText)
+          : parseImportedProject(json, importText)
         const importedPlan = importedProject?.plan
         if (!importedPlan) {
-          const message = t(isLDrawFile ? 'error.importLDrawInvalid' : 'error.importInvalid')
+          const message = t(isLDrawFile ? 'error.importLDrawInvalid' : scenarioFile ? 'error.importScenarioInvalid' : 'error.importInvalid')
           recordFailure(message)
           setGenerationFailure(message)
           return
         }
 
-        const issues = workerResult?.issues ?? validateBuildPlan(importedPlan)
+        let issues = workerResult?.issues
+        if (scenarioFile) {
+          // Large maps share the editor's geometry worker and validation cache.
+          setIsLoadingAsset(true)
+          try {
+            issues = await getEditorValidation(importedPlan)
+          } catch {
+            if (workspaceSession.getEpoch() !== importEpoch) return
+            const message = t('error.geometryLoad')
+            recordFailure(message)
+            setGenerationFailure(message)
+            return
+          } finally {
+            setIsLoadingAsset(false)
+          }
+          if (workspaceSession.getEpoch() !== importEpoch) return
+        }
+        issues ??= validateBuildPlan(importedPlan)
         const blockingIssues = getBlockingBuildPlanIssues(issues)
         if (blockingIssues.length > 0) {
           const message = t('error.importIssues', { summary: summarizeBuildPlanIssues(issues, locale) })
@@ -1405,7 +1622,30 @@ function App() {
           return
         }
 
-        workspaceSession.replace({ plan: importedPlan, world: importedProject.world ?? createEmptyWorldState(importedPlan.id), prompt: importedPlan.prompt })
+        const importedWorld = importedProject.world ?? createEmptyWorldState(importedPlan.id)
+        if (scenarioFile) {
+          const current = workspaceSession.getSnapshot()
+          if ((current.plan.bricks.length || current.world.entities.length || current.world.scenarios.length) &&
+            !window.confirm(t('asset.importScenarioConfirm', {
+              parts: importedPlan.bricks.length, characters: importedWorld.entities.length, stories: importedWorld.scenarios.length,
+            }))) return
+          // A later exit from Play must not bring back the previous canvas.
+          playModeSnapshotRef.current = undefined
+          playRunStorage.clear()
+          ownsEditorPlayCheckpoint.current = false
+          worldResetSnapshotRef.current = null
+          setWorkspaceMode('edit')
+          setIsWorldStoryDockOpen(false)
+          setShowHiddenScenarioObjects(false)
+          setControlledWorldEntityId('')
+          setBattleFocus(undefined)
+          setScenarioCameraFocus(undefined)
+          setPlacementSession(undefined)
+          setWorldEntityPlacement(undefined)
+          clearDestructionHistory()
+          setAssetImportFrameVersion(version => version + 1)
+        }
+        workspaceSession.replace({ plan: importedPlan, world: importedWorld, prompt: importedPlan.prompt })
         setScenarioPlaytest(undefined)
         selectBrick('')
         clearGenerationFeedback()
@@ -1422,7 +1662,9 @@ function App() {
           title: locale === 'zh-CN'
             ? `已导入“${importedPlan.title}” · ${importedPlan.bricks.length} 个零件`
             : `Imported “${importedPlan.title}” · ${importedPlan.bricks.length} parts`,
-          details: warnings.length > 0
+          details: scenarioFile
+            ? [t('asset.importScenarioReady', { characters: importedWorld.entities.length, stories: importedWorld.scenarios.length }), ...warnings]
+            : warnings.length > 0
             ? warnings
             : [locale === 'zh-CN' ? '没有发现阻塞问题或不支持的零件。' : 'No blocking issues or unsupported parts were found.'],
         })
@@ -1455,7 +1697,7 @@ function App() {
       }
     }
     reader.readAsText(file)
-  }, [clearGenerationFeedback, importText, locale, selectBrick, setGenerationFailure, setGenerationWarning, t, workspaceSession, workspaceStorage.hydrated])
+  }, [clearDestructionHistory, clearGenerationFeedback, importText, locale, playRunStorage, scenarioPlaytest?.linked, selectBrick, setControlledWorldEntityId, setGenerationFailure, setGenerationWarning, setIsLoadingAsset, setPlacementSession, t, workspaceSession, workspaceStorage.hydrated])
 
   useEffect(() => {
     if (!workspaceStorage.hydrated || !pendingImportRef.current) return
@@ -3534,7 +3776,7 @@ function App() {
     }
   }
 
-  const loadFinishedAsset = async (asset: LocalizedFinishedAsset) => {
+  const loadFinishedAsset = async (asset: LocalizedFinishedAsset | BuildPlan) => {
     if (isLoadingAssetRef.current) return
     const epoch = workspaceSession.getEpoch()
     setIsLoadingAsset(true)
@@ -3542,7 +3784,7 @@ function App() {
     try {
       await yieldToBrowser()
       let displayPlan: BuildPlan
-      try { displayPlan = await getAssetDisplayPlan(asset) } catch {
+      try { displayPlan = 'displayPlan' in asset ? await getAssetDisplayPlan(asset) : asset } catch {
         if (workspaceSession.getEpoch() === epoch) setGenerationFailure(t('error.assetLoad'))
         return
       }
@@ -3552,7 +3794,7 @@ function App() {
         return
       }
       if (workspaceSession.getEpoch() !== epoch) return
-      const issues = isDefaultFinishedAsset(asset.source) ? [] : validateBuildPlan(displayPlan)
+      const issues = 'displayPlan' in asset && isDefaultFinishedAsset(asset.source) ? [] : validateBuildPlan(displayPlan)
       if (getBlockingBuildPlanIssues(issues).length > 0) {
         setGenerationFailure(t('error.assetInvalid', { summary: summarizeBuildPlanIssues(issues, locale) }))
         return
@@ -3571,6 +3813,8 @@ function App() {
       setSelectedId(imported.importedBrickIds.at(-1) ?? '')
       setSelectedGroupIds(imported.importedBrickIds.length > 1 ? imported.importedBrickIds : [])
       setSelectedWorldEntityId('')
+      setPlacementSession(undefined)
+      setWorldEntityPlacement(undefined)
       setAssetImportFrameVersion((version) => version + 1)
       clearGenerationFeedback()
       if (issues.length > 0) {
@@ -3788,10 +4032,14 @@ function App() {
 
   const enterPlayMode = useCallback(() => {
     if (workspaceMode === 'play') return
-    playModeSnapshotRef.current = {
-      plan: JSON.parse(JSON.stringify(planRef.current)) as BuildPlan,
-      world: JSON.parse(JSON.stringify(worldRef.current)) as WorldState,
-      prompt: promptRef.current,
+    const base = workspaceSession.getSnapshot()
+    playModeSnapshotRef.current = { ...base, history: workspaceSession.getHistory() }
+    if (playRunScope) {
+      playRunStorage.begin(playRunScope)
+      if (!scenarioPlaytest) {
+        ownsEditorPlayCheckpoint.current = true
+        workspaceSession.beginPlaytest({ ...base.world, paused: false })
+      }
     }
     setPlacementSession(undefined)
     setWorldEntityPlacement(undefined)
@@ -3807,7 +4055,7 @@ function App() {
     } else {
       setIsWorldStoryDockOpen(false)
     }
-  }, [planRef, promptRef, setPlacementSession, setWorld, workspaceMode, worldRef])
+  }, [playRunScope, playRunStorage, scenarioPlaytest, setPlacementSession, setWorld, workspaceMode, workspaceSession, worldRef])
 
   const exitPlayMode = useCallback(() => {
     if (workspaceMode !== 'play') return
@@ -3824,27 +4072,86 @@ function App() {
     setSelectedWorldEntityId('')
     const snapshot = playModeSnapshotRef.current
     playModeSnapshotRef.current = undefined
-    if (snapshot) {
-      workspaceSession.replace({
+    playRunStorage.clear()
+    if (ownsEditorPlayCheckpoint.current) {
+      ownsEditorPlayCheckpoint.current = false
+      workspaceSession.restorePlaytest()
+      setWorld(current => current.paused ? current : { ...current, paused: true })
+    } else if (snapshot) {
+      workspaceSession.restoreEditingSnapshot({
         plan: JSON.parse(JSON.stringify(snapshot.plan)) as BuildPlan,
         world: {
           ...(JSON.parse(JSON.stringify(snapshot.world)) as WorldState),
           paused: true,
         },
         prompt: snapshot.prompt,
-      })
+      }, snapshot.history)
     } else {
       setWorld((current) => ({ ...current, paused: true }))
     }
     setWorkspaceMode('edit')
-  }, [clearDestructionHistory, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
+  }, [clearDestructionHistory, playRunStorage, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
+
+  const restartWorldStory = (scenarioId: string) => {
+    if (!isPlayMode) {
+      applyWorldScenario('start', scenarioId)
+      setIsTavernOpen(false)
+      return
+    }
+    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId)
+    const result = scenario && startWorldScenario(scenario)
+    if (!scenario || !result) {
+      setGenerationFailure(t('error.assetNoSpace'))
+      return
+    }
+
+    stopTavernDirector()
+    setIsContinuousAiDirectorEnabled(false)
+    stopCameraFocus()
+    setControlledWorldEntityId('')
+    firstPersonHudStore.reset()
+    clearDestructionHistory()
+    setSelectedId('')
+    setSelectedGroupIds([])
+    setSelectedWorldEntityId('')
+    setPlacementSession(undefined)
+    setWorldEntityPlacement(undefined)
+    setShowHiddenScenarioObjects(false)
+
+    // A new runtime gets fresh world/unit IDs, but this run still belongs to
+    // the same editor plan or linked tab. Keep that identity for reload checks.
+    const planId = planRef.current.id
+    const baseline = {
+      plan: { ...result.plan, id: planId },
+      world: { ...result.world, planId, paused: true },
+      prompt: result.plan.prompt,
+    }
+    const live = { ...baseline, world: { ...baseline.world, paused: false } }
+    playModeSnapshotRef.current = { ...baseline, history: { past: [], future: [] } }
+    worldResetSnapshotRef.current = { planId, plan: baseline.plan, world: baseline.world }
+    if (!scenarioPlaytest) ownsEditorPlayCheckpoint.current = true
+    workspaceSession.restartPlaytest(live)
+    // Write the new baseline and its progress together under the same record.
+    if (playRunScope) playRunStorage.save(baseline, workspaceSession.getSnapshot())
+
+    setAssetImportFrameVersion((version) => version + 1)
+    setIsTavernOpen(false)
+    if (resolveWorldSettings(live.world).autoOpenStoryDock && Boolean(scenario.scenario)) {
+      setIsWorldStoryDockOpen(true)
+      setStoryDockOpenRequest((request) => request + 1)
+    } else setIsWorldStoryDockOpen(false)
+  }
 
   const playableHeroEntity = useMemo(() => (
     world.entities.find((entity) => entity.id === selectedWorldEntityId && canPlayerIssueOrderToWorldEntity(entity, worldSettings))
     ?? world.entities.find((entity) => canPlayerIssueOrderToWorldEntity(entity, worldSettings))
   ), [selectedWorldEntityId, world.entities, worldSettings])
 
+  const renovationScene = isAssetLibraryOpen && !isPlayMode && !scenarioPlaytest && !linkedPreview
+    ? localRenovationScene(workspaceSession) : undefined
+
   return (
+    <DeferBrickGlyphs.Provider value={deferGlyphs}>
     <main className={`app-shell${workspaceMode === 'play' ? ' app-shell--play-mode' : ''}`} data-workspace-storage={workspaceStorage.status}>
       <WorkspaceStorageStatus {...workspaceStorage} />
       {isFileDragActive && (
@@ -3866,45 +4173,28 @@ function App() {
               <span className="toolbar-group-label">{t('top.editingTools')}</span>
               <div className="engine-actions">
                 <button
-                  className="icon-button"
+                  className="icon-button editor-history-button"
                   type="button"
                   aria-label={t('top.undo')}
-                  title={t('top.undo')}
+                  aria-keyshortcuts="Meta+Z Control+Z"
+                  title={`${t('top.undo')} (⌘Z / Ctrl+Z)`}
                   disabled={!canUndo}
                   onClick={undoPlan}
                 >
-                  <Undo2 size={18} />
+                  <Undo2 size={16} aria-hidden="true" />
+                  <span>{t('top.undo')}</span>
                 </button>
                 <button
-                  className="icon-button"
+                  className="icon-button editor-history-button"
                   type="button"
                   aria-label={t('top.redo')}
-                  title={t('top.redo')}
+                  aria-keyshortcuts="Meta+Shift+Z Control+Shift+Z Control+Y Meta+Y"
+                  title={`${t('top.redo')} (⇧⌘Z / Ctrl+Shift+Z)`}
                   disabled={!canRedo}
                   onClick={redoPlan}
                 >
-                  <Redo2 size={18} />
-                </button>
-                <button
-                  type="button"
-                  className={`icon-button ${sceneViewMode === 'border' ? '' : 'active'}`}
-                  aria-label={t('top.switchViewMode', {
-                    current: t(`top.viewMode.${sceneViewMode}`),
-                    next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
-                  })}
-                  title={t('top.switchViewMode', {
-                    current: t(`top.viewMode.${sceneViewMode}`),
-                    next: t(`top.viewMode.${getNextSceneViewMode(sceneViewMode)}`),
-                  })}
-                  onClick={() => setSceneViewMode((mode) => getNextSceneViewMode(mode))}
-                >
-                  {sceneViewMode === 'border'
-                    ? <Box size={18} />
-                    : sceneViewMode === 'borderless'
-                      ? <Eye size={18} />
-                      : sceneViewMode === 'xray'
-                        ? <ScanLine size={18} />
-                        : <Boxes size={18} />}
+                  <Redo2 size={16} aria-hidden="true" />
+                  <span>{t('top.redo')}</span>
                 </button>
                 <button
                   className={`icon-button ${isAutoSnapEnabled ? 'active' : ''}`}
@@ -4009,12 +4299,54 @@ function App() {
               </div>
             </section>
           </nav>
+          {scenarioPlaytest && (
+            <div className="scenario-playtest-bar" role="status">
+              <span>{locale === 'zh-CN' ? `试演：${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}` : `Playtest: ${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}`}</span>
+              <button type="button" onClick={() => {
+                if (!isPlayMode) enterPlayMode()
+                else setWorld((current) => ({ ...current, paused: !current.paused }))
+              }}>{!isPlayMode || world.paused ? (locale === 'zh-CN' ? '开始试演' : 'Start') : (locale === 'zh-CN' ? '暂停' : 'Pause')}</button>
+              <button type="button" onClick={() => {
+                if (scenarioPlaytest.linked) playRunStorage.clear()
+                workspaceSession.restorePlaytest()
+                setScenarioPlaytest(undefined)
+                if (scenarioPlaytest.linked) {
+                  worldResetSnapshotRef.current = null
+                  playModeSnapshotRef.current = undefined
+                  setWorkspaceMode('edit')
+                  setIsWorldStoryDockOpen(false)
+                  setScenarioCameraFocus(undefined)
+                  setControlledWorldEntityId('')
+                  setAssetImportFrameVersion(version => version + 1)
+                } else setIsTavernOpen(true)
+              }}>{locale === 'zh-CN' ? '退出并还原' : 'Exit and restore'}</button>
+            </div>
+          )}
         </header>
 
         <div
           className={`viewer${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
           ref={viewerRef}
         >
+          {scenarioLandmarks.length > 0 && !activeControlledWorldEntityId && !placementSession && !generationPreview && !openingLink && (
+            <label className="scene-landmark-picker">
+              <select
+                aria-label={locale === 'zh-CN' ? '地标导览' : 'Landmark tour'}
+                title={locale === 'zh-CN' ? '只移动镜头，不移动角色或推进剧情' : 'Moves the camera without moving characters or advancing the story'}
+                value=""
+                onChange={event => focusSceneLandmark(event.currentTarget.value)}
+              >
+                <option value="" disabled>{locale === 'zh-CN' ? '地标导览' : 'Landmark tour'}</option>
+                <option value="overview">{locale === 'zh-CN' ? '返回全景' : 'Return to overview'}</option>
+                {scenarioLandmarks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
+          )}
+          <SceneDisplayToolbar
+            view={sceneViewMode} onView={setSceneViewMode}
+            lighting={sceneLightingLevel} onLighting={changeSceneLightingPreference} lightingPaused={diagnosticView}
+            ground={sceneGroundMode} onGround={setSceneGroundMode}
+          />
           {(world.entities.length > 0 || world.hiddenTargets.length > 0) && (
             <>
               <div className="world-simulation-controls">
@@ -4141,7 +4473,10 @@ function App() {
                       if (followingBattle) stopBattleFocus()
                       else {
                         const view = readBattleFocus()
-                        if (view?.point) setBattleFocus({ planId: plan.id, point: view.point, movedAt: view.elapsed, switchedAt: view.elapsed })
+                        if (view?.point) {
+                          setStoryFollowEnabled(false)
+                          setBattleFocus({ planId: plan.id, point: view.point, movedAt: view.elapsed, switchedAt: view.elapsed })
+                        }
                       }
                     }}>
                     <Crosshair size={14} />
@@ -4170,6 +4505,7 @@ function App() {
                     </button>
                   </header>
                   <WorldUnitRoster
+                    showBattleResult={!scriptedBattleOutcome}
                     resultLabel={battleResultLabel}
                     onReplay={canReplayBattle ? resetWorldScene : undefined}
                     entities={visibleWorldEntities}
@@ -4305,7 +4641,10 @@ function App() {
           )}
           <SceneErrorBoundary locale={locale} resetKey={`${generationPreview?.id ?? plan.id}:${sceneViewMode}`}>
             <Suspense fallback={<div className="scene-loading">{t('scene.loading')}</div>}>
-              <BrickScene
+              {openingLink ? <div className="scene-loading">{t('scene.loading')}</div> : <BrickScene
+              progressivePreview={progressiveScenePreview}
+              initialCameraShot={scenarioPlaytest?.openingShot}
+              onPreviewReady={deferGlyphs ? () => setLinkStage('ready') : undefined}
               bricks={generationPreview?.bricks ?? plan.bricks}
               preserveDrawingBuffer={llmConfig.buildMode === 'agentic'}
               building={isLoadingDefaultHogwarts || isLoadingAsset || isGenerating || isManualPreparing || isExportingPlan}
@@ -4313,15 +4652,25 @@ function App() {
               framingBricks={generationPreview?.frameBricks}
               selectedId={generationPreview ? undefined : selectedId}
               battleFocus={activeCameraFocus}
+              storyCameraCue={!generationPreview ? storyCameraCue : undefined}
+              storyCameraFollow={storyFollowInPlay}
+              storyDockVisible={storyDockVisible}
+              storyDialogueLine={storyDialogue?.line}
+              onBattleFocusSettled={storyFollowInPlay ? finishManualStoryCameraShot : undefined}
+              actorViewportVisibility={generationPreview ? undefined : actorViewportVisibility}
               onBattleFocusInterrupt={stopCameraFocus}
               cameraFrameKey={`${generationPreview?.id ?? plan.id}:asset-import-${assetImportFrameVersion}${generationPreview ? `:module-${generationPreview.structures?.length ?? 0}` : ''}`}
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}
+              lightingLevel={sceneLightingLevel}
+              groundMode={sceneGroundMode}
+              stageView={isPlayMode || linkedPreview}
               stabilityAnalysis={generationPreview ? undefined : sceneStabilityAnalysis}
               highlightedIds={highlightedSceneIds}
               blockedCollisionIds={blockedCollisionIds}
               worldEntities={generationPreview ? [] : world.entities}
               worldEvents={world.events}
+              worldTeleportCue={isPlayMode ? world.teleportCue : undefined}
               worldStructures={plan.structures}
               worldElapsedSeconds={world.elapsedSeconds}
               worldPaused={world.paused || !isPlayMode}
@@ -4330,9 +4679,11 @@ function App() {
               showHiddenObjects={showHiddenScenarioObjects}
               showWorldSpeechBubbles={worldSettings.showSpeechBubbles}
               showWorldNameplates={worldSettings.showNameplates}
+              forceWorldNameplates={worldSettings.showAllNameplates}
               onUnsupportedBricksChange={gravityCollapseEnabled && !world.paused && !placementSession && world.entities.length > 0 ? handleUnsupportedBricksDetected : undefined}
               worldEntityPlacementPreview={worldEntityPlacement?.entities}
               selectedWorldEntityId={selectedWorldEntityId}
+              focusedWorldEntityId={activeScenarioCameraFocus ? scenarioCameraFocus?.entityId : undefined}
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
               firstPersonHeldBrick={firstPersonHeldBrick}
               onThirdPersonDestroyBricks={handleThirdPersonDestroyBricks}
@@ -4364,24 +4715,33 @@ function App() {
               onConfirmPlacement={confirmActivePlacement}
               onCancelPlacement={cancelPlacement}
               onBeginDragSelected={isPlayMode || activeControlledWorldEntityId ? undefined : beginSelectedPlacement}
-              analysisPaused={isGenerating || Boolean(keyboardTransforms) || Boolean(activeControlledWorldEntityId)}
+              analysisPaused={isGenerating || Boolean(keyboardTransforms) || Boolean(activeControlledWorldEntityId)
+                || (deferGlyphs && !isPlayMode && !selectedId && !placementSession && sceneViewMode === 'border')}
               transformsByBrickId={keyboardTransforms}
               onEndNudge={endKeyboardMove}
               onNudgeSelected={nudgeSelected}
               onRotateSelected={rotateSelected}
-              keyboardEnabled={!isPlayMode && !isGenerating && !isConfigOpen && !isGuideOpen && !isPromptPreviewOpen && !isAssetLibraryOpen && !isObjImportOpen && !isImportDiagnosticsOpen && !isManualOpen && !isStabilityLabOpen}
+              keyboardEnabled={!isGenerating && !isConfigOpen && !isGuideOpen && !isPromptPreviewOpen && !isAssetLibraryOpen && !isObjImportOpen && !isImportDiagnosticsOpen && !isManualOpen && !isStabilityLabOpen}
+              brickShortcutsEnabled={!isPlayMode}
               onDeleteSelected={deleteSelected}
-            />
+            />}
           </Suspense>
           </SceneErrorBoundary>
-          {isPlayMode && isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement && (
+          {storyDockVisible && (
             <Suspense fallback={null}>
               <WorldStoryDock
+                dialogueEntry={storyDialogue}
                 openRequest={storyDockOpenRequest}
                 world={world}
                 bricks={plan.bricks}
                 structures={plan.structures ?? []}
                 activeControlledEntityId={activeControlledWorldEntityId}
+                storyFollowEnabled={storyFollowEnabled}
+                storyFollowPaused={diagnosticView || Boolean(activeControlledWorldEntityId)}
+                onSetStoryFollowEnabled={next => {
+                  if (next) stopCameraFocus()
+                  setStoryFollowEnabled(next)
+                }}
                 llmConfigured={llmConfigComplete}
                 isLlmTesting={isTestingLlmConfig}
                 isDirectorThinking={isTavernDirectorThinking}
@@ -4397,12 +4757,19 @@ function App() {
                 onReplayDirectorTurn={replayTavernDirectorTurn}
                 onReplayDirectorEntry={replayTavernDirectorTurn}
                 onSelectEntity={selectWorldEntity}
-                onRestartStory={worldScenarios.some(asset => asset.id === world.scenarios[0]?.assetId)
-                  ? () => applyWorldScenario('start', world.scenarios[0].assetId)
-                  : undefined}
                 onStoryAction={(actionId) => {
-                  const action = getWorldStoryActions(worldRef.current, planRef.current.structures).find(candidate => candidate.id === actionId)
+                  const storyWorld = worldRef.current
+                  const storyPlan = planRef.current
+                  const action = getWorldStoryActions(storyWorld, storyPlan.structures).find(candidate => candidate.id === actionId)
                   if (!action || action.running || !issuePlayerWorldCommand(action.actorId, action.command)) return false
+                  const actor = storyWorld.entities.find(entity => entity.id === action.actorId)
+                  if (actor && !storyFollowInPlay && scenarioPlaytest?.linked && !activeControlledWorldEntityId && scenarioLandmarks.length) {
+                    const shot = frameStoryTravel(storyPlan, action.command, actor.transform, scenarioLandmarks, new Set(hiddenScenarioBrickIds))
+                    if (shot) {
+                      setBattleFocus(undefined)
+                      setScenarioCameraFocus({ requestId: action.id, planId: storyPlan.id, shot })
+                    }
+                  }
                   if (action.companionCommands?.length) {
                     setWorld((current) => {
                       const currentPlan = planRef.current
@@ -4592,7 +4959,7 @@ function App() {
         </div>
       )}
 
-      {importReport && !generationError && (
+      {importReport && !generationError && !isAssetLibraryOpen && (
         <div className="import-report" role="status" aria-live="polite">
           <div>
             <strong>{importReport.title}</strong>
@@ -4672,6 +5039,9 @@ function App() {
         <Suspense fallback={null}>
           <WorldTavern
             world={world}
+            onRestartStory={worldScenarios.some(asset => asset.id === world.scenarios[0]?.assetId)
+              ? () => restartWorldStory(world.scenarios[0].assetId)
+              : undefined}
             llmConfigured={llmConfigComplete}
             worldSettings={worldSettings}
             onUpdateWorldSettings={updateWorldSettings}
@@ -4708,18 +5078,6 @@ function App() {
         </Suspense>
       )}
 
-      {scenarioPlaytest && (
-        <div className="scenario-playtest-bar" role="status">
-          <span>{locale === 'zh-CN' ? `试演：${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}` : `Playtest: ${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}`}</span>
-          <button type="button" onClick={() => setWorld((current) => ({ ...current, paused: !current.paused }))}>{world.paused ? (locale === 'zh-CN' ? '开始试演' : 'Start') : (locale === 'zh-CN' ? '暂停' : 'Pause')}</button>
-          <button type="button" onClick={() => {
-            workspaceSession.restorePlaytest()
-            setScenarioPlaytest(undefined)
-            setIsTavernOpen(true)
-          }}>{locale === 'zh-CN' ? '退出并还原' : 'Exit and restore'}</button>
-        </div>
-      )}
-
       {isConfigOpen && (
         <Suspense fallback={null}>
           <ConfigModal
@@ -4754,6 +5112,16 @@ function App() {
         <Suspense fallback={null}>
           <AssetLibraryModal
             plan={plan}
+            renovation={renovationScene ? {
+              scene: renovationScene,
+              preview: signal => previewEditorRenovation(workspaceSession, signal),
+              onApplied: () => {
+                clearWorkspaceSelection()
+                clearGenerationFeedback()
+                setImportReport(undefined)
+                setIsAssetLibraryOpen(false)
+              },
+            } : undefined}
             assetLibraryKind={assetLibraryKind}
             assetRecoveryFailed={assetRecoveryFailed}
             assetTitle={assetTitle}
@@ -4764,7 +5132,7 @@ function App() {
             assetCategories={assetCategories}
             finishedAssetsCount={finishedAssets.length}
             visibleFinishedAssets={visibleFinishedAssets}
-            isLoadingAsset={isLoadingAsset}
+            isLoadingAsset={isLoadingAsset || isGenerating || !workspaceStorage.hydrated}
             scenarioQuery={scenarioQuery}
             worldScenariosCount={worldScenarios.length}
             visibleWorldScenarios={visibleWorldScenarios}
@@ -4843,6 +5211,7 @@ function App() {
         </Suspense>
       )}
     </main>
+    </DeferBrickGlyphs.Provider>
   )
 }
 

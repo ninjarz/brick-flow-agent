@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "mcp:architecture": "node server/architecture-mcp.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "test": "vitest run",
@@ -48,6 +49,7 @@
     "@types/react": "18.3.17",
     "@types/react-dom": "18.3.5",
     "@vitejs/plugin-react-swc": "^3.7.2",
+    "esbuild": "0.25.12",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "5.1.0",
     "eslint-plugin-react-refresh": "0.4.16",
@@ -59,7 +61,8 @@
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.1"
-    }
+      "minimatch": "11.0.10"
+    },
+    "cross-spawn": "7.1.1"
   }
 }

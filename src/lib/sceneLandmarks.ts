@@ -1,0 +1,129 @@
+import type { BrickStructure, BuildPlan, PlacedBrick } from '../types/bricks'
+import type { WorldEntityCommand } from '../types/world'
+import { getBrickBounds } from './planUtils'
+import type { BattleFocusShot } from './worldBattleFocus'
+
+/** Canonical IDs; a linked scene remaps them when installed in the workspace. */
+const featured = new Map<string, readonly string[]>([
+  ['scenario-journey-west-flaming-mountain', [
+    'struct-ancient-temple', 'struct-xy-lotus-court', 'struct-xy-sutra-hall',
+    'struct-baihu-ridge', 'struct-bowl-cave', 'struct-xy-moonwell', 'struct-banana-cave', 'struct-moyun-cave', 'struct-flaming-mountain-north',
+  ]],
+  ['scenario-odyssey-nostos', [
+    'struct-troy-shore', 'struct-cyclops-island', 'struct-aeolia', 'struct-aeaea',
+    'struct-ithaca-agora', 'struct-ithaca-court', 'struct-ithaca-palace', 'struct-ithaca-stoa', 'struct-ithaca-port',
+  ]],
+])
+
+// Stand on the approach side, not behind the stage set. Angles follow the
+// renderer's orbit convention: 0 is south, -90 west, +90 east.
+const approachAzimuth = new Map<string, number>([
+  ['struct-troy-shore', 35],
+  ['struct-cyclops-island', -66],
+  ['struct-aeolia', -31],
+  ['struct-aeaea', -56],
+  ['struct-ancient-temple', 52],
+  ['struct-baihu-ridge', -43],
+  ['struct-bowl-cave', 166],
+  ['struct-xy-moonwell', 167],
+  ['struct-moyun-cave', 16],
+  ['struct-flaming-mountain-north', 67],
+  ['struct-ithaca-palace', -27],
+  ['struct-ithaca-agora', -32],
+])
+export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'> & { canonicalId: string; azimuthDegrees?: number }
+
+export function getSceneLandmarks(
+  assetId: string | undefined,
+  installed: readonly BrickStructure[] | undefined,
+  canonical: readonly BrickStructure[] | undefined,
+  hidden: ReadonlySet<string>,
+): SceneLandmark[] {
+  const order = assetId && featured.get(assetId)
+  if (!order || !installed?.length) return []
+  return order.flatMap(id => {
+    let match = installed.find(structure => structure.id === id)
+    if (!match) {
+      // Import remaps IDs but keeps the original localized name. If another
+      // scene has since introduced ambiguity, do not move the camera to a guess.
+      const sourceName = canonical?.find(structure => structure.id === id)?.name
+      const matches = sourceName ? installed.filter(structure => structure.name === sourceName) : []
+      if (matches.length === 1) match = matches[0]
+    }
+    return match?.brickIds.length && !hidden.has(match.id)
+      ? [{ id: match.id, name: match.name, canonicalId: id, azimuthDegrees: approachAzimuth.get(id) }] : []
+  })
+}
+
+const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>, landmarkId?: string): BattleFocusShot | undefined => {
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity
+  let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
+  for (const brick of bricks) {
+    if ((ids && !ids.has(brick.id)) || hiddenBricks.has(brick.id)) continue
+    const b = getBrickBounds(brick)
+    if (!b) continue
+    x0 = Math.min(x0, b.minX); x1 = Math.max(x1, b.maxX)
+    y0 = Math.min(y0, b.minY); y1 = Math.max(y1, b.maxY)
+    z0 = Math.min(z0, b.minZ); z1 = Math.max(z1, b.maxZ)
+  }
+  if (!Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1)) return undefined
+  // The pass lies just beyond the north ridge's southern edge. Deriving the
+  // shot from this always-visible ridge works before and after the fire falls,
+  // even when scene import moves the canonical geometry to new coordinates.
+  if (landmarkId === 'struct-flaming-mountain-north') return { x: (x0 + x1) / 2, y: y0 + 6, z: z1 + 6, radius: 17, elevationDegrees: 47 }
+  // Keep the tall entrance and its approach framed even when Play peels the roof.
+  if (landmarkId === 'struct-moyun-cave') return {
+    x: (x0 + x1) / 2 - 1, y: y0 + 5.6, z: (z0 + z1) / 2, radius: 12, elevationDegrees: 37,
+  }
+  // Look from the southwest, clear of the Moon-Wave Cave on the approach.
+  // Keep the inn threshold and grotto mouth in the same shot.
+  if (landmarkId === 'struct-baihu-ridge') return {
+    x: (x0 + x1) / 2, y: y0 + 4.6, z: (z0 + z1) / 2 - 3,
+    radius: Math.max(15, .46 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 37,
+  }
+  // Frame the gate route from the south-west, with the higher roofline and
+  // lookout sharing the same composition. Remapped models use the same bounds.
+  if (landmarkId === 'struct-aeolia') return {
+    x: (x0 + x1) / 2, y: y0 + 5, z: (z0 + z1) / 2 + 2,
+    radius: Math.max(12, .52 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 33,
+  }
+  if (landmarkId === 'struct-troy-shore') return {
+    x: (x0 + x1) / 2, y: y0 + 7, z: (z0 + z1) / 2, radius: 20, elevationDegrees: 36,
+  }
+  return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
+    radius: Math.max(4, Math.hypot(x1 - x0, y1 - y0, z1 - z0) * .5) }
+}
+
+export function frameSceneLandmark(
+  plan: Pick<BuildPlan, 'structures' | 'bricks'>,
+  id: string,
+  hiddenBricks: ReadonlySet<string>,
+  canonicalId = id,
+): BattleFocusShot | undefined {
+  if (id === 'overview') return frame(plan.bricks, hiddenBricks)
+  const structure = plan.structures?.find(item => item.id === id)
+  return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds), canonicalId) : undefined
+}
+
+/** Reveal the stage of an explicitly chosen travel action, never a live follow. */
+export function frameStoryTravel(
+  plan: Pick<BuildPlan, 'structures' | 'bricks'>,
+  command: WorldEntityCommand,
+  actor: Pick<BattleFocusShot, 'x' | 'z'>,
+  landmarks: readonly SceneLandmark[],
+  hiddenBricks: ReadonlySet<string>,
+): BattleFocusShot | undefined {
+  if (command.type !== 'move') return undefined
+  const { kind, id } = command.target
+  let shot: BattleFocusShot | undefined
+  if (kind === 'structure') {
+    const landmark = landmarks.find(item => item.id === id)
+    if (!landmark) return undefined
+    const frame = frameSceneLandmark(plan, id, hiddenBricks, landmark.canonicalId)
+    if (frame) shot = { ...frame, azimuthDegrees: landmark.azimuthDegrees }
+  } else if (kind === 'waypoint' && id.startsWith('point:')) {
+    const [x, y, z, ...rest] = id.slice(6).split(',').map(value => value.trim() ? Number(value) : NaN)
+    if (!rest.length && [x, y, z].every(Number.isFinite)) shot = { x, y: y + 1.5, z, radius: 10 }
+  }
+  return shot && Math.hypot(shot.x - actor.x, shot.z - actor.z) >= 12 ? shot : undefined
+}

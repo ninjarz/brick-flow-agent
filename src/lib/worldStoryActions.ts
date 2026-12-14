@@ -1,14 +1,19 @@
 import type { BrickStructure } from '../types/bricks'
-import type { WorldEntity, WorldEntityCommand, WorldScenarioArea, WorldScenarioCondition, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
+import type { WorldEntity, WorldEntityCommand, WorldScenarioArea, WorldScenarioCondition, WorldScenarioRuntime, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
+import { campaignHaltReason } from './worldScenarioExtensions'
 import { evaluateWorldScenarioConditions } from './worldScenarioRuntime'
 import { getWorldScenarioPerformanceKind, orderWorldScenariosForEvaluation } from './worldScenarioScheduler'
-import { getScenarioObjectives } from './worldScenarioObjectives'
+import { getScenarioObjectives, isScenarioFinished } from './worldScenarioObjectives'
 
 export type WorldStoryAction = {
   id: string
+  scenarioId: string
+  nodeId: string
   label: string
   actorId: string
   actorName: string
+  /** An escort may still be en route after the controlled actor has arrived. */
+  runningActorName?: string
   targetName: string
   command: WorldEntityCommand
   companionCommands?: Array<{ entityId: string; command: WorldEntityCommand }>
@@ -20,6 +25,31 @@ export type WorldStoryPendingTimer = {
   nodeId: string
   label: string
   remainingSeconds: number
+}
+
+/** A sibling can end the campaign without ever firing the main storyline's outcome node. */
+export const getWorldStoryEnding = (world: Pick<WorldState, 'scenarios'>): WorldScenarioRuntime | undefined => {
+  const primary = orderWorldScenariosForEvaluation(world.scenarios).find(({ scenario }) => scenario.enabled !== false)?.scenario
+  if (!primary) return undefined
+  if (primary.haltedAtSeconds !== undefined && primary.campaignId) {
+    return world.scenarios.find(scenario => scenario.campaignId === primary.campaignId
+      && scenario.outcomeId && isScenarioFinished(scenario)
+      && primary.haltReason === campaignHaltReason(scenario.id, scenario.outcomeId))
+  }
+  return isScenarioFinished(primary) ? primary : undefined
+}
+
+/** A scripted delay occupies the playback lane. Use simulation time so pausing freezes the clock. */
+export const getWorldStoryDelay = (scenario: WorldScenarioRuntime, elapsedSeconds: number) => {
+  let next: { label?: string; remainingSeconds: number } | undefined
+  for (const token of scenario.graphState?.tokens ?? []) {
+    if (token.status !== 'delay' || token.readyAtSeconds === undefined) continue
+    const remainingSeconds = Math.max(0, Math.ceil(token.readyAtSeconds - elapsedSeconds))
+    if (!next || remainingSeconds < next.remainingSeconds) {
+      next = { label: scenario.graph.nodes.find(node => node.id === token.nodeId)?.title, remainingSeconds }
+    }
+  }
+  return next
 }
 
 const isCommandRunningOn = (
@@ -52,16 +82,17 @@ const resolveAreaMoveTarget = (
       targetName: area.name || structure.name,
     }
   }
-  if (area.shape.kind === 'box') {
-    const cx = Number(((area.shape.minX + area.shape.maxX) / 2).toFixed(2))
-    const cz = Number(((area.shape.minZ + area.shape.maxZ) / 2).toFixed(2))
-    return {
-      target: { kind: 'waypoint', id: `point:${cx},0,${cz}` },
-      targetName: area.name,
-    }
-  }
+  const { shape, waypointOffset: offset, waypointY: y = 0 } = area
+  const cx = shape.kind === 'box' ? (shape.minX + shape.maxX) / 2 : shape.x
+  const cz = shape.kind === 'box' ? (shape.minZ + shape.maxZ) / 2 : shape.z
+  // Ignore stale offsets after resizing a trigger rather than sending the actor outside it.
+  const inside = offset && (shape.kind === 'box'
+    ? Math.abs(offset.x) <= (shape.maxX - shape.minX) / 2 && Math.abs(offset.z) <= (shape.maxZ - shape.minZ) / 2
+    : Math.hypot(offset.x, offset.z) <= shape.radius)
+  const x = Number((cx + (inside ? offset.x : 0)).toFixed(2))
+  const z = Number((cz + (inside ? offset.z : 0)).toFixed(2))
   return {
-    target: { kind: 'waypoint', id: `point:${Number(area.shape.x.toFixed(2))},0,${Number(area.shape.z.toFixed(2))}` },
+    target: { kind: 'waypoint', id: `point:${x},${y},${z}` },
     targetName: area.name,
   }
 }
@@ -109,7 +140,7 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
     scenario: WorldState['scenarios'][number],
     cand: WorldScenarioTrigger,
     activatedAtSeconds: number | undefined,
-  ): Omit<WorldStoryAction, 'id' | 'label'> | undefined => {
+  ): Omit<WorldStoryAction, 'id' | 'label' | 'scenarioId' | 'nodeId'> | undefined => {
     const type = cand.eventType === 'interaction' ? 'interact'
       : cand.eventType === 'defeated'
         || cand.eventType === 'health-threshold'
@@ -231,11 +262,11 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
     const companionCommands = escortIds.size > 0
       ? [...escortIds].map(entityId => ({ entityId, command }))
       : undefined
-    const running = isCommandRunningOn(playerActor, command)
-      || [...escortIds].some(entityId => isCommandRunningOn(
-        world.entities.find(candidate => candidate.id === entityId),
-        command,
-      ))
+    const runningActor = isCommandRunningOn(playerActor, command)
+      ? playerActor
+      : escortIds.size > 0
+        ? world.entities.find(entity => escortIds.has(entity.id) && isCommandRunningOn(entity, command))
+        : undefined
 
     return {
       actorId: playerActor.id,
@@ -243,7 +274,8 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       targetName,
       command,
       ...(companionCommands ? { companionCommands } : {}),
-      running,
+      running: Boolean(runningActor),
+      ...(runningActor && runningActor !== playerActor ? { runningActorName: runningActor.name } : {}),
     }
   }
 
@@ -266,7 +298,7 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
           const signature = `${resolved.actorId}:${resolved.command.type}:${cmdTarget}`
           if (seenSignatures.has(signature)) break
           seenSignatures.add(signature)
-          actions.push({ id: `${scenario.id}:${choice.id}`, label: choice.label, ...resolved })
+          actions.push({ id: `${scenario.id}:${choice.id}`, scenarioId: scenario.id, nodeId: objective.id, label: choice.label, ...resolved })
           break
         }
       }
@@ -275,13 +307,17 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
   return actions.slice(0, 6)
 }
 
-/** Returns the soonest active stage-timer wait node when a storyline is waiting for time to pass. */
-export const getWorldStoryPendingTimer = (world: WorldState): WorldStoryPendingTimer | undefined => {
+/** Show a deadline beside its choices, but not an unrelated background timer from a parallel branch. */
+export const getWorldStoryPendingTimer = (
+  world: WorldState,
+  visibleActions: readonly WorldStoryAction[] = [],
+): WorldStoryPendingTimer | undefined => {
   let soonest: WorldStoryPendingTimer | undefined
   for (const { scenario } of orderWorldScenariosForEvaluation(world.scenarios)) {
     if (scenario.enabled === false || scenario.haltedAtSeconds !== undefined) continue
     for (const token of scenario.graphState?.tokens ?? []) {
       if (token.status !== 'waiting') continue
+      if (visibleActions.length && !visibleActions.some(action => action.scenarioId === scenario.id && action.nodeId === token.nodeId)) continue
       const node = scenario.graph.nodes.find(candidate => candidate.id === token.nodeId)
       if (node?.kind !== 'wait') continue
       for (const item of node.cases) {

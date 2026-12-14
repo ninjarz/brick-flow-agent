@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, BoxGeometry, CylinderGeometry, Group, Matrix3, Mesh, MeshStandardMaterial, OctahedronGeometry, Quaternion, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
-import { getMinifigurePrint, MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from './minifigurePrints'
+import { addMinifigureCostume, getMinifigureCostume } from './minifigureCostumes'
+import { getMinifigurePrint, MINIFIGURE_EXPRESSIONS, rakeWarriorComplexion, type MinifigureExpression } from './minifigurePrints'
 import { getWorldFactionPalette } from './worldFactionStyle'
 import { loadLDrawPartGeometry } from './ldrawVisualGeometry'
 
@@ -118,10 +119,12 @@ const mergeColoredMeshes = (meshes: Mesh[], ghost: boolean, translucent = false)
 const moulds = new Map<string, BufferGeometry>()
 const distantModels = new Map<string, Mesh>()
 
-export function getDistantWorldEntityVisual(role: string, faction: string) {
-  const key = `${role}:${faction}`
+export function getDistantWorldEntityVisual(visualRole: string, faction: string) {
+  const key = `${visualRole}:${faction}`
   const cached = distantModels.get(key)
   if (cached) return cached
+  const costume = getMinifigureCostume(visualRole)
+  const role = costume?.base ?? visualRole
   const palette = getWorldFactionPalette(faction)
   const parts: Mesh[] = []
   const piece = (geometry: BufferGeometry, color: string, x: number, y: number, z: number) => {
@@ -289,7 +292,7 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     const potionsMaster = role === 'potions-master'
     const darkWizard = role === 'dark-wizard'
     const heavyBlack = heavyKnight && faction === 'red'
-    const shirt = skeleton ? '#e8e4d8'
+    const shirt = costume ? costume.shirt : skeleton ? '#e8e4d8'
       : boneDemon ? '#e2e8f0'
         : monkeyKing ? '#d9a441'
           : rakeWarrior ? '#2e5d74'
@@ -312,7 +315,7 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
                                             : priest ? '#e7ddc1'
                                               : pikeman ? '#3b4856'
                                                 : archer ? palette.archerTunic : palette.knightTunic
-    const trousers = skeleton ? '#ded9cb'
+    const trousers = costume ? costume.trousers : skeleton ? '#ded9cb'
       : boneDemon ? '#cbd5e1'
         : monkeyKing ? '#f59e0b'
           : rakeWarrior ? '#1e3a4c'
@@ -334,7 +337,7 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     const headColor = skeleton ? '#e8e4d8'
       : boneDemon ? '#e5e7eb'
         : monkeyKing ? '#c6894b'
-          : rakeWarrior ? '#4b4952'
+          : rakeWarrior ? rakeWarriorComplexion.skin
             : heavyKnight ? (heavyBlack ? '#1f2937' : '#cbd5e1')
               : shade ? '#e2eef8'
                 : '#efc59c'
@@ -342,7 +345,7 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
     box(1.67, 1.65, .97, shirt, 0, 2.7, 0)
     for (const x of [-1, 1]) box(.42, 1.3, .49, shirt, x, 2.73, .18)
     if (!rakeWarrior && !disguiseVillager) {
-      const capeHex = boneDemon ? '#e2e8f0'
+      const capeHex = costume ? costume.cape : boneDemon ? '#e2e8f0'
         : monkeyKing ? '#dc2626'
           : fanPrincess ? '#115e59'
             : crownedKnight ? (faction === 'red' ? '#991b1b' : '#1e3a8a')
@@ -359,11 +362,13 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
                                   : potionsMaster ? '#0f172a'
                                     : darkWizard ? '#3b0764'
                                       : palette.cape
-      const shortCape = archer || monkeyKing || wandererHero
+      const shortCape = archer || monkeyKing || wandererHero || costume?.id === 'earth-god' || costume?.id === 'ginger-student'
       box(shortCape ? 1.81 : 2.13, shortCape ? 1.72 : 2.45, .16, capeHex, 0, shortCape ? 2.42 : 2.05, -.55)
     }
     piece(new CylinderGeometry(.66, .66, .98, 8), headColor, 0, 4.1, 0)
-    if (!skeleton && !wandererBeggar && !darkWizard) {
+    if (costume) {
+      addMinifigureCostume(costume, piece, true)
+    } else if (!skeleton && !wandererBeggar && !darkWizard) {
       const hairColor = boneDemon ? '#e2e8f0'
         : monkeyKing ? '#eab308'
           : rakeWarrior ? '#27272a'
@@ -422,7 +427,7 @@ export function getDistantWorldEntityVisual(role: string, faction: string) {
       box(.12, 2.8, .12, '#e2eef8', -1.0, 2.6, .45)
     } else if (gryffindorWizard) {
       box(.09, 1.25, .09, '#6b4226', -1.04, 2.95, .52).rotation.x = .35
-      box(1.1, .28, .92, '#b91c1c', 0, 3.52, .08)
+      if (!costume) box(1.1, .28, .92, '#b91c1c', 0, 3.52, .08)
     } else if (scholarWitch) {
       box(.09, 1.25, .09, '#784b2a', -1.04, 2.95, .52).rotation.x = .35
       box(.48, .62, .22, '#92400e', .98, 2.52, .45)
@@ -496,7 +501,9 @@ export const loadMinifigureMoulds = () => {
 }
 
 /** Shared mould geometry and materials, independent articulated groups per actor. */
-export const createWorldEntityVisual = (definitionId: string, factionId = 'blue', ghost = false, scale = 1) => {
+export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', ghost = false, scale = 1) => {
+  const costume = getMinifigureCostume(visualRole)
+  const definitionId = costume?.base ?? visualRole
   const crewReady = moulds.size === parts.length
   if (definitionId !== 'catapult' && !crewReady) throw new Error('Minifigure moulds are not ready')
   const finish = (template: Group) => {
@@ -504,7 +511,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     if (scale !== 1) instance.scale.setScalar(scale)
     return instance
   }
-  const key = `${definitionId}:${factionId}:${ghost}:${crewReady}`
+  const key = `${visualRole}:${factionId}:${ghost}:${crewReady}`
   const cached = templates.get(key)
   if (cached) return finish(cached)
   const root = new Group()
@@ -1682,7 +1689,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const heavyBlack = heavyKnight && factionId === 'red'
   const palette = getWorldFactionPalette(factionId)
   const faction = palette.printAccent
-  const shirt = skeleton ? '#e8e4d8'
+  const shirt = costume ? costume.shirt : skeleton ? '#e8e4d8'
     : boneDemon ? '#e2e8f0'
       : monkeyKing ? '#d9a441'
         : rakeWarrior ? '#2e5d74'
@@ -1706,7 +1713,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
                                             : priest ? '#e7ddc1'
                                               : pikeman ? '#3b4856'
                                                 : archer ? palette.archerTunic : palette.knightTunic
-  const capeColor = boneDemon ? '#e2e8f0'
+  const capeColor = costume ? costume.cape : boneDemon ? '#e2e8f0'
     : monkeyKing ? '#dc2626'
       : fanPrincess ? '#115e59'
         : crownedKnight ? (factionId === 'red' ? '#991b1b' : '#1e3a8a')
@@ -1725,7 +1732,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
                                   : factionId === 'red' || factionId === 'blue'
                                     ? palette.cape
                                     : (skeleton ? '#4b5563' : priest ? '#243952' : archer ? '#344f42' : palette.cape)
-  const trousers = skeleton ? '#ded9cb'
+  const trousers = costume ? costume.trousers : skeleton ? '#ded9cb'
     : boneDemon ? '#cbd5e1'
       : monkeyKing ? '#b45309'
         : rakeWarrior ? '#1e3a4c'
@@ -1749,7 +1756,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
   const skinColor = skeleton ? '#e8e4d8'
     : boneDemon ? '#e5e7eb'
       : monkeyKing ? '#c6894b'
-        : rakeWarrior ? '#4b4952'
+        : rakeWarrior ? rakeWarriorComplexion.skin
           : shade ? '#f1f5f9'
             : wandererBeggar ? '#e5bc96'
               : '#efc59c'
@@ -1780,7 +1787,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     ]), 3))
     torso.setAttribute('uv', new BufferAttribute(new Float32Array([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1]), 2))
     torso.computeVertexNormals()
-    const torsoMap = getMinifigurePrint(definitionId, 'torso', faction)
+    const torsoMap = getMinifigurePrint(visualRole, 'torso', faction)
     if (torsoMap) {
       const print = new Mesh(torso, new MeshStandardMaterial({
         map: torsoMap,
@@ -1799,7 +1806,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     faceGroup.name = 'face-expressions'
     faceGroup.position.y = 4.12
     for (const expression of MINIFIGURE_EXPRESSIONS) {
-      const mat = getSharedFaceMaterial(definitionId, faction, expression)
+      const mat = getSharedFaceMaterial(visualRole, faction, expression)
       if (!mat) continue
       const faceMesh = new Mesh(sharedFaceGeometry, mat)
       faceMesh.name = `face-${expression}`
@@ -1808,7 +1815,13 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     }
     if (faceGroup.children.length > 0) root.add(faceGroup)
   }
-  if (!skeleton && !engineer && !monkeyKing && !rakeWarrior && !disguiseVillager && !courtWizard && !grailKnight && !heavyKnight && !wandererBeggar && !darkWizard) {
+  if (costume) {
+    addMinifigureCostume(costume, (geometry, color, x, y, z) => {
+      const mesh = add(root, geometry, color, x, y, z)
+      staticBodyMeshes.push(mesh)
+      return mesh
+    }, false)
+  } else if (!skeleton && !engineer && !monkeyKing && !rakeWarrior && !disguiseVillager && !courtWizard && !grailKnight && !heavyKnight && !wandererBeggar && !darkWizard) {
     const hair = (archer || fanPrincess || enchantress || lakeSpirit || scholarWitch) ? '64807'
       : (priest || mage || boneDemon || shade || archmage || potionsMaster) ? '95225'
         : '21269'
@@ -1847,14 +1860,14 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     // Protruding pig snout, big floppy ears & dark monk skullcap
     const cap = add(root, new SphereGeometry(.72, 16, 8, 0, Math.PI * 2, 0, Math.PI * .52), '#27272a', 0, 4.52, -.02)
     cap.scale.set(1.02, .56, 1.04)
-    const snout = add(root, new RoundedBoxGeometry(.52, .34, .44, 2, .08), '#4b4952', 0, 3.96, .76)
+    const snout = add(root, new RoundedBoxGeometry(.52, .34, .44, 2, .08), rakeWarriorComplexion.snout, 0, 3.96, .76)
     const nostrilL = add(root, new CylinderGeometry(.055, .055, .06, 8), '#18181b', -.12, 3.98, .98)
     nostrilL.rotation.x = Math.PI / 2
     const nostrilR = add(root, new CylinderGeometry(.055, .055, .06, 8), '#18181b', .12, 3.98, .98)
     nostrilR.rotation.x = Math.PI / 2
     staticBodyMeshes.push(cap, snout, nostrilL, nostrilR)
     for (const side of [-1, 1]) {
-      const ear = add(root, new RoundedBoxGeometry(.22, .64, .38, 2, .06), '#4b4952', side * .78, 4.02, -.04)
+      const ear = add(root, new RoundedBoxGeometry(.22, .64, .38, 2, .06), rakeWarriorComplexion.ears, side * .78, 4.02, -.04)
       ear.rotation.z = -side * .36
       staticBodyMeshes.push(ear)
     }
@@ -2077,7 +2090,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
       wisps.add(wisp)
     }
     root.add(wisps)
-  } else if (gryffindorWizard) {
+  } else if (gryffindorWizard && !costume) {
     // Crimson-gold striped Hogwarts house scarf wrapped around neck (红金条纹围巾)
     const scarfGroup = new Group()
     scarfGroup.name = 'scarf'
@@ -2189,7 +2202,7 @@ export const createWorldEntityVisual = (definitionId: string, factionId = 'blue'
     capeGeometry.computeBoundingBox()
     const capeSize = capeGeometry.boundingBox!.getSize(new Vector3())
     const cape = native(root, '50231c01', capeColor, 0, 2.2, -.48)
-    const shortCape = archer || monkeyKing || wandererHero
+    const shortCape = archer || monkeyKing || wandererHero || costume?.id === 'earth-god' || costume?.id === 'ginger-student'
     cape.scale.set((shortCape ? 1.98 : 2.45) / capeSize.x, (shortCape ? 1.88 : 2.55) / capeSize.y, 1)
     staticBodyMeshes.push(cape)
   }

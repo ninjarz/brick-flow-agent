@@ -1,18 +1,29 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { withoutRescueCopy } from '../../tests/odysseyRescue'
 import { brickById } from './basicBricks'
+import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
+import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
-import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
+import { createBuildGraph, getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan, validateBuildPlanBasics } from '../lib/planUtils'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import { startWorldScenario } from '../lib/worldScenarioImport'
-import { advanceWorldScenarios } from '../lib/worldScenarioRuntime'
+import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
+import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
+import { getWorldStoryActions } from '../lib/worldStoryActions'
+import { issueWorldEntityCommand } from '../lib/worldEntity'
 import { applyScenarioSimulationPass } from '../lib/worldScenarioSimulation'
 import { scenarioAuthoredActions, validateWorldScenario } from '../lib/worldScenarioValidation'
+import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
 import { isWorldEntityGroundPointBlockedByBricks } from '../lib/worldSimulation'
 import type { WorldEvent, WorldState } from '../types/world'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createDefaultWorldScenarios } from './worldScenarios'
 import {
   ODYSSEY_CAMPAIGN_ID,
+  ODYSSEY_CLASSIC_STRUCTURE_SPECS,
+  ODYSSEY_AEOLIA_ROUTE,
+  ODYSSEY_CYCLOPS_ROUTE,
+  ODYSSEY_ITHACA_ROUTE,
   ODYSSEY_ENTITY_IDS,
   ODYSSEY_MAP_BOUNDS,
   ODYSSEY_STRUCTURE_SPECS,
@@ -74,7 +85,7 @@ const isPointBlockedForActor = (
   return isWorldEntityGroundPointBlockedByBricks({ definitionId, transform: { y: floorY } }, point, bricks)
 }
 
-/** 1-stud BFS walkability check inside the strict map boundary X[-60,60] Z[-45,45]. */
+/** 1-stud BFS walkability check inside the authored archipelago bounds. */
 const canWalkWithinMap = (
   bricks: ReturnType<typeof buildOdysseyMapPlan>['bricks'],
   from: { x: number; z: number },
@@ -105,7 +116,7 @@ const canWalkWithinMap = (
   return false
 }
 
-describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mechanisms)', () => {
+describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new districts + 3 mechanisms)', () => {
   const plan = buildOdysseyMapPlan('zh-CN')
 
   beforeAll(async () => {
@@ -120,21 +131,21 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     const blockingIssues = getBlockingBuildPlanIssues(validateBuildPlan(plan))
     expect(blockingIssues).toEqual([])
     expect(plan.bricks.length).toBeGreaterThanOrEqual(1100)
-    expect(plan.bricks.length).toBeLessThanOrEqual(3800)
+    expect(plan.bricks.length).toBeLessThanOrEqual(4060)
   })
 
   it('is 100% deterministic and exports localized zh-CN / en-US structures and 25 scenario areas', () => {
     expect(buildOdysseyMapPlan('zh-CN')).toEqual(plan)
 
     const enPlan = buildOdysseyMapPlan('en-US')
-    expect(enPlan.structures).toHaveLength(15)
+    expect(enPlan.structures).toHaveLength(19)
     expect(enPlan.structures![0].name).not.toBe(plan.structures![0].name)
 
     expect(buildOdysseyAreas('zh-CN')).toHaveLength(25)
     expect(buildOdysseyAreas('en-US')).toHaveLength(25)
   })
 
-  it('keeps every brick inside the 120x90 map bounds and above ground', () => {
+  it('keeps every brick inside the expanded 150x118 map bounds and above ground', () => {
     for (const brick of plan.bricks) {
       const b = getBrickBounds(brick)
       expect(b, `missing bounds for ${brick.id} (${brick.brickId})`).toBeDefined()
@@ -146,12 +157,12 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     }
   })
 
-  it('matches all 12 top-level island boxes with zero pairwise overlap and nests all 3 mechanisms strictly inside their parents', () => {
-    expect(plan.structures).toHaveLength(15)
+  it('matches all 12 islands and four extension boxes with zero pairwise overlap and nests all 3 mechanisms strictly inside their parents', () => {
+    expect(plan.structures).toHaveLength(19)
 
     const topSpecs = ODYSSEY_STRUCTURE_SPECS.filter((spec) => !spec.parentId)
     const subSpecs = ODYSSEY_STRUCTURE_SPECS.filter((spec) => Boolean(spec.parentId))
-    expect(topSpecs).toHaveLength(12)
+    expect(topSpecs).toHaveLength(16)
     expect(subSpecs).toHaveLength(3)
 
     const computed: Array<{ id: string; box: Box2D }> = []
@@ -198,6 +209,279 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     }
   })
 
+  it('keeps Aeolia connected around a hollow roof and limits its cutaway to the audience hall', () => {
+    const island = plan.structures!.find(s => s.id === 'struct-aeolia')!
+    const members = new Set(island.brickIds)
+    const roof = new Set(island.roofBrickIds)
+    expect(createBuildGraph(plan.bricks.filter(b => members.has(b.id))).components).toHaveLength(1)
+    const lantern = plan.bricks.filter(b => roof.has(b.id))
+    expect(createBuildGraph(lantern).components).toHaveLength(1)
+    for (const brick of lantern) {
+      const box = getBrickBounds(brick)!
+      expect(interiorOverlapArea2D(box, { minX: 8, maxX: 14, minZ: -39, maxZ: -33 }), brick.id).toBeLessThan(EPS)
+    }
+    const { world } = createOdysseyScenario()
+    const hero = world.entities.find(e => e.controller === 'player')!
+    const king = world.entities.find(e => e.id === ODYSSEY_ENTITY_IDS.aeolus)!
+    expect(king.transform).toMatchObject({ x: 13, y: .4, z: -34 })
+    const at = (mark: string) => {
+      const point = ODYSSEY_AEOLIA_ROUTE.find(p => p.id === mark)!
+      const player = { ...hero, transform: { ...hero.transform, ...point } }
+      return getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, { ...world, entities: [player] })
+    }
+    expect(at('landfall')).toEqual(island.roofBrickIds)
+    expect(at('aeolus')).toEqual(island.roofBrickIds)
+    for (const mark of ['bronze-quay', 'wind-gate', 'stair-foot', 'wind-lookout']) expect(at(mark)).toEqual([])
+    expect(canWalkWithinMap(plan.bricks, ODYSSEY_WAYPOINTS.aeoliaHall, { x: 13, z: -12 })).toBe(false)
+  })
+
+  it('climbs from the bronze quay through the wind hall and back from the high lookout without jumping', () => {
+    const collider = createThirdPersonCollider(plan.bricks)
+    for (const path of [ODYSSEY_AEOLIA_ROUTE, [...ODYSSEY_AEOLIA_ROUTE].reverse()]) {
+      const route = validateSceneRoute(plan.bricks, path)
+      expect(route.failure).toBeUndefined()
+      expect(route.minHeadroomStuds).toBeGreaterThanOrEqual(5.5)
+      const { x, y, z } = route.checkpoints[0]
+      let player = { x, y, z, rotationRadians: 0, vy: 0, grounded: true, moving: false }
+      for (const next of path.slice(1)) {
+        const dx = next.x - player.x, dz = next.z - player.z
+        const move = {
+          forward: true, backward: false, left: false, right: false, sprint: false, jump: false,
+          cameraForwardX: Math.sign(dx), cameraForwardZ: Math.sign(dz),
+        }
+        for (let i = 0; i < 8 * (Math.abs(dx) + Math.abs(dz)); i++) {
+          player = stepThirdPersonPhysics(player, move, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), 5.5)
+        }
+        // Keep gravity running until the player lands after the last riser.
+        for (let i = 0; i < 30 && !player.grounded; i++) {
+          player = stepThirdPersonPhysics(player, { ...move, forward: false }, collider, 1 / 60, 5.5)
+        }
+        expect(player, next.id).toMatchObject({ x: next.x, z: next.z, grounded: true })
+        expect(player.y, next.id).toBeCloseTo(next.y)
+      }
+    }
+  })
+
+  it('ties the full Ithaca roof to eight column capitals, independently of the contest mechanism', () => {
+    const palace = plan.structures!.find((s) => s.id === 'struct-ithaca-palace')!
+    const members = new Set(palace.brickIds)
+    const roof = new Set(palace.roofBrickIds)
+    const graph = createBuildGraph(plan.bricks.filter((brick) => members.has(brick.id)))
+    const capitals = new Set<string>()
+    const covered = new Set<string>()
+    for (const id of roof) {
+      expect(graph.groundedIds.has(id), id).toBe(true)
+      for (const neighbor of graph.attachmentEdges.get(id) ?? []) {
+        if (!roof.has(neighbor)) capitals.add(neighbor)
+      }
+      const b = graph.boundsById.get(id)!
+      for (let x = Math.round(b.minX); x < Math.round(b.maxX); x += 1) {
+        for (let z = Math.round(b.minZ); z < Math.round(b.maxZ); z += 1) covered.add(`${x},${z}`)
+      }
+    }
+    expect(capitals.size).toBe(8)
+    for (let x = 28; x < 52; x += 1) {
+      for (let z = 14; z < 38; z += 1) expect(covered.has(`${x},${z}`)).toBe(true)
+    }
+  })
+
+  it('holds four independent awnings on the market posts and cuts away only their roofs on approach', () => {
+    const market = plan.structures!.find(s => s.id === 'struct-ithaca-agora')!
+    const roof = new Set(market.roofBrickIds)
+    const canopies = createBuildGraph(plan.bricks.filter(piece => roof.has(piece.id))).components
+    expect(canopies).toHaveLength(4)
+    const members = new Set(market.brickIds)
+    const marketGraph = createBuildGraph(plan.bricks.filter(piece => members.has(piece.id)))
+    for (const canopy of canopies) {
+      const supports = new Set(canopy.flatMap(({ id }) =>
+        [...marketGraph.attachmentEdges.get(id) ?? []].filter(neighbor => !roof.has(neighbor))))
+      expect(supports.size).toBe(4)
+      expect(canopy.every(piece => marketGraph.groundedIds.has(piece.id))).toBe(true)
+    }
+
+    const { world } = createOdysseyScenario()
+    const hero = world.entities.find(e => e.controller === 'player')!
+    // Walk up to a stall from the white lane, leaving the palace roof visible.
+    const approach = [{ id: 'lane', x: 7, z: 57 }, { id: 'counter', x: 7, z: 51 }]
+    expect(validateSceneRoute(plan.bricks, approach).valid).toBe(true)
+    const player = { ...hero, transform: { ...hero.transform, x: 7, z: 51, y: 0.4 } }
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, { ...world, entities: [player] })).toEqual(market.roofBrickIds)
+  })
+
+  it('keeps the disguised hero’s route open from the nurse to Penelope and back to the dais after the contest appears', () => {
+    const contest = new Set(plan.structures!.find((s) => s.id === 'struct-axe-line')!.brickIds)
+    const before = plan.bricks.filter((brick) => !contest.has(brick.id))
+    const nurse = { x: 46, z: 33 }
+    const chamber = { x: 54, z: 38 }
+    const dais = { x: 31, z: 26 }
+    expect(canWalkWithinMap(before, ODYSSEY_WAYPOINTS.ithacaHall, nurse, 'wanderer-beggar')).toBe(true)
+    expect(canWalkWithinMap(before, nurse, chamber, 'wanderer-beggar')).toBe(true)
+    expect(canWalkWithinMap(plan.bricks, chamber, dais, 'wanderer-beggar')).toBe(true)
+  })
+
+  it.each([
+    { name: 'Ithaca cottage', x: 14, z: 37, dx: -1, dz: 0, distance: 9, clearance: 5.6 },
+    // The far side of the portico has one stud before the sealed island
+    // boundary. Walk the last half stud beyond the integer route by hand.
+    { name: 'Helios portico', x: -42, z: 21, dx: 0, dz: -1, distance: 5.5, clearance: 6 },
+  ])('walks into the $name and back at full height', ({ x, z, dx, dz, distance, clearance }) => {
+    const route = validateSceneRoute(plan.bricks, [
+      { id: 'outside', x, z }, { id: 'inside', x: x + dx * Math.floor(distance), z: z + dz * Math.floor(distance) },
+    ])
+    expect(route.failure).toBeUndefined()
+    expect(route.minHeadroomStuds).toBeCloseTo(clearance)
+    const collider = createThirdPersonCollider(plan.bricks)
+    const y = route.checkpoints[0].y
+    let player = { x, y, z, vy: 0, rotationRadians: 0, moving: false, grounded: true }
+    for (const direction of [1, -1]) {
+      const move = {
+        forward: true, backward: false, left: false, right: false, jump: false, sprint: false,
+        cameraForwardX: dx * direction, cameraForwardZ: dz * direction,
+      }
+      for (let tick = 0; tick < 8 * distance; tick++) {
+        player = stepThirdPersonPhysics(player, move, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), 5.5)
+      }
+      const d = direction > 0 ? distance : 0
+      expect(player).toMatchObject({ x: x + d * dx, z: z + d * dz, y, grounded: true })
+    }
+  })
+
+  it('cuts away the cottage roof only when the hero enters, not while crossing the yard', () => {
+    const { world } = createOdysseyScenario()
+    const hero = world.entities.find(e => e.controller === 'player')!
+    const roof = plan.structures!.find(s => s.id === 'struct-ithaca-shore')!.roofBrickIds!
+    const hidden = (x: number) => getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, {
+      ...world, entities: [{ ...hero, transform: { ...hero.transform, x, y: .4, z: 37 } }],
+    })
+    expect(roof.length).toBeGreaterThan(0)
+    expect(hidden(14)).toEqual([])
+    expect(hidden(5)).toEqual(roof)
+  })
+
+  it.each(['zh-CN', 'en-US'] as const)('directs the timed rescue to the lower gallery in %s', locale => {
+    const site = locale === 'zh-CN' ? '东廊' : 'east gallery'
+    const roof = locale === 'zh-CN' ? '屋顶' : 'roof'
+    const classic = createOdysseyScenario(locale, 'classic')
+    const expanded = createOdysseyScenario(locale)
+    const countdown = (asset: typeof classic) => asset.scenario!.graph.nodes.find(n => n.id === 'od-m5-sail-wait')
+    expect(countdown(classic)?.description).toContain(roof)
+    expect(countdown(expanded)?.description).toContain(site)
+    const crew = expanded.additionalScenarios!.find(s => s.id === 'od-side-crew')!.graph.nodes
+    const task = crew.find(n => n.id === 'od-c2')
+    expect(task?.description).toContain(site)
+    expect(task?.kind === 'wait' && task.cases.find(c => c.id === 'wake')?.label).toContain(site)
+    const hints = [...expanded.scenario!.graph.nodes, ...crew].filter(n =>
+      ['od-m5-act-13', 'od-c2-say', 'od-c2-act-1'].includes(n.id))
+    expect(hints).toHaveLength(3)
+    for (const hint of hints) {
+      const text = JSON.stringify(hint).toLowerCase()
+      expect(text).toContain(site)
+      expect(text).not.toMatch(/屋顶|宫顶|roof/)
+    }
+  })
+
+  it('keeps a playable classic edition and opens the four new districts only in the expanded edition', () => {
+    const classic = createOdysseyScenario('zh-CN', 'classic')
+    expect(classic.plan.structures!.map(s => s.id)).toEqual(ODYSSEY_CLASSIC_STRUCTURE_SPECS.map(s => s.id))
+    expect(classic.plan.structures).toHaveLength(15)
+    expect(classic.plan.bricks).toHaveLength(2500)
+    expect(getBlockingBuildPlanIssues(validateBuildPlan(classic.plan))).toEqual([])
+    expect(canWalkWithinMap(classic.plan.bricks, ODYSSEY_WAYPOINTS.ithacaShore, ODYSSEY_WAYPOINTS.ithacaHall)).toBe(true)
+    expect(validateSceneRoute(classic.plan.bricks, ODYSSEY_ITHACA_ROUTE).valid).toBe(false)
+    const expanded = createOdysseyScenario()
+    expect(expanded.plan).toEqual(plan)
+    expect(expanded.world.entities.map(e => e.transform)).toEqual(classic.world.entities.map(e => e.transform))
+    expect(expanded.world.hiddenTargets).toEqual(classic.world.hiddenTargets)
+    const staging = [
+      'od-m1-hearth', 'od-m1-guard', 'od-m1-hold',
+      ...Array.from({ length: 6 }, (_, i) => `od-m4-landfall-${i + 1}`),
+    ]
+    const cameraArrivals = (asset: typeof classic) => asset.scenario!.graph.nodes.flatMap(node =>
+      node.kind === 'action' && node.action.type === 'teleport' && node.action.focusCamera ? [node.id] : [],
+    )
+    expect(cameraArrivals(classic)).toEqual([])
+    expect(cameraArrivals(expanded)).toEqual([
+      'od-m1-tp', 'od-m2-tp-aeolia', 'od-m3-tp', 'od-m4-tp-aeaea', 'od-m5-tp-underworld', 'od-m6-tp-siren',
+      'od-m7-tp-strait', 'od-m8-tp-thrinacia', 'od-m9-tp-ogygia', 'od-m9-tp-ithaca', 'od-m10-tp-ithaca',
+    ])
+    const content = (asset: typeof classic) => asset.scenario!.graph.nodes.map(withoutRescueCopy)
+      .filter(node => !staging.includes(node.id)).map(node => {
+        if (node.kind === 'dialogue' && node.id === 'od-m11-say') {
+          expect(node.lines[0].text).toContain(asset === classic ? '北方欧迈俄斯' : '南方欧迈俄斯')
+          return { ...node, position: undefined, lines: node.lines.map(line => ({ ...line, text: line.text.replace('南方欧迈俄斯', '北方欧迈俄斯') })) }
+        }
+        if (node.kind === 'action' && node.action.type === 'set-faction' && node.id.startsWith('od-m13-peace-act-')) {
+          expect(node.action.ceasefire).toBe(asset === classic ? undefined : true)
+          return { ...node, position: undefined, action: { ...node.action, ceasefire: undefined } }
+        }
+        if (node.kind !== 'action' || node.action.type !== 'teleport') return { ...node, position: undefined }
+        const action = { ...node.action }
+        delete action.focusCamera // Display-only metadata, never a change to the campaign.
+        return { ...node, action, position: undefined }
+      })
+    expect(content(expanded)).toEqual(content(classic))
+    expect(classic.scenario!.graph.nodes.some(node => staging.includes(node.id))).toBe(false)
+    expect(expanded.scenario!.graph.nodes.filter(node => staging.includes(node.id)).map(node => node.id)).toEqual(staging)
+    const sideContent = (asset: typeof classic) => asset.additionalScenarios!.slice(0, 3).map(s => ({
+      ...s, graph: { ...s.graph, nodes: s.graph.nodes.map(withoutRescueCopy) },
+    }))
+    expect(sideContent(expanded)).toEqual(sideContent(classic))
+    const house = (asset: typeof classic) => asset.additionalScenarios!.find(s => s.id === 'od-side-ithaca')!.graph
+    expect(house(classic).nodes.find(n => n.id === 'od-t1-show-son-2')).toMatchObject({
+      action: { command: { type: 'move', target: { kind: 'structure', id: 'struct-ithaca-shore' } } },
+    })
+    for (const [id, point] of [['od-t1-show-son-2', 'point:12,0.4,35'], ['od-t2-gate', 'point:22,0.4,27']]) {
+      expect(house(expanded).nodes.find(n => n.id === id)).toMatchObject({
+        action: { type: 'issue-command', entityId: ODYSSEY_ENTITY_IDS.telemachus, command: { type: 'guard', target: { kind: 'waypoint', id: point } } },
+      })
+    }
+    expect(classic.world.entities.some(e => e.autonomy.holdPositionWhenIdle || e.autonomy.longPlayerRoutes)).toBe(false)
+  })
+
+  it('connects the landing, market, fountain, palace, sanctuary and beacon without opening the island to the sea', () => {
+    const route = validateSceneRoute(plan.bricks, ODYSSEY_ITHACA_ROUTE)
+    expect(route.failure).toBeUndefined()
+    expect(route.valid).toBe(true)
+    expect(route.lengthStuds).toBeGreaterThan(200)
+    expect(route.maxStepStuds).toBeLessThanOrEqual(0.4)
+    expect(route.minHeadroomStuds).toBeGreaterThanOrEqual(5.5)
+    expect(route.checkpoints.every(({ y }) => y >= 0.4)).toBe(true)
+    expect(validateSceneRoute(plan.bricks, [...ODYSSEY_ITHACA_ROUTE].reverse()).valid).toBe(true)
+    const end = ODYSSEY_ITHACA_ROUTE.at(-1)!
+    expect(canWalkWithinMap(plan.bricks, end, { x: 67, z: 70 })).toBe(false)
+    expect(canWalkWithinMap(plan.bricks, end, ODYSSEY_WAYPOINTS.sirenWest)).toBe(false)
+  })
+
+  it('opens the sheepfold and hearth to a reversible no-jump escape via the lookout and black ship', () => {
+    const boulder = new Set(plan.structures!.find(s => s.id === 'struct-cyclops-boulder')!.brickIds)
+    const sealed = validateSceneRoute(plan.bricks, ODYSSEY_CYCLOPS_ROUTE)
+    expect(sealed.failure).toMatchObject({ reason: 'blocked', to: 'boulder' })
+    expect(boulder.has(sealed.failure!.brickId!)).toBe(true)
+    const visible = plan.bricks.filter(brick => !boulder.has(brick.id))
+    const collider = createThirdPersonCollider(visible)
+    for (const path of [ODYSSEY_CYCLOPS_ROUTE, [...ODYSSEY_CYCLOPS_ROUTE].reverse()]) {
+      const route = validateSceneRoute(visible, path)
+      expect(route.failure).toBeUndefined()
+      expect(route.maxStepStuds).toBeLessThanOrEqual(.4)
+      const { x, y, z } = route.checkpoints[0]
+      let player = { x, y, z, rotationRadians: 0, vy: 0, grounded: true, moving: false }
+      for (const next of route.checkpoints.slice(1)) {
+        const dx = next.x - player.x, dz = next.z - player.z
+        const move = {
+          forward: true, backward: false, left: false, right: false, sprint: false, jump: false,
+          cameraForwardX: Math.sign(dx), cameraForwardZ: Math.sign(dz),
+        }
+        for (let i = 0; i < 8 * (Math.abs(dx) + Math.abs(dz)); i++) {
+          player = stepThirdPersonPhysics(player, move, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), 5.5)
+        }
+        expect(player, next.id).toMatchObject({ x: next.x, z: next.z })
+      }
+    }
+    const end = ODYSSEY_CYCLOPS_ROUTE.at(-1)!
+    expect(canWalkWithinMap(visible, end, { x: -30, z: -26 })).toBe(false)
+    expect(canWalkWithinMap(visible, end, ODYSSEY_WAYPOINTS.underworld)).toBe(false)
+  })
+
   it('keeps all 17 waypoints standable, enforces strict island walking isolation, and tests Cyclops boulder & Ithaca gate connectivity', () => {
     const index = createWorldObstacleIndex(plan.bricks)
     for (const [name, point] of Object.entries(ODYSSEY_WAYPOINTS)) {
@@ -229,7 +513,7 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 3 mec
     // Strait: west entry reaches both Scylla north channel and Charybdis south channel
     expect(canWalkWithinMap(plan.bricks, ODYSSEY_WAYPOINTS.straitWest, { x: 46, z: -8 })).toBe(true)
     expect(canWalkWithinMap(plan.bricks, ODYSSEY_WAYPOINTS.straitWest, { x: 48, z: 1 })).toBe(true)
-  })
+  }, 15_000)
 })
 
 const E = ODYSSEY_ENTITY_IDS
@@ -469,7 +753,75 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     expect(loaded!.world.entities).toHaveLength(37)
     expect(loaded!.world.scenarios).toHaveLength(5)
     expect(loaded!.world.hiddenTargets).toHaveLength(5)
-    expect(loaded!.plan.structures).toHaveLength(15)
+    expect(loaded!.plan.structures).toHaveLength(19)
+
+    // Exercise remapped ids, not just the authored plan. Only roof pieces
+    // should disappear, leaving the floor and contest mechanism playable.
+    const { plan, world } = loaded!
+    const source = zhAsset!.plan.structures!.find((s) => s.id === 'struct-ithaca-palace')!
+    const palace = plan.structures!.find((s) => s.name === source.name)!
+    expect(palace.roofBrickIds).toHaveLength(source.roofBrickIds!.length)
+    expect(palace.roofBrickIds!.every((id) => palace.brickIds.includes(id))).toBe(true)
+    const hero = world.entities.find((entity) => entity.controller === 'player')!
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, world)).toEqual([])
+    const nurse = world.entities.find((entity) => entity.autonomy.decisionKey === E.eurycleia)!
+    const inside = { ...world, entities: [{ ...hero, transform: nurse.transform }] }
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside)).toEqual(palace.roofBrickIds)
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside, hero.id)).toEqual([])
+  })
+
+  it('plays departure and the wine interaction with the full crew, then walks the giant through the opened arch', () => {
+    const asset = createOdysseyScenario()
+    let seq = 1
+    const { plan, world } = startWorldScenario(asset, prefix => `${prefix}-${seq++}`)!
+    const options = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false }
+    let state = advanceWorldScenarios({ ...world, paused: false }, { enableAi: false, plan })
+    const actor = (key: string) => state.entities.find(entity => entity.autonomy.decisionKey === key)!
+    const hero = actor(E.odysseus)
+    const origin = asset.world.entities.find(entity => entity.id === E.odysseus)!.transform
+    const dx = hero.transform.x - origin.x, dz = hero.transform.z - origin.z
+    const giant = () => actor(E.polyphemus)
+    const island = plan.structures!.find(s => s.name === asset.plan.structures!.find(t => t.id === 'struct-cyclops-island')!.name)!
+    const stone = plan.structures!.find(s => s.name === asset.plan.structures!.find(t => t.id === 'struct-cyclops-boulder')!.name)!
+    const opened = () => state.hiddenTargets.some(target => target.id === stone.id)
+    const actions = () => getWorldStoryActions(state, plan.structures)
+    const interact = (label: string) => {
+      const action = actions().find(option => option.label.includes(label))!
+      expect(action.command.type).toBe('interact')
+      const issued = issueWorldEntityCommand(state, action.actorId, action.command, undefined, 'replace')
+      expect(issued.ok).toBe(true)
+      state = advanceWorldScenarios(issued.world, { enableAi: false, plan })
+    }
+    const tick = (n: number) => { state = advanceWorldSimulationSteps({ ...state, paused: false }, plan, n, options) }
+    const until = (condition: () => boolean, seconds: number) => {
+      const deadline = state.elapsedSeconds + seconds
+      while (!condition() && state.elapsedSeconds < deadline) {
+        const speaking = state.scenarios.find(s => s.graphState?.tokens.some(token => token.status === 'dialogue'))
+        // Allow NPC rule movement and the dialogue lock to run, just like the player UI.
+        tick(speaking ? 8 : 1)
+        if (speaking) state = advanceWorldScenarioDialogue(state, speaking.id, { enableAi: false, plan })
+      }
+      expect(condition()).toBe(true)
+    }
+
+    interact('特洛伊')
+    until(() => actions().some(action => action.label.includes('献酒')), 30)
+    tick(50) // A late click must not strand the giant behind the crew.
+    expect(opened()).toBe(false)
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, state)).toEqual(island.roofBrickIds)
+    const roof = new Set(island.roofBrickIds)
+    expect(createBuildGraph(plan.bricks.filter(brick => roof.has(brick.id))).components).toHaveLength(1)
+    interact('献酒')
+    until(opened, 8)
+    expect(state.events).toContainEqual(expect.objectContaining({
+      actorId: hero.id, targetId: giant().id, type: 'interaction',
+    }))
+    expect(giant().transform.x).toBeGreaterThan(dx - 15)
+    // No event injection, forced visibility or actor relocation: finish before sailing.
+    until(() => state.events.some(event => event.actorId === giant().id
+      && event.type === 'command-complete' && event.commandType === 'move'), 25)
+    const shore = ODYSSEY_WAYPOINTS.cyclopsShore
+    expect(giant().transform).toMatchObject({ x: shore.x + dx, y: shore.y, z: shore.z + dz })
   })
 
   it('spawns all 37 characters on standable points with exact 12 essential flags and passes validateWorldScenario with 0 issues', () => {

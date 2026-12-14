@@ -112,10 +112,14 @@ export const graphNodePorts = (node: WorldScenarioGraphNode): string[] => {
   }
 }
 
-/** Entity ids a graph refers to directly (triggers, speakers); used to infer the cast. */
+/** Entity ids a graph refers to directly (triggers, dialogue participants); used to infer the cast. */
 export const graphReferencedEntityIds = (graph: WorldScenarioGraph): string[] => graph.nodes.flatMap((node) => {
   if (node.kind === 'wait') return node.cases.flatMap((item) => [item.trigger, ...(item.trigger.alternatives ?? [])]).flatMap((trigger) => [trigger.actorId, trigger.targetId])
-  if (node.kind === 'dialogue') return [...node.lines, ...(node.choices ?? []).flatMap((choice) => choice.lines ?? [])].map((line) => line.speakerId).concat(node.ai?.speakerIds ?? [])
+  if (node.kind === 'dialogue') return [
+    ...[...node.lines, ...(node.choices ?? []).flatMap((choice) => choice.lines ?? [])]
+      .flatMap((line) => [line.speakerId, line.listenerId]),
+    ...(node.ai?.speakerIds ?? []),
+  ]
   return []
 }).filter((id): id is string => typeof id === 'string' && id.length > 0)
 
@@ -225,6 +229,16 @@ export const graphActiveDialogue = (world: WorldState, scenario: WorldScenarioRu
     }
   }
   return undefined
+}
+
+/** One active lane for both the transcript and its in-world speech bubble.
+ * Do not infer the current line from camera ownership or expiring combat barks. */
+export const getStoryDockDialogue = (world: WorldState) => {
+  for (const scenario of world.scenarios) {
+    if (scenario.enabled === false || !graphHasDialogueToken(scenario)) continue
+    const active = graphActiveDialogue(world, scenario)
+    if (active) return { scenario, active, line: active.generatedDialogue[active.lineIndex] }
+  }
 }
 
 /** Records an AI resolution on the pending token; the next graph advance plays it. */
@@ -459,8 +473,40 @@ export const advanceScenarioGraph = (
       : undefined
     if (cooldownEnd !== undefined && now < cooldownEnd) return false
     if (token.queuedCaseId) {
+      const trigger = node.cases.find((item) => item.id === token.queuedCaseId)?.trigger
+      const guarded = Boolean(trigger?.readyWhen || trigger?.cancelWhen)
+      const opensDialogue = guarded && graph.edges.some(edge => edge.from.nodeId === node.id
+        && edge.from.port === token.queuedCaseId && nodeById.get(edge.to)?.kind === 'dialogue')
+      if (!trigger || trigger.readyWhen || trigger.cancelWhen) {
+        const state = snapshotWorld()
+        if (!trigger || (trigger.cancelWhen && context.evaluateConditions(state, trigger.cancelWhen, token.activatedAtSeconds))) {
+          // This occurrence was already claimed. Do not replay it after leaving
+          // the area or after a save/load; a fresh event can arm this wait again.
+          patchToken(token.id, {
+            status: 'waiting', queuedCaseId: undefined, queuedAtSeconds: undefined, triggerEventId: undefined,
+            afterEventId: nextWorld.events.at(-1)?.id ?? token.afterEventId,
+          })
+          return true
+        }
+        if (node.timeoutSeconds !== undefined && now >= token.activatedAtSeconds + node.timeoutSeconds) {
+          fire({ ...token, triggerEventId: undefined }, 'timeout')
+          return true
+        }
+        if (trigger.readyWhen && !context.evaluateConditions(state, trigger.readyWhen, token.activatedAtSeconds)) {
+          if (token.status !== 'queued') return false
+          patchToken(token.id, { status: 'waiting', queuedAtSeconds: undefined })
+          return true
+        }
+        if (context.laneOccupied() && token.status !== 'queued') {
+          patchToken(token.id, { status: 'queued', queuedAtSeconds: now })
+          return true
+        }
+      }
       if (context.laneOccupied()) return false
-      const occupy = context.waitLane?.(node, token.queuedCaseId) === 'occupy'
+      // Keep the guard at the source until the downstream line can start in
+      // this evaluation step, not on the far side of a transition-budget cut.
+      if (opensDialogue && transitions + 1 >= maxGraphTransitionsPerStep) return false
+      const occupy = opensDialogue || context.waitLane?.(node, token.queuedCaseId) === 'occupy'
       if (occupy) context.occupyLane()
       waitFired = true
       if (context.legacyEventWindow) for (const id of context.stepEventIds ?? []) consumed.add(id)
@@ -479,14 +525,14 @@ export const advanceScenarioGraph = (
       token.afterEventId || token.fromNodeId === undefined || context.legacyEventWindow ? Number.NEGATIVE_INFINITY : token.activatedAtSeconds,
       cooldownEnd ?? Number.NEGATIVE_INFINITY,
     )
-    let best: { caseId: string; event: WorldEvent } | undefined
+    let best: { caseId: string; event: WorldEvent; trigger: WorldScenarioTrigger } | undefined
     for (const item of node.cases) {
       for (let index = events.length - 1; index >= firstIndex; index -= 1) {
         const event = events[index]
         if (event.timeSeconds < minTime) continue
         if (consumed.has(event.id) || context.claimedEventIds.has(event.id)) continue
         if (!context.matchesTrigger(state, event, item.trigger, token, node)) continue
-        if (!best || event.timeSeconds > best.event.timeSeconds) best = { caseId: item.id, event }
+        if (!best || event.timeSeconds > best.event.timeSeconds) best = { caseId: item.id, event, trigger: item.trigger }
         break
       }
     }
@@ -502,6 +548,10 @@ export const advanceScenarioGraph = (
     consumed.add(best.event.id)
     context.claimedEventIds.add(best.event.id)
     claimedNow.push(best.event.id)
+    if (best.trigger.readyWhen || best.trigger.cancelWhen) {
+      patchToken(token.id, { status: 'waiting', queuedCaseId: best.caseId, triggerEventId: best.event.id })
+      return true
+    }
     const lane = context.waitLane?.(node, best.caseId) ?? 'none'
     if (lane !== 'none' && context.laneOccupied()) {
       patchToken(token.id, { status: 'queued', queuedCaseId: best.caseId, triggerEventId: best.event.id, queuedAtSeconds: now })

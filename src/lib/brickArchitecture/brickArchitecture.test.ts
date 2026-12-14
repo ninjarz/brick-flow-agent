@@ -203,6 +203,18 @@ describe('brickArchitecture Layer 1: occupancy-checked builder, full roofs, and 
     const outsideWorld = { ...createEmptyWorldState(hall.plan.id), entities: [wukongOutside] }
     expect(getAutoHiddenRoofBrickIds(hall.plan.structures, hall.plan.bricks, outsideWorld)).toEqual([])
 
+    // An outdoor landing can belong to the hall without being under its roof.
+    const landing = new ArchitectureBuilder('landing')
+    landing.plateFloor(12, 20, 28, 38, 0, 'tan')
+    const withLanding = hall.plan.structures?.map(structure => ({
+      ...structure, brickIds: [...structure.brickIds, ...landing.bricks.map(brick => brick.id)],
+    }))
+    expect(getAutoHiddenRoofBrickIds(withLanding, [...hall.plan.bricks, ...landing.bricks], outsideWorld)).toEqual([])
+    // Play's story focus can select a character on the outdoor landing.
+    // That does not count as an editor request to remove walls or the hall roof.
+    const roofOnly = { cutawaySelectedBuilding: false }
+    expect(getAutoHiddenRoofBrickIds(withLanding, [...hall.plan.bricks, ...landing.bricks], outsideWorld, undefined, wukongOutside.id, roofOnly)).toEqual([])
+
     // Walk inside the grand hall -> top-down view hides roofBrickIds
     const insideWorld = {
       ...outsideWorld,
@@ -210,6 +222,9 @@ describe('brickArchitecture Layer 1: occupancy-checked builder, full roofs, and 
     }
     const hiddenTopDown = getAutoHiddenRoofBrickIds(hall.plan.structures, hall.plan.bricks, insideWorld)
     expect(hiddenTopDown).toHaveLength(hall.roofBrickIds.length)
+    expect(getAutoHiddenRoofBrickIds(hall.plan.structures, hall.plan.bricks, insideWorld, undefined, wukongOutside.id, roofOnly)).toEqual(hiddenTopDown)
+    const openAir = hall.plan.structures?.map(structure => ({ ...structure, roofBrickIds: undefined }))
+    expect(getAutoHiddenRoofBrickIds(openAir, hall.plan.bricks, insideWorld, undefined, wukongOutside.id, roofOnly)).toEqual([])
 
     // Enter 3rd person -> full roof, beams, and hanging lanterns remain visible overhead!
     const hiddenThirdPerson = getAutoHiddenRoofBrickIds(hall.plan.structures, hall.plan.bricks, insideWorld, wukongOutside.id)

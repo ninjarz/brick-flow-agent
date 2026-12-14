@@ -146,6 +146,38 @@ describe('WorldEntity simulation', () => {
     }
   })
 
+  it('replans an escort from ground to an occupied plate floor without stepping through a closed gate', () => {
+    const leader = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
+      id: 'leader', controller: 'player', transform: { x: 2, y: 0.4, z: 0 },
+    })
+    const escort = createWorldEntity(worldEntityDefinitionById.get('priest')!, {
+      id: 'escort', controller: 'rule', transform: { x: -4, z: 0, rotationRadians: Math.PI / 2 },
+    })
+    const floor = [-2, 0].map(z => makeBrick('plate-2x4', 'gray', 0, 0, z))
+    const room = { id: 'room', name: 'Room', description: '', brickIds: floor.map(b => b.id) }
+    const walls = [
+      ...floor, makeBrick('brick-1x4', 'red', 4, 0, -2, 1),
+      ...[-3, 2].map(z => makeBrick('brick-1x4', 'red', 0, 0, z)),
+    ]
+    const closed = [...walls, makeBrick('brick-1x4', 'red', -1, 0, -2, 1)]
+    const party = joinWorldParty({ ...createEmptyWorldState('entry'), entities: [leader, escort] }, escort.id, leader.id)
+    let world = issueWorldEntityCommand(party, escort.id, {
+      type: 'move', target: { kind: 'structure', id: room.id },
+    }, () => true, 'replace').world
+    for (let i = 0; i < 20; i++) world = stepWorldSimulation(world, closed, 0.1, [room])
+    expect(world.entities[1].navigation.status).toBe('blocked')
+    expect(world.entities[1].transform.x).toBeLessThan(-1)
+    for (let i = 0; i < 60 && world.entities[1].activeCommand; i++) {
+      world = stepWorldSimulation(world, walls, 0.1, [room])
+    }
+    const arrived = world.entities[1]
+    expect(arrived.activeCommand).toBeUndefined()
+    expect(arrived.transform.y).toBeCloseTo(0.4)
+    expect(arrived.transform.x).toBeGreaterThan(0)
+    expect(Math.hypot(arrived.transform.x - 2, arrived.transform.z)).toBeGreaterThanOrEqual(
+      getWorldEntityCollisionRadius(leader) + getWorldEntityCollisionRadius(escort) - 0.02)
+  })
+
   it('chains from the previous enemy, respects walls, and caps a cast at three targets', () => {
     const mageDef = worldEntityDefinitionById.get('mage')!
     const archerDef = worldEntityDefinitionById.get('archer')!
@@ -1849,18 +1881,27 @@ describe('WorldEntity simulation', () => {
         target: { kind: 'entity' as const, id: target.id },
         damage: 25,
         projectileKind: 'stone' as const,
-        impactAtSeconds: 0.1,
+        impactAtSeconds: 0.25,
         impactPoint: { x: 0, y: 0, z: 0 },
       }],
     }
 
-    const next = stepWorldSimulation(world, [], 0.1)
+    const inFlight = stepWorldSimulation(world, [], 0.2)
+    expect(inFlight.events.some((e) => e.type === 'projectile-impact')).toBe(false)
+    expect(inFlight.entities.find((e) => e.id === bystander.id)?.health).toBe(bystander.health)
+    const next = stepWorldSimulation(inFlight, [], 0.1)
+    const blasts = next.events.filter((e) => e.type === 'projectile-impact')
+    expect(blasts).toHaveLength(1)
+    expect(blasts[0]).toMatchObject({ id: 'stone-impact:stone-blast', projectileKind: 'stone', timeSeconds: next.elapsedSeconds })
+    expect(next.events.find((e) => e.type === 'damage' && e.targetId === bystander.id)?.timeSeconds).toBe(blasts[0].timeSeconds)
     const launchedBystander = next.entities.find((e) => e.id === bystander.id)!
+    expect(launchedBystander.health).toBeLessThan(bystander.health)
     expect(launchedBystander.physics).toBeDefined()
     expect(launchedBystander.transform.y).toBeGreaterThan(0.2)
     expect(launchedBystander.transform.x).toBeGreaterThan(2)
     let recovered = next
     for (let step = 0; step < 6; step += 1) recovered = stepWorldSimulation(recovered, [], 0.1)
+    expect(recovered.events.filter(e => e.type === 'projectile-impact')).toHaveLength(1)
     const landed = recovered.entities.find(e => e.id === bystander.id)!
     expect(landed.transform.y).toBe(0)
     expect(landed.combat.knockdown?.landedAtSeconds).toBeDefined()

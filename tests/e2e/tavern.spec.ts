@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
   await page.getByRole('button', { name: '世界场景', exact: true }).click()
   await page.locator('.scenario-card').first().getByRole('button', { name: '开始场景', exact: true }).click()
   await page.locator('.world-story-dock').getByLabel('折叠', { exact: true }).click()
-  await page.locator('.world-story-dock').getByLabel('世界酒馆', { exact: true }).click()
+  await page.locator('.world-story-dock').getByLabel('场景剧本', { exact: true }).click()
 })
 
 test('tavern defaults to current objectives and offers a route to story dialogue', async ({ page }, testInfo) => {

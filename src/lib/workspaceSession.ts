@@ -50,13 +50,14 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
   const travel = (direction: 'undo' | 'redo') => {
     const source = direction === 'undo' ? history.past : history.future
     const entry = source.at(-1)
-    if (!entry) return
+    if (!entry) return false
     const inverse = { snapshot, scope: entry.scope }
     history = direction === 'undo'
       ? { past: source.slice(0, -1), future: [...history.future.slice(-49), inverse] }
       : { past: [...history.past.slice(-49), inverse], future: source.slice(0, -1) }
     invalidate()
     commit(entry.scope === 'workspace' ? entry.snapshot : { ...snapshot, plan: entry.snapshot.plan })
+    return true
   }
   const setPlan = (value: PlanUpdate, editing: boolean) => {
     const plan = synchronizePlanVoxelBlockStates(typeof value === 'function' ? value(snapshot.plan) : value)
@@ -77,6 +78,13 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
     onInvalidate: (listener: () => void) => { invalidationListeners.add(listener); return () => { invalidationListeners.delete(listener) } },
     invalidate,
     replace,
+    // Play-mode restores are not edits. Preserve both pre-play history branches
+    // and any outer linked-preview checkpoint, without recording battle state.
+    restoreEditingSnapshot: (next: WorkspaceSnapshot, previousHistory: WorkspaceHistory) => {
+      history = previousHistory
+      invalidate()
+      commit(next)
+    },
     switchProject: (next: WorkspaceSnapshot, nextHistory: WorkspaceHistory = { past: [], future: [] }) => {
       checkpoint = undefined
       history = nextHistory
@@ -116,6 +124,14 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
       history = { past: [], future: [] }
       invalidate()
       commit({ ...snapshot, ...disposablePlan, world })
+    },
+    /** Restart a run in place. Unlike an editor replacement, this must never
+     * discard the checkpoint or let the new runtime into the project store. */
+    restartPlaytest: (next: WorkspaceSnapshot) => {
+      checkpoint ??= { snapshot, history, disposablePlan: false }
+      history = { past: [], future: [] }
+      invalidate()
+      commit(next, false)
     },
     restorePlaytest: () => {
       if (!checkpoint) return

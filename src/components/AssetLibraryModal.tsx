@@ -1,10 +1,11 @@
-import { BookOpen, Box, Boxes, Link, Play, Plus, Trash2, X } from 'lucide-react'
+import { BookOpen, Box, Boxes, Landmark, Link, Play, Plus, Trash2, X } from 'lucide-react'
 import { useI18n } from '../lib/i18n'
 import type { BuildPlan, FinishedAsset } from '../types/bricks'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { CurrentWorkPanel } from './CurrentWorkPanel'
+import { ArchitectureWorkshop, type RenovationControls } from './ArchitectureWorkshop'
 
-export type AssetLibraryKind = 'current' | 'models' | 'scenarios'
+export type AssetLibraryKind = 'current' | 'models' | 'architecture' | 'scenarios'
 
 export type LocalizedFinishedAsset = {
   source: FinishedAsset
@@ -20,6 +21,7 @@ export type LocalizedFinishedAsset = {
 
 type Props = {
   plan: BuildPlan
+  renovation?: RenovationControls
   assetLibraryKind: AssetLibraryKind
   assetRecoveryFailed: boolean
   assetTitle: string
@@ -49,7 +51,7 @@ type Props = {
   onAssetQueryChange: (value: string) => void
   onResetFinishedAssets: () => void
   onSelectAssetCategoryFilter: (value: string) => void
-  onLoadFinishedAsset: (asset: LocalizedFinishedAsset) => void
+  onLoadFinishedAsset: (asset: LocalizedFinishedAsset | BuildPlan) => void
   onOpenAssetManual: (asset: LocalizedFinishedAsset) => void
   onDeleteFinishedAsset: (id: string) => void
   onScenarioQueryChange: (value: string) => void
@@ -58,6 +60,7 @@ type Props = {
 
 export const AssetLibraryModal = ({
   plan,
+  renovation,
   assetLibraryKind,
   assetRecoveryFailed,
   assetTitle,
@@ -107,9 +110,8 @@ export const AssetLibraryModal = ({
         <header>
           <div>
             <h2 id="asset-library-title">{t('asset.title')}</h2>
-            {assetLibraryKind !== 'current' && <p>{assetLibraryKind === 'models'
-              ? t('asset.count', { visible: visibleFinishedAssets.length, total: finishedAssetsCount })
-              : t('asset.scenarioCount', { visible: visibleWorldScenarios.length, total: worldScenariosCount })}</p>}
+            {assetLibraryKind === 'models' && <p>{t('asset.count', { visible: visibleFinishedAssets.length, total: finishedAssetsCount })}</p>}
+            {assetLibraryKind === 'scenarios' && <p>{t('asset.scenarioCount', { visible: visibleWorldScenarios.length, total: worldScenariosCount })}</p>}
           </div>
           <button className="icon-button" type="button" aria-label={t('common.close')} title={t('common.close')} onClick={onClose}>
             <X size={18} />
@@ -150,6 +152,15 @@ export const AssetLibraryModal = ({
             <BookOpen size={16} />
             {t('asset.kind.scenarios')}
           </button>
+          <button
+            type="button"
+            className={assetLibraryKind === 'architecture' ? 'active' : ''}
+            aria-pressed={assetLibraryKind === 'architecture'}
+            onClick={() => onSelectKind('architecture')}
+          >
+            <Landmark size={16} />
+            {t('asset.kind.architecture')}
+          </button>
         </nav>
 
         {assetLibraryKind === 'current' && (
@@ -184,6 +195,10 @@ export const AssetLibraryModal = ({
               </button>
             </section>
           </div>
+        )}
+
+        {assetLibraryKind === 'architecture' && (
+          <ArchitectureWorkshop disabled={isLoadingAsset} onAdd={onLoadFinishedAsset} renovation={renovation} />
         )}
 
         {assetLibraryKind === 'models' ? (

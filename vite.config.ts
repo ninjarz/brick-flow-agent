@@ -3,8 +3,10 @@ import react from '@vitejs/plugin-react-swc'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { ldrawBinaryAssetsPlugin } from './server/ldrawBinaryAssets'
 import { llmProxyPlugin } from './server/llmProxy'
+import { createStructuralCachePlugin } from './server/structuralCachePackaging'
 import { getConstructionPhysicsRevision } from './server/constructionPhysicsRevision'
 
+const structuralCachePlugin = createStructuralCachePlugin()
 const packageVersion = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version
 
 /**
@@ -44,9 +46,10 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(packageVersion),
     __CONSTRUCTION_PHYSICS_REVISION__: JSON.stringify(getConstructionPhysicsRevision(process.cwd())),
   },
-  plugins: [ldrawBinaryAssetsPlugin(), webPublicAssetsPlugin(), react(), llmProxyPlugin()],
+  plugins: [structuralCachePlugin(), ldrawBinaryAssetsPlugin(), webPublicAssetsPlugin(), react(), llmProxyPlugin()],
   worker: {
     format: 'es',
+    plugins: () => [structuralCachePlugin()],
     // Workers have their own Rollup graph and need the same geometry bound.
     rollupOptions: { maxParallelFileOps: 8 },
   },

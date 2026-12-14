@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
-import type { WorldPendingImpact } from '../types/world'
-import { countBattleFactions, getWorldBattleResult } from './worldBattleResult'
+import type { WorldPendingImpact, WorldScenarioRuntime } from '../types/world'
+import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome } from './worldBattleResult'
 import { createWorldEntity } from './worldEntity'
 
 it('waits for projectiles already in flight before declaring a win or draw', () => {
@@ -19,4 +19,22 @@ it('waits for projectiles already in flight before declaring a win or draw', () 
   expect(getWorldBattleResult(countBattleFactions(units), units, [])).toBe('blue')
   blue.health = 0
   expect(getWorldBattleResult(countBattleFactions(units), units, [])).toBe('draw')
+})
+
+it('suppresses faction results in an authored story without changing sandbox outcomes', () => {
+  const knight = worldEntityDefinitionById.get('knight')!
+  const blue = createWorldEntity(knight, { id: 'blue', factionId: 'blue' })
+  const red = createWorldEntity(knight, { id: 'red', factionId: 'red' })
+  blue.combat.totals = { damage: 50, healing: 0, defeats: 1 }
+  red.health = 0
+  const entities = [blue, red]
+  const counts = countBattleFactions(entities)
+  const script: WorldScenarioRuntime = {
+    id: 'test-story', assetId: 'test-story', title: 'Story', description: '', enabled: false,
+    processedEventIds: [],
+    graph: { nodes: [{ id: 'ending', kind: 'outcome', outcomeId: 'end' }], edges: [] },
+  }
+  expect(getWorldBattleResult(counts, entities, [], hasScriptedBattleOutcome([script]))).toBeUndefined()
+  expect(getWorldBattleResult(counts, entities, [], hasScriptedBattleOutcome([{ ...script, enabled: true }]))).toBeUndefined()
+  expect(getWorldBattleResult(counts, entities, [])).toBe('blue')
 })

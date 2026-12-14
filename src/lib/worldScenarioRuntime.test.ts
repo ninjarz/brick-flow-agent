@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEvent, WorldScenarioGraph, WorldScenarioRuntime, WorldState } from '../types/world'
-import { createEmptyWorldState, createWorldEntity, joinWorldParty } from './worldEntity'
+import { createEmptyWorldState, createWorldEntity, joinWorldParty, parseStoredWorldState } from './worldEntity'
 import { graphActiveDialogue, graphHasDialogueToken, graphPendingAi } from './worldScenarioGraph'
 import { scenarioGraph } from './worldScenarioGraphBuilder'
 import { advanceWorldScenarios, evaluateWorldScenarioConditions, resolveWorldScenarioAi } from './worldScenarioRuntime'
@@ -21,6 +21,59 @@ const flow = (id: string, graph: WorldScenarioGraph, extra: Partial<WorldScenari
   id, assetId: 'authored', title: id, description: id, processedEventIds: [], graph, ...extra,
 })
 
+it('latches a rendezvous, cancels on exit, and rechecks readiness while the dialogue lane is busy', () => {
+  const definition = worldEntityDefinitionById.get('knight')!
+  const guide = createWorldEntity(definition, { id: 'guide', transform: { x: 20, z: 0 } })
+  const player = createWorldEntity(definition, { id: 'player', transform: { x: 0, z: 0 } })
+  const inside = { type: 'in-area', entityId: guide.id, areaId: 'ridge' } as const
+  const g = scenarioGraph()
+  const wait = g.wait('ridge', { entered: {
+    eventType: 'area-enter', actorId: guide.id, targetId: 'ridge',
+    readyWhen: { mode: 'all', conditions: [inside, { ...inside, entityId: player.id }, {
+      type: 'near-entity', entityId: guide.id, targetId: player.id, maxDistanceStuds: 8,
+    }] },
+    cancelWhen: { mode: 'all', negate: true, conditions: [inside] },
+  } })
+  g.chain(g.start(), wait)
+  g.chain(g.port(wait, 'entered'), g.say('meet', [[guide.id, 'Ready to go.', 5]]), g.outcome('done', 'done'))
+  const busy = scenarioGraph()
+  busy.chain(busy.start(), busy.say('busy', [[player.id, 'Other dialogue.', 10]]), busy.outcome('end', 'end'))
+  let world = advanceWorldScenarios({
+    ...createEmptyWorldState('plan'), entities: [guide, player],
+    scenarios: [flow('rendezvous', g.build(), {
+      areas: [{ id: 'ridge', name: 'Ridge', shape: { kind: 'box', minX: 10, maxX: 50, minZ: -10, maxZ: 10 } }],
+    }), flow('busy', busy.build(), { priority: 10 })],
+  })
+  const entry = (id: string, timeSeconds: number): WorldEvent => ({ id, timeSeconds, type: 'area-enter', targetId: 'ridge', actorId: guide.id })
+  const move = (elapsedSeconds: number, guideX: number, playerX: number, event?: WorldEvent) => {
+    const xById: Record<string, number> = { [guide.id]: guideX, [player.id]: playerX }
+    world = advanceWorldScenarios({
+      ...world, elapsedSeconds, events: event ? [...world.events, event] : world.events,
+      entities: world.entities.map(entity => {
+        const x = xById[entity.id]
+        return { ...entity, areaIds: x >= 10 && x <= 50 ? ['ridge'] : [], transform: { ...entity.transform, x } }
+      }),
+    })
+  }
+  const token = () => world.scenarios[0].graphState?.tokens[0]
+  move(1, 20, 2, entry('first', 1))
+  expect(token()).toMatchObject({ status: 'waiting', queuedCaseId: 'entered', triggerEventId: 'first' })
+  world = parseStoredWorldState(JSON.parse(JSON.stringify(world)), world.planId)!
+  move(2, 20, 24)
+  expect(token()).toMatchObject({ status: 'queued', queuedCaseId: 'entered' })
+  move(3, 0, 3)
+  expect(token()?.queuedCaseId).toBeUndefined()
+  move(4, 20, 24, entry('second', 4))
+  expect(token()).toMatchObject({ status: 'queued', triggerEventId: 'second' })
+  move(11, 20, 40)
+  expect(graphHasDialogueToken(world.scenarios[0])).toBe(false)
+  expect(token()).toMatchObject({ status: 'waiting', triggerEventId: 'second' })
+  move(12, 20, 24)
+  expect(token()?.triggerEventId).toBe('second')
+  expect(graphActiveDialogue(world, world.scenarios[0])?.stageId).toBe('meet')
+  expect(world.scenarios[0].graphState?.nodeRunCounts.ridge).toBe(1)
+})
+
 const talkAndSay = (id: string, targetId: string, lineText = id, durationSeconds = 2) => {
   const g = scenarioGraph()
   const w = g.wait('talk', { go: { eventType: 'interaction', actorId: 'hero', targetId } }, { title: 'Talk', description: 'Talk' })
@@ -31,6 +84,34 @@ const talkAndSay = (id: string, targetId: string, lineText = id, durationSeconds
 }
 
 describe('world scenario runtime', () => {
+  it.each(['absent', 'missing', 'hidden', 'dead', 'self'] as const)(
+    'faces the next visible speaker when an explicit listener is %s',
+    (variant) => {
+      const definition = worldEntityDefinitionById.get('knight')!
+      const speaker = createWorldEntity(definition, { id: 'speaker', transform: { x: 0, z: 0 } })
+      const next = createWorldEntity(definition, { id: 'next', transform: { x: 6, z: 0 } })
+      const listener = {
+        ...createWorldEntity(definition, { id: 'listener', transform: { x: 0, z: -6 } }),
+        health: variant === 'dead' ? 0 : definition.combat.maxHealth,
+      }
+      const listenerId = variant === 'absent' ? undefined
+        : variant === 'missing' ? 'missing' : variant === 'self' ? speaker.id : listener.id
+      const g = scenarioGraph()
+      g.chain(g.start(), g.say('line', [
+        [speaker.id, 'First line.', { listenerId }],
+        [next.id, 'The reply.'],
+      ]))
+      const world = advanceWorldScenarios({
+        ...createEmptyWorldState('dialogue-address'),
+        entities: [speaker, next, listener],
+        scenarios: [flow('dialogue-address', g.build())],
+        hiddenTargets: variant === 'hidden' ? [{ kind: 'entity', id: listener.id }] : [],
+      })
+      expect(world.entities.find(({ id }) => id === speaker.id)?.transform.rotationRadians).toBeCloseTo(Math.PI / 2)
+      expect(world.entities.find(({ id }) => id === listener.id)).toBe(listener)
+    },
+  )
+
   it('evaluates composable world conditions with all, any, and negation', () => {
     const definition = worldEntityDefinitionById.get('knight')!
     const leader = createWorldEntity(definition, { id: 'condition-leader', factionId: 'blue' })
@@ -473,6 +554,29 @@ describe('world scenario runtime', () => {
     expect(advanced.scenarios[0].outcomeId).toBe('retreat')
     expect(advanced.scenarios[0].graphState?.ended).toBe(true)
     expect(advanced.entities[1].factionId).toBe('neutral')
+  })
+
+  it('ends retaliation only for a named ceasefire, not an ordinary neutral faction change', () => {
+    const run = (ceasefire?: boolean) => {
+      const entities = ['hero', 'enemy', 'bystander'].map((id, i) => {
+        const actor = createWorldEntity(worldEntityDefinitionById.get('knight')!, { id })
+        actor.combat.lastAttackerId = i === 0 ? 'enemy' : 'hero'
+        actor.activeCommand = { type: 'guard', target: { kind: 'waypoint', id: 'point:2,0,5' } }
+        return actor
+      })
+      const g = scenarioGraph()
+      const peace = g.act('peace', { type: 'set-faction', entityId: 'enemy', factionId: 'neutral', ceasefire })
+      g.chain(g.start(), peace, g.outcome('end', 'done'))
+      return advanceWorldScenarios({
+        ...createEmptyWorldState('plan'), entities, scenarios: [flow('truce', g.build())],
+        events: [{ id: 'last-hit', timeSeconds: 0, type: 'damage', targetId: 'hero', actorId: 'enemy' }],
+      })
+    }
+    expect(run().entities.map(e => e.combat.lastAttackerId)).toEqual(['enemy', 'hero', 'hero'])
+    const peace = run(true)
+    expect(peace.entities.map(e => e.combat.lastAttackerId)).toEqual([undefined, undefined, 'hero'])
+    expect(peace.entities.every(e => e.activeCommand?.type === 'guard')).toBe(true)
+    expect(peace.events.some(e => e.id === 'last-hit')).toBe(true)
   })
 
   it('reveals a hidden entity through a scenario action', () => {

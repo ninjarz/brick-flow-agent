@@ -8,6 +8,7 @@ import { scenarioGraph } from './worldScenarioGraphBuilder'
 import { advanceWorldScenarios, evaluateWorldScenarioConditions } from './worldScenarioRuntime'
 import { getWorldScenarioObjectives } from './worldScenarioObjectives'
 import { applyWorldSimulationWorldPatch, createWorldSimulationWorldPatch } from './worldSimulationWorkerProtocol'
+import { createWorkspaceSerializer } from './workspaceSerialization'
 import { parseStoredWorldState } from './worldStateStorage'
 
 const knightDefinition = worldEntityDefinitionById.get('knight')!
@@ -243,6 +244,17 @@ describe('scenario extensions v2: actions', () => {
     const hero = moved.entities.find((candidate) => candidate.id === 'hero')!
     const friend = moved.entities.find((candidate) => candidate.id === 'friend')!
     expect(hero.transform).toMatchObject({ x: 10, z: -4 })
+    expect(moved.teleportCue).toMatchObject({
+      from: { x: world.entities[0].transform.x, y: world.entities[0].transform.y, z: world.entities[0].transform.z },
+      to: { x: 10, y: hero.transform.y, z: -4 },
+    })
+    expect(moved.events.map(event => [event.id, event.type])).toEqual([['act', 'interaction']])
+    expect(applyWorldSimulationWorldPatch(world, createWorldSimulationWorldPatch(world, moved)).teleportCue).toEqual(moved.teleportCue)
+    expect(parseStoredWorldState(JSON.parse(JSON.stringify(moved)), moved.planId)).not.toHaveProperty('teleportCue')
+    const plan: BuildPlan = { id: moved.planId, title: 'Test', prompt: '', bricks: [], steps: [], source: 'template-local' }
+    const storage = createWorkspaceSerializer()(plan, '', moved, 1e6)
+    expect(storage.value.world).not.toHaveProperty('teleportCue')
+    expect(JSON.parse(storage.serialized!).world).not.toHaveProperty('teleportCue')
     expect(hero.commandQueue).toEqual([])
     expect(hero.areaIds).toEqual(['old-area'])
     expect(Math.hypot(friend.transform.x - 10, friend.transform.z + 4)).toBeCloseTo(1.6, 3)
@@ -251,6 +263,19 @@ describe('scenario extensions v2: actions', () => {
 
     const suppressed = runActions(world, [{ type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:1,0,1' }, suppressAreaEvents: true }])
     expect(suppressed.entities.find((candidate) => candidate.id === 'hero')!.areaIds).toBeUndefined()
+  })
+
+  it('requests one presentation-only focus for opted-in arrivals, without changing controllers', () => {
+    const world = baseWorld()
+    const action = { type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:10,0,-4' } } as const
+    const staged = runActions(world, [action])
+    const reached = runActions(world, [{ ...action, focusCamera: true }])
+    expect(staged.cameraFocusRequest).toBeUndefined()
+    expect(reached.entities).toEqual(staged.entities)
+    expect(reached.cameraFocusRequest).toMatchObject({ entityId: 'hero', kind: 'arrival' })
+    const patch = createWorldSimulationWorldPatch(world, reached)
+    expect(applyWorldSimulationWorldPatch(world, patch).cameraFocusRequest).toEqual(reached.cameraFocusRequest)
+    expect(parseStoredWorldState(JSON.parse(JSON.stringify(reached)), reached.planId)).not.toHaveProperty('cameraFocusRequest')
   })
 
   it('searches outward up to 6 studs for a standable teleport point, ignores hidden doors, and logs on total blockage (A1)', () => {
@@ -297,6 +322,7 @@ describe('scenario extensions v2: actions', () => {
       { type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:0,0,0' } },
     ], { bricks: solidBricks, structures: [] })
     expect(failed.entities[0].transform).toMatchObject({ x: 14, z: 14 })
+    expect(failed.teleportCue).toBeUndefined()
     expect(failed.narrative.stories.some((story) => story.body.includes('no standable point'))).toBe(true)
   })
 

@@ -1,7 +1,6 @@
-import { orderWorldScenariosForEvaluation } from '../lib/worldScenarioScheduler'
-import { getWorldStoryActions, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
-import { graphActiveDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
-import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, TrendingUp, X } from 'lucide-react'
+import { getWorldStoryActions, getWorldStoryDelay, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
+import { type getStoryDockDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
+import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, Timer, TrendingUp, Video, X } from 'lucide-react'
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { resizeBottomDockHeight, resizeBottomDockWidth } from '../lib/bottomDockResize'
 import { isDebugModeEnabled } from '../lib/debugMode'
@@ -30,15 +29,18 @@ import type { TavernDirectorEntry, TavernDirectorStreamPreview } from '../lib/wo
 import type { TavernActivityKind, TavernActivityResult } from '../lib/worldTavernActivities'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 import type { WorldDirectorTurn, WorldState } from '../types/world'
-import { isScenarioFinished, scenarioOutcomeCause } from '../lib/worldScenarioObjectives'
 import { getPlayerControlledWorldEntities } from '../lib/worldSettings'
 
 type WorldStoryDockProps = {
+  dialogueEntry: ReturnType<typeof getStoryDockDialogue>
   openRequest: number
   world: WorldState
   bricks: PlacedBrick[]
   structures: BrickStructure[]
   activeControlledEntityId?: string
+  storyFollowEnabled: boolean
+  storyFollowPaused: boolean
+  onSetStoryFollowEnabled: (enabled: boolean) => void
   llmConfigured: boolean
   isLlmTesting: boolean
   isDirectorThinking: boolean
@@ -64,7 +66,6 @@ type WorldStoryDockProps = {
   onReplayDirectorTurn: (turn: WorldDirectorTurn) => Promise<void>
   onReplayDirectorEntry: (turn: WorldDirectorTurn, entryId: string) => Promise<void>
   onSelectEntity: (entityId: string) => void
-  onRestartStory?: () => void
   onStoryAction: (actionId: string) => boolean
   onAdvanceDialogue: (scenarioId: string) => void
   onResumeWorld: () => void
@@ -298,11 +299,15 @@ const DirectorDebugPanel = ({
 )
 
 export const WorldStoryDock = ({
+  dialogueEntry,
   openRequest,
   world,
   bricks,
   structures,
   activeControlledEntityId,
+  storyFollowEnabled,
+  storyFollowPaused,
+  onSetStoryFollowEnabled,
   llmConfigured,
   isLlmTesting,
   isDirectorThinking,
@@ -318,7 +323,6 @@ export const WorldStoryDock = ({
   onReplayDirectorTurn,
   onReplayDirectorEntry,
   onSelectEntity,
-  onRestartStory,
   onStoryAction,
   onAdvanceDialogue,
   onResumeWorld,
@@ -413,26 +417,17 @@ export const WorldStoryDock = ({
   const isScenarioPlaying = world.scenarios.some(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
   ))
-  const primaryStory = orderWorldScenariosForEvaluation(world.scenarios)[0]?.scenario
-  const storyFinished = primaryStory?.enabled !== false && primaryStory !== undefined && isScenarioFinished(primaryStory)
-  const outcomeCause = primaryStory ? scenarioOutcomeCause(primaryStory) : undefined
-  const defeatedActor = outcomeCause?.trigger?.eventType === 'defeated'
-    ? world.entities.find(entity => entity.id === outcomeCause.trigger?.targetId)
-    : undefined
-  const recoveredActor = defeatedActor && defeatedActor.health > 0 ? defeatedActor : undefined
-  const outcomeTitle = outcomeCause?.title
   const storyActions = getWorldStoryActions(world, structures)
-  const dialogueEntry = world.scenarios
-    .filter((scenario) => scenario.enabled !== false)
-    .map((scenario) => ({ scenario, active: graphActiveDialogue(world, scenario) }))
-    .find((entry) => Boolean(entry.active))
   const dialogueScenario = dialogueEntry?.scenario
   const dialogueLines = dialogueEntry?.active?.generatedDialogue ?? []
-  const pendingScenario = world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
+  const pendingScenario = !dialogueScenario && world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'ai' || token.status === 'delay'),
   ))
-  const pendingTimer = storyActions.length === 0 && !dialogueScenario && !pendingScenario
-    ? getWorldStoryPendingTimer(world)
+  const pendingDelay = pendingScenario && !graphPendingAi(pendingScenario)
+    ? getWorldStoryDelay(pendingScenario, world.elapsedSeconds)
+    : undefined
+  const pendingTimer = !dialogueScenario && !pendingScenario
+    ? getWorldStoryPendingTimer(world, storyActions)
     : undefined
   const dialogueIndex = dialogueEntry?.active?.lineIndex ?? 0
   const [actionError, setActionError] = useState('')
@@ -783,13 +778,23 @@ export const WorldStoryDock = ({
     if (activityHost === 'ai') await onPlayAiActivity(activity, focusEntityId)
     else onPlayActivity(activity, focusEntityId)
   }
+  const controlled = thirdPersonEntity ? [thirdPersonEntity] : playerEntities
+  const controlNames = controlled.map(entity => entity.name).join(locale === 'zh-CN' ? '、' : ', ')
+  const controlLabel = thirdPersonEntity
+    ? (locale === 'zh-CN' ? '第三人称' : 'Third person')
+    : (locale === 'zh-CN' ? '当前控制' : 'Controlling')
+  const partyLabel = locale === 'zh-CN' ? `同行 +${leadPartyCompanionCount}` : `+${leadPartyCompanionCount} party`
+  const compactTimer = collapsed ? pendingTimer ?? pendingDelay : undefined
+  const compactTimerLabel = compactTimer && (locale === 'zh-CN'
+    ? `${compactTimer.remainingSeconds} 秒后 · ${compactTimer.label ?? '剧情继续'}`
+    : `${compactTimer.label ?? 'Story continues'} in ${compactTimer.remainingSeconds}s`)
 
   return (
     <section
       ref={panelRef}
       className={`world-story-dock${collapsed ? ' collapsed' : ''}${isResizing ? ' resizing' : ''}`}
       aria-label={locale === 'zh-CN' ? '剧情对话' : 'Story dialogue'}
-      style={collapsed ? undefined : { width: panelWidth, height: panelHeight, maxWidth: 'calc(100% - 24px)', maxHeight: 'calc(100% - 64px)' }}
+      style={collapsed ? undefined : { width: panelWidth, height: panelHeight, maxWidth: 'calc(100% - 24px)', maxHeight: 'var(--viewer-story-max-height, calc(100% - 64px))' }}
     >
       {!collapsed && (
         <div
@@ -816,18 +821,57 @@ export const WorldStoryDock = ({
         <div>
           <BookOpen size={14} />
           <strong>{locale === 'zh-CN' ? '剧情对话' : 'Story dialogue'}</strong>
+          {compactTimer && <span className="world-story-compact-timer" role="timer" aria-label={compactTimerLabel} title={compactTimerLabel}>
+            <Timer size={12} aria-hidden="true" />{compactTimer.remainingSeconds}s
+          </span>}
           <small>{collapsed && feed.at(-1)?.title ? feed.at(-1)?.title : (locale === 'zh-CN' ? `${feed.length} 段` : `${feed.length} passages`)}</small>
-          {collapsed && (thirdPersonEntity || playerEntities.length > 0) && (
-            <em className="world-story-header-control">
-              <Gamepad2 size={10} />
-              {thirdPersonEntity
-                ? thirdPersonEntity.name
-                : playerEntities.map((entity) => entity.name).join('、')}
+          {collapsed ? (controlled.length > 0 && (
+            <em className="world-story-header-control" title={controlNames}>
+              <Gamepad2 size={12} aria-hidden="true" />
+              <span>{controlNames}</span>
             </em>
+          )) : (
+            <div className="world-story-control-bar" role="group" aria-label={controlLabel}>
+              <span className="world-story-control-label" title={controlLabel}>
+                <Gamepad2 size={13} aria-hidden="true" />
+                <span>{controlLabel}</span>
+              </span>
+              <div className="world-story-control-list">
+                {controlled.map(entity => (
+                  <button
+                    key={entity.id}
+                    type="button"
+                    title={entity.name}
+                    aria-current={entity.id === thirdPersonEntity?.id || undefined}
+                    className={`world-story-control-pill${entity.id === thirdPersonEntity?.id ? ' active' : ''}`}
+                    onClick={() => onSelectEntity(entity.id)}
+                  >
+                    {entity.name}
+                  </button>
+                ))}
+                {!controlled.length && <span className="world-story-control-empty">
+                  {locale === 'zh-CN' ? '观战模式' : 'Spectating'}
+                </span>}
+              </div>
+              {leadPartyCompanionCount > 0 && <span className="world-story-control-party" title={partyLabel} aria-label={partyLabel}>
+                +{leadPartyCompanionCount}
+              </span>}
+            </div>
           )}
           {debugMode && <em className="world-story-debug-badge"><Bug size={10} />DEBUG</em>}
         </div>
         <span>
+          <button
+            type="button"
+            className={storyFollowEnabled ? 'story-follow-toggle active' : 'story-follow-toggle'}
+            aria-label={t('worldEntity.storyCamera')}
+            aria-pressed={storyFollowEnabled}
+            title={t(storyFollowPaused ? 'worldEntity.storyCameraPaused' : 'worldEntity.storyCameraHint')}
+            onClick={() => onSetStoryFollowEnabled(!storyFollowEnabled)}
+          >
+            <Video size={13} aria-hidden="true" />
+            <b>{t('worldEntity.storyCamera')}</b>
+          </button>
           <button
             className={`world-story-auto-director${continuousAiDirectorEnabled ? ' active' : ''}`}
             type="button"
@@ -859,45 +903,6 @@ export const WorldStoryDock = ({
       </header>
       {!collapsed && (
         <div className="world-story-director">
-          <div className="world-story-control-bar" aria-label={locale === 'zh-CN' ? '当前控制角色' : 'Active controlled characters'}>
-            <span className="world-story-control-label">
-              <Gamepad2 size={12} />
-              {thirdPersonEntity
-                ? (locale === 'zh-CN' ? '正在操控（第三人称）' : 'Controlling (3rd person)')
-                : (locale === 'zh-CN' ? '当前控制' : 'Controlling')}
-            </span>
-            <div className="world-story-control-list">
-              {thirdPersonEntity ? (
-                <button
-                  type="button"
-                  className="world-story-control-pill active"
-                  onClick={() => onSelectEntity(thirdPersonEntity.id)}
-                >
-                  {thirdPersonEntity.name}
-                </button>
-              ) : playerEntities.length > 0 ? (
-                playerEntities.map((entity) => (
-                  <button
-                    key={entity.id}
-                    type="button"
-                    className="world-story-control-pill"
-                    onClick={() => onSelectEntity(entity.id)}
-                  >
-                    {entity.name}
-                  </button>
-                ))
-              ) : (
-                <span className="world-story-control-empty">
-                  {locale === 'zh-CN' ? '无（观战模式）' : 'None (spectating)'}
-                </span>
-              )}
-              {leadPartyCompanionCount > 0 && (
-                <small className="world-story-control-party">
-                  {locale === 'zh-CN' ? `同行 +${leadPartyCompanionCount}` : `+${leadPartyCompanionCount} party`}
-                </small>
-              )}
-            </div>
-          </div>
           <div
             ref={feedRef}
             className="world-story-feed narrative-feed"
@@ -1174,34 +1179,33 @@ export const WorldStoryDock = ({
             </div>
           )}
 
-          {Boolean(storyFinished) && <section className="world-story-outcome" role="status">
-            <div className="world-story-outcome-summary">
-              <strong>{outcomeTitle ?? (locale === 'zh-CN' ? '本章完成' : 'Chapter complete')}</strong>
-              {recoveredActor && <span>{locale === 'zh-CN' ? `${recoveredActor.name}已复活` : `${recoveredActor.name} has been revived`}</span>}
-            </div>
-            {onRestartStory && <button type="button" disabled={isDirectorThinking || isScenarioPlaying} onClick={onRestartStory}><RefreshCw size={12} />{locale === 'zh-CN' ? '重新挑战' : 'Play again'}</button>}
-          </section>}
           {(storyActions.length > 0 || dialogueScenario || pendingScenario || pendingTimer) && <section className="world-story-actions" aria-label={locale === 'zh-CN' ? '当前可做' : 'Available actions'}>
-            {pendingScenario && <span role="status">{graphPendingAi(pendingScenario)
+            {pendingScenario && !pendingDelay && <span role="status">{graphPendingAi(pendingScenario)
               ? (locale === 'zh-CN' ? '正在构思回应…' : 'Preparing a response…')
               : (locale === 'zh-CN' ? '剧情行动执行中…' : 'Story actions are playing…')}</span>}
-            {pendingTimer && <span role="status">{locale === 'zh-CN'
-              ? `${pendingTimer.label}（约 ${pendingTimer.remainingSeconds} 秒后触发）…`
-              : `${pendingTimer.label} (in ~${pendingTimer.remainingSeconds}s)…`}</span>}
+            {pendingDelay && <span role="timer">
+              {pendingDelay.label ?? (locale === 'zh-CN' ? '剧情进行中' : 'Story in progress')} · {pendingDelay.remainingSeconds}s
+            </span>}
+            {pendingTimer && <span role="timer">{locale === 'zh-CN'
+              ? `${pendingTimer.remainingSeconds} 秒后 · ${pendingTimer.label}`
+              : `${pendingTimer.label} in ${pendingTimer.remainingSeconds}s`}</span>}
             {dialogueScenario && <>
               <span>{locale === 'zh-CN' ? `对话 ${dialogueIndex + 1}/${dialogueLines.length}` : `Dialogue ${dialogueIndex + 1}/${dialogueLines.length}`}</span>
               <button type="button" onClick={() => { shouldAutoScrollRef.current = true; onAdvanceDialogue(dialogueScenario.id) }}>
                 {locale === 'zh-CN' ? (dialogueIndex + 1 < dialogueLines.length ? '下一句' : '继续') : (dialogueIndex + 1 < dialogueLines.length ? 'Next line' : 'Continue')}
               </button>
             </>}
-            {storyActions.map(action => <button key={action.id} type="button" disabled={isDirectorThinking || action.running}
-              title={`${action.actorName} → ${action.targetName}`}
-              onClick={() => {
-                shouldAutoScrollRef.current = true
-                setActionError(onStoryAction(action.id) ? '' : (locale === 'zh-CN' ? '现场情况已变化，请重新选择行动。' : 'The scene changed. Choose an action again.'))
-              }}>{!action.running ? action.label : action.command.type === 'move'
-                ? (locale === 'zh-CN' ? `${action.actorName}正前往${action.targetName}…` : `${action.actorName} is heading to ${action.targetName}…`)
-                : (locale === 'zh-CN' ? `${action.actorName}正在行动…` : `${action.actorName} is acting…`)}</button>)}
+            {storyActions.map(action => {
+              const actorName = action.runningActorName ?? action.actorName
+              return <button key={action.id} type="button" disabled={isDirectorThinking || action.running}
+                title={`${actorName} → ${action.targetName}`}
+                onClick={() => {
+                  shouldAutoScrollRef.current = true
+                  setActionError(onStoryAction(action.id) ? '' : (locale === 'zh-CN' ? '现场情况已变化，请重新选择行动。' : 'The scene changed. Choose an action again.'))
+                }}>{!action.running ? action.label : action.command.type === 'move'
+                  ? (locale === 'zh-CN' ? `${actorName}正前往${action.targetName}…` : `${actorName} is heading to ${action.targetName}…`)
+                  : (locale === 'zh-CN' ? `${actorName}正在行动…` : `${actorName} is acting…`)}</button>
+            })}
             {world.paused && (storyActions.some(action => action.running) || Boolean(pendingScenario) || Boolean(pendingTimer)) && <button type="button" onClick={onResumeWorld}>{locale === 'zh-CN' ? '继续行动' : 'Resume action'}</button>}
             {actionError && <span role="status">{actionError}</span>}
           </section>}

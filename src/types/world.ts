@@ -137,6 +137,10 @@ export type WorldEntity = {
   autonomy: {
     /** Authored identity for AI decisions that must survive imported ID remapping. */
     decisionKey?: string
+    /** Skip spontaneous wandering/social visits. Orders, combat and dialogue still run. */
+    holdPositionWhenIdle?: boolean
+    /** Allow direct player orders to search across crowded, multi-level districts. */
+    longPlayerRoutes?: boolean
     nextDecisionAtSeconds: number
     reviveRetryAfter?: Record<string, number>
     rangedRetryAfter?: Record<string, number>
@@ -174,7 +178,7 @@ export type WorldParty = {
 }
 
 export type WorldEventType =
-  | 'attack' | 'damage' | 'miss' | 'defeated' | 'heal' | 'revive' | 'brick-hit' | 'structure-hit'
+  | 'attack' | 'projectile-impact' | 'damage' | 'miss' | 'defeated' | 'heal' | 'revive' | 'brick-hit' | 'structure-hit'
   | 'interaction' | 'object-interaction' | 'command-issued' | 'command-complete'
   // Scenario extensions v2 (docs/world_scenario_engine_extensions_zh.md).
   | 'area-enter' | 'area-exit' | 'health-threshold' | 'stage-timer' | 'downed'
@@ -348,6 +352,10 @@ export type WorldScenarioTrigger = {
   commandType?: WorldEntityCommand['type']
   minimumAffinity?: number
   conditions?: WorldScenarioConditionGroup
+  /** Once this wait case matched, keep its event until these conditions hold. */
+  readyWhen?: WorldScenarioConditionGroup
+  /** If true before firing, discard the matched event and listen again. */
+  cancelWhen?: WorldScenarioConditionGroup
   /** `health-threshold`: ratio in (0, 1] that the target's health must fall through (T2). */
   threshold?: number
   /** `stage-timer`: seconds after the stage activation (T3). */
@@ -367,6 +375,7 @@ export type WorldScenarioCondition =
   | { type: 'entity-alive'; entityId: string; alive: boolean }
   // Scenario extensions v2.
   | { type: 'in-area'; entityId: string; areaId: string }
+  | { type: 'near-entity'; entityId: string; targetId: string; maxDistanceStuds: number }
   | { type: 'relationship'; fromId: string; toId: string; metric: WorldRelationshipMetric; comparison: 'gte' | 'lte'; value: number }
   | { type: 'stage-status'; scenarioId: string; stageId: string; status?: 'locked' | 'active' | 'completed'; minRuns?: number }
   | { type: 'party-size'; leaderId: string; comparison: 'gte' | 'lte'; value: number; aliveOnly?: boolean; status?: 'active' | 'reserve' }
@@ -384,7 +393,7 @@ export type WorldScenarioConditionGroup = {
 }
 
 export type WorldScenarioAction = (
-  { type: 'set-faction'; entityId: string; factionId: string }
+  { type: 'set-faction'; entityId: string; factionId: string; ceasefire?: boolean }
   | { type: 'join-party'; entityId: string; leaderId: string; partyName?: string; status?: 'active' | 'reserve' }
   | { type: 'leave-party'; entityId: string }
   | { type: 'issue-command'; entityId: string; command: WorldEntityCommand }
@@ -404,6 +413,7 @@ export type WorldScenarioAction = (
       rotationRadians?: number
       includeParty?: boolean
       suppressAreaEvents?: boolean
+      focusCamera?: boolean
     }
   | {
       type: 'adjust-relationship'
@@ -417,7 +427,7 @@ export type WorldScenarioAction = (
       reason: string
     }
   | { type: 'set-outcome'; outcomeId: string; lock?: boolean; haltCampaign?: boolean }
-  | { type: 'set-definition'; entityId: string; definitionId: string; healthMode?: 'keep-ratio' | 'full' | 'keep-value' }
+  | { type: 'set-definition'; entityId: string; definitionId: string; healthMode?: 'keep-ratio' | 'full' | 'keep-value'; identity?: { name?: string; description?: string } }
   | { type: 'set-health'; entityId: string; mode: 'set-ratio' | 'heal' | 'damage'; value: number }
   | { type: 'revoke-clue'; entityId: string; clueId: string }
   | { type: 'set-controller'; entityId: string; controller: WorldEntityControllerKind; focusCamera?: boolean }
@@ -433,6 +443,8 @@ export type WorldObjectActionKind = 'open' | 'close' | 'toggle' | 'power-on' | '
 export type WorldScenarioDialogueLine = {
   id: string
   speakerId: string
+  /** Explicit addressee for this line; otherwise face another visible speaker. */
+  listenerId?: string
   text: string
   durationSeconds: number
 }
@@ -448,6 +460,10 @@ export type WorldScenarioAiConfig = {
 export type WorldScenarioArea = {
   id: string
   name: string
+  /** Standing height for a box/circle's walk-to point; not a trigger boundary. */
+  waypointY?: number
+  /** Horizontal displacement from the trigger center; stays relative on import. */
+  waypointOffset?: { x: number; z: number }
   shape:
     | { kind: 'structure'; structureId: string; padding?: number }
     | { kind: 'box'; minX: number; maxX: number; minZ: number; maxZ: number; minY?: number; maxY?: number }
@@ -741,6 +757,14 @@ export type WorldCameraFocusRequest = {
   id: string
   entityId: string
   requestedAtSeconds: number
+  kind?: 'arrival'
+}
+
+export type WorldTeleportCue = {
+  id: string
+  atSeconds: number
+  from: { x: number; y: number; z: number }
+  to: { x: number; y: number; z: number }
 }
 
 export type WorldState = {
@@ -750,6 +774,8 @@ export type WorldState = {
   elapsedSeconds: number
   paused: boolean
   scenarioAssetId?: string
+  /** A rebuilt scene can share all its names and IDs with a bundled original. */
+  scenarioSource?: 'file'
   entities: WorldEntity[]
   parties: WorldParty[]
   events: WorldEvent[]
@@ -762,6 +788,8 @@ export type WorldState = {
   settings?: WorldSettings
   /** Transient camera focus request emitted by scenario actions (not persisted). */
   cameraFocusRequest?: WorldCameraFocusRequest
+  /** Presentation only: successful story jumps never enter the story event queue. */
+  teleportCue?: WorldTeleportCue
 }
 
 export type WorldDirectorCheckpoint = Omit<WorldState, 'narrative'> & {
@@ -776,6 +804,8 @@ export type WorldSettings = {
   gravityCollapseEnabled: boolean
   showSpeechBubbles: boolean
   showNameplates: boolean
+  /** Bypass automatic crowd reduction when names are enabled. */
+  showAllNameplates?: boolean
   /** Restricts which characters the player may control in third-person / Tab switching. */
   playerControlScope: WorldPlayerControlScope
   /** Character IDs allowed when `playerControlScope === 'whitelist'`. */
@@ -787,6 +817,7 @@ export const defaultWorldSettings: WorldSettings = {
   gravityCollapseEnabled: true,
   showSpeechBubbles: true,
   showNameplates: true,
+  showAllNameplates: false,
   playerControlScope: 'all',
   controllableEntityIds: [],
 }
