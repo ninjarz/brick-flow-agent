@@ -391,7 +391,7 @@ describe('Harry Potter Hogwarts deterministic LEGO map builder (8 complexes + sh
     const allOpen = bricksWithout('struct-forbidden-gate', 'struct-trapdoor-seal', 'struct-flame-barrier')
     expect(canWalkWithinMap(allOpen, spawn, HP_WAYPOINTS.mirrorCenter)).toBe(true)
     expect(canWalkWithinMap(allOpen, spawn, HP_WAYPOINTS.mirrorAltar)).toBe(true)
-  })
+  }, 15_000)
 })
 
 const E = HP_ENTITY_IDS

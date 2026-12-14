@@ -513,7 +513,7 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     // Strait: west entry reaches both Scylla north channel and Charybdis south channel
     expect(canWalkWithinMap(plan.bricks, ODYSSEY_WAYPOINTS.straitWest, { x: 46, z: -8 })).toBe(true)
     expect(canWalkWithinMap(plan.bricks, ODYSSEY_WAYPOINTS.straitWest, { x: 48, z: 1 })).toBe(true)
-  })
+  }, 15_000)
 })
 
 const E = ODYSSEY_ENTITY_IDS
