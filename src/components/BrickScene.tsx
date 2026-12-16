@@ -3342,7 +3342,7 @@ export const BrickScene = ({
       <GroundScorchBatch />
       <ManualCameraFollow bounds={followBounds} stepKey={cameraFollowStepKey} frameKey={cameraFrameRequestKey} />
       {/* Keep the character pivot even as an orbit gesture suspends the live shot. */}
-      <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId
+      <LocalOrbitTarget bounds={localOrbitBounds} maxDistance={getCameraWheelLimit(gridFrame.cameraSize)} enabled={!placementActive && !controlledWorldEntityId
         && !(stageView && (storyFollowEnabled || selectedWorldEntityId || focusedWorldEntityId))} />
       <AdaptiveCameraControls manualInput={manualCameraInput} bounds={localOrbitBounds} maxDistance={getCameraWheelLimit(gridFrame.cameraSize)} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds}

@@ -1,5 +1,6 @@
 import { Box3, PerspectiveCamera, Vector3 } from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { LocalOrbitTarget } from './LocalOrbitTarget'
 import { AdaptiveCameraControls } from './AdaptiveCameraControls'
 import { CameraKeyboardNavigation } from './CameraKeyboardNavigation'
 import type { ManualCameraInput } from '../../lib/cameraNavigation'
@@ -132,5 +133,24 @@ describe('wheel-to-keyboard camera handoff', () => {
     for (let i = 0; i < 60; i++) frame(16)
     expect(90 - camera.position.z).toBeCloseTo(300 * (1 - Math.exp(-.11)))
     expect(new Vector3(x, 0, -210).project(camera).x).toBeCloseTo(-.75)
+  })
+
+  it('locks the centre hit across a drag and samples again on the next drag', () => {
+    LocalOrbitTarget({ enabled: true, bounds, maxDistance: 500 })
+    bounds.push(new Box3(new Vector3(-1, -1, 10), new Vector3(1, 1, 15)))
+    const fields = { pointerId: 1, button: 0, pointerType: 'mouse', clientX: 100, clientY: 250 }
+    const start = () => dispatch(canvas, 'pointerdown', fields)
+    const drag = (clientX: number) => dispatch(windowEvents, 'pointermove', { ...fields, clientX })
+    start()
+    expect(orbit.target.z).toBe(0)
+    drag(101)
+    expect(orbit.target.z).toBeCloseTo(15)
+    bounds[0].translate(new Vector3(0, 0, 20))
+    drag(240)
+    expect(orbit.target.z).toBeCloseTo(15)
+    dispatch(windowEvents, 'pointerup', fields)
+    start()
+    drag(101)
+    expect(orbit.target.z).toBeCloseTo(35)
   })
 })

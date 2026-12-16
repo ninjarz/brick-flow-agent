@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Box3, PerspectiveCamera, Vector2, Vector3 } from 'three'
-import { getLocalOrbitTarget } from './localOrbitTarget'
+import { getLocalOrbitTarget, getVisualOrbitTarget } from './localOrbitTarget'
 
 const setup = () => {
   const camera = new PerspectiveCamera(45, 1.5, .1, 2000)
@@ -35,5 +35,28 @@ describe('local orbit target', () => {
     const before = boxes[0].clone()
     expect(getLocalOrbitTarget(camera, new Vector2(), boxes)).toBeDefined()
     expect(boxes[0].equals(before)).toBe(true)
+  })
+})
+
+describe('visual orbit pivot', () => {
+  it('prefers the central building over ground and peripheral geometry', () => {
+    const camera = setup()
+    camera.position.y = 10
+    camera.lookAt(0, 0, 0)
+    const boxes = [
+      new Box3(new Vector3(-2, 0, 8), new Vector3(2, 7, 10)),
+      new Box3(new Vector3(1, 0, 12), new Vector3(2, 12, 14)),
+    ]
+    const pivot = getVisualOrbitTarget(camera, boxes, 500)!
+    expect(pivot.distanceTo(new Vector3(0, 5, 10))).toBeLessThan(1e-6)
+    expect(getVisualOrbitTarget(camera, [], 500)!.length()).toBeLessThan(1e-6)
+  })
+  it('leaves the previous pivot for sky and distant horizon rays', () => {
+    const camera = setup()
+    camera.position.y = 10
+    for (const y of [15, 10, 9.99]) {
+      camera.lookAt(0, y, 0)
+      expect(getVisualOrbitTarget(camera, [], 500)).toBeUndefined()
+    }
   })
 })

@@ -23,3 +23,17 @@ export const getLocalOrbitTarget = (
   if (depth <= camera.near * 2) return
   return camera.position.clone().addScaledVector(forward, depth)
 }
+
+const screenCenter = new Vector2()
+
+/** Resolve once before the first rotation delta. A grazing ground ray
+ * beyond the navigation range would swing the camera around the horizon. */
+export function getVisualOrbitTarget(camera: PerspectiveCamera, bounds: readonly Box3[], maxDistance: number) {
+  const hit = getLocalOrbitTarget(camera, screenCenter, bounds)
+  if (hit && camera.position.distanceTo(hit) <= maxDistance) return hit
+  const forward = camera.getWorldDirection(new Vector3())
+  if (forward.y >= -1e-4 || camera.position.y <= 0) return
+  const depth = -camera.position.y / forward.y
+  if (depth <= camera.near * 2 || depth > maxDistance) return
+  return camera.position.clone().addScaledVector(forward, depth)
+}
