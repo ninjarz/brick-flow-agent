@@ -20,7 +20,7 @@ type Snapshot = {
   supported?: Map<string, boolean>
   stability?: StabilityAnalysis
   edit?: { key: string; stationaryBricks: Snapshot['bricks']; spatialState: ReturnType<typeof createPlanSpatialState> }
-  drop?: { version: number; source: EditorAnalysisRequest['bricks']; stationaryBricks: EditorAnalysisRequest['bricks']; spatialState: ReturnType<typeof createPlanSpatialState> }
+  drop?: { version: number; source: EditorAnalysisRequest['bricks']; stationaryBricks: EditorAnalysisRequest['bricks']; spatialState: ReturnType<typeof createPlanSpatialState>; ready: Promise<void> }
 }
 // Support colours, validation and X-ray share the same exact structural graph.
 // Bound retention so edits cannot accumulate complete historical models.
@@ -57,6 +57,25 @@ scope.onmessage = async ({ data }: MessageEvent<EditorAnalysisRequest>) => {
       if (snapshots.size >= 2) snapshots.delete(snapshots.keys().next().value!)
       snapshots.set(data.revision, snapshot)
     }
+    if (data.drop) {
+      // Bind the source before the first await. A later message can rotate
+      // the same IDs or install a different paste while this one is preparing.
+      const { source, version, geometry = [], anchorId, point } = data.drop
+      if (source) {
+        const ids = new Set(source.map(brick => brick.id))
+        const stationaryBricks = snapshot.bricks.filter(brick => !ids.has(brick.id))
+        const extraDefinitions = geometry.map(entry => brickById.get(entry.brickId))
+          .filter((value): value is BrickDefinition => Boolean(value))
+        snapshot.drop = { version, source, stationaryBricks, spatialState: createPlanSpatialState(stationaryBricks),
+          ready: geometry.length ? prepareAnalysisGeometry(extraDefinitions, geometry) : Promise.resolve() }
+      }
+      const drop = snapshot.drop
+      if (drop?.version !== version) throw new Error('EDITOR_ANALYSIS_DROP_SOURCE_MISSING')
+      await Promise.all([snapshot.ready, drop.ready])
+      const dropBricks = dropBrickGroupAtPoint(drop.source, anchorId, point, drop)
+      scope.postMessage({ requestId: data.requestId, type: 'result', result: { supported: new Map(), dropBricks } } satisfies EditorAnalysisResponse)
+      return
+    }
     await snapshot.ready
     if (data.finalizeGeneration && data.plan) {
       const candidate = { ...data.plan, bricks: snapshot.bricks }
@@ -89,18 +108,6 @@ scope.onmessage = async ({ data }: MessageEvent<EditorAnalysisRequest>) => {
       let transformedBricks = next.every(brick => isBrickAboveGround(brick) && !hasBrickCollision(brick, stationaryBricks, spatialState.collisionIndex)) ? next : undefined
       if (!transformedBricks && data.transform.reposition) transformedBricks = findNearestOpenBrickGroupAround(next, snapshot.bricks, ids, { stationaryBricks, spatialState, excludedKey: [...ids].sort().join('|') }, true)
       scope.postMessage({ requestId: data.requestId, type: 'result', result: { supported: new Map(), transformedBricks } } satisfies EditorAnalysisResponse)
-      return
-    }
-    if (data.drop) {
-      // A rotation keeps the same IDs but creates a new source pose.
-      const { source, version } = data.drop
-      if (snapshot.drop?.version !== version) {
-        const ids = new Set(source.map(brick => brick.id))
-        const stationaryBricks = snapshot.bricks.filter(brick => !ids.has(brick.id))
-        snapshot.drop = { version, source, stationaryBricks, spatialState: createPlanSpatialState(stationaryBricks) }
-      }
-      const dropBricks = dropBrickGroupAtPoint(snapshot.drop.source, data.drop.anchorId, data.drop.point, snapshot.drop)
-      scope.postMessage({ requestId: data.requestId, type: 'result', result: { supported: new Map(), dropBricks } } satisfies EditorAnalysisResponse)
       return
     }
     const graph = snapshot.graph ??= createBuildGraph(snapshot.bricks)

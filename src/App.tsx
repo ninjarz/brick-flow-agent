@@ -3313,11 +3313,12 @@ function App() {
     const anchorDef = anchor ? brickById.get(anchor.brickId) : undefined
     const anchorFrame = anchor && anchorDef ? getBrickWorldFrame(anchorDef, anchor.pose) : { x: 0, z: 0 }
     const initialDropPoint: HorizontalDropPoint = { x: anchorFrame.x + 2, z: anchorFrame.z }
-    const background = canBackgroundDrop(sourceBricks)
-    const stationaryData = getStationarySpatialState(planRef.current.bricks, new Set())
+    const planBricks = planRef.current.bricks
+    const background = canBackgroundDrop(sourceBricks, planBricks.length)
     const previewBricks = background
       ? sourceBricks
-      : dropBrickGroupAtPoint(sourceBricks, anchorBrickId, initialDropPoint, stationaryData) ?? sourceBricks
+      : dropBrickGroupAtPoint(sourceBricks, anchorBrickId, initialDropPoint,
+        getStationarySpatialState(planBricks, new Set())) ?? sourceBricks
     placementPointerKeyRef.current = ''
     setClipboardNotice(undefined)
     setWorldEntityPlacement(undefined)

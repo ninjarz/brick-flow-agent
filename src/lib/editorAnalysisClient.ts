@@ -32,11 +32,11 @@ let nextRequest = 0
 type AnalysisChannel = {
   retireWhenIdle?: boolean
   worker?: Worker
-  sentRevisions: Set<number>
+  sentRevisions: Map<number, number | undefined>
   pending: Map<number, { revision: number; resolve: (result: EditorAnalysisResult) => void; reject: (error: Error) => void }>
 }
-const backgroundChannel: AnalysisChannel = { sentRevisions: new Set(), pending: new Map() }
-const interactionChannel: AnalysisChannel = { sentRevisions: new Set(), pending: new Map() }
+const backgroundChannel: AnalysisChannel = { sentRevisions: new Map(), pending: new Map() }
+const interactionChannel: AnalysisChannel = { sentRevisions: new Map(), pending: new Map() }
 
 const fail = (channel: AnalysisChannel) => {
   channel.worker?.terminate()
@@ -80,7 +80,8 @@ export const getAnalysisGeometry = (bricks: PlacedBrick[]) => {
   return loading
 }
 
-const request = async (bricks: PlacedBrick[], plan?: BuildPlan, stability = false, drop?: EditorAnalysisRequest['drop'], transform?: EditorAnalysisRequest['transform'], manualLocale?: ManualLocale, generation?: { channel: AnalysisChannel; signal: AbortSignal }): Promise<EditorAnalysisResult> => {
+type DropInput = Omit<NonNullable<EditorAnalysisRequest['drop']>, 'source'> & { source: PlacedBrick[] }
+const request = async (bricks: PlacedBrick[], plan?: BuildPlan, stability = false, drop?: DropInput, transform?: EditorAnalysisRequest['transform'], manualLocale?: ManualLocale, generation?: { channel: AnalysisChannel; signal: AbortSignal }): Promise<EditorAnalysisResult> => {
   const geometry = await getAnalysisGeometry(bricks)
   generation?.signal.throwIfAborted()
   const channel = generation?.channel ?? (transform || drop ? interactionChannel : backgroundChannel)
@@ -110,10 +111,15 @@ const request = async (bricks: PlacedBrick[], plan?: BuildPlan, stability = fals
       // The canonical snapshot already carries the pieces; do not clone them
       // twice when validation also needs the plan metadata.
       const initialized = sentRevisions.has(revision)
-      channel.worker!.postMessage({ requestId, revision, bricks: initialized ? [] : bricks, plan: plan ? { ...plan, bricks: [] } : undefined, stability, manualLocale, geometry: initialized ? [] : geometry, drop, transform, finalizeGeneration: Boolean(generation) })
+      const dropMessage = drop && initialized && sentRevisions.get(revision) === drop.version
+        ? { version: drop.version, anchorId: drop.anchorId, point: drop.point }
+        : drop
+      channel.worker!.postMessage({ requestId, revision, bricks: initialized ? [] : bricks, plan: plan ? { ...plan, bricks: [] } : undefined, stability, manualLocale, geometry: initialized ? [] : geometry, drop: dropMessage, transform, finalizeGeneration: Boolean(generation) })
       if (!initialized) {
-        if (sentRevisions.size >= 2) sentRevisions.delete(sentRevisions.values().next().value!)
-        sentRevisions.add(revision)
+        if (sentRevisions.size >= 2) sentRevisions.delete(sentRevisions.keys().next().value!)
+        sentRevisions.set(revision, drop?.version)
+      } else if (drop) {
+        sentRevisions.set(revision, drop.version)
       }
     } catch (error) {
       pending.delete(requestId)
@@ -128,7 +134,7 @@ export const getEditorGenerationValidation = async (plan: BuildPlan, signal: Abo
 
   // Cancellation can terminate this job without interrupting the editor's
   // support, preview and placement workers.
-  const channel: AnalysisChannel = { sentRevisions: new Set(), pending: new Map() }
+  const channel: AnalysisChannel = { sentRevisions: new Map(), pending: new Map() }
   let onAbort: () => void = () => undefined
   try {
     const aborted = new Promise<never>((_, reject) => {
@@ -215,8 +221,26 @@ type DropJob = {
   promise: Promise<PlacedBrick[] | undefined>
 }
 let dropSourceVersion = 0
-const dropQueues = new WeakMap<PlacedBrick[], Map<PlacedBrick[], { version: number; active?: DropJob; next?: DropJob }>>()
-export const canBackgroundDrop = (bricks: PlacedBrick[], sceneSize = bricks.length) =>
+type DropQueue = {
+  version: number
+  sourceGeometry?: Promise<EditorAnalysisRequest['geometry']>
+  active?: DropJob
+  next?: DropJob
+}
+const dropQueues = new WeakMap<PlacedBrick[], Map<PlacedBrick[], DropQueue>>()
+const planMoulds = new WeakMap<PlacedBrick[], Set<string>>()
+const getDropSourceGeometry = (bricks: PlacedBrick[], source: PlacedBrick[]) => {
+  let known = planMoulds.get(bricks)
+  if (!known) {
+    known = new Set(bricks.map(brick => brick.brickId))
+    planMoulds.set(bricks, known)
+  }
+  // A pasted mould may not occur in the stationary plan at all. Prepare
+  // its exact structural data once for this source version.
+  const extra = source.filter(brick => !known.has(brick.brickId))
+  return extra.length ? getAnalysisGeometry(extra) : Promise.resolve([])
+}
+export const canBackgroundDrop = (bricks: PlacedBrick[], sceneSize: number) =>
   typeof Worker !== 'undefined' && bricks.length > 1 &&
   sceneSize >= backgroundAnalysisThreshold && bricks.every(brick => brickById.get(brick.brickId)?.pack === 'lego')
 
@@ -231,9 +255,16 @@ export const getEditorDrop = (bricks: PlacedBrick[], source: PlacedBrick[], anch
   const key = `${anchorId}:${point.x}:${point.z}:${point.surfaceY ?? ''}`
   if (queue.next?.key === key) return queue.next.promise
   if (!queue.next && queue.active?.key === key) return queue.active.promise
-  const job = { key, run: () => request(bricks, undefined, false, { source, version: state.version, anchorId, point }).then(result => result.dropBricks) } as DropJob
-  job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject })
   const state = queue
+  const job = { key, run: async () => {
+    state.sourceGeometry ??= getDropSourceGeometry(bricks, source).catch(error => {
+      state.sourceGeometry = undefined
+      throw error
+    })
+    const geometry = await state.sourceGeometry
+    return (await request(bricks, undefined, false, { source, version: state.version, anchorId, point, geometry })).dropBricks
+  } } as DropJob
+  job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject })
   const start = (current: DropJob) => {
     state.active = current
     void current.run().then(current.resolve, current.reject).finally(() => {
