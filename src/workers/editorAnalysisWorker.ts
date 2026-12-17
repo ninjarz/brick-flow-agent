@@ -20,7 +20,7 @@ type Snapshot = {
   supported?: Map<string, boolean>
   stability?: StabilityAnalysis
   edit?: { key: string; stationaryBricks: Snapshot['bricks']; spatialState: ReturnType<typeof createPlanSpatialState> }
-  drop?: { key: string; source: EditorAnalysisRequest['bricks']; stationaryBricks: EditorAnalysisRequest['bricks']; spatialState: ReturnType<typeof createPlanSpatialState> }
+  drop?: { version: number; source: EditorAnalysisRequest['bricks']; stationaryBricks: EditorAnalysisRequest['bricks']; spatialState: ReturnType<typeof createPlanSpatialState> }
 }
 // Support colours, validation and X-ray share the same exact structural graph.
 // Bound retention so edits cannot accumulate complete historical models.
@@ -92,12 +92,12 @@ scope.onmessage = async ({ data }: MessageEvent<EditorAnalysisRequest>) => {
       return
     }
     if (data.drop) {
-      const key = data.drop.sourceIds.join('|')
-      if (snapshot.drop?.key !== key) {
-        const ids = new Set(data.drop.sourceIds)
-        const source = snapshot.bricks.filter(brick => ids.has(brick.id))
+      // A rotation keeps the same IDs but creates a new source pose.
+      const { source, version } = data.drop
+      if (snapshot.drop?.version !== version) {
+        const ids = new Set(source.map(brick => brick.id))
         const stationaryBricks = snapshot.bricks.filter(brick => !ids.has(brick.id))
-        snapshot.drop = { key, source, stationaryBricks, spatialState: createPlanSpatialState(stationaryBricks) }
+        snapshot.drop = { version, source, stationaryBricks, spatialState: createPlanSpatialState(stationaryBricks) }
       }
       const dropBricks = dropBrickGroupAtPoint(snapshot.drop.source, data.drop.anchorId, data.drop.point, snapshot.drop)
       scope.postMessage({ requestId: data.requestId, type: 'result', result: { supported: new Map(), dropBricks } } satisfies EditorAnalysisResponse)

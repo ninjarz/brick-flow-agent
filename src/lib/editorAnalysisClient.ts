@@ -214,9 +214,11 @@ type DropJob = {
   reject: (error: unknown) => void
   promise: Promise<PlacedBrick[] | undefined>
 }
-const dropQueues = new WeakMap<PlacedBrick[], Map<PlacedBrick[], { active?: DropJob; next?: DropJob }>>()
-export const canBackgroundDrop = (bricks: PlacedBrick[]) => typeof Worker !== 'undefined' &&
-  bricks.length >= backgroundAnalysisThreshold && bricks.every(brick => brickById.get(brick.brickId)?.pack === 'lego')
+let dropSourceVersion = 0
+const dropQueues = new WeakMap<PlacedBrick[], Map<PlacedBrick[], { version: number; active?: DropJob; next?: DropJob }>>()
+export const canBackgroundDrop = (bricks: PlacedBrick[], sceneSize = bricks.length) =>
+  typeof Worker !== 'undefined' && bricks.length > 1 &&
+  sceneSize >= backgroundAnalysisThreshold && bricks.every(brick => brickById.get(brick.brickId)?.pack === 'lego')
 
 export const getEditorDrop = (bricks: PlacedBrick[], source: PlacedBrick[], anchorId: string, point: HorizontalDropPoint) => {
   let bySource = dropQueues.get(bricks)
@@ -224,12 +226,12 @@ export const getEditorDrop = (bricks: PlacedBrick[], source: PlacedBrick[], anch
   let queue = bySource.get(source)
   if (!queue) {
     if (bySource.size >= 4) bySource.delete(bySource.keys().next().value!)
-    queue = {}; bySource.set(source, queue)
+    queue = { version: ++dropSourceVersion }; bySource.set(source, queue)
   }
   const key = `${anchorId}:${point.x}:${point.z}:${point.surfaceY ?? ''}`
   if (queue.next?.key === key) return queue.next.promise
   if (!queue.next && queue.active?.key === key) return queue.active.promise
-  const job = { key, run: () => request(bricks, undefined, false, { sourceIds: source.map(brick => brick.id), anchorId, point }).then(result => result.dropBricks) } as DropJob
+  const job = { key, run: () => request(bricks, undefined, false, { source, version: state.version, anchorId, point }).then(result => result.dropBricks) } as DropJob
   job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject })
   const state = queue
   const start = (current: DropJob) => {

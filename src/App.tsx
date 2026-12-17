@@ -2328,7 +2328,7 @@ function App() {
     const selectedIdSet = new Set(activeSelectedIds)
     const sourceBricks = planRef.current.bricks.filter((brick) => selectedIdSet.has(brick.id))
     if (sourceBricks.length === 0) return
-    const background = canBackgroundDrop(sourceBricks)
+    const background = canBackgroundDrop(sourceBricks, planRef.current.bricks.length)
     const dragPointerOffset = getBrickGroupDragPointerOffset(sourceBricks, brickId, point)
     const anchoredPoint = offsetBrickGroupDragPoint(point, dragPointerOffset)
     const previewBricks = background ? sourceBricks : dropBrickGroupAtPoint(

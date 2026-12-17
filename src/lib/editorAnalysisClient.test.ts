@@ -235,3 +235,14 @@ it('releases idle worker caches while allowing requested exports and transforms 
   replacement.reply({ requestId: replacement.messages[0].requestId, type: 'result', result: { supported: new Map(), transformedBricks: parts.slice(0, 2) } })
   await retry
 })
+
+it('routes small LEGO groups in large scenes to the drop worker only', async () => {
+  const { canBackgroundDrop } = await import('./editorAnalysisClient')
+  const group = bricks().slice(0, 248).map(b => ({ ...b, brickId: 'brick-2x2' }))
+  expect(canBackgroundDrop(group, 35334)).toBe(true)
+  expect(canBackgroundDrop(group, 799)).toBe(false)
+  expect(canBackgroundDrop(group.slice(0, 1), 35334)).toBe(false)
+  expect(canBackgroundDrop(bricks(), 35334)).toBe(false)
+  vi.stubGlobal('Worker', undefined)
+  expect(canBackgroundDrop(group, 35334)).toBe(false)
+})

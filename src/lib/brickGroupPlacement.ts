@@ -216,7 +216,9 @@ const dropBrickGroupAtPointUncached = (
       const shift = getHeightShift(y)
       const atHeight = translateBrickGroup(horizontallyAligned, { yStud: shift })
       if (canPlaceDroppedGroup(atHeight, stationaryBricks, collisionIndex, overlapIndices, groupMinY + shift) &&
-          overlapIndices.some(index => isBrickSupported(atHeight[index], stationaryBricks, collisionIndex))) return atHeight
+          overlapIndices.some(index => isBrickSupported(
+            atHeight[index], stationaryData.spatialState.bricks, collisionIndex, undefined, stationaryData.spatialState,
+          ))) return atHeight
     }
   }
   const stationaryMaxY = Math.max(0, ...supportHeights)
