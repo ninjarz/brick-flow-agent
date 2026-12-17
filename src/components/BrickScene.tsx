@@ -1,6 +1,7 @@
 import { makeActorViewportVisibilityProbe, type ActorViewportVisibility } from '../lib/actorViewportFocus'
 import { useBattleRenderScale } from '../hooks/useBattleRenderScale'
 import { BattleFocusCamera } from './scene/BattleFocusCamera'
+import { canTrackPausedShadowMap, createPausedShadowCasterTracker } from '../lib/pausedShadowCasters'
 import { StoryFollowCamera } from './scene/StoryFollowCamera'
 import type { StoryCameraCue } from '../lib/storyCameraCue'
 import type { StoryShotMode } from '../lib/storyFollowCamera'
@@ -971,6 +972,7 @@ const SceneLighting = ({
   sunlit,
   buildingFrame,
   cacheShadow,
+  trackPausedShadow,
 }: {
   centerX: number
   centerY: number
@@ -980,6 +982,7 @@ const SceneLighting = ({
   sunlit: boolean
   buildingFrame: ReturnType<typeof fitBuildingShadow>
   cacheShadow: boolean
+  trackPausedShadow: boolean
 }) => {
   const { scene } = useThree()
   const lightRef = useRef<DirectionalLight>(null)
@@ -996,6 +999,26 @@ const SceneLighting = ({
       scene.remove(target)
     }
   }, [scene, target])
+
+  useLayoutEffect(() => {
+    if (!trackPausedShadow) return
+    const hasChanged = createPausedShadowCasterTracker()
+    const original = scene.onBeforeRender
+    let previousMapType: number | undefined
+    const watch: typeof scene.onBeforeRender = (...args) => {
+      original.apply(scene, args)
+      const light = lightRef.current
+      const [renderer, , camera] = args
+      if (!light || light.shadow.autoUpdate) return
+      const mapType = renderer.shadowMap.type
+      const typeChanged = mapType !== previousMapType
+      const invalidated = !canTrackPausedShadowMap(mapType) || hasChanged(scene, camera)
+      previousMapType = mapType
+      if (typeChanged || invalidated) light.shadow.needsUpdate = true
+    }
+    scene.onBeforeRender = watch
+    return () => { if (scene.onBeforeRender === watch) scene.onBeforeRender = original }
+  }, [scene, trackPausedShadow])
 
   useLayoutEffect(() => {
     target.position.set(buildingFrame?.centerX ?? centerX,
@@ -1016,9 +1039,9 @@ const SceneLighting = ({
     light.shadow.camera.updateProjectionMatrix()
     // A camera orbit cannot change a static building's sun visibility.
     // The frame identity changes on geometry edits, hiding and detail loads.
-    light.shadow.autoUpdate = !cacheShadow
+    light.shadow.autoUpdate = !cacheShadow && !trackPausedShadow
     light.shadow.needsUpdate = true
-  }, [centerX, centerY, centerZ, lightOffset, shadowExtent, shadowFar, target, buildingFrame, cacheShadow])
+  }, [centerX, centerY, centerZ, lightOffset, shadowExtent, shadowFar, target, buildingFrame, cacheShadow, trackPausedShadow])
 
   return (
     <>
@@ -2948,6 +2971,7 @@ export const BrickScene = ({
   const shadowCacheEligible = Boolean(buildingFrame) && displayedDetailedGeometry
     && !placementActive && !transformsByBrickId?.size && !placementPreviewBricks.length && !displayedLayers.vessel.length
   const cacheShadow = shadowCacheEligible && !worldEntities.length
+  const trackPausedShadow = shadowCacheEligible && worldPaused && worldEntities.length > 0 && !controlledWorldEntityId
   const orbitBoxes = useMemo(() => createVoyageOrbitBounds(controlledWorldEntityId
     ? { terrain: emptySceneBricks, vessel: emptySceneBricks } : displayedLayers, sceneBoundsFor),
   [controlledWorldEntityId, displayedLayers, sceneBoundsFor])
@@ -3201,6 +3225,7 @@ export const BrickScene = ({
         sunlit={sunlit}
         buildingFrame={buildingFrame}
         cacheShadow={cacheShadow}
+        trackPausedShadow={trackPausedShadow}
       />
       <group
         onPointerMove={placementActive ? (event) => {
