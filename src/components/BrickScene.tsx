@@ -66,6 +66,7 @@ import { getVisibleBricksDuringPlacement, getVisibleSceneBricks } from '../lib/b
 import { splitPreviewBricks } from '../lib/linkedSceneVisuals'
 import { createBuildGraph, getBrickBounds } from '../lib/planUtils'
 import { crowdedBattleEntityThreshold, getScenePerformanceSettings, getWorldAnimationFps, shouldInstanceVoxelGroup } from '../lib/scenePerformance'
+import { isSameSceneDetailSource, shouldStageSceneDetail, type SceneDetailSource } from '../lib/sceneDetailTransition'
 import { getFocusCameraPosition, getSceneCameraFar, getSceneCameraFrameRequestKey, getSceneCameraNear, SCENE_CAMERA_NEAR } from '../lib/sceneCamera'
 import { analyzeBuildStability, getStabilityRiskColor, type StabilityAnalysis } from '../lib/stabilityAnalysis'
 import { getBrickWorldRenderStructuralCellBoxes, type StructuralCellKind, type WorldStructuralCellBox } from '../lib/structuralGrid'
@@ -2775,7 +2776,9 @@ export const BrickScene = ({
     return () => { for (const resources of pending) releasePreparedLDrawResources(resources); pending.clear(); clearPreparedLDrawScenes() }
   }, [])
   const preparationOptionsRef = useRef<Parameters<typeof buildLDrawSceneBatches>[1]>()
-  const displayedSceneRef = useRef({ bricks: emptySceneBricks, detailed: false, spatialBodies: false, tour: false })
+  const displayedSceneRef = useRef<{ bricks: PlacedBrick[]; detailed: boolean; spatialBodies: boolean; source?: SceneDetailSource }>({
+    bricks: emptySceneBricks, detailed: false, spatialBodies: false,
+  })
   const [preparedSceneBricks, setPreparedSceneBricks] = useState<PlacedBrick[]>()
   const [sceneUpload, setSceneUpload] = useState<SceneUploadRequest>()
   const [preparedResources, setPreparedResources] = useState<PreparedLDrawResources>()
@@ -2832,13 +2835,15 @@ export const BrickScene = ({
   const buildingShadows = lightMode === 'surface'
   const enableRealtimeShadows = buildingShadows || performanceSettings.enableRealtimeShadows
   const sunlit = lightMode !== 'studio'
-  // Two stops may have identical sizes and moulds. Invalidate by identity,
-  // including the transition from a single stop back to the full map.
-  const stageChange = Boolean(tour) || displayedSceneRef.current.tour || (visibleBricks.length >= 800
-    && Math.abs(visibleBricks.length - displayedSceneRef.current.bricks.length) > 128)
+  const detailSource = { sourceBricks: bricks, frameKey: cameraFrameKey, tourIds: tourBrickIds, landmarkIds: landmarkBrickIds }
+  const stageChange = shouldStageSceneDetail(detailSource, displayedSceneRef.current.source, visibleBricks.length)
   const scenePreparationBricks = !lightweightGeometry && !ldrawPreparationFailed && placementSourceBrickIds.length === 0
     && stageChange && preparedSceneBricks !== detailBricks ? detailBricks : undefined
-  const preferDetailedGeometry = !lightweightGeometry && !ldrawPreparationFailed && !scenePreparationBricks && ldrawBoundsVersion > 0 && (visibleBricks.length < 800 || ldrawDefinitionsPrepared)
+  // A newly revealed mould may still be loading. Keep the existing batches
+  // detailed; the individual renderer can temporarily fill in that one part.
+  const retainDetailedGeometry = displayedSceneRef.current.detailed && isSameSceneDetailSource(detailSource, displayedSceneRef.current.source)
+  const preferDetailedGeometry = !lightweightGeometry && !scenePreparationBricks && ldrawBoundsVersion > 0
+    && (retainDetailedGeometry || (!ldrawPreparationFailed && (visibleBricks.length < 800 || ldrawDefinitionsPrepared)))
   // Linked previews have no previous model worth retaining. Render the exact
   // visible IDs and transforms as cheap instances while detailed batches stage.
   // Do not advance displayedSceneRef until the upload is actually complete.
@@ -2847,7 +2852,7 @@ export const BrickScene = ({
   const displayedLayers = displayedBricks === visibleBricks ? visibleLayers : partition(displayedBricks, voyage?.brickIds)
   const brickLighting = useBrickLighting(sunlit ? displayedLayers.terrain : undefined, lightMode === 'projected', softModelShadows)
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
-  if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry, spatialBodies, tour: Boolean(tour) }
+  if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry, spatialBodies, source: detailSource }
   const useSimplifiedInteractionView = lightweightGeometry || refiningPreview || Boolean(tour && scenePreparationBricks)
     || performanceSettings.useSimplifiedView
     && !showHiddenObjects
@@ -3118,7 +3123,7 @@ export const BrickScene = ({
 
   // Both layers use the same selection, fallback and diagnostic render paths.
   // Only the terrain owns the prepared scene; the small vessel batches once.
-  const simplified = ldrawPreparationFailed || useSimplifiedInteractionView
+  const simplified = (ldrawPreparationFailed && !retainDetailedGeometry) || useSimplifiedInteractionView
   const renderLayers = structuralDebug || simplified ? visibleLayers : displayedLayers
   const channel = !structuralDebug && !xrayDebug && renderLayers.vessel.length ? getVoyageChannel(voyage) : undefined
   const renderBrickLayer = (layer: PlacedBrick[], resources?: PreparedLDrawResources, backdrop = false) => {
