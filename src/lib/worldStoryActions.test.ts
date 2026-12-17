@@ -2,7 +2,9 @@ import type { WorldEvent, WorldState } from '../types/world'
 import { stepWorldSimulation } from './worldSimulation'
 import { issueWorldEntityCommand, parseStoredWorldState } from './worldEntity'
 import { describe, expect, it } from 'vitest'
-import { createDefaultWorldScenarios } from '../data/worldScenarios'
+import { createDefaultWorldScenario, createDefaultWorldScenarios } from '../data/worldScenarios'
+import { createJourneyWestScenario } from '../data/worldScenarioJourneyWest'
+import { LEGACY_JOURNEY_WEST_ID, LONG_ROAD_ID } from '../data/worldScenarioIds'
 import { createArthurScenario } from '../data/worldScenarioArthur'
 import { advanceWorldSimulationSteps } from './worldSimulationRuntime'
 import { startWorldScenario } from './worldScenarioImport'
@@ -24,7 +26,9 @@ import { getWorldStoryActions, getWorldStoryEnding, getWorldStoryPendingTimer } 
 
 /** Reusable driver that advances any flagship scenario strictly via getWorldStoryActions & getWorldStoryPendingTimer. */
 const createOneClickStoryDriver = (assetId: string) => {
-  const asset = createDefaultWorldScenarios('zh-CN').find(item => item.id === assetId)!
+  // The original core remains the fixture for deterministic branch walks.
+  const asset = assetId === LEGACY_JOURNEY_WEST_ID
+    ? createJourneyWestScenario('zh-CN') : createDefaultWorldScenario('zh-CN', assetId)!
   const started = startWorldScenario(asset)!
   const structures = started.plan.structures ?? []
   const mainScenarioId = started.world.scenarios[0].id
@@ -59,6 +63,23 @@ const createOneClickStoryDriver = (assetId: string) => {
       const synced = syncAreas(before, current)
       current = synced.world
       if (synced.addedEvents > 0) continue
+      // Advancing the clock alone cannot board a crew or move the galley.
+      // Run the same fixed steps as Play until the last sailor is ashore.
+      if (current.voyage?.phase === 'boarding' || current.voyage?.phase === 'sailing' || current.voyage?.walking) {
+        const paused = current.paused
+        const engine = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false, suspendAutomaticControllers: true }
+        const phases = new Set<string>()
+        current = { ...current, paused: false }
+        for (let tick = 0; tick < 350 && (current.voyage?.walking || current.voyage?.phase !== 'docked'); tick++) {
+          phases.add(current.voyage!.walking ?? current.voyage!.phase)
+          current = advanceWorldSimulationSteps(current, started.plan, 1, engine)
+        }
+        expect([...phases]).toEqual(['boarding', 'sailing', 'landing'])
+        expect(current.voyage?.phase).toBe('docked')
+        expect(current.voyage?.walking).toBeUndefined()
+        current = { ...current, paused }
+        continue
+      }
       const dialogueScenario = current.scenarios.find(sc => sc.graphState?.tokens.some(tok => tok.status === 'dialogue'))
       if (dialogueScenario) {
         current = advanceWorldScenarioDialogue(current, dialogueScenario.id, { plan: started.plan })
@@ -254,7 +275,7 @@ describe('player-facing story actions', () => {
 
   it('resolves scene-specific story dock and nameplate defaults without overriding saved preferences', () => {
     const scenarios = createDefaultWorldScenarios('zh-CN')
-    const jttw = startWorldScenario(scenarios.find(item => item.id === 'scenario-journey-west-flaming-mountain')!)!
+    const jttw = startWorldScenario(scenarios.find(item => item.id === LONG_ROAD_ID)!)!
     const arthur = startWorldScenario(scenarios.find(item => item.id === 'scenario-arthur-holy-grail')!)!
     const odyssey = startWorldScenario(scenarios.find(item => item.id === 'scenario-odyssey-nostos')!)!
     const harryPotter = startWorldScenario(scenarios.find(item => item.id === 'scenario-harry-potter-philosophers-stone')!)!
@@ -978,10 +999,10 @@ describe('player-facing story actions', () => {
       enTitle: string
     }> = [
       // Journey to the West (4 campaign endings)
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 0, outcomeId: 'xy-ending-scattered', zhTitle: '结局 · 师徒离散', enTitle: 'Ending · Fellowship Scattered' },
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 0, outcomeId: 'xy-ending-root-extinguished', zhTitle: '结局 · 断绝火根·师徒圆满', enTitle: 'Ending · Flame Root Extinguished' },
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 0, outcomeId: 'xy-ending-united', zhTitle: '结局 · 师徒齐心过火焰山', enTitle: 'Ending · Across Flaming Mountain Together' },
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 1, outcomeId: 'xy-ending-halted', zhTitle: '结局 · 取经中断', enTitle: 'Ending · Pilgrimage Halted' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 0, outcomeId: 'xy-ending-scattered', zhTitle: '结局 · 师徒离散', enTitle: 'Ending · Fellowship Scattered' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 0, outcomeId: 'xy-ending-root-extinguished', zhTitle: '结局 · 断绝火根·师徒圆满', enTitle: 'Ending · Flame Root Extinguished' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 0, outcomeId: 'xy-ending-united', zhTitle: '结局 · 师徒齐心过火焰山', enTitle: 'Ending · Across Flaming Mountain Together' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 1, outcomeId: 'xy-ending-halted', zhTitle: '结局 · 取经中断', enTitle: 'Ending · Pilgrimage Halted' },
       // King Arthur (7 main endings)
       { assetId: 'scenario-arthur-holy-grail', storylineIndex: 0, outcomeId: 'ar-ending-golden-age', zhTitle: '结局 · 圆桌永固', enTitle: 'Ending · Golden Age of Camelot' },
       { assetId: 'scenario-arthur-holy-grail', storylineIndex: 0, outcomeId: 'ar-ending-galahad-grail', zhTitle: '结局 · 加拉哈德取得圣杯', enTitle: 'Ending · Galahad Achieves the Grail' },
@@ -1002,14 +1023,23 @@ describe('player-facing story actions', () => {
       { assetId: 'scenario-harry-potter-philosophers-stone', storylineIndex: 0, outcomeId: 'hp-ending-solo-victory', zhTitle: '结局 · 正面夺石', enTitle: 'Ending · Solo Victory' },
     ]
 
-    const zhScenarios = createDefaultWorldScenarios('zh-CN')
-    const enScenarios = createDefaultWorldScenarios('en-US')
+    const installed = new Map<string, ReturnType<typeof startWorldScenario>>()
+    const install = (locale: 'zh-CN' | 'en-US', id: string) => {
+      const key = locale + ':' + id
+      let started = installed.get(key)
+      if (!started) {
+        const asset = createDefaultWorldScenario(locale, id)
+        expect(asset).toBeDefined()
+        started = startWorldScenario(asset!)
+        expect(started).toBeDefined()
+        installed.set(key, started)
+      }
+      return started!
+    }
 
     for (const entry of expectedOutcomes) {
-      const zhAsset = zhScenarios.find(item => item.id === entry.assetId)!
-      const enAsset = enScenarios.find(item => item.id === entry.assetId)!
-      const zhStarted = startWorldScenario(zhAsset)!
-      const enStarted = startWorldScenario(enAsset)!
+      const zhStarted = install('zh-CN', entry.assetId)
+      const enStarted = install('en-US', entry.assetId)
 
       const zhLine = { ...zhStarted.world.scenarios[entry.storylineIndex], outcomeId: entry.outcomeId }
       const enLine = { ...enStarted.world.scenarios[entry.storylineIndex], outcomeId: entry.outcomeId }
@@ -1020,7 +1050,7 @@ describe('player-facing story actions', () => {
   })
 
   it('never suggests walking to passive teleport-only enclaves like Little Mount Meru even on legacy saves without stage-status gates', () => {
-    const asset = createDefaultWorldScenarios('zh-CN').find(item => item.id === 'scenario-journey-west-flaming-mountain')!
+    const asset = createJourneyWestScenario('zh-CN')
     const started = startWorldScenario(asset)!
     const structures = started.plan.structures ?? []
 
@@ -1044,7 +1074,7 @@ describe('player-facing story actions', () => {
 
   it('enforces playerControlScope settings (all / player-only / whitelist), persists them, and reports active controlled entities', () => {
     const scenarios = createDefaultWorldScenarios('zh-CN')
-    const jttw = startWorldScenario(scenarios.find(item => item.id === 'scenario-journey-west-flaming-mountain')!)!
+    const jttw = startWorldScenario(scenarios.find(item => item.id === LONG_ROAD_ID)!)!
     const siege = startWorldScenario(scenarios.find(item => item.id === 'scenario-castle-siege')!)!
 
     // Story worlds default to player-only; non-story worlds default to unrestricted (all)

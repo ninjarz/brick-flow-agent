@@ -522,6 +522,26 @@ export const playSpellCastSound = (gainScale = 1) => {
   }
 }
 
+// Brief low wooden knock, without the long rumble or priority of an explosion.
+export const playHeavyContactSound = (gainScale = 1) => {
+  if (gainScale <= .01 || !allowDirectSound('sword', gainScale)) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const pitch = jitterPitch(.05)
+  playNoiseBurst(ctx, .095, .104 * gainScale, 640 * pitch, 'bandpass')
+  const start = ctx.currentTime
+  const tone = ctx.createOscillator()
+  const envelope = ctx.createGain()
+  tone.frequency.setValueAtTime(182 * pitch, start)
+  tone.frequency.exponentialRampToValueAtTime(68 * pitch, start + .115)
+  envelope.gain.setValueAtTime(.128 * gainScale, start)
+  envelope.gain.exponentialRampToValueAtTime(.001, start + .188)
+  tone.connect(envelope)
+  envelope.connect(getMasterOutput(ctx))
+  tone.start(start)
+  tone.stop(start + .19)
+}
+
 /** Soft low-mid sword whoosh for knight. */
 export const playSwordSwingSound = (gainScale = 1) => {
   if (gainScale <= 0.01 || !allowDirectSound('sword', gainScale)) return

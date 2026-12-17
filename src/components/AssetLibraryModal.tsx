@@ -198,7 +198,7 @@ export const AssetLibraryModal = ({
         )}
 
         {assetLibraryKind === 'architecture' && (
-          <ArchitectureWorkshop disabled={isLoadingAsset} onAdd={onLoadFinishedAsset} renovation={renovation} />
+          <ArchitectureWorkshop disabled={isLoadingAsset} onAdd={onLoadFinishedAsset} renovation={renovation} onImportPlan={onImportPlan} />
         )}
 
         {assetLibraryKind === 'models' ? (

@@ -10,6 +10,7 @@ import { getLDrawEdgePoints } from '../src/lib/ldrawEdgePoints'
 import { normalizeLDrawPartNumber } from '../src/lib/ldrawPartNumbers'
 import type { LDrawFixedColorLayer } from '../src/lib/ldrawGeneratedVisual'
 import type { Plugin } from 'vite'
+import { packSceneVisuals } from './sceneVisualPacking'
 import { encodeLDrawBinary, packLDrawBinary } from '../src/lib/ldrawBinaryFormat'
 
 const compress = promisify(gzip)
@@ -106,11 +107,15 @@ export const ldrawBinaryAssetsPlugin = (): Plugin => {
       isBuild = config.command === 'build'
     },
     async buildStart() { await prepareLDrawBinaryAssets(root) },
-    transform(code, id) {
+    enforce: 'pre',
+    async transform(code, id) {
       if (!isBuild) return null
       const normalized = id.split('?')[0].replace(/\\/g, '/')
       if (!normalized.endsWith('/src/lib/ldrawGeneratedVisual.ts')) return null
-      const next = stripLegacyLDrawChunkFallbacks(code)
+      const next = await packSceneVisuals(stripLegacyLDrawChunkFallbacks(code), root, footprints, async (index, raw) => {
+        const ref = this.emitFile({ type: 'asset', name: `chunk-${index}.bin.gz`, source: await compressVisual(raw) })
+        return `import.meta.ROLLUP_FILE_URL_${ref}`
+      })
       return next === code ? null : { code: next, map: null }
     },
   }

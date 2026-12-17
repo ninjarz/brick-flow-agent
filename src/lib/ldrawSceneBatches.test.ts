@@ -3,7 +3,7 @@ import { BoxGeometry, Color, DoubleSide, FrontSide, Matrix3, Matrix4, Mesh, Mesh
 import { brickById } from '../data/basicBricks'
 import { getBrickWorldFrame } from './brickUnits'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
-import { buildLDrawSceneBatches, clearPreparedLDrawScenes, prepareLDrawSceneBatches, createLDrawBatchMesh, updateLDrawBatchMesh, getBrickOrientedBoundsMatrix, getLDrawSceneMatrix, getPositiveLDrawGeometry } from './ldrawSceneBatches'
+import { buildLDrawSceneBatches, partitionLDrawSpatialBodies, clearPreparedLDrawScenes, prepareLDrawSceneBatches, createLDrawBatchMesh, updateLDrawBatchMesh, getBrickOrientedBoundsMatrix, getLDrawSceneMatrix, getPositiveLDrawGeometry } from './ldrawSceneBatches'
 import { createLDrawPrintBatchMesh, mergeLDrawPrintBatches, prepareLDrawPrintBatches } from './ldrawPrintBatches'
 import { makeBrick } from './planUtils'
 
@@ -419,4 +419,117 @@ it('builds tightly fitted oriented bounding boxes for angled bricks instead of w
   expect(colZ.length()).toBeCloseTo(1, 1)
   // And the X axis is rotated by -33.7 deg around Y (not aligned with world X)
   expect(Math.abs(colX.clone().normalize().z)).toBeGreaterThan(0.5)
+})
+
+it('keeps the prepared scene in sync when switching spatial batching on the same plan', async () => {
+  await loadLDrawGeneratedVisual(['3001'])
+  const bricks = Array.from({ length: 1024 }, (_, i) => makeBrick('brick-2x4', 'red', (i % 32) * 4, 0, Math.floor(i / 32) * 2))
+  const options = { excludedIds: new Set<string>(), highlightedIds: new Set<string>(), supportedByBrickId: new Map<string, boolean>(), showEdges: false }
+  const spatial = { ...options, spatialBodies: true }
+  try {
+    const global = await prepareLDrawSceneBatches(bricks, undefined, options)
+    expect(global?.meshBatches).toHaveLength(1)
+    const regional = await prepareLDrawSceneBatches(bricks, undefined, spatial)
+    expect(regional!.meshBatches.length).toBeGreaterThan(1)
+    expect(regional!.meshBatches.length).toBeLessThanOrEqual(8)
+    expect(buildLDrawSceneBatches(bricks, spatial)).toBe(regional)
+    const ids = regional!.meshBatches.flatMap(batch => batch.instances.map(instance => instance.brick.id))
+    expect(ids.sort()).toEqual(bricks.map(brick => brick.id).sort())
+    const restored = await prepareLDrawSceneBatches(bricks, undefined, options)
+    expect(restored?.meshBatches).toHaveLength(1)
+    expect(buildLDrawSceneBatches(bricks, options)).toBe(restored)
+
+    // The same cost in a compact tower should not add overview or shadow calls.
+    const tower = bricks.map((_, i) => makeBrick('brick-2x4', 'red', (i % 8) * 4, Math.floor(i / 64) * 2, (Math.floor(i / 8) % 8) * 2))
+    expect(buildLDrawSceneBatches(tower, spatial).meshBatches).toHaveLength(1)
+  } finally {
+    clearPreparedLDrawScenes()
+  }
+}, 15_000)
+
+it('applies the wide-map split only with room in a bounded overview draw budget', () => {
+  const mould = new BoxGeometry(1, 1, 1, 8, 8, 8)
+  const brick = makeBrick('brick-1x1', 'gray', 0, 0, 0)
+  const heavy = {
+    key: 'dense-road', geometry: mould, print: false, doubleSide: false,
+    instances: Array.from({ length: 6400 }, (_, i) => ({
+      brick: { ...brick, id: 'road:' + i }, matrix: new Matrix4().makeTranslation(Math.floor(i / 400) * 96 + (i % 400) / 400, 0, 0), color: '#555555',
+    })),
+  }
+  const ordinary = partitionLDrawSpatialBodies([heavy], 29_999)
+  // Six split levels would double the directional-light and skyline draws
+  // if only this high-cost mould existed. Keep its eight original batches.
+  expect(ordinary).toHaveLength(8)
+  expect(partitionLDrawSpatialBodies([heavy], 30_000)).toHaveLength(ordinary.length)
+  const singletonGroups = Array.from({ length: 32 }, (_, i) => ({
+    ...heavy, key: 'singleton:' + i, instances: [{ ...heavy.instances[0], brick: { ...brick, id: 'single:' + i } }],
+  }))
+  const groups = [heavy, ...singletonGroups]
+  const usual = partitionLDrawSpatialBodies(groups, 29_999)
+  const wide = partitionLDrawSpatialBodies(groups, 30_000)
+  expect(usual).toHaveLength(40)
+  expect(wide).toHaveLength(48)
+  const ids = (batches: typeof wide) => batches.flatMap(batch => batch.instances.map(instance => instance.brick.id)).sort()
+  expect(ids(wide)).toEqual(ids(usual))
+  expect(wide.every(batch => batch.geometry === mould && batch.cullTail)).toBe(true)
+  mould.dispose()
+})
+
+it('updates only group outlines for a fixed selected brick and restores the base on deselect', async () => {
+  await loadLDrawGeneratedVisual(['3005'])
+  const pieces = Array.from({ length: 800 }, (_, i) => makeBrick('brick-1x1', 'red', i, 0, 0))
+  const options = {
+    selectedId: pieces[0].id, excludedIds: new Set([pieces[2].id]), highlightedIds: new Set<string>(),
+    supportedByBrickId: new Map([[pieces[1].id, false]]), showEdges: true, keepSelectionInBaseBatches: true,
+  }
+  const base = buildLDrawSceneBatches(pieces, options)
+  const group = { ...options, highlightedIds: new Set(pieces.slice(0, 5).map(b => b.id)) }
+  const selected = buildLDrawSceneBatches(pieces, group, base)
+  expect(selected.meshBatches).toBe(base.meshBatches)
+  const outlines = (scene: typeof base) => scene.lineBatches.filter(b => b.key.startsWith('highlight:'))
+  expect(outlines(selected)).toEqual(outlines(buildLDrawSceneBatches(pieces, group)))
+  expect(outlines(selected)).not.toHaveLength(0)
+  expect(buildLDrawSceneBatches(pieces, options, selected).lineBatches).toEqual(base.lineBatches)
+  expect(buildLDrawSceneBatches(pieces, { ...group, showEdges: false }, selected).meshBatches).not.toBe(base.meshBatches)
+})
+
+it('reuses streamed terrain ink, but invalidates batches after real edits', async () => {
+  await loadLDrawGeneratedVisual(['3005'])
+  const pieces = Array.from({ length: 805 }, (_, i) => makeBrick('brick-1x1', 'red', i * 2, 0, 0))
+  const options = {
+    highlightedIds: new Set<string>(), supportedByBrickId: new Map([[pieces[1].id, false]]),
+    excludedIds: new Set<string>(), showEdges: true, keepSelectionInBaseBatches: true,
+    spatialBodies: true, streamInk: true,
+  }
+  const base = buildLDrawSceneBatches(pieces, options)
+  const picking = { ...options, highlightedIds: new Set([pieces[1].id, pieces[2].id]) }
+  const selected = buildLDrawSceneBatches(pieces, picking, base)
+  const reference = buildLDrawSceneBatches(pieces, picking)
+  const byKey = <T extends { key: string }>(items: T[]) => [...items].sort((a, b) => a.key.localeCompare(b.key))
+  expect(base.lineCells?.length).toBeGreaterThan(0)
+  expect(selected.lineCells).toBe(base.lineCells)
+  expect(selected.meshBatches).toBe(base.meshBatches)
+  expect(selected.printBatches).toBe(base.printBatches)
+  expect(byKey(selected.lineBatches)).toEqual(byKey(reference.lineBatches))
+  expect(buildLDrawSceneBatches(pieces, options, selected).lineBatches).toEqual(base.lineBatches)
+
+  const moved = { ...pieces[1], pose: { ...pieces[1].pose, xStud: 33 } }
+  const recolored = { ...pieces[1], color: 'blue' as const }
+  const displayed = { ...picking, displayColorByBrickId: new Map([[pieces[1].id, '#334455']]) }
+  for (const [edited, state] of [
+    [[pieces[0], moved, ...pieces.slice(2)], picking],
+    [[pieces[0], recolored, ...pieces.slice(2)], picking],
+    [[pieces[0], ...pieces.slice(2)], picking],
+    [pieces, displayed],
+  ] satisfies Array<[typeof pieces, typeof picking & { displayColorByBrickId?: Map<string, string> }]>) {
+    const updated = buildLDrawSceneBatches(edited, state, selected)
+    const fresh = buildLDrawSceneBatches(edited, state)
+    const digest = (scene: typeof base) => scene.meshBatches.flatMap(batch => batch.instances.map(
+      item => [item.brick.id, item.color, item.matrix.toArray()],
+    ))
+    expect(updated.meshBatches).not.toBe(base.meshBatches)
+    expect(digest(updated)).toEqual(digest(fresh))
+    expect(byKey(updated.lineBatches).map(line => line.sources.map(source => source.brick.id)))
+      .toEqual(byKey(fresh.lineBatches).map(line => line.sources.map(source => source.brick.id)))
+  }
 })

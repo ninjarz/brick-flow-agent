@@ -4,7 +4,7 @@ import { getWorldProjectileProfile, isWorldProjectileKind } from '../data/worldP
 import { WORLD_PROJECTILE_KINDS, type WorldEntity } from '../types/world'
 import { makeBrick } from './planUtils'
 import { createEmptyWorldState, createWorldEntity, joinWorldParty } from './worldEntity'
-import { getWorldProjectileFlightSeconds, getWorldProjectileVisuals } from './worldProjectiles'
+import { getWorldAttackVisualProfile, getWorldProjectileFlightSeconds, getWorldProjectileVisuals } from './worldProjectiles'
 import { stepWorldSimulation } from './worldSimulation'
 import { parseStoredWorldState } from './worldStateStorage'
 
@@ -474,6 +474,14 @@ describe('All 37 prototypes (HP, Arthur, Odyssey 21 additions) & declarative ski
     }, 8)
     const swordAttack = afterSword.events.find((e) => e.type === 'attack' && e.actorId === 'odc')
     expect(swordAttack?.projectileKind).toBeUndefined()
+    const hero = def('wanderer-hero')
+    expect(getWorldAttackVisualProfile(swordAttack!, hero)?.vfx?.kind).toBe('cleave')
+    expect(getWorldProjectileVisuals([swordAttack!], afterSword.entities, swordAttack!.timeSeconds)).toEqual([])
+    const realShot = afterArrow.events.find(e => e.type === 'attack' && e.actorId === odysseus.id)!
+    expect(getWorldProjectileVisuals([realShot], afterArrow.entities, realShot.timeSeconds)[0]?.kind).toBe('great-arrow')
+    expect(getWorldAttackVisualProfile({ ...swordAttack!, projectileKind: 'great-arrow' }, hero)).toBe(hero.combat)
+    expect(getWorldAttackVisualProfile({ ...swordAttack!, origin: undefined }, hero)).toBe(hero.combat)
+    expect(getWorldAttackVisualProfile({ ...realShot, projectileKind: undefined }, hero)).toBe(hero.combat)
     expect(afterSword.entities.find((e) => e.id === 'close')!.health).toBe(close.maxHealth - 14)
 
     const cyclops = makeUnit('cyclops', 'cyc', 'red', 0, 0, {

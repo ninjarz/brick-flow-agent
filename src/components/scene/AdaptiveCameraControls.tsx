@@ -2,7 +2,9 @@ import { useEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Box3, PerspectiveCamera, Vector2, Vector3 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
+import { getManualCameraFrameTime, type ManualCameraInput } from '../../lib/cameraNavigation'
 import {
+  MIN_CAMERA_ORBIT_DISTANCE,
   computeDepthZoomStep,
   computeScreenSpacePanDelta,
   sampleViewportFocusDepth,
@@ -21,7 +23,7 @@ const isPanGesture = (event: PointerEvent) => (
 
 /**
  * Viewport-scale-adaptive camera zoom & 1:1 screen-space pan controller:
- * - Intercepts wheel zoom to scale smoothly with cursor depth (Zoom-to-Cursor)
+ * - Intercepts wheel zoom at the orbit plane, keeping the cursor point anchored
  *   with frame-rate-independent exponential damping (silky intermediate frames)
  *   and pushes the orbit target forward at close range so users never hit an air wall.
  * - Intercepts right/middle/modified-left pan to move 1:1 with the grabbed surface depth.
@@ -29,15 +31,21 @@ const isPanGesture = (event: PointerEvent) => (
 export const AdaptiveCameraControls = ({
   bounds,
   enabled,
+  maxDistance,
+  manualInput,
 }: {
   bounds: readonly Box3[]
   enabled: boolean
+  maxDistance: number
+  manualInput: ManualCameraInput
 }) => {
   const { camera, controls, gl, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
   const zoomGoalRef = useRef<{ position: Vector3; target: Vector3 } | undefined>(undefined)
   const boundsRef = useRef(bounds)
   boundsRef.current = bounds
+  const maxDistanceRef = useRef(maxDistance)
+  maxDistanceRef.current = maxDistance
 
   useEffect(() => {
     if (!enabled || !orbit || !(camera instanceof PerspectiveCamera)) {
@@ -47,6 +55,7 @@ export const AdaptiveCameraControls = ({
     const canvas = gl.domElement
     const pointerNdc = new Vector2()
     const scratchCam = new PerspectiveCamera()
+    let orbitPointerId: number | undefined
     let panSession: {
       pointerId: number
       lastX: number
@@ -60,6 +69,13 @@ export const AdaptiveCameraControls = ({
       zoomGoalRef.current = undefined
       orbit.dispatchEvent({ type: 'end', target: orbit })
     }
+
+    const translateGoal = (delta: Vector3) => {
+      zoomGoalRef.current?.position.add(delta)
+      zoomGoalRef.current?.target.add(delta)
+    }
+    manualInput.translateWheelGoal = translateGoal
+    const anchorNdc = new Vector2()
 
     const toNdc = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect()
@@ -88,25 +104,49 @@ export const AdaptiveCameraControls = ({
       const wasGliding = Boolean(zoomGoalRef.current)
       // Chain consecutive wheel ticks from the active glide goal so rapid scrolling stays responsive
       const basePos = zoomGoalRef.current ? zoomGoalRef.current.position : camera.position
-      const baseTarget = zoomGoalRef.current ? zoomGoalRef.current.target : orbit.target
+      let baseTarget = zoomGoalRef.current ? zoomGoalRef.current.target : orbit.target
 
       scratchCam.copy(camera)
       scratchCam.position.copy(basePos)
       scratchCam.updateMatrixWorld()
 
-      const next = computeDepthZoomStep(scratchCam, baseTarget, pointerNdc, deltaY, boundsRef.current)
+      // The map centre can be hundreds of studs in front of a distant
+      // landmark. Rebase along the view axis without changing orientation.
+      // Keep a stable pivot for a wheel burst, including its reverse ticks.
+      if (deltaY < 0 && (!wasGliding || anchorNdc.distanceToSquared(pointerNdc) > .0025)) {
+        anchorNdc.copy(pointerNdc)
+        const radius = basePos.distanceTo(baseTarget)
+        const focus = sampleViewportFocusDepth(scratchCam, pointerNdc, boundsRef.current, radius, maxDistanceRef.current)
+        if (focus > radius * 1.1 || focus < radius * .9) {
+          baseTarget = basePos.clone().addScaledVector(scratchCam.getWorldDirection(new Vector3()), Math.max(MIN_CAMERA_ORBIT_DISTANCE, focus))
+        }
+      }
+      const next = computeDepthZoomStep(scratchCam, baseTarget, pointerNdc, deltaY, undefined, maxDistanceRef.current)
       // Limits should not start a new motion cycle or cancel a scripted
       // camera move when this wheel tick has nowhere left to travel.
       if (next.position.distanceToSquared(basePos) < 1e-14 && next.target.distanceToSquared(baseTarget) < 1e-14) return
+      // OrbitControls owns orientation while rotating. Apply the tick now
+      // rather than interpolating toward an obsolete camera direction.
+      if (orbitPointerId !== undefined) {
+        camera.position.copy(next.position)
+        orbit.target.copy(next.target)
+        orbit.update()
+        invalidate()
+        return
+      }
       if (!wasGliding) orbit.dispatchEvent({ type: 'start', target: orbit })
       zoomGoalRef.current = next
       invalidate()
     }
 
     const onPointerDown = (event: PointerEvent) => {
-      // Any manual orbit or pan immediately cancels an active zoom glide so it never fights the pointer
-      cancelZoomGlide()
-      if (!orbit.enabled || !orbit.enablePan || !isPanGesture(event)) return
+      if (!isPanGesture(event)) cancelZoomGlide()
+      if (!orbit.enabled) return
+      if (!orbit.enablePan || !isPanGesture(event)) {
+        // Wheel momentum must not move a pivot underneath a mouse drag.
+        if (event.pointerType !== 'touch' && event.button === 0) orbitPointerId = event.pointerId
+        return
+      }
       const rect = toNdc(event.clientX, event.clientY)
       if (!rect) return
       // Take over pan from OrbitControls so it does not double-pan at orbit.target distance.
@@ -136,6 +176,7 @@ export const AdaptiveCameraControls = ({
       if (!rect.height) return
       event.stopImmediatePropagation()
       const delta = computeScreenSpacePanDelta(camera, dx, dy, rect.height, panSession.depth)
+      translateGoal(delta)
       camera.position.add(delta)
       orbit.target.add(delta)
       orbit.update()
@@ -157,10 +198,12 @@ export const AdaptiveCameraControls = ({
       if (wasStarted) orbit.dispatchEvent({ type: 'end', target: orbit })
     }
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (/^Key[WASD]$/.test(event.code)) cancelZoomGlide()
+    const onPointerEnd = (event: PointerEvent) => {
+      if (event.pointerId === orbitPointerId) orbitPointerId = undefined
+      endPan(event)
     }
     const onBlur = () => {
+      orbitPointerId = undefined
       cancelZoomGlide()
       endPan()
     }
@@ -170,26 +213,27 @@ export const AdaptiveCameraControls = ({
 
     canvas.addEventListener('wheel', onWheel, { capture: true, passive: false })
     canvas.addEventListener('pointerdown', onPointerDown, true)
+    canvas.addEventListener('lostpointercapture', onPointerEnd)
     window.addEventListener('pointermove', onPointerMove, true)
-    window.addEventListener('pointerup', endPan, true)
-    window.addEventListener('pointercancel', endPan, true)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerup', onPointerEnd, true)
+    window.addEventListener('pointercancel', onPointerEnd, true)
     window.addEventListener('blur', onBlur)
     canvas.addEventListener('contextmenu', onContextMenu)
 
     return () => {
+      if (manualInput.translateWheelGoal === translateGoal) delete manualInput.translateWheelGoal
       cancelZoomGlide()
       endPan()
       canvas.removeEventListener('wheel', onWheel, true)
       canvas.removeEventListener('pointerdown', onPointerDown, true)
+      canvas.removeEventListener('lostpointercapture', onPointerEnd)
       window.removeEventListener('pointermove', onPointerMove, true)
-      window.removeEventListener('pointerup', endPan, true)
-      window.removeEventListener('pointercancel', endPan, true)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerup', onPointerEnd, true)
+      window.removeEventListener('pointercancel', onPointerEnd, true)
       window.removeEventListener('blur', onBlur)
       canvas.removeEventListener('contextmenu', onContextMenu)
     }
-  }, [camera, enabled, gl, invalidate, orbit])
+  }, [camera, enabled, gl, invalidate, manualInput, orbit])
 
   useFrame((_state, delta) => {
     const goal = zoomGoalRef.current
@@ -197,7 +241,7 @@ export const AdaptiveCameraControls = ({
       zoomGoalRef.current = undefined
       return
     }
-    const dt = Math.min(delta, 0.05)
+    const dt = getManualCameraFrameTime(delta)
     const alpha = 1 - Math.exp(-dt * ZOOM_DAMPING_RATE)
     camera.position.lerp(goal.position, alpha)
     orbit.target.lerp(goal.target, alpha)

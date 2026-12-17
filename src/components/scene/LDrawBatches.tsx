@@ -1,10 +1,12 @@
+import { LDrawInkBudget, type LDrawResidentInk, type LDrawLineCell } from '../../lib/ldrawLineCells'
 import { useContext, useMemo, useEffect, useLayoutEffect } from 'react'
-import { useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { Color } from 'three'
 import { LineMaterial, LineSegments2, LineSegmentsGeometry } from 'three-stdlib'
 import { createLDrawBatchMesh, type LDrawMeshBatch, type LDrawLineBatch } from '../../lib/ldrawSceneBatches'
 import { createLDrawPrintBatchMesh, type LDrawPrintBatch } from '../../lib/ldrawPrintBatches'
 import { attachCameraPeekToLineMaterial } from '../../lib/cameraPeekShader'
+import { limitLDrawLineDrawRange } from '../../lib/ldrawLineDrawRange'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { useBrickInteractionHandlers } from './useBrickInteractionHandlers'
 import { BrickLighting, useLitBrickBatch } from './useBrickLighting'
@@ -101,7 +103,9 @@ export const LDrawPrints = ({ batch, mesh, selectedId, highlightedIdSet, placeme
   return <primitive object={mesh} {...handlers} />
 }
 
-export const LDrawBatchLines = ({ batch, geometry }: { batch: LDrawLineBatch; geometry: LineSegmentsGeometry }) => {
+export const LDrawBatchLines = ({ batch, geometry, compactDistantInk = false }: {
+  batch: LDrawLineBatch; geometry: LineSegmentsGeometry; compactDistantInk?: boolean
+}) => {
   const size = useThree(state => state.size)
   const modelInk = useContext(BrickLighting)?.softModelShadows && batch.key.startsWith('body:')
   const line = useMemo(() => {
@@ -120,10 +124,43 @@ export const LDrawBatchLines = ({ batch, geometry }: { batch: LDrawLineBatch; ge
       object.matrixAutoUpdate = false
       object.matrixWorldNeedsUpdate = true
     }
+    if (batch.key.startsWith('body:') && !batch.rigid && !batch.transform) {
+      limitLDrawLineDrawRange(object, compactDistantInk)
+    }
     object.raycast = () => undefined
     return object
-  }, [batch, geometry, modelInk])
+  }, [batch, compactDistantInk, geometry, modelInk])
   useLayoutEffect(() => { line.material.resolution.set(size.width, size.height) }, [line, size.width, size.height])
   useEffect(() => () => { line.material.dispose() }, [line])
   return <primitive object={line} />
+}
+
+export const LDrawCellLines = ({ cells, resources, simplifyDistantInk = false }: {
+  simplifyDistantInk?: boolean
+  cells: LDrawLineCell[]
+  resources: Map<LDrawLineCell, LDrawResidentInk>
+}) => {
+  const size = useThree(state => state.size)
+  const invalidate = useThree(state => state.invalidate)
+  const modelInk = useContext(BrickLighting)?.softModelShadows
+  const capabilities = useThree(state => state.gl.capabilities)
+  const budget = useMemo(() => new LDrawInkBudget(invalidate), [invalidate])
+  useFrame(() => budget.beginFrame())
+  useLayoutEffect(() => {
+    for (const cell of cells) {
+      const ink = resources.get(cell)!
+      ink.enableIndexedInk(capabilities)
+      ink.budget = budget
+      ink.simplifyDistantInk = simplifyDistantInk
+      ink.setResidencyViewport(size.width, size.height)
+      const { material } = ink
+      material.resolution.set(size.width, size.height)
+      material.color.set(modelInk ? 0x404b58 : cell.group.color)
+      if (material.toneMapped !== !modelInk) {
+        material.toneMapped = !modelInk
+        material.needsUpdate = true
+      }
+    }
+  }, [cells, resources, capabilities, budget, size.width, size.height, modelInk, simplifyDistantInk])
+  return <>{cells.map(cell => <primitive key={cell.key} object={resources.get(cell)!} />)}</>
 }

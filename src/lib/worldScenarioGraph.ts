@@ -23,6 +23,8 @@ import type {
   WorldScenarioTrigger,
   WorldState,
 } from '../types/world'
+import { makeScenarioDialogueStoryId } from './worldScenarioDialogueId'
+import type { ScenarioEffect } from './worldScenarioExtensions'
 
 export type WorldScenarioPendingAiView = {
   stageId: string
@@ -54,8 +56,6 @@ export type WorldScenarioAiNodeView = {
     dialogue?: WorldScenarioDialogueLine[]
   }>
 }
-import type { ScenarioEffect } from './worldScenarioExtensions'
-import { makeScenarioDialogueStoryId } from './worldNarrativeFeed'
 
 export const maxGraphTransitionsPerStep = 64
 

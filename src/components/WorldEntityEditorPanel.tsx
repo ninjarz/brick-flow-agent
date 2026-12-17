@@ -1,4 +1,4 @@
-import { Bot, CircleStop, Gamepad2, Send, Sparkles, Trash2, X } from 'lucide-react'
+import { Bot, CircleStop, Eye, Gamepad2, Send, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { worldCharacterSparkPresets } from '../data/worldCharacterSparkPresets'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -18,11 +18,12 @@ type WorldEntityEditorPanelProps = {
   onUpdate: (entity: WorldEntity) => void
   onIssueCommand: (entityId: string, command: WorldEntityCommand) => boolean
   onEnterThirdPerson?: (entityId: string) => void
+  onWatchFirstPerson?: (entityId: string) => void
   onDelete: (id: string) => void
   onClose: () => void
 }
 
-export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', canControlEntity = true, canIssueOrders, onUpdate, onIssueCommand, onEnterThirdPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
+export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', canControlEntity = true, canIssueOrders, onUpdate, onIssueCommand, onEnterThirdPerson, onWatchFirstPerson, onDelete, onClose }: WorldEntityEditorPanelProps) => {
   const { t, locale } = useI18n()
   const [draftName, setDraftName] = useState(entity?.name ?? '')
   const [commandType, setCommandType] = useState<'wander' | 'move' | 'advance' | 'attack' | 'revive' | 'guard' | 'follow' | 'interact'>('move')
@@ -110,20 +111,27 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', 
         {!isPlay && <small>{t('worldEntity.id', { id: entity.id })}</small>}
       </div>
       {isPlay && onEnterThirdPerson && entity.health > 0 && (
-        <button
-          type="button"
-          className="third-person-launch-button"
-          disabled={!canControlEntity}
-          title={!canControlEntity
-            ? (locale === 'zh-CN' ? '当前世界设置限制了可操控角色，可在「世界酒馆 → 世界设置」中调整' : 'Current world settings restrict controlling this character (adjust in Tavern → World Settings)')
-            : undefined}
-          onClick={() => onEnterThirdPerson(entity.id)}
-        >
-          <Gamepad2 size={16} />
-          <span>{canControlEntity
-            ? t('worldEntity.enterThirdPerson')
-            : (locale === 'zh-CN' ? '当前设置不可操控此角色' : 'Control restricted by world settings')}</span>
-        </button>
+        <div className="first-person-launch" role="group" aria-label={locale === 'zh-CN' ? '第一人称' : 'First person'}>
+          <button
+            type="button"
+            className="third-person-launch-button"
+            disabled={!canControlEntity}
+            aria-label={t('worldEntity.enterThirdPerson')}
+            title={canControlEntity ? t('worldEntity.enterThirdPerson') : (locale === 'zh-CN' ? '当前场景不允许操控此角色' : 'Control restricted by scene settings')}
+            onClick={() => onEnterThirdPerson(entity.id)}
+          >
+            <Gamepad2 size={16} />
+            {locale === 'zh-CN' ? '第一人称操控' : 'Control'}
+          </button>
+          {onWatchFirstPerson && (
+            <button type="button" className="first-person-watch-button"
+              title={locale === 'zh-CN' ? '跟随角色视野，拖动环顾，点击剧情选项' : 'Follow this character. Drag to look around and click story choices.'}
+              onClick={() => onWatchFirstPerson(entity.id)}>
+              <Eye size={16} />
+              {locale === 'zh-CN' ? '第一人称观看' : 'Watch in 1st person'}
+            </button>
+          )}
+        </div>
       )}
       {!isPlay && (
         <div className="field-grid">

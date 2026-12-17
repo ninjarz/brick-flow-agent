@@ -1,13 +1,15 @@
 import { expect, test } from '@playwright/test'
 
-test('frames first-person weapons and only animates attacks that deal damage', async ({ browser, baseURL, page }, testInfo) => {
+test('frames first-person weapons and only animates attacks that deal damage', async ({ baseURL, page }, testInfo) => {
+  // Five rendered roles plus a full spectator/first-person round trip.
+  test.setTimeout(90_000)
   const shaderErrors: string[] = []
   page.on('console', message => {
     if (message.type() === 'error' && /WebGLProgram|Shader Error/.test(message.text())) shaderErrors.push(message.text())
   })
-  const fixture = await browser.newPage()
-  await fixture.goto(new URL('?preset=robot', baseURL).href)
-  const draft = await fixture.evaluate(async (root) => {
+  await page.route('**/first-person-fixture', route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }))
+  await page.goto('./first-person-fixture')
+  const draft = await page.evaluate(async (root) => {
     const { createEmptyWorldState, createWorldEntity } = await import(root + 'src/lib/worldEntity.ts')
     const { worldEntityDefinitionById } = await import(root + 'src/data/worldEntityDefinitions.ts')
     const { makeBrick } = await import(root + 'src/lib/planUtils.ts')
@@ -38,9 +40,9 @@ test('frames first-person weapons and only animates attacks that deal damage', a
     }
     return { plan, world, prompt: '' }
   }, baseURL)
-  await fixture.close()
   await page.addInitScript(initial => {
     localStorage.setItem('brick-flow-agent:locale:v1', 'zh-CN')
+    performance.setResourceTimingBufferSize(4096)
     Reflect.set(window, 'handsPlayed', 0)
     window.addEventListener('brick-flow-fp-hand-action', () => {
       Reflect.set(window, 'handsPlayed', Reflect.get(window, 'handsPlayed') + 1)
@@ -84,13 +86,17 @@ test('frames first-person weapons and only animates attacks that deal damage', a
     }
   })
   await expect.poll(async () => (await framing())?.fov).toBe(42)
+  // First-person entry lives in Play. Pause at the opening pose so only the
+  // controller under test can act, not autonomous units between clicks.
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
+  await page.getByRole('button', { name: '暂停世界', exact: true }).click()
   await page.getByRole('button', { name: '单位名册', exact: true }).click()
   await page.getByRole('button', { name: /蓝方试跑/ }).click()
   const viewBeforeControl = await spectatorView(true)
   await page.getByRole('button', { name: /进入第一人称操控/ }).click()
   const exit = page.getByRole('button', { name: '退出操控 (Esc)', exact: true })
   await expect(exit).toBeVisible()
-  await expect.poll(async () => (await framing())?.fov).toBe(70)
+  await expect.poll(async () => (await framing())?.fov).toBe(76)
   const combatView = await framing()
   expect(Math.abs(combatView!.head)).toBeLessThan(1)
   expect(Math.abs(combatView!.weapon)).toBeLessThan(1)
@@ -154,7 +160,30 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   await page.getByRole('button', { name: /蓝方试跑/ }).click()
   const editor = page.locator('.world-entity-editor')
   await expect(editor).toContainText('当前：守卫')
-  await expect(editor.getByRole('combobox', { name: '控制方式', exact: true })).toHaveValue('rule')
+  await expect(editor.locator('.world-entity-stats')).toContainText('规则自动控制')
+
+  // Free look must rotate only the camera: this NPC stays on its guard order.
+  await editor.getByRole('button', { name: '第一人称观看' }).click()
+  await expect.poll(async () => (await framing())?.fov).toBe(76)
+  const observed = await spectatorView()
+  const canvas = (await page.locator('.viewer canvas').boundingBox())!
+  const x = canvas.x + canvas.width / 2
+  const y = canvas.y + canvas.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 80, y - 25, { steps: 4 })
+  await page.mouse.up()
+  const looked = await spectatorView()
+  expect(looked.position).toEqual(observed.position)
+  expect(looked.rotation).not.toEqual(observed.rotation)
+  expect(await page.evaluate(() => !!document.pointerLockElement)).toBe(false)
+  expect(await equipment()).toBeUndefined()
+  expect(await swingCount()).toBe(2)
+  await page.keyboard.press('Escape')
+  await expect.poll(spectatorView).toEqual(viewBeforeControl)
+  await page.getByRole('button', { name: /蓝方试跑/ }).click()
+  await expect(editor).toContainText('当前：守卫')
+  await expect(editor.locator('.world-entity-stats')).toContainText('规则自动控制')
   await page.getByRole('button', { name: /蓝方弓手/ }).click()
   await expect.poll(selectedRange).toEqual({ min: null, max: 16 })
   await page.getByRole('button', { name: /进入第一人称操控/ }).click()
@@ -178,7 +207,7 @@ test('frames first-person weapons and only animates attacks that deal damage', a
     if (role === 'priest') {
       await roster.getByRole('button', { name: /蓝方弓手/ }).click()
       await expect(editor).toContainText('当前：守卫')
-      await expect(editor.getByRole('combobox', { name: '控制方式', exact: true })).toHaveValue('rule')
+      await expect(editor.locator('.world-entity-stats')).toContainText('规则自动控制')
     }
     await roster.getByRole('button', { name: new RegExp(role) }).click()
     if (role === 'mage') await expect.poll(selectedRange).toEqual({ min: null, max: 12 })

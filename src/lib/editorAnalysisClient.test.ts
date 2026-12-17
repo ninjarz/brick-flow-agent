@@ -125,13 +125,50 @@ describe('shared editor analysis requests',()=>{
     await flush()
     const worker = FakeWorker.instances[0]
     expect(worker.messages).toHaveLength(1)
+    expect(worker.messages[0].drop?.source).toEqual(source)
     worker.reply({ requestId: worker.messages[0].requestId, type: 'result', result: { supported: new Map(), dropBricks: source } })
     expect(await first).toEqual(source)
     await flush()
     expect(worker.messages).toHaveLength(2)
-    expect(worker.messages[1].drop?.point).toEqual({ x: 1, z: 0, surfaceY: 2.4 })
+    expect(worker.messages[1].drop).toEqual({
+      version: worker.messages[0].drop?.version, anchorId: source[0].id, point: { x: 1, z: 0, surfaceY: 2.4 },
+    })
     worker.reply({ requestId: worker.messages[1].requestId, type: 'result', result: { supported: new Map(), dropBricks: source } })
     expect(await latest).toEqual(source)
+  })
+
+  it('resends drop sources when the pose changes, a revision is evicted, or the worker restarts', async () => {
+    const { getEditorDrop } = await import('./editorAnalysisClient')
+    const a = bricks(), b = bricks(), c = bricks()
+    const source = a.slice(0, 2)
+    const rotated = source.map(part => ({ ...part, pose: { ...part.pose, rotationQuarterTurns: 1 as const } }))
+    const drop = async (plan: PlacedBrick[], parts: PlacedBrick[], x: number) => {
+      const pending = getEditorDrop(plan, parts, parts[0].id, { x, z: 0 })
+      await flush()
+      const worker = FakeWorker.instances.at(-1)!
+      const message = worker.messages.at(-1)!
+      worker.reply({ requestId: message.requestId, type: 'result', result: { supported: new Map(), dropBricks: parts } })
+      expect(await pending).toEqual(parts)
+      return message
+    }
+    const first = await drop(a, source, 1)
+    const rotate = await drop(a, rotated, 2)
+    const move = await drop(a, rotated, 3)
+    expect(first.drop?.source).toEqual(source)
+    expect(rotate.drop?.version).not.toBe(first.drop?.version)
+    expect(rotate.drop?.source).toEqual(rotated)
+    expect(move.drop?.source).toBeUndefined()
+    await drop(b, source, 4)
+    await drop(c, source, 5)
+    const evicted = await drop(a, rotated, 6)
+    expect(evicted.revision).toBe(first.revision)
+    expect(evicted.bricks).toEqual(a)
+    expect(evicted.drop?.source).toEqual(rotated)
+    FakeWorker.instances[0].onerror?.()
+    const restarted = await drop(a, rotated, 7)
+    expect(FakeWorker.instances).toHaveLength(2)
+    expect(restarted.bricks).toEqual(a)
+    expect(restarted.drop?.source).toEqual(rotated)
   })
 
   it('resends an evicted snapshot before reusing its revision', async () => {
@@ -234,4 +271,15 @@ it('releases idle worker caches while allowing requested exports and transforms 
   expect(replacement.messages[0].bricks).toHaveLength(parts.length)
   replacement.reply({ requestId: replacement.messages[0].requestId, type: 'result', result: { supported: new Map(), transformedBricks: parts.slice(0, 2) } })
   await retry
+})
+
+it('routes small LEGO groups in large scenes to the drop worker only', async () => {
+  const { canBackgroundDrop } = await import('./editorAnalysisClient')
+  const group = bricks().slice(0, 248).map(b => ({ ...b, brickId: 'brick-2x2' }))
+  expect(canBackgroundDrop(group, 35334)).toBe(true)
+  expect(canBackgroundDrop(group, 799)).toBe(false)
+  expect(canBackgroundDrop(group.slice(0, 1), 35334)).toBe(false)
+  expect(canBackgroundDrop(bricks(), 35334)).toBe(false)
+  vi.stubGlobal('Worker', undefined)
+  expect(canBackgroundDrop(group, 35334)).toBe(false)
 })

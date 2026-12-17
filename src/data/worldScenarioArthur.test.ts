@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { sampleTeleportPath } from '../lib/teleportAnimation'
 import { brickById } from './basicBricks'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
@@ -544,6 +545,25 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
     }
   })
 
+  it('directs each relocation without magic trails on marches or hidden staging', () => {
+    for (const locale of ['zh-CN', 'en-US'] as const) {
+      const asset = createArthurScenario(locale)
+      const moves = [asset.scenario!, ...(asset.additionalScenarios ?? [])]
+        .flatMap(scenarioAuthoredActions).filter(action => action.type === 'teleport')
+      expect(moves).toHaveLength(16)
+      expect(moves.filter(action => !action.animation).map(action => action.entityId).sort())
+        .toEqual([E.galahad, E.greenKnight, E.greenKnight, E.ladyLake].sort())
+      expect(moves.filter(action => action.animation?.path === 'arc').map(action => action.entityId)).toEqual([E.arthur])
+      expect(moves.filter(action => action.focusCamera).map(action => action.entityId)).toEqual(Array(3).fill(E.arthur))
+      for (const move of moves.filter(action => action.entityId === E.mordred)) {
+        expect(move.animation).toMatchObject({ path: 'instant', departureEffects: ['fade'], arrivalEffects: ['fade'] })
+      }
+      for (const move of moves.filter(action => action.target.kind === 'entity')) {
+        expect(move).toMatchObject({ entityId: E.ladyLake, animation: { path: 'instant', departureEffects: ['mist', 'fade'] } })
+      }
+    }
+  })
+
   it('reaches all 4 Grail endings with Plan A narrow halt (halts ar-side-mordred only)', () => {
     const { asset, world: initial } = makePlayableArthurWorld()
     const plan = asset.plan
@@ -615,6 +635,17 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
       let w = advanceStory(run.world, plan, run.tick(), ev('c6-m10', run.tick(), 'area-enter', E.arthur, 'ar-area-grail-altar'))
       w = advanceStory(w, plan, w.elapsedSeconds + 2, ev('c6-down', w.elapsedSeconds + 2, 'downed', E.mordred, E.arthur))
       expect(w.scenarios.find((s) => s.id === 'ar-main-grail')?.outcomeId).toBe('ar-ending-camlann-avalon')
+      expect(w.teleportCue).toMatchObject({ entityId: E.arthur, animation: { path: 'arc', travelEffects: ['mist'] } })
+      // Validate the rendered crossing, not just the logical destination.
+      const cue = w.teleportCue!
+      // Ignore the low shore plates forming the landing surface.
+      const bounds = plan.bricks.map(brick => getBrickBounds(brick)!).filter(b => b.maxY > 0.6 + EPS)
+      for (let frame = 1; frame < 60; frame++) {
+        const p = sampleTeleportPath(cue.from, cue.to, cue.animation!, frame / 60)
+        const blocker = bounds.find(b => b.minX < p.x + 0.8 && b.maxX > p.x - 0.8 &&
+          b.minZ < p.z + 0.8 && b.maxZ > p.z - 0.8 && b.maxY > p.y + EPS && b.minY < p.y + 5)
+        expect(blocker, JSON.stringify(p)).toBeUndefined()
+      }
       // Because of suppressAreaEvents + haltCampaign, s5-1 must NOT have fired!
       expect(w.narrative.cluesByEntityId[E.arthur]?.some((c) => c.id === 'ar-clue-excalibur')).toBeFalsy()
       expect(w.scenarios.find((s) => s.id === 'ar-side-excalibur')?.haltedAtSeconds).toBeDefined()
@@ -647,6 +678,8 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
     w = advanceStory(w, plan, tick(10), ev('a-down-1', tick(10), 'downed', E.wraith1, E.arthur))
     w = advanceStory(w, plan, tick(3))
     expect(w.scenarios.find((s) => s.id === 'ar-side-avalon')?.graphState?.nodeRunCounts['ar-s6-1']).toBe(1)
+    expect(w.teleportCue).toMatchObject({ entityId: E.arthur, animation: { path: 'instant', arrivalEffects: ['mist', 'fade', 'spark'] } })
+    expect(w.entities.find((e) => e.id === E.ladyLake)?.transform).toMatchObject({ x: -36, z: 18 })
     expect(w.entities.find((e) => e.id === E.arthur)?.health).toBe(Math.round(w.entities.find((e) => e.id === E.arthur)!.maxHealth * 0.6))
 
     // Downing inside 60s cooldown is ignored

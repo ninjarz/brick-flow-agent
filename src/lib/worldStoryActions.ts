@@ -1,3 +1,4 @@
+import { getJourneyWestTrailGuideAction } from '../data/journeyWestTrailGuide'
 import type { BrickStructure } from '../types/bricks'
 import type { WorldEntity, WorldEntityCommand, WorldScenarioArea, WorldScenarioCondition, WorldScenarioRuntime, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
 import { campaignHaltReason } from './worldScenarioExtensions'
@@ -304,6 +305,11 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       }
     }
   }
+  // A local trail hint never displaces an authored story choice.
+  if (actions.length < 6) {
+    const guide = getJourneyWestTrailGuideAction(world, playerActor, actions)
+    if (guide) actions.push(guide)
+  }
   return actions.slice(0, 6)
 }
 
@@ -322,7 +328,7 @@ export const getWorldStoryPendingTimer = (
       if (node?.kind !== 'wait') continue
       for (const item of node.cases) {
         for (const cand of [item.trigger, ...(item.trigger.alternatives ?? [])]) {
-          if (cand.eventType !== 'stage-timer') continue
+          if (cand.eventType !== 'stage-timer' || (!cand.delaySeconds && cand.readyWhen)) continue
           if (cand.conditions && !evaluateWorldScenarioConditions(world, cand.conditions, { activatedAtSeconds: token.activatedAtSeconds })) continue
           const remainingSeconds = Math.max(0, Math.ceil((token.activatedAtSeconds + (cand.delaySeconds ?? 0)) - world.elapsedSeconds))
           const candidateTimer: WorldStoryPendingTimer = {

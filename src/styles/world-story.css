@@ -22,6 +22,42 @@
   backdrop-filter: blur(14px);
 }
 
+.world-story-dock[data-first-person]:not([data-moved]) {
+  left: 12px;
+  transform: none;
+}
+
+/* Keep the dock within the existing toolbar / roster / HUD safe area,
+   even when its grid track changes without a window resize. */
+.world-story-dock[data-moved] {
+  --story-edge: calc(var(--story-width) / 2 + 8px);
+  left: clamp(var(--story-edge), var(--story-center), calc(100% - var(--story-edge)));
+  bottom: clamp(4px, var(--story-bottom), calc(var(--viewer-story-max-height, 100%) - var(--story-height) + 8px));
+}
+
+.world-story-dock .world-story-move-handle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  min-height: 28px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.world-story-dock .world-story-move-handle:hover,
+.world-story-dock .world-story-move-handle:focus-visible { background: #ead8b7; }
+.world-story-dock .world-story-move-handle:active { cursor: grabbing; }
+
 .world-story-dock.resizing {
   user-select: none;
 }
@@ -123,7 +159,7 @@
   font-weight: 700;
 }
 
-.world-story-dock > header > div > strong,
+.world-story-move-handle > strong,
 .world-story-dock > header > span,
 .world-story-dock > header svg { flex: none; }
 .world-story-dock > header > div > small,
@@ -266,7 +302,7 @@
 }
 
 @container story-dock (max-width: 355px) {
-  .world-story-dock > header > div > strong,
+  .world-story-move-handle > strong,
   .world-story-dock > header > div > small { display: none; }
 }
 
@@ -634,6 +670,31 @@
 .scenario-playtest-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scenario-playtest-bar button { min-height: 28px; padding-inline: 9px; border-color: #ddd6fe; background: #fff; color: #5b21b6; white-space: nowrap; }
 .scenario-playtest-bar button:hover { background: #ede9fe; }
+
+.renovation-playtest-bar {
+  flex-wrap: wrap;
+  padding-block: 6px;
+  border-color: #b9cdc4;
+  background: #f0f7f2;
+  color: #274d40;
+}
+.renovation-playtest-bar span {
+  flex: 1 1 13rem;
+  overflow: visible;
+  white-space: normal;
+}
+.renovation-playtest-bar > [role="alert"] { flex-basis: 100%; color: #943a25; }
+.renovation-playtest-bar button { border-color: #b9cdc4; color: #274d40; }
+.renovation-playtest-bar button:hover { background: #e1efe6; }
+.renovation-playtest-bar details[open] { order: 1; flex-basis: 100%; }
+.renovation-playtest-bar summary { cursor: pointer; }
+.renovation-playtest-bar ol {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 26px;
+  row-gap: 4px;
+  padding-inline-start: 20px;
+}
 
 .world-story-entry-replay {
   display: inline-grid;
@@ -1013,6 +1074,30 @@
   display: grid;
   place-items: center;
 }
+
+.world-story-dock[data-watch-compact] .world-story-director {
+  grid-template-rows: minmax(44px, 1fr);
+  gap: 4px;
+  padding: 5px 7px;
+}
+
+.world-story-dock[data-watch-compact] .world-story-feed {
+  min-height: 44px;
+  padding: 3px 10px;
+}
+
+.world-story-dock[data-watch-compact] .world-story-actions {
+  min-height: 38px;
+  padding: 4px 7px;
+  gap: 4px;
+}
+
+.world-story-dock[data-watch-compact] :is(.world-story-actions, .world-story-composer) > button {
+  min-height: 30px;
+  padding-block: 4px;
+}
+
+.world-story-dock[data-watch-compact] .world-story-config-hint { padding: 4px; }
 
 .world-story-tools {
   display: grid;
@@ -1539,4 +1624,19 @@
   height: 9px;
   border-radius: 50%;
   background: #2563eb;
+}
+
+.world-voyage-status {
+  flex-wrap: wrap;
+  border-color: #bfced8;
+  background: #eff6fa;
+  color: #27475a;
+}
+.world-voyage-status svg { flex: none; }
+.world-voyage-status strong { flex: 1 1 180px; overflow-wrap: anywhere; }
+.world-voyage-status progress {
+  flex: 1 1 80px;
+  max-width: 200px;
+  height: 8px;
+  accent-color: #356989;
 }

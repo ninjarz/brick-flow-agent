@@ -19,6 +19,8 @@ import type { GraphTextContext } from '../lib/worldScenarioGraphText'
 import { ScenarioAreasEditor, type ScenarioAuthoringContext } from './WorldScenarioAuthoringControls'
 
 type Props = {
+  playMode?: boolean
+  passengerIds?: string[]
   scenarios: WorldScenarioRuntime[]
   entities: WorldEntity[]
   structures: BrickStructure[]
@@ -46,6 +48,8 @@ type Props = {
  * inside one shared node-graph canvas, with cross-storyline dependency visualization.
  */
 export const WorldScenarioEditor = ({
+  playMode,
+  passengerIds,
   scenarios,
   entities,
   structures,
@@ -131,13 +135,14 @@ export const WorldScenarioEditor = ({
   }
 
   const authoringContext: ScenarioAuthoringContext = useMemo(() => ({
+    passengerIds,
     entities,
     structures,
     bricks,
     areas: scenarios.flatMap((item) => item.areas ?? []),
     scenarios,
     zh,
-  }), [bricks, entities, scenarios, structures, zh])
+  }), [bricks, entities, passengerIds, scenarios, structures, zh])
   const hiddenTargetKeys = new Set(hiddenTargets.map((target) => `${target.kind}:${target.id}`))
 
   const issuesByScenarioId = useMemo(() => {
@@ -173,6 +178,7 @@ export const WorldScenarioEditor = ({
     <div className={`scenario-editor scenario-editor-studio${inspectorOpen && scenario ? '' : ' inspector-collapsed'}`}>
       <div className="scenario-studio-canvas">
         <WorldScenarioGraphEditor
+          playMode={playMode}
           scenarios={scenarios}
           selectedScenarioId={scenario?.id ?? ''}
           selectedNodeId={selectedNodeId}

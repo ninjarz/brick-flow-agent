@@ -1,11 +1,12 @@
 import type { WorldDirectorCheckpoint, WorldDirectorEntry, WorldDirectorTurn, WorldState } from '../types/world'
+import { withoutPresentationCues } from './workspaceSerialization'
 
 const clone = <T,>(value: T): T => structuredClone(value)
 
 export const createWorldDirectorCheckpoint = (world: WorldState): WorldDirectorCheckpoint => {
   const { directorTurns, ...narrative } = world.narrative
   return clone({
-    ...world,
+    ...withoutPresentationCues(world),
     narrative,
     directorTurnIds: directorTurns.map((turn) => turn.id),
   })

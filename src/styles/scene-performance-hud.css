@@ -1,0 +1,29 @@
+.scene-toolbar-row > .scene-performance-hud {
+  display: grid;
+  flex: none;
+  grid-template-columns: max-content max-content;
+  justify-content: space-between;
+  gap: 1px 6px;
+  width: max-content;
+  min-width: 166px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: 10px;
+  color: #e3edf6;
+  background: #15283bef;
+  font: 11px/15px ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  white-space: nowrap;
+}
+.scene-performance-hud strong { color: #83f0cf; }
+.scene-performance-hud span:nth-child(even) { text-align: right; }
+.scene-performance-hud .scene-performance-lod { grid-column: 1 / -1; text-align: left; }
+@container scene (width < 380px) {
+  .scene-toolbar-row > .scene-performance-hud {
+    min-width: 138px;
+    font-size: 10px;
+    padding-inline: 5px;
+    column-gap: 3px;
+  }
+}

@@ -1,4 +1,4 @@
-import { createElement } from 'react'
+import { cloneElement, createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -297,7 +297,7 @@ describe('node graph authoring (G4)', () => {
 
   it('renders the canvas and an inspector for every node kind', () => {
     const { flow } = buildConfrontation()
-    const guardians = buildGuardians().flow
+    const guardians = { ...buildGuardians().flow, id: 'guardian-secondary' }
     const entities = world(flow, ['roland', 'envoy', 'tang']).entities
     const graph: WorldScenarioGraph = {
       nodes: [...flow.graph!.nodes, ...graphNodeKinds.filter((kind) => kind !== 'start').map((kind, index) => createGraphNode(kind, flow.graph!, defaults, { x: 900, y: 40 + index * 80 }))
@@ -306,7 +306,7 @@ describe('node graph authoring (G4)', () => {
     }
     const state = step(step(world({ ...flow, graph }, ['roland', 'envoy']), 0), 1, { id: 'talk', timeSeconds: 1, type: 'interaction', actorId: 'roland', targetId: 'envoy' })
     const running = state.scenarios[0]
-    const html = renderToStaticMarkup(createElement(WorldScenarioGraphEditor, {
+    const editor = createElement(WorldScenarioGraphEditor, {
       scenarios: [running, guardians],
       selectedScenarioId: running.id,
       selectedNodeId: running.graph!.nodes[1].id,
@@ -336,7 +336,20 @@ describe('node graph authoring (G4)', () => {
       onDuplicateScenario: () => undefined,
       onDeleteScenario: () => undefined,
       onPlaytestNode: () => undefined,
-    }))
+    })
+    const html = renderToStaticMarkup(editor)
+    expect(html).not.toContain('scenario-trace-jump')
+    expect(html).not.toContain('data-trace-state')
+    const playing = renderToStaticMarkup(cloneElement(editor, { playMode: true }))
+    expect(playing).toContain('aria-label="定位当前节点"')
+    expect(playing).toContain('aria-label="节点执行状态"')
+    expect(playing).toContain('data-trace-state="active"')
+    expect(playing).toContain('data-trace-state="completed"')
+    expect(playing).toContain('data-trace-state="pending"')
+    expect(playing).toContain('本线暂无执行或等待中的节点')
+    const english = renderToStaticMarkup(cloneElement(editor, { playMode: true, locale: 'en-US' }))
+    expect(english).toContain('aria-label="Locate current node"')
+    expect(english).toContain('aria-label="Execution states"')
     for (const item of graph.nodes) expect(html).toContain(`data-node-id="${item.id}"`)
     for (const item of guardians.graph!.nodes) expect(html).toContain(`data-node-id="${item.id}"`)
     expect(html).toContain('has-token')

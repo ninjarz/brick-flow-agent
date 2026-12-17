@@ -21,7 +21,9 @@ function startRaft() {
   expect(main.graph.nodes.filter(node => node.kind === 'action' && node.action.type === 'set-faction'
     && node.action.ceasefire)).toHaveLength(7)
   expect(imported.entities.filter(e => e.autonomy.longPlayerRoutes).map(e => e.autonomy.decisionKey)).toEqual([E.odysseus])
-  expect(imported.entities.filter(e => e.autonomy.holdPositionWhenIdle)).toHaveLength(12)
+  const posts = imported.entities.filter(e => e.autonomy.holdPositionWhenIdle).map(e => e.autonomy.decisionKey)
+  expect(posts.filter(id => id !== E.aeolus)).toHaveLength(12)
+  expect(posts).toContain(E.aeolus)
   const axes = asset.plan.structures!.find(s => s.id === 'struct-axe-line')!
   const axisId = plan.structures!.find(s => s.name === axes.name)!.id
   const options = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false }

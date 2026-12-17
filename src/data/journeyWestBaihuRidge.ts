@@ -177,8 +177,10 @@ function eastCliff(b: ArchitectureBuilder) {
   }
   b.place('slope-2x2', 'gray', 44, 2.8, -6, 2)
   b.place('slope-2x2x3', 'gray', 50, 5.2, -6, 2)
+  // A short strip of ordinary red cloth on the near curb marks the
+  // climbing lane from the road; the clue itself remains in the recess.
   for (const x of [44, 50]) {
-    b.place('brick-1x2', 'lego-72', x, P, -4)
+    b.place('brick-1x2', x === 44 ? 'red' : 'lego-72', x, P, -4)
     b.place('tile-1x2', x === 44 ? 'lego-28' : 'lego-320', x, 1.6, -4)
   }
   b.place('brick-1x4', 'lego-72', 46, 1.6, -10)
@@ -200,8 +202,19 @@ function eastCliff(b: ArchitectureBuilder) {
   b.place('slope-2x4', 'lego-72', 46, 9.2, -12)
   b.place('slope-2x2', 'gray', 46, 9.2, -10, 2)
   for (const y of [9.2, 10.4, 11.6]) b.place('brick-2x4', 'gray', 48, y, -10)
-  b.place('slope-2x2x3', 'white', 48, 12.8, -10, 3)
-  b.place('slope-2x2', 'gray', 50, 12.8, -10, 1)
+  // An off-centre chalk spine and a wind-pruned pine mark the fork from
+  // the orchard. Keep the taller silhouette on the far side of the lane.
+  for (const y of [12.8, 14, 15.2]) {
+    b.place('brick-2x2', y === 14 ? 'white' : 'gray', 48, y, -10)
+  }
+  b.place('slope-2x2x3', 'white', 48, 16.4, -10, 3)
+  b.place('plate-2x2', 'lego-28', 50, 12.8, -10)
+  b.place('brick-round-1x1', 'brown', 50, 13.2, -10)
+  b.place('plate-1x2', 'brown', 50, 14.4, -10)
+  b.place('brick-round-1x1', 'brown', 51, 14.8, -10)
+  b.place('plate-2x2', 'green', 50, 16, -11)
+  b.place('slope-2x2', 'green', 50, 16.4, -11, 1)
+  b.place('slope-cheese-1x1', 'green', 51, 13.2, -9, 2)
   b.place('slope-2x2x3', 'gray', 50, 9.2, -12, 1)
   b.place('brick-2x2', 'gray', 50, 8, -8)
   b.place('slope-2x2x3', 'white', 50, 9.2, -8, 2)
@@ -236,15 +249,52 @@ function lowerBanks(b: ArchitectureBuilder) {
   b.place('plate-4x8', 'lego-28', 44, 0, 5)
   b.place('plate-2x8', 'gray', 44, 0, 9)
   for (const x of [44, 48]) b.place('plate-1x4', 'lego-28', x, 0, 11)
-  b.place('brick-2x8', 'gray', 44, P, 9)
-  b.place('brick-2x4', 'gray', 48, P, 7)
-  b.place('slope-2x4', 'gray', 44, P, 7)
+}
+
+/** A corner of the bank, not a second building: the south-bound walker
+ * can stop beside the porter's panniers and descend onto the cave path.
+ * The three risers are interlocked across the base plates. Keep the front
+ * rail low and the signal cloth over the outer edge, clear of the walk. */
+function packersTurn(b: ArchitectureBuilder) {
+  // Retain the rock bank's original outer collision line (z=7). The
+  // orchard fight and the escort's turning space occupy the open apron.
   b.place('slope-2x2', 'green', 50, P, 5)
-  b.place('slope-2x2', 'tan', 44, 1.6, 9, 3)
-  b.place('plate-2x6', 'lego-28', 46, 1.6, 9)
-  b.place('slope-2x4', 'lego-72', 48, 1.6, 7)
-  b.place('slope-2x2', 'gray', 48, 2, 9, 3)
-  b.place('slope-2x2x3', 'gray', 50, 2, 9, 1)
+  for (const z of [7, 9]) b.place('plate-2x8', 'gray', 44, P, z)
+  for (const z of [8, 9, 10]) {
+    b.place('plate-1x4', 'tan', 45, .8, z)
+    b.place('plate-1x2', 'gray', 49, .8, z)
+  }
+  b.place('plate-1x2', 'gray', 51, .8, 9, 1)
+  for (const z of [9, 10]) {
+    b.place('plate-1x4', z === 9 ? 'lego-70' : 'brown', 46, H, z)
+    b.place('plate-1x2', 'brown', 50, H, z)
+  }
+  for (const x of [47, 50]) b.place('brick-round-1x1', 'brown', x, 1.6, 10)
+  b.place('plate-1x4', 'brown', 47, 2.8, 10)
+  for (const x of [47, 50]) b.place('round-1x1-plate', 'tan', x, 3.2, 10)
+
+  // Two baskets of fruit lashed to the same pole. The empty studs
+  // alongside the baskets are a resting place, not another quest trigger.
+  b.place('plate-1x2', 'green', 50, .8, 7)
+  b.place('plate-1x2', 'brown', 50, H, 7)
+  for (const z of [7, 9]) {
+    b.place('brick-round-1x1', 'tan', 50, 1.6, z)
+    b.place('round-1x1-plate', z === 7 ? 'orange' : 'pink', 50, 2.8, z)
+  }
+  b.place('plate-1x4', 'brown', 50, 3.2, 6, 1)
+  b.place('slope-cheese-1x1', 'lego-288', 44, .8, 7, 3)
+
+  // A split cloth pennant points down the southern trail. Its pole stays
+  // on the rim so it cannot mask the four travellers from the inn.
+  b.place('round-1x1-plate', 'gray', 51, 1.6, 10)
+  b.place('round-1x1-plate', 'tan', 51, 2, 10)
+  for (let row = 0; row < 5; row++) b.place('brick-round-1x1', 'brown', 51, 2.4 + row * H, 10)
+  b.place('plate-1x4', 'brown', 48, 8.4, 10)
+  b.place('round-1x1-plate', 'yellow', 51, 8.8, 10)
+  b.place('brick-1x2', 'red', 48, 7.2, 10)
+  b.place('plate-1x2', 'yellow', 48, 6.8, 10)
+  b.place('brick-1x1', 'red', 49, 5.6, 10)
+  b.place('round-1x1-plate', 'red', 48, 6.4, 10)
 }
 
 export function buildBaihuPass() {
@@ -255,6 +305,7 @@ export function buildBaihuPass() {
   kitchen(b)
   eastCliff(b)
   lowerBanks(b)
+  packersTurn(b)
   const roofStart = b.bricks.length
   slateRoofs(b)
   return { bricks: b.bricks, roofBrickIds: b.bricks.slice(roofStart).map(p => p.id) }

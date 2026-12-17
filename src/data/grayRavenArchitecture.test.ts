@@ -18,7 +18,7 @@ import { createDefaultWorldScenario } from './worldScenarios'
 describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
   const asset = createDefaultWorldScenario('zh-CN', 'scenario-border-tavern')!
   const { plan, world } = asset
-  const [inn, yard, quarry, lookout] = plan.structures!
+  const [inn, yard, quarry, lookout, gallery] = plan.structures!
 
   beforeAll(async () => {
     const parts = new Set(plan.bricks.map(b => b.brickId))
@@ -30,8 +30,11 @@ describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
     expect(plan.structures!.map(s => s.id)).toEqual([
       'scenario-border-tavern-structure', 'scenario-border-tavern-courtyard',
       'scenario-border-tavern-quarry-entrance', 'scenario-border-tavern-blackrock-outpost',
+      'scenario-border-tavern-ledger-gallery',
     ])
-    for (const [structure, cx, cz] of [[inn, 3, 2], [yard, 11, 2.5], [quarry, 20, 7.5], [lookout, 5, 10]] as const) {
+    const joined = plan.bricks.filter(b => inn.brickIds.includes(b.id) || gallery.brickIds.includes(b.id))
+    expect(createBuildGraph(joined).components).toHaveLength(1)
+    for (const [structure, cx, cz] of [[inn, 3, 2], [yard, 11, 2.5], [quarry, 20, 7.5], [lookout, 5, 10], [gallery, -5.5, 1.5]] as const) {
       const bricks = plan.bricks.filter(b => structure.brickIds.includes(b.id))
       const boxes = bricks.map(b => getBrickBounds(b)!)
       expect(Math.min(...boxes.map(b => b.minX)) + Math.max(...boxes.map(b => b.maxX))).toBeCloseTo(2 * cx)
@@ -46,19 +49,20 @@ describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
   it('lifts just the occupied roof in overhead view, never during first-person control', () => {
     const hero = world.entities.find(e => e.controller === 'player')!
     expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, world)).toEqual([])
-    for (const [structure, x, z] of [[inn, 3, 2], [yard, 11, 2], [quarry, 20, 7]] as const) {
+    for (const [structure, x, z] of [[inn, 3, 2], [yard, 11, 2], [quarry, 20, 7], [gallery, -7, 2]] as const) {
       const roof = plan.bricks.filter(b => structure.roofBrickIds?.includes(b.id))
       expect(createBuildGraph(roof).components).toHaveLength(1)
-      const inside = { hiddenTargets: [], entities: [{ ...hero, transform: { ...hero.transform, x, z, y: structure === inn ? 0.4 : 0 } }] }
+      const inside = { hiddenTargets: [], entities: [{ ...hero, transform: { ...hero.transform, x, z, y: structure === inn || structure === gallery ? 0.4 : 0 } }] }
       expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside)).toEqual(structure.roofBrickIds)
       expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside, hero.id)).toEqual([])
     }
   })
 
-  it('walks both directions through the taproom, stable yard, two quarry arches, rear alley and stores without jumping', () => {
+  it('walks both directions through the taproom, ledger gallery, stable yard, two quarry arches, rear alley and stores without jumping', () => {
     const collider = createThirdPersonCollider(plan.bricks)
     for (const points of [
       [[6, -3], [3, -3], [3, 2]],
+      [[3, -3], [3, 2], [-8, 2], [-8, -4], [3, -4], [3, -3]],
       [[13, 10], [13, 7], [6, 7], [6, 9]],
       [[3, 6], [13, 6], [13, 10]],
       [[10, -3], [11, -3], [11, 2], [11, 7], [15, 7], [20, 7]],
@@ -127,7 +131,8 @@ describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
       until(label, () => !!button(label))
       const { actorId, command } = button(label)!
       const issued = issueWorldEntityCommand(state, actorId, command, target =>
-        state.entities.some(e => e.id === target.id) || loaded.plan.structures!.some(s => s.id === target.id), 'replace')
+        target.kind === 'waypoint' || state.entities.some(e => e.id === target.id)
+        || loaded.plan.structures!.some(s => s.id === target.id), 'replace')
       expect(issued.ok, label).toBe(true)
       state = advanceWorldScenarios(issued.world, opts)
     }

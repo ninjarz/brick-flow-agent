@@ -4,6 +4,7 @@ import { DynamicDrawUsage, Frustum, InstancedMesh, Matrix4, PerspectiveCamera, S
 
 import { updateWorldEntityRigJoints, updateWorldEntityRigRoot, type WorldEntityModelRegistry, type WorldEntityRig } from '../../lib/worldEntityRig'
 import { getDistantWorldEntityVisual } from '../../lib/worldEntityVisual'
+import { markInstanceRows, writeInstanceMatrixIfChanged } from '../../lib/worldInstanceUpload'
 
 type BatchEntry = WorldEntityRig['parts'][string][number] & { rig: WorldEntityRig; distant: boolean }
 
@@ -143,17 +144,24 @@ export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, se
         group.add(mesh)
       }
       let count = 0
+      let firstChanged = Infinity
+      let lastChanged = -1
+      const { mesh } = batch
       for (const entry of entries) {
         if (entry.rig.offscreen || !entry.mesh.visible || entry.rig.distant !== entry.distant) continue
-        batch.mesh.setMatrixAt(count, entry.local ? matrix.current.multiplyMatrices(entry.parent, entry.local) : entry.parent)
+        const transform = entry.local ? matrix.current.multiplyMatrices(entry.parent, entry.local) : entry.parent
+        if (writeInstanceMatrixIfChanged(mesh.instanceMatrix, count, transform.elements)) {
+          firstChanged = Math.min(firstChanged, count)
+          lastChanged = count
+        }
         batch.ids[count] = entry.rig.id
         count += 1
       }
       batch.ids.length = count
-      batch.mesh.count = count
-      batch.mesh.visible = count > 0
-      batch.mesh.boundingSphere = null
-      if (count > 0) batch.mesh.instanceMatrix.needsUpdate = true
+      if (mesh.count !== count || firstChanged <= lastChanged) mesh.boundingSphere = null
+      mesh.count = count
+      mesh.visible = count > 0
+      markInstanceRows(mesh.instanceMatrix, firstChanged, lastChanged)
     }
   }, -1)
 

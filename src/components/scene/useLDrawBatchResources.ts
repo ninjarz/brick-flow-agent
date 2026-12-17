@@ -1,3 +1,4 @@
+import { LDrawResidentInk, type LDrawLineCell } from '../../lib/ldrawLineCells'
 import { releasePreparedLDrawResources, type PreparedLDrawResources } from '../../lib/prepareLDrawResources'
 import { useEffect, useMemo, useRef } from 'react'
 import type { BufferGeometry, InstancedMesh, Mesh } from 'three'
@@ -15,6 +16,7 @@ export const useLDrawBatchResources = (
   placement: LDrawSceneBatches | undefined,
   prepared?: PreparedLDrawResources,
 ) => {
+  const cells = useRef(new Map<LDrawLineCell, LDrawResidentInk>())
   const lines = useRef(new Map<Float32Array, LineSegmentsGeometry>())
   const bodies = useRef(new Map<LDrawMeshBatch, ReturnType<typeof createLDrawBatchMesh>>())
   const artworks = useRef(new Map<LDrawPrintBatch, ReturnType<typeof createLDrawPrintBatchMesh>>())
@@ -46,6 +48,10 @@ export const useLDrawBatchResources = (
         if (geometry && !lines.current.has(batch.points)) { lines.current.set(batch.points, geometry); prepared.lines.delete(batch.points) }
       }
     }
+    for (const cell of current.lineCells ?? []) if (!cells.current.has(cell)) {
+      cells.current.set(cell, prepared?.cells.get(cell) ?? new LDrawResidentInk(cell))
+      prepared?.cells.delete(cell)
+    }
     for (const batch of current.meshBatches) if (!bodies.current.has(batch)) {
       const mesh = freeBodies.current.get(batch.key)
       if (mesh && mesh.geometry === batch.geometry && mesh.instanceMatrix.count >= batch.instances.length) {
@@ -76,6 +82,8 @@ export const useLDrawBatchResources = (
       bodies.current.delete(batch)
     }
     for (const [batch, mesh] of artworks.current) if (!liveArtworks.has(batch)) { release(mesh); artworks.current.delete(batch) }
+    const liveCells = new Set(retained.flatMap(batch => batch.lineCells ?? []))
+    for (const [cell, ink] of cells.current) if (!liveCells.has(cell)) { ink.dispose(); cells.current.delete(cell) }
     const liveLines = new Set(retained.flatMap(batch => batch.lineBatches.map(line => line.points)))
     const livePrints = new Set(retained.flatMap(batch => batch.printBatches.map(print => print.geometry)))
     if (prepared) releasePreparedLDrawResources(prepared, livePrints)
@@ -90,7 +98,7 @@ export const useLDrawBatchResources = (
   useEffect(() => {
     const generation = ++lifetime.current
     const isCurrentLifetime = () => lifetime.current === generation
-    const lineCache = lines.current, printCache = prints.current, bodyCache = bodies.current, artworkCache = artworks.current, freeBodyCache = freeBodies.current
+    const cellCache = cells.current, lineCache = lines.current, printCache = prints.current, bodyCache = bodies.current, artworkCache = artworks.current, freeBodyCache = freeBodies.current
     // StrictMode replays effects without unmounting their scene objects.
     // Defer disposal so the replay can retain the same uploaded resources.
     return () => { queueMicrotask(() => {
@@ -99,12 +107,14 @@ export const useLDrawBatchResources = (
       for (const mesh of artworkCache.values()) release(mesh)
       for (const mesh of freeBodyCache.values()) release(mesh)
       freeBodyCache.clear(); bodyCache.clear(); artworkCache.clear()
+      for (const ink of cellCache.values()) ink.dispose()
+      cellCache.clear()
       for (const geometry of lineCache.values()) geometry.dispose()
       for (const geometry of printCache) geometry.dispose()
       lineCache.clear(); printCache.clear()
     }) }
   }, [])
-  return { lines: geometries, bodies: bodies.current, prints: artworks.current }
+  return { cells: cells.current, lines: geometries, bodies: bodies.current, prints: artworks.current }
 }
 
 const release = (mesh: Mesh) => {

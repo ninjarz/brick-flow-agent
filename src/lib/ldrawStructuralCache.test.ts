@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { prepareLDrawBinaryAssets } from '../../server/ldrawBinaryAssets'
 import { brickDefinitions } from '../data/basicBricks'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
 import { getBrickStructuralCells } from './structuralGrid'
@@ -10,10 +11,15 @@ import { getBrickWorldBounds } from './ldrawBounds'
 import { getRigidBrickMatrix } from './rigidBrickTransform'
 import type { BrickPose } from '../types/bricks'
 
+vi.mock('./ldrawBinaryVisual', () => import('./ldrawCatalogueAuditFixture'))
+
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 describe('offline structural sampling cache', () => {
-  beforeAll(async () => { await loadLDrawGeneratedVisual() }, 60_000)
+  beforeAll(async () => {
+    await prepareLDrawBinaryAssets(process.cwd())
+    await loadLDrawGeneratedVisual()
+  }, 60_000)
 
   it('matches every original sampler cell and metadata without changing collision or support', async () => {
     const definitions = brickDefinitions.filter(definition => definition.pack === 'lego')

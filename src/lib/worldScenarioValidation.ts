@@ -87,7 +87,7 @@ export const validateWorldScenario = (
   }
   const validateExtensionCondition = (condition: WorldScenarioCondition, stageIndex?: number, branchIndex?: number, nodeId?: string) => {
     if (!isScenarioExtensionCondition(condition)) return
-    if (condition.type === 'in-area' || condition.type === 'definition' || condition.type === 'entity-downed') {
+    if (condition.type === 'in-area' || condition.type === 'definition' || condition.type === 'entity-downed' || condition.type === 'voyage-docked') {
       addMissingEntity(condition.entityId, stageIndex, branchIndex, nodeId)
     }
     if (condition.type === 'in-area' && !areaIds.has(condition.areaId)) {
@@ -176,6 +176,9 @@ export const validateWorldScenario = (
       }
     }
     if (action.type === 'set-visibility') {
+      if (action.target.kind === 'brick' && !brickIds.has(action.target.id)) {
+        issues.push({ code: 'missing-brick', severity: 'error', stageIndex, branchIndex, nodeId, referenceId: action.target.id })
+      }
       if (action.target.kind === 'entity') addMissingEntity(action.target.id, stageIndex, branchIndex, nodeId)
       if (action.target.kind === 'structure' && !structureIds.has(action.target.id)) {
         issues.push({ code: 'missing-structure', severity: 'error', stageIndex, branchIndex, nodeId, referenceId: action.target.id })

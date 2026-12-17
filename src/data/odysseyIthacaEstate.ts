@@ -70,6 +70,62 @@ export const ODYSSEY_ITHACA_ROUTE = [
 
 const roof = { tag: 'roof' } as const
 
+/** The old 6×6 cottage opens east. Add a taller, transverse cookhouse
+ * to its north and a shaded guest porch, leaving the reunion in daylight.
+ * The coarse stone floor is one plate above the existing grass. */
+export function buildEumaeusWings() {
+  const b = new ArchitectureBuilder('od-stead')
+  b.place('plate-6x8', 'tan', 2, P, 28, 0, { tag: 'floor' })
+  for (let course = 0; course < 5; course++) {
+    b.place('brick-1x6', course === 0 ? 'gray' : 'tan', 2, 2 * P + course * H, 28, 1)
+  }
+  for (const z of [28, 33]) b.place('hogwarts-ldraw-2453b', 'lego-19', 9, 2 * P, z)
+  for (const x of [2, 9]) b.place('brick-1x6', 'brown', x, 6.8, 28, 1, roof)
+  b.place('plate-6x8', 'tan', 2, 8, 28, 0, roof)
+  for (const z of [28, 30, 32]) b.place('brick-2x4', 'tan', 4, 8.4, z, 0, roof)
+  for (const tier of [0, 1]) {
+    for (const side of ['-x', '+x'] as const) {
+      const x = side === '-x' ? 2 + 2 * tier : 8 - 2 * tier
+      const y = 8.4 + tier * H
+      b.place('slope-2x4', 'red', x, y, 28, slopeFacingRotation[side], roof)
+      b.place('slope-2x2', 'red', x, y, 32, slopeFacingRotation[side], roof)
+    }
+  }
+  b.place('plate-2x6', 'brown', 5, 10.8, 28, 1, roof)
+  // A capped flue above the embers breaks the skyline at the grove end.
+  for (const y of [11.2, 12.4]) b.place('brick-2x2', 'gray', 5, y, 28, 0, roof)
+  b.place('plate-2x4', 'lego-72', 4, 13.6, 28, 0, roof)
+  for (const x of [5, 6]) b.place('brick-round-1x1', 'brown', x, 14, 28, 0, roof)
+  for (const x of [4, 7]) b.place('brick-1x2', 'gray', x, .8, 28, 1)
+  b.place('brick-1x2', 'gray', 5, .8, 28)
+  b.place('plate-1x2', 'black', 5, .8, 29)
+  for (const x of [5, 6]) b.place('round-1x1-plate', 'trans-orange', x, 1.2, 29)
+  b.place('brick-1x2', 'trans-orange', 5, 2, 28)
+  // Keep the bench and tableware away from the clear four-stud doorway.
+  b.place('brick-1x4', 'brown', 3, .8, 33)
+  b.place('plate-1x4', 'tan', 3, 2, 33)
+  b.place('brick-round-1x1', 'orange', 3, 2.4, 33)
+  b.place('round-1x1-plate', 'brown', 3, 3.6, 33)
+  b.place('hogwarts-ldraw-2343', 'lego-297', 5, 2.4, 33)
+
+  // The guest pallet sits against the old west wall, clear of the door.
+  b.place('brick-1x4', 'brown', 3, P, 35, 1)
+  b.place('plate-1x3', 'blue', 3, 1.6, 36, 1)
+  b.place('tile-1x1', 'white', 3, 1.6, 35)
+
+  // A low, open grape arbour, not a third red gable. The last support
+  // sits one stud back from Telemachus at (12, 35).
+  for (const z of [34, 39]) {
+    for (const x of [8, 10]) b.place('hogwarts-ldraw-2453b', 'lego-19', x, P, z)
+    b.place('plate-1x4', 'brown', 8, 6.4, z, 0, roof)
+  }
+  for (const x of [8, 10, 11]) b.place('plate-1x6', 'brown', x, 6.8, 34, 1, roof)
+  for (const z of [34, 36, 39]) b.place('plate-1x4', 'lego-28', 8, 7.2, z, 0, roof)
+  b.place('plate-2x4', 'green', 8, 7.6, 35, 0, roof)
+  for (const x of [8, 11]) b.place('round-1x1-plate', 'red', x, 8, 36, 0, roof)
+  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
+}
+
 // Large stock plates cover the long promenades economically. Smaller strips
 // fill the edges; no city-scale mesh or fake floor collider is needed.
 function pave(b: ArchitectureBuilder, x0: number, x1: number, z0: number, z1: number, color: BrickColor) {

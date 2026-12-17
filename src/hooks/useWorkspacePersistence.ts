@@ -19,6 +19,7 @@ export const useWorkspacePersistence = (
   const [checkpoints, setCheckpoints] = useState<ProjectCheckpoint[]>([])
   const [busy, setBusy] = useState(false)
   const active = useRef<Project>()
+  const switchingRenovation = useRef(false)
   const blocked = useRef(false)
   const lastSaved = useRef<WorkspaceSnapshot>()
   const lastBackedUp = useRef<WorkspaceSnapshot>()
@@ -214,7 +215,68 @@ export const useWorkspacePersistence = (
       setStatus(error instanceof ProjectConflict ? 'conflict' : 'unavailable')
     }).finally(() => setBusy(false))
   }, [enqueue])
+  // Never build against the live draft. An edit during saving, compilation,
+  // validation or activation cancels the switch instead of adopting that edit.
+  const switchRenovation = (signal: AbortSignal, prepare?: (signal: AbortSignal) => Promise<WorkspaceSnapshot>) => {
+    const from = active.current
+    if (!from || switchingRenovation.current || signal.aborted || blocked.current ||
+        session.getPersistentSnapshot() !== session.getSnapshot()) return Promise.resolve(false)
+    switchingRenovation.current = true
+    setBusy(true)
+    const controller = new AbortController()
+    const cancel = () => controller.abort()
+    signal.addEventListener('abort', cancel)
+    const unedit = session.subscribe(cancel)
+    const invalidate = session.onInvalidate(cancel)
+    const { signal: guard } = controller
+    return enqueue(async () => {
+      if (guard.aborted || !await saveCurrent() || guard.aborted || active.current?.id !== from.id) return false
+      let example: WorkspaceSnapshot | undefined
+      if (prepare) {
+        // Geometry loading need not be abortable. Release the persistence
+        // queue immediately on cancellation so later edits can still autosave.
+        const canceled = new Promise<undefined>(resolve => guard.addEventListener('abort', () => resolve(undefined), { once: true }))
+        try { example = await Promise.race([prepare(guard), canceled]) } catch (error) {
+          if (guard.aborted) return false
+          throw error
+        }
+        if (!example) return false
+      }
+      if (guard.aborted) return false
+      try {
+        const target = await projectStore.switchRenovation(active.current, guard, example)
+        // A final edit can arrive between IDB commit and its completion event.
+        // Keep the editor in place, and don't override another tab's activation.
+        if (guard.aborted) {
+          await projectStore.activate(from.id, target.id)
+          return false
+        }
+        install(target)
+      } catch (error) {
+        if (guard.aborted && !(error instanceof ProjectConflict)) return false
+        blocked.current = error instanceof ProjectConflict
+        setStatus(blocked.current ? 'conflict' : 'unavailable')
+        return false
+      }
+      await backupDraft(session.getPersistentSnapshot())
+      await refresh().catch(() => setStatus('unavailable'))
+      return true
+    }).finally(() => {
+      signal.removeEventListener('abort', cancel)
+      unedit()
+      invalidate()
+      switchingRenovation.current = false
+      setBusy(false)
+    })
+  }
   return {
+    switchRenovation,
+    isCurrentProject: (id?: string) => active.current?.id === id && !blocked.current && !switchingRenovation.current,
+    verifyCurrentProject: (id?: string) => enqueue(async () => {
+      if (blocked.current || switchingRenovation.current || active.current?.id !== id) return false
+      // Preserve the original file-only workflow when IndexedDB was not available.
+      return !active.current || projectStore.isCurrent(active.current)
+    }).catch(() => false),
     status, saveSequence, hydrated, retry: save, recovery: getWorkspaceRecovery(), projects, current, checkpoints, busy,
     refresh: () => enqueue(refresh).catch(error => {
       setStatus(error instanceof ProjectConflict ? 'conflict' : 'unavailable')

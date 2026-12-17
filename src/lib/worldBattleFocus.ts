@@ -1,7 +1,15 @@
 import type { WorldEntity, WorldEvent } from '../types/world'
 
 export type BattleFocusPoint = Pick<WorldEntity['transform'], 'x' | 'y' | 'z'>
-export type BattleFocusShot = BattleFocusPoint & { radius: number; azimuthDegrees?: number; elevationDegrees?: number }
+export type BattleFocusShot = BattleFocusPoint & {
+  radius: number
+  azimuthDegrees?: number
+  elevationDegrees?: number
+  landmarkTour?: boolean
+  /** An authored arrival shot may follow its moving teleport subject first. */
+  teleportCueId?: string
+  overviewHalfExtents?: BattleFocusPoint
+}
 export type BattleFocusFrame = { point: BattleFocusShot; movedAt: number; switchedAt: number }
 export type PendingBattleFocus = { shot: BattleFocusShot; since: number }
 

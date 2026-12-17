@@ -7,6 +7,7 @@ import {
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { useCombatNumberPlayback } from '../../hooks/useCombatNumberPlayback'
 import { getVisibleWorldCombatNumbers } from '../../lib/worldCombatPresentation'
+import { markInstancePrefix } from '../../lib/worldInstanceUpload'
 import type { WorldCombatNumber, WorldEntity } from '../../types/world'
 
 const numberDuration = .95
@@ -197,7 +198,8 @@ export function WorldCombatNumbersLayer({ entities, selectedId, elapsedSeconds, 
     for (const { mesh, count, centers, labels } of pages) {
       mesh.visible = count > 0
       mesh.geometry.instanceCount = count
-      if (count) centers.needsUpdate = labels.needsUpdate = true
+      markInstancePrefix(centers, count)
+      markInstancePrefix(labels, count)
     }
     if (finished.size) finish(finished)
   })

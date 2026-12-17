@@ -21,6 +21,18 @@ const roots = (mesh: InstancedMesh) => {
 }
 
 describe('static meadow dressing', () => {
+  it('keeps grass and flower roots off the voyage channel, including close detail', () => {
+    const wide = getSceneGridFade({ minX: -80, maxX: 80, minZ: -60, maxZ: 60 })
+    const openWater = { minX: -20, maxX: 20, minZ: -12, maxZ: 12 }
+    const meadow = lawn({ fade: wide, detail: 'low', openWater })
+    meadow.focus?.(0, 0)
+    for (const batch of [meadow.grass, meadow.flowers]) {
+      const points = roots(batch)
+      expect(points.length).toBeGreaterThan(0)
+      expect(points.some(p => Math.abs(p.x) < 20 && Math.abs(p.z) < 12)).toBe(false)
+    }
+  })
+
   it('projects the shared ground mask onto both plant batches, leaving unlit plants unchanged', () => {
     const meadowShadows = {
       uMeadowShadeMap: { value: null },

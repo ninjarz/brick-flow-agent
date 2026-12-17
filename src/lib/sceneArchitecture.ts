@@ -32,27 +32,27 @@ const descriptors = {
 export const rebuildTargets = {
   odyssey: {
     target: 'struct-troy-shore', exteriorStepId: 'step-od-sea', exterior: '特洛伊外海的一对水面标记',
-    expanded: { id: 'troy-slipway', title: '特洛伊海滩：残城门、下水道至甲板', checkpoints: ODYSSEY_TROY_ROUTE },
+    expanded: { id: 'troy-slipway', title: '特洛伊海岸：残城门经登船栈桥至甲板', checkpoints: ODYSSEY_TROY_ROUTE },
     classic: {
       id: 'troy-muster', title: '特洛伊海岸（经典几何）：整军沙滩至搁浅黑船旁',
       checkpoints: [
-        { id: 'muster', x: -46, y: 0.4, z: -32, nameZh: '整军海滩' },
-        { id: 'ruins', x: -46, y: 0.4, z: -38, nameZh: '残垣' },
-        { id: 'old-wall', x: -52, y: 0.4, z: -38, nameZh: '城墙下' },
-        { id: 'beached-hull', x: -52, y: 0.4, z: -30, nameZh: '黑船旁' },
+        { id: 'muster', x: -46, y: 0.4, z: -32, nameZh: '整军海滩', nameEn: 'Mustering beach' },
+        { id: 'ruins', x: -46, y: 0.4, z: -38, nameZh: '残垣', nameEn: 'Ruined wall' },
+        { id: 'old-wall', x: -52, y: 0.4, z: -38, nameZh: '城墙下', nameEn: 'At the wall' },
+        { id: 'beached-hull', x: -52, y: 0.4, z: -30, nameZh: '黑船旁', nameEn: 'Beached ship' },
       ],
     },
   },
   'journey-west': {
-    target: 'struct-moyun-cave', exteriorStepId: 'step-xy-roads', exterior: '摩云洞外的两盏铜灯和接路板',
-    expanded: { id: 'moyun-audience', title: '黑松岔口至摩云洞议事厅', checkpoints: JOURNEY_WEST_MOYUN_ROUTE },
+    target: 'struct-moyun-cave', exteriorStepId: 'step-xy-roads', exterior: '摩云洞外的玉泉酒台、两盏铜灯和接路板',
+    expanded: { id: 'moyun-audience', title: '黑松岔口经双角门至摩云洞议事厅', checkpoints: JOURNEY_WEST_MOYUN_ROUTE },
     classic: {
       id: 'moyun-porch', title: '摩云洞（经典几何）：黑松岔口经木门到洞内',
       checkpoints: [
-        { id: 'black-pine', x: 22, y: 0.4, z: 0, nameZh: '黑松林' },
-        { id: 'pine-fork', x: 20, y: 0.4, z: 0, nameZh: '北行岔路' },
-        { id: 'timber-gate', x: 20, y: 0, z: -10, nameZh: '木门' },
-        { id: 'old-cave', x: 20, y: 0.4, z: -12, nameZh: '摩云洞内' },
+        { id: 'black-pine', x: 22, y: 0.4, z: 0, nameZh: '黑松林', nameEn: 'Black Pine Grove' },
+        { id: 'pine-fork', x: 20, y: 0.4, z: 0, nameZh: '北行岔路', nameEn: 'North fork' },
+        { id: 'timber-gate', x: 20, y: 0, z: -10, nameZh: '木门', nameEn: 'Timber gate' },
+        { id: 'old-cave', x: 20, y: 0.4, z: -12, nameZh: '摩云洞内', nameEn: 'Inside the cave' },
       ],
     },
   },
@@ -157,7 +157,9 @@ export function parseSceneArchitectureSpec(input: unknown): SceneSpec {
 }
 
 const buildScene = (scene: SceneId, edition: SceneEdition, rebuild?: Rebuild) => scene === 'odyssey'
-  ? createOdysseyScenario('zh-CN', edition, rebuild?.variant)
+  // A static architecture swap must work without replacing the script or
+  // requiring a moving deck in the classic geometry.
+  ? createOdysseyScenario('zh-CN', edition, rebuild?.variant, 'static')
   : createJourneyWestScenario('zh-CN', edition, rebuild?.variant)
 
 const overlapXZ = (a: Bounds, b: Bounds) => (

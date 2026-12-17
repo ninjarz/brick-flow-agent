@@ -1,3 +1,4 @@
+import { StoryDockMoveHandle } from './StoryDockMoveHandle'
 import { getWorldStoryActions, getWorldStoryDelay, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
 import { type getStoryDockDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
 import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, Timer, TrendingUp, Video, X } from 'lucide-react'
@@ -33,6 +34,8 @@ import { getPlayerControlledWorldEntities } from '../lib/worldSettings'
 
 type WorldStoryDockProps = {
   dialogueEntry: ReturnType<typeof getStoryDockDialogue>
+  storyActions?: ReturnType<typeof getWorldStoryActions>
+  firstPersonWatching?: boolean
   openRequest: number
   world: WorldState
   bricks: PlacedBrick[]
@@ -85,6 +88,7 @@ const storyActivityOptions: Array<{
 ]
 
 const minimumStoryPanelHeight = 220
+const minimumWatchPanelHeight = 174
 const minimumStoryPanelWidth = 420
 const initialStoryPanelHeight = () => Math.min(360, Math.max(minimumStoryPanelHeight, window.innerHeight * .34))
 const initialStoryPanelWidth = () => Math.min(760, Math.max(0, window.innerWidth - 24))
@@ -300,6 +304,8 @@ const DirectorDebugPanel = ({
 
 export const WorldStoryDock = ({
   dialogueEntry,
+  storyActions: suppliedStoryActions,
+  firstPersonWatching,
   openRequest,
   world,
   bricks,
@@ -339,7 +345,15 @@ export const WorldStoryDock = ({
   const [input, setInput] = useState('')
   const [activeTurn, setActiveTurn] = useState<ActiveWorldDirectorTurn>()
   const [panelHeight, setPanelHeight] = useState(initialStoryPanelHeight)
+  // Keep director and spectator sizes independent. A full-height director
+  // would cover half of the first-person view at a 720px window height.
+  const [watchHeight, setWatchHeight] = useState(184)
+  const compactWatch = Boolean(firstPersonWatching && !llmConfigured && !showStoryTools)
+  const visibleHeight = compactWatch ? watchHeight : panelHeight
   const [panelWidth, setPanelWidth] = useState(initialStoryPanelWidth)
+  const [firstPersonWidth, setFirstPersonWidth] = useState(440)
+  const firstPerson = Boolean(activeControlledEntityId)
+  const visibleWidth = firstPerson ? firstPersonWidth : panelWidth
   const [isResizing, setIsResizing] = useState(false)
   const panelRef = useRef<HTMLElement>(null)
   const resizeCleanupRef = useRef<() => void>()
@@ -417,7 +431,7 @@ export const WorldStoryDock = ({
   const isScenarioPlaying = world.scenarios.some(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
   ))
-  const storyActions = getWorldStoryActions(world, structures)
+  const storyActions = suppliedStoryActions ?? getWorldStoryActions(world, structures)
   const dialogueScenario = dialogueEntry?.scenario
   const dialogueLines = dialogueEntry?.active?.generatedDialogue ?? []
   const pendingScenario = !dialogueScenario && world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
@@ -467,7 +481,7 @@ export const WorldStoryDock = ({
   useEffect(() => {
     const container = feedRef.current
     if (container && shouldAutoScrollRef.current) container.scrollTop = container.scrollHeight
-  }, [feed.length, feedVersion, streamVersion])
+  }, [feed.length, feedVersion, streamVersion, compactWatch])
 
   useEffect(() => {
     const parent = panelRef.current?.parentElement
@@ -475,6 +489,7 @@ export const WorldStoryDock = ({
     const clampToViewport = () => {
       const bounds = parent.getBoundingClientRect()
       setPanelHeight((current) => Math.min(current, Math.max(0, bounds.height - 24)))
+      setWatchHeight((current) => Math.min(current, Math.max(0, bounds.height - 24)))
       setPanelWidth((current) => Math.min(current, Math.max(0, bounds.width - 24)))
     }
     const observer = new ResizeObserver(clampToViewport)
@@ -483,20 +498,37 @@ export const WorldStoryDock = ({
     return () => observer.disconnect()
   }, [])
 
+  // The control HUD can wrap when a long name, stats or the hotbar appear.
+  // Reserve its measured height, including during manual dock movement.
+  useEffect(() => {
+    const viewer = panelRef.current?.parentElement
+    const hud = viewer?.querySelector<HTMLElement>('.third-person-hud-stack')
+    if (!firstPerson || !viewer || !hud) return
+    const observer = new ResizeObserver(([entry]) => {
+      viewer.style.setProperty('--viewer-hud-height', `${entry.borderBoxSize[0].blockSize}px`)
+    })
+    observer.observe(hud, { box: 'border-box' })
+    return () => {
+      observer.disconnect()
+      viewer.style.removeProperty('--viewer-hud-height')
+    }
+  }, [firstPerson, firstPersonWatching])
+
   useEffect(() => () => resizeCleanupRef.current?.(), [])
 
   const beginHeightResize = (event: ReactPointerEvent) => {
     event.preventDefault()
     const session = {
       startY: event.clientY,
-      initialHeight: panelHeight,
+      initialHeight: visibleHeight,
     }
     const handlePointerMove = (event: PointerEvent) => {
-      setPanelHeight(resizeBottomDockHeight({
+      const resize = compactWatch ? setWatchHeight : setPanelHeight
+      resize(resizeBottomDockHeight({
         initialHeight: session.initialHeight,
         deltaY: event.clientY - session.startY,
         viewportHeight: getResizeViewport().height,
-        minimumHeight: minimumStoryPanelHeight,
+        minimumHeight: compactWatch ? minimumWatchPanelHeight : minimumStoryPanelHeight,
       }))
     }
     const finishResize = () => {
@@ -520,10 +552,11 @@ export const WorldStoryDock = ({
     event.preventDefault()
     const session = {
       startX: event.clientX,
-      initialWidth: panelWidth,
+      initialWidth: panelRef.current?.getBoundingClientRect().width ?? visibleWidth,
     }
     const handlePointerMove = (event: PointerEvent) => {
-      setPanelWidth(resizeBottomDockWidth({
+      const resize = firstPerson ? setFirstPersonWidth : setPanelWidth
+      resize(resizeBottomDockWidth({
         initialWidth: session.initialWidth,
         deltaX: event.clientX - session.startX,
         side,
@@ -781,7 +814,9 @@ export const WorldStoryDock = ({
   const controlled = thirdPersonEntity ? [thirdPersonEntity] : playerEntities
   const controlNames = controlled.map(entity => entity.name).join(locale === 'zh-CN' ? '、' : ', ')
   const controlLabel = thirdPersonEntity
-    ? (locale === 'zh-CN' ? '第三人称' : 'Third person')
+    ? firstPersonWatching
+      ? (locale === 'zh-CN' ? '第一人称观看' : 'Watching')
+      : (locale === 'zh-CN' ? '第一人称操控' : 'Controlling')
     : (locale === 'zh-CN' ? '当前控制' : 'Controlling')
   const partyLabel = locale === 'zh-CN' ? `同行 +${leadPartyCompanionCount}` : `+${leadPartyCompanionCount} party`
   const compactTimer = collapsed ? pendingTimer ?? pendingDelay : undefined
@@ -793,8 +828,10 @@ export const WorldStoryDock = ({
     <section
       ref={panelRef}
       className={`world-story-dock${collapsed ? ' collapsed' : ''}${isResizing ? ' resizing' : ''}`}
+      data-first-person={firstPerson || undefined}
+      data-watch-compact={compactWatch || undefined}
       aria-label={locale === 'zh-CN' ? '剧情对话' : 'Story dialogue'}
-      style={collapsed ? undefined : { width: panelWidth, height: panelHeight, maxWidth: 'calc(100% - 24px)', maxHeight: 'var(--viewer-story-max-height, calc(100% - 64px))' }}
+      style={collapsed ? undefined : { width: visibleWidth, height: visibleHeight, maxWidth: 'calc(100% - 24px)', maxHeight: 'var(--viewer-story-max-height, calc(100% - 64px))' }}
     >
       {!collapsed && (
         <div
@@ -819,8 +856,7 @@ export const WorldStoryDock = ({
       )}
       <header>
         <div>
-          <BookOpen size={14} />
-          <strong>{locale === 'zh-CN' ? '剧情对话' : 'Story dialogue'}</strong>
+          <StoryDockMoveHandle panelRef={panelRef} chinese={locale === 'zh-CN'} />
           {compactTimer && <span className="world-story-compact-timer" role="timer" aria-label={compactTimerLabel} title={compactTimerLabel}>
             <Timer size={12} aria-hidden="true" />{compactTimer.remainingSeconds}s
           </span>}

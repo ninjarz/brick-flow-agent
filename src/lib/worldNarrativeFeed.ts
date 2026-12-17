@@ -1,4 +1,5 @@
 import { graphActiveDialogue } from './worldScenarioGraph'
+import { makeScenarioDialogueStoryId } from './worldScenarioDialogueId'
 import type {
   WorldDirectorEntry,
   WorldDirectorTurn,
@@ -7,6 +8,8 @@ import type {
   WorldStoryBlock,
 } from '../types/world'
 import type { TavernDirectorStreamPreview } from './worldTavernDirector'
+
+export { makeScenarioDialogueStoryId }
 
 export type WorldNarrativeFeedBlock =
   | (WorldStoryBlock & { id: string })
@@ -44,13 +47,6 @@ export const upsertWorldDirectorEntry = (
   if (existingIndex < 0) return [...entries, entry]
   return entries.map((candidate, index) => index === existingIndex ? entry : candidate)
 }
-
-export const makeScenarioDialogueStoryId = (
-  scenarioId: string,
-  stageId: string,
-  eventId: string,
-  branchId?: string,
-) => `story-scenario-dialogue-${scenarioId}-${stageId}-${eventId}-${branchId ?? 'main'}`
 
 const storyBlocks = (story: WorldStory): WorldNarrativeFeedBlock[] => {
   if (story.blocks !== undefined) {

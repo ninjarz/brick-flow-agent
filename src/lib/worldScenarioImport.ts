@@ -1,6 +1,7 @@
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldEntity, WorldEntityCommand, WorldRelationship, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioGraph, WorldScenarioGraphNode, WorldScenarioRuntime, WorldScenarioTrigger, WorldState, WorldStoryBlock, WorldTargetRef } from '../types/world'
+import { remapVoyage } from './worldVoyageStorage'
 import { graphNodePorts } from './worldScenarioGraph'
 import type { WorldScenarioAsset, WorldScenarioLoadResult } from '../types/worldScenario'
 import { importAssetPlanIncrementally } from './incrementalAssetImport'
@@ -433,8 +434,10 @@ const remapScenarioWorld = (
     return importedScenario.graph.nodes.length ? [importedScenario] : []
   })
 
+  const voyage = asset.world.voyage && remapVoyage(asset.world.voyage, importRefs, importedEntityIdSet)
   return {
     ...currentWorld,
+    ...(voyage ? { voyage } : {}),
     planId: nextPlan.id,
     entities: [...currentWorld.entities, ...safeImportedEntities],
     hiddenTargets: [...currentWorld.hiddenTargets, ...importedHiddenTargets],
@@ -456,9 +459,12 @@ export const addWorldScenario = (
   asset: WorldScenarioAsset,
   idFactory: IdFactory = createId,
 ): WorldScenarioLoadResult | undefined => {
+  // A second route must not borrow the first ship or strand its passengers.
+  if (currentWorld.voyage && asset.world.voyage) return undefined
   const imported = importAssetPlanIncrementally(currentPlan, asset.plan, idFactory)
   if (!imported) return undefined
   const world = remapScenarioWorld(currentWorld, imported.plan, asset, imported, idFactory)
+  if (asset.world.voyage && !world.voyage) return undefined
   return {
     plan: imported.plan,
     world,

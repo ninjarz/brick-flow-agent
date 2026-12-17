@@ -4,6 +4,7 @@ import {
   BoxGeometry, Color, DoubleSide, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh,
   MeshStandardMaterial, Object3D, OctahedronGeometry, ShaderMaterial, type BufferGeometry, type Material,
 } from 'three'
+import { uploadVfxInstances, uploadVfxPrefix } from './vfxUpload'
 import { brickById } from '../../data/basicBricks'
 import type { DebrisFragment } from '../../lib/catapultBallistics'
 import { createLoadedLDrawBodyGeometry } from '../../lib/ldrawVisualGeometry'
@@ -125,9 +126,8 @@ function markBatch(batch: MotionBatch, count: number) {
   batch.mesh.count = count
   batch.mesh.visible = count > 0
   if (!count) return
-  batch.mesh.instanceMatrix.needsUpdate = true
-  batch.mesh.instanceColor!.needsUpdate = true
-  if (batch.attribute) batch.attribute.needsUpdate = true
+  uploadVfxInstances(batch.mesh)
+  if (batch.attribute) uploadVfxPrefix(batch.attribute, count)
 }
 
 const emptyFragments: readonly DebrisFragment[] = []

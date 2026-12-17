@@ -110,17 +110,19 @@ const getBoundsCorners = (bounds: BrickBounds) => [
   { x: bounds.maxX, y: bounds.maxY, z: bounds.maxZ },
 ]
 
-const orientedBounds = new WeakMap<BrickDefinition, WeakMap<BrickBounds, Map<string, BrickBounds>>>()
+// The key below already includes the footprint, orientation and all six
+// local extrema. A second key on bounds identity defeats reuse while the
+// model streams: each footprint fallback is a fresh box. Bound the cache
+// per definition, keeping the translated world box private to each caller.
+const orientedBounds = new WeakMap<BrickDefinition, Map<string, BrickBounds>>()
 
 export const transformBrickLocalBounds = (
   definition: BrickDefinition,
   pose: BrickPose,
   bounds: BrickBounds,
 ): BrickBounds => {
-  let byBounds = orientedBounds.get(definition)
-  if (!byBounds) { byBounds = new WeakMap(); orientedBounds.set(definition, byBounds) }
-  let byOrientation = byBounds.get(bounds)
-  if (!byOrientation) { byOrientation = new Map(); byBounds.set(bounds, byOrientation) }
+  let byOrientation = orientedBounds.get(definition)
+  if (!byOrientation) { byOrientation = new Map(); orientedBounds.set(definition, byOrientation) }
   const key = `${definition.footprint.widthStuds},${definition.footprint.heightStuds},${definition.footprint.depthStuds}:${pose.rotationQuarterTurns},${pose.verticalQuarterTurns ?? 0},${pose.rollQuarterTurns ?? 0}:${pose.orientationMatrix?.join(',') ?? ''}:${bounds.minX},${bounds.maxX},${bounds.minY},${bounds.maxY},${bounds.minZ},${bounds.maxZ}`
   let rotated = byOrientation.get(key)
   if (!rotated) {

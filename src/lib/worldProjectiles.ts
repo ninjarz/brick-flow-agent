@@ -1,6 +1,6 @@
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { getWorldProjectileProfile } from '../data/worldProjectileProfiles'
-import type { WorldEntity, WorldEvent, WorldProjectileKind } from '../types/world'
+import type { WorldEntity, WorldEntityDefinition, WorldEvent, WorldProjectileKind } from '../types/world'
 
 export const worldSpellSpeedStudsPerSecond = 24
 export const worldLightningJumpRangeStuds = 2.8
@@ -47,6 +47,18 @@ export const sampleWorldProjectileArc = (
   }
 }
 
+// The recorded alternate melee strike has no projectileKind. Do not turn it
+// back into the role's default projectile just because the target has since moved.
+// Explicit shots and partial legacy events retain the normal projectile fallback.
+export const getWorldAttackVisualProfile = (event: WorldEvent, actor?: WorldEntityDefinition) => {
+  const primary = actor?.combat
+  const alternate = primary?.alternateAttack
+  if (event.type !== 'attack' || event.projectileKind || !primary?.projectileKind || !alternate ||
+    alternate.projectileKind || event.amount !== alternate.damage || !event.origin || !event.impactPoint) return primary
+  const gap = Math.hypot(event.impactPoint.x - event.origin.x, event.impactPoint.z - event.origin.z)
+  return gap >= alternate.minRangeStuds && gap <= alternate.maxRangeStuds ? alternate : primary
+}
+
 export const getWorldProjectileVisuals = (
   events: WorldEvent[],
   entities: WorldEntity[],
@@ -59,7 +71,7 @@ export const getWorldProjectileVisuals = (
     const target = entitiesById.get(event.targetId)
     const actorDefinition = actor ? worldEntityDefinitionById.get(actor.definitionId) : undefined
     const targetDefinition = target ? worldEntityDefinitionById.get(target.definitionId) : undefined
-    const kind = event.projectileKind ?? actorDefinition?.combat.projectileKind
+    const kind = event.projectileKind ?? getWorldAttackVisualProfile(event, actorDefinition)?.projectileKind
     const start = event.origin ?? (actor && actorDefinition ? {
       x: actor.transform.x,
       y: actor.transform.y + actorDefinition.body.attackOriginHeightStuds,

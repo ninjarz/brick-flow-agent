@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { createPlanSpatialState, getBrickBounds, makeBrick } from './planUtils'
+import { describe, expect, it, vi } from 'vitest'
+import { createPlanSpatialState, getBrickBounds, isBrickSupported, makeBrick } from './planUtils'
 import { dropBrickGroupAtPoint, getBrickGroupDragPointerOffset, offsetBrickGroupDragPoint } from './brickGroupPlacement'
 
 const spatialDataFor = (stationaryBricks: ReturnType<typeof makeBrick>[]) => ({
@@ -122,4 +122,16 @@ describe('dropBrickGroupAtPoint', () => {
     expect(result[1].pose.yStud - result[0].pose.yStud).toBeCloseTo(0.4)
     expect(getBrickBounds(result[0])!.maxY).toBeCloseTo(getBrickBounds(result[1])!.minY)
   })
+})
+
+it('queries nearby connectors for suspended bricks and agrees with exhaustive support', () => {
+  const base = makeBrick('brick-2x2', 'gray', 0, 0, 0)
+  const state = createPlanSpatialState([base])
+  const query = vi.spyOn(state, 'getConnectorSnapCandidates')
+  for (const y of [1.2, 1.3, 2, 4]) {
+    const brick = makeBrick('brick-2x2', 'red', 0, y, 0)
+    expect(isBrickSupported(brick, state.bricks, state.collisionIndex, undefined, state))
+      .toBe(isBrickSupported(brick, state.bricks, state.collisionIndex))
+  }
+  expect(query).toHaveBeenCalled()
 })

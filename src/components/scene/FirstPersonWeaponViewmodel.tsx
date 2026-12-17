@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Group, Mesh, Object3D, PerspectiveCamera, Vector3 } from 'three'
 import { createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
@@ -26,9 +26,11 @@ const cloneEquipment = (entityVisual: Group, name: string, yaw = Math.PI) => {
 export const FirstPersonWeaponViewmodel = ({
   roleId,
   factionId = 'blue',
+  watching = false,
 }: {
   roleId: string
   factionId?: string
+  watching?: boolean
 }) => {
   const rootRef = useRef<Group>(null)
   const rightMountRef = useRef<Group>(null)
@@ -39,18 +41,17 @@ export const FirstPersonWeaponViewmodel = ({
   const isBlockingRef = useRef(false)
   const blockBlendRef = useRef(0)
   const [mouldsReady, setMouldsReady] = useState(false)
-  const { invalidate } = useThree()
+  const { camera, invalidate } = useThree()
 
   useEffect(() => {
     let canceled = false
     void loadMinifigureMoulds().then(() => {
       if (!canceled) {
         setMouldsReady(true)
-        invalidate()
       }
     }).catch(() => { /* Keep empty if moulds fail to load. */ })
     return () => { canceled = true }
-  }, [invalidate, roleId])
+  }, [roleId])
 
   const { rightVisual, leftVisual } = useMemo(() => {
     if (!mouldsReady) return { rightVisual: undefined, leftVisual: undefined }
@@ -65,6 +66,8 @@ export const FirstPersonWeaponViewmodel = ({
   }, [factionId, mouldsReady, roleId])
 
   useEffect(() => {
+    // Spectators only inherit the actor’s equipment and locomotion bob.
+    if (watching) return
     const onSwing = () => {
       swingProgressRef.current = 0
       invalidate()
@@ -79,9 +82,9 @@ export const FirstPersonWeaponViewmodel = ({
       window.removeEventListener('brick-flow-fp-hand-action', onSwing)
       window.removeEventListener('brick-flow-fp-shield-block', onBlock)
     }
-  }, [invalidate])
+  }, [invalidate, watching])
 
-  useFrame(({ camera }, deltaSeconds) => {
+  const syncPose = useCallback((deltaSeconds: number) => {
     const root = rootRef.current
     const rightMount = rightMountRef.current
     if (!root || !rightMount) return
@@ -174,7 +177,16 @@ export const FirstPersonWeaponViewmodel = ({
         -0.06 + b * 0.04,
       )
     }
-  })
+  }, [camera, invalidate, roleId])
+
+  // On a paused, demand-rendered scene the loader can finish after the
+  // last frame. Position the new mounts before publishing the next frame.
+  useLayoutEffect(() => {
+    if (!rightVisual) return
+    syncPose(0)
+    invalidate()
+  }, [rightVisual, syncPose, invalidate])
+  useFrame((_, deltaSeconds) => syncPose(deltaSeconds))
 
   if (!rightVisual) return null
   const scale = roleId === 'catapult' ? 0.24 : roleId === 'priest' || roleId === 'mage' ? 0.135 : 0.155

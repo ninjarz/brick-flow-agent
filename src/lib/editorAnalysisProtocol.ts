@@ -16,7 +16,7 @@ export type EditorAnalysisRequest = {
   stability?: boolean
   finalizeGeneration?: boolean
   transform?: { sourceIds: string[]; next: PlacedBrick[]; reposition: boolean; steps?: Array<{ xStud?: number; yStud?: number; zStud?: number }> }
-  drop?: { sourceIds: string[]; anchorId: string; point: HorizontalDropPoint }
+  drop?: { version: number; anchorId: string; point: HorizontalDropPoint; source?: PlacedBrick[]; geometry?: EditorAnalysisRequest['geometry'] }
 }
 export type EditorAnalysisResult = { manual?: BuildManual; manualPlan?: BuildPlan; transformedBricks?: PlacedBrick[]; supported: Map<string, boolean>; issues?: BuildPlanIssue[]; stability?: StabilityAnalysis; dropBricks?: PlacedBrick[]; connectedComponents?: string[][]; finalizedGeneration?: ReturnType<typeof finalizeGeneratedPlan> }
 export type EditorAnalysisResponse = { requestId: number } & (

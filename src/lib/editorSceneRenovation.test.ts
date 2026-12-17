@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RenovationComparison } from '../components/ArchitectureWorkshop'
 import { getEditorValidation } from './editorAnalysisClient'
-import { localRenovationScene, previewEditorRenovation } from './editorSceneRenovation'
+import { createRenovationExample, localRenovationScene, previewEditorRenovation } from './editorSceneRenovation'
 import { I18nProvider } from './i18n'
 import { parseImportedProject } from './planFileIO'
 import { compileSceneArchitecture } from './sceneArchitecture'
@@ -34,6 +34,10 @@ describe('workshop renovation transaction', () => {
     const html = renderToStaticMarkup(createElement(I18nProvider, null, createElement(RenovationComparison, { preview: candidate })))
     expect(html.match(/<g /g)).toHaveLength(candidate.report.before.brickCount + candidate.report.after.brickCount)
     expect(html).not.toMatch(/NaN|Infinity/)
+    const frames = [...html.matchAll(/viewBox="([^"]+)"/g)].map(match => match[1])
+    expect(frames).toHaveLength(2)
+    expect(frames[0]).toBe(frames[1])
+    expect(html).toContain('登船栈桥')
     expect(html).toContain(candidate.report.before.routeTitle)
     expect(html).toContain(candidate.report.after.routeTitle)
     expect(html).toContain(`${candidate.report.anchorCount} 个剧情锚点保持不变`)
@@ -82,6 +86,21 @@ describe('workshop renovation transaction', () => {
     expect(checked.apply).toThrow('stale')
     expect(session.getSnapshot()).toBe(before)
     expect(session.getHistory()).toBe(history)
+  }, 20_000)
+
+  it('refuses failed examples, cancellation and a forged source tag on edited content', async () => {
+    const controller = new AbortController()
+    const build = () => createRenovationExample('odyssey', controller.signal)
+    validate.mockRejectedValueOnce(new Error('unavailable'))
+    await expect(build()).rejects.toThrow('geometry')
+    validate.mockResolvedValueOnce([{ type: 'collision', brickIds: ['a', 'b'] }])
+    await expect(build()).rejects.toThrow('invalid')
+    controller.abort()
+    await expect(build()).rejects.toMatchObject({ name: 'AbortError' })
+    const session = openFile()
+    session.setWorld(world => ({ ...world, scenarioSource: 'renovation-example', entities: world.entities.slice(1) }))
+    await expect(previewEditorRenovation(session, new AbortController().signal)).rejects.toMatchObject({ code: 'story', detail: 'actors' })
+    expect(validate).toHaveBeenCalledTimes(2)
   }, 20_000)
 
   it('does not validate or edit remapped, unrecognized, live or temporary worlds', async () => {

@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Color, CylinderGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, Object3D, OctahedronGeometry, PerspectiveCamera, ShaderMaterial, Vector3, type Group } from 'three'
+import { uploadVfxInstances } from './vfxUpload'
 import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 
@@ -164,8 +165,7 @@ export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
     }
 
     for (const mesh of [glow, core, sparks]) {
-      mesh.instanceMatrix.needsUpdate = true
-      mesh.instanceColor!.needsUpdate = true
+      uploadVfxInstances(mesh)
     }
   }, [camera, viewportHeight])
 

@@ -70,7 +70,7 @@ describe('world scenario import', () => {
     expect(result.world.hiddenTargets).toHaveLength(4)
     expect(result.world.hiddenTargets.filter((target) => target.kind === 'structure')).toHaveLength(2)
     expect(result.world.hiddenTargets.filter((target) => target.kind === 'entity')).toHaveLength(2)
-    expect(result.plan.structures).toHaveLength(4)
+    expect(result.plan.structures).toHaveLength(5)
     expect(result.world.hiddenTargets.every((target) => (
       target.kind === 'structure'
         ? result.plan.structures?.some((structure) => structure.id === target.id)

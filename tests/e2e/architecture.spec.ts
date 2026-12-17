@@ -44,6 +44,10 @@ test('World Scenes stays left of Architecture on desktop and narrow screens with
     await expect(dialog.locator('.scenario-card').first()).toBeVisible()
     await tabs.nth(3).click()
     await expect(dialog.locator('.architecture-panel')).toBeVisible()
+    if (process.env.VITE_ENABLE_RENOVATION_WORKSHOP !== '1') {
+      await expect(dialog.getByRole('button', { name: '局部改造', exact: true })).toHaveCount(0)
+      await expect(dialog.getByRole('button', { name: '新建建筑', exact: true })).toHaveCount(0)
+    }
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
   }
 })

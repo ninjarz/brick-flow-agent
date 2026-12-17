@@ -2,9 +2,14 @@ import { selectCheckpointEvictions } from './projectCheckpointRetention'
 import { openDatabase } from './browserStorage'
 import { normalizeProjectSnapshot } from './projectSnapshot'
 import { coordinateStorageWrite } from './storageCoordinator'
+import { snapshotForStorage } from './workspaceSerialization'
 import type { WorkspaceSnapshot } from './workspaceSession'
 
-export type ProjectIndex = { id: string; name: string; revision: number; savedAt: number; schemaVersion: 1 }
+export type ProjectIndex = {
+  id: string; name: string; revision: number; savedAt: number; schemaVersion: 1
+  /** Stored only in the project index. Imported scene JSON cannot specify a return destination. */
+  renovationOriginId?: string
+}
 export type Project = ProjectIndex & { snapshot: WorkspaceSnapshot }
 export type ProjectCheckpoint = { id: string; projectId: string; name: string; savedAt: number; snapshot: WorkspaceSnapshot }
 export class ProjectConflict extends Error { constructor() { super('PROJECT_CONFLICT'); this.name = 'ProjectConflict' } }
@@ -51,7 +56,7 @@ const readProject = async (tx: IDBTransaction, id: string): Promise<Project | un
 const putProject = async (tx: IDBTransaction, project: Project, verifyContent = true) => {
   const { snapshot, ...index } = project
   const content = tx.objectStore('project-content')
-  await request(content.put(snapshot, project.id))
+  await request(content.put(snapshotForStorage(snapshot), project.id))
   if (verifyContent) {
     const copy = await request(content.get(project.id)) as WorkspaceSnapshot
     if (!copy?.plan || copy.plan.id !== snapshot.plan.id || copy.prompt !== snapshot.prompt) throw new Error('PROJECT_VERIFY_FAILED')
@@ -66,7 +71,7 @@ const assertRevision = <T extends ProjectIndex>(project: T | undefined, revision
 // Checkpoints are bounded separately; the sole formal project copy is never evicted.
 const checkpoint = async (tx: IDBTransaction, project: Project, name: string) => {
   const store = tx.objectStore('project-checkpoints')
-  const value: ProjectCheckpoint = { id: crypto.randomUUID(), projectId: project.id, savedAt: Date.now(), name, snapshot: project.snapshot }
+  const value: ProjectCheckpoint = { id: crypto.randomUUID(), projectId: project.id, savedAt: Date.now(), name, snapshot: snapshotForStorage(project.snapshot) }
   await request(store.put(value, value.id))
   const all = (await request(store.getAll()) as ProjectCheckpoint[]).sort((a, b) => b.savedAt - a.savedAt)
   for (const item of selectCheckpointEvictions(all)) await request(store.delete(item.id))
@@ -96,7 +101,37 @@ export const projectStore = {
     await putProject(tx, project)
     return project
   }),
-  activate: (id: string) => transact(true, async tx => {
+  isCurrent: (project: ProjectIndex) => transact(false, async tx => {
+    const index = await request(tx.objectStore('projects').get(project.id)) as ProjectIndex | undefined
+    return index?.revision === project.revision && await request(tx.objectStore('project-meta').get('active')) === project.id
+  }),
+  // Compare and switch in a single transaction. A stale request cannot leave
+  // a partially saved example, nor can a second tab silently redirect a return.
+  switchRenovation: (from: ProjectIndex, signal: AbortSignal, example?: WorkspaceSnapshot) => transact(true, async tx => {
+    const meta = tx.objectStore('project-meta')
+    const old = assertRevision(await request(tx.objectStore('projects').get(from.id)) as ProjectIndex | undefined, from.revision)
+    if (await request(meta.get('active')) !== old.id ||
+        await request(tx.objectStore('project-content').getKey(old.id)) === undefined) throw new ProjectConflict()
+    signal.throwIfAborted()
+    let target: Project
+    if (example) {
+      target = { ...makeProject(example, example.plan.title), renovationOriginId: old.id }
+      await putProject(tx, target)
+    } else {
+      const id = old.renovationOriginId
+      const original = id && id !== old.id && await readProject(tx, id)
+      if (!original) throw new Error('ORIGINAL_PROJECT_MISSING')
+      target = original
+    }
+    signal.throwIfAborted()
+    await request(meta.put(target.id, 'active'))
+    signal.throwIfAborted()
+    return target
+  }),
+  activate: (id: string, expectedActiveId?: string) => transact(true, async tx => {
+    if (expectedActiveId && await request(tx.objectStore('project-meta').get('active')) !== expectedActiveId) {
+      throw new ProjectConflict()
+    }
     const project = await readProject(tx, id)
     if (!project) throw new ProjectConflict()
     await request(tx.objectStore('project-meta').put(id, 'active'))

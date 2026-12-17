@@ -8,7 +8,7 @@ import { useWorkspacePersistence } from './useWorkspacePersistence'
 const mocks = vi.hoisted(() => ({
   hydrated: false,
   effects: [] as Array<() => void | (() => void)>,
-  store: { list: vi.fn(), initialize: vi.fn(), create: vi.fn(), activate: vi.fn(), checkpoints: vi.fn(), checkpoint: vi.fn(), read: vi.fn(), restore: vi.fn(), removeAndActivate: vi.fn(), save: vi.fn() },
+  store: { switchRenovation: vi.fn(), isCurrent: vi.fn(), list: vi.fn(), initialize: vi.fn(), create: vi.fn(), activate: vi.fn(), checkpoints: vi.fn(), checkpoint: vi.fn(), read: vi.fn(), restore: vi.fn(), removeAndActivate: vi.fn(), save: vi.fn() },
   backup: vi.fn(), draft: vi.fn(),
 }))
 vi.mock('react', () => ({
@@ -44,6 +44,124 @@ describe('workspace persistence across asynchronous storage', () => {
     mocks.backup.mockResolvedValue(true)
     mocks.store.create.mockImplementation(async (value: WorkspaceSnapshot, name: string) => ({ ...project(name), id: 'copy', snapshot: value }))
     mocks.store.save.mockImplementation(async (id: string, revision: number, value: WorkspaceSnapshot) => ({ ...project(value.plan.title), id, revision: revision + 1, snapshot: value }))
+  })
+
+  it('saves first, opens an independent example once and restores the exact editor undo chain', async () => {
+    const session = createWorkspaceSession(snapshot('Robot'))
+    const persistence = useWorkspacePersistence(session)
+    mocks.effects[0]()
+    await persistence.retry()
+    session.setPlan(plan => ({ ...plan, title: 'Robot with edits' }))
+    session.setPrompt('Keep the prompt')
+    const original = session.getSnapshot()
+    const history = session.getHistory()
+    const sample = snapshot('Coast')
+    const built = { ...project('Coast'), id: 'sample', snapshot: sample, renovationOriginId: 'formal' }
+    mocks.store.switchRenovation.mockResolvedValueOnce(built).mockResolvedValueOnce({
+      ...project('Robot'), snapshot: original, revision: 2,
+    })
+    const prepare = vi.fn(async () => sample)
+    const signal = new AbortController().signal
+    const pending = persistence.switchRenovation(signal, prepare)
+    expect(await persistence.switchRenovation(signal, prepare)).toBe(false)
+    expect(await pending).toBe(true)
+    expect(mocks.store.save).toHaveBeenCalledExactlyOnceWith('formal', 1, original)
+    expect(mocks.store.save).toHaveBeenCalledBefore(prepare)
+    expect(prepare).toHaveBeenCalledBefore(mocks.store.switchRenovation)
+    expect(mocks.store.switchRenovation).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: 'formal', revision: 2 }), expect.any(AbortSignal), sample)
+    expect(session.getSnapshot()).toBe(sample)
+    expect(session.getHistory().past).toHaveLength(0)
+    expect(persistence.isCurrentProject('formal')).toBe(false)
+    expect(persistence.isCurrentProject('sample')).toBe(true)
+    mocks.store.isCurrent.mockResolvedValueOnce(false)
+    expect(await persistence.verifyCurrentProject('sample')).toBe(false)
+    session.setPlan(plan => ({ ...plan, title: 'New coast' }))
+    expect(await persistence.switchRenovation(signal)).toBe(true)
+    expect(mocks.store.save).toHaveBeenLastCalledWith('sample', 1,
+      expect.objectContaining({ plan: expect.objectContaining({ title: 'New coast' }) }))
+    expect(session.getSnapshot()).toBe(original)
+    expect(session.getHistory()).toBe(history)
+    expect(session.undo()).toBe(true)
+    expect(session.getSnapshot().plan.title).toBe('Authoritative')
+  })
+
+  it('never starts an example without a saved original and never promotes a failed import or write', async () => {
+    const session = createWorkspaceSession(snapshot('Robot'))
+    const persistence = useWorkspacePersistence(session)
+    const signal = new AbortController().signal
+    const prepare = vi.fn(async () => snapshot('Coast'))
+    expect(await persistence.switchRenovation(signal, prepare)).toBe(false)
+    mocks.effects[0]()
+    await persistence.retry()
+    session.setPrompt('Unsaved edit')
+    const original = session.getSnapshot()
+    const history = session.getHistory()
+    mocks.store.save.mockRejectedValueOnce(new Error('quota'))
+    expect(await persistence.switchRenovation(signal, prepare)).toBe(false)
+    expect(prepare).not.toHaveBeenCalled()
+    prepare.mockRejectedValueOnce(new Error('geometry'))
+    await expect(persistence.switchRenovation(signal, prepare)).rejects.toThrow('geometry')
+    expect(mocks.store.switchRenovation).not.toHaveBeenCalled()
+    mocks.store.switchRenovation.mockRejectedValueOnce(new Error('quota'))
+    expect(await persistence.switchRenovation(signal, prepare)).toBe(false)
+    expect(session.getSnapshot()).toBe(original)
+    expect(session.getHistory()).toBe(history)
+    expect(persistence.isCurrentProject('formal')).toBe(true)
+    session.beginPlaytest(original.world)
+    expect(await persistence.switchRenovation(signal, prepare)).toBe(false)
+    expect(mocks.store.switchRenovation).toHaveBeenCalledTimes(1)
+  })
+
+  it('releases autosave on cancellation even if the geometry worker is not responding', async () => {
+    const session = createWorkspaceSession(snapshot('Robot'))
+    const persistence = useWorkspacePersistence(session)
+    mocks.effects[0]()
+    await persistence.retry()
+    const stalled = deferred<WorkspaceSnapshot>()
+    const controller = new AbortController()
+    const pending = persistence.switchRenovation(controller.signal, () => stalled.promise)
+    await tick()
+    controller.abort()
+    session.setPrompt('Back in editor')
+    await persistence.retry()
+    expect(await pending).toBe(false)
+    expect(mocks.store.save).toHaveBeenCalledExactlyOnceWith('formal', 1, session.getSnapshot())
+    stalled.resolve(snapshot('Late sample'))
+    await tick()
+    expect(mocks.store.switchRenovation).not.toHaveBeenCalled()
+    expect(session.getSnapshot().prompt).toBe('Back in editor')
+  })
+
+  it('cancels on dismissal or intervening edits, including the IDB completion boundary', async () => {
+    const session = createWorkspaceSession(snapshot('Robot'))
+    const persistence = useWorkspacePersistence(session)
+    mocks.effects[0]()
+    await persistence.retry()
+    for (const close of [true, false]) {
+      const controller = new AbortController()
+      const pending = persistence.switchRenovation(controller.signal, async guard => {
+        if (close) controller.abort()
+        else session.setPrompt('During validation')
+        guard.throwIfAborted()
+        return snapshot('Coast')
+      })
+      expect(await pending).toBe(false)
+      expect(mocks.store.switchRenovation).not.toHaveBeenCalled()
+    }
+    expect(session.getSnapshot().prompt).toBe('During validation')
+    const gate = deferred<Project>()
+    mocks.store.switchRenovation.mockReturnValueOnce(gate.promise)
+    const switching = persistence.switchRenovation(new AbortController().signal, async () => snapshot('Coast'))
+    await tick()
+    session.setPrompt('At commit')
+    gate.resolve({ ...project('Coast'), id: 'sample' })
+    expect(await switching).toBe(false)
+    expect(mocks.store.activate).toHaveBeenCalledExactlyOnceWith('formal', 'sample')
+    expect(session.getSnapshot().prompt).toBe('At commit')
+    expect(persistence.isCurrentProject('formal')).toBe(true)
+    await persistence.retry()
+    expect(mocks.store.save).toHaveBeenLastCalledWith('formal', 2, session.getSnapshot())
   })
 
   it('debounces world-only progress while the simulation is paused', async () => {

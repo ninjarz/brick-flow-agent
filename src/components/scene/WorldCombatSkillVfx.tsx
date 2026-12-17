@@ -1,3 +1,5 @@
+import { getWorldImpactAge, type WorldImpactPlayback } from '../../lib/worldCombatPresentation'
+import { getMeleeContact } from '../../lib/worldMeleePresentation'
 import { getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -10,13 +12,14 @@ import {
   type ActiveBoulder,
   type DebrisFragment,
 } from '../../lib/catapultBallistics'
-import { getWorldProjectileFlightSeconds, getWorldProjectileVisuals, sampleWorldProjectilePosition, worldLightningEffectSeconds } from '../../lib/worldProjectiles'
+import { getWorldAttackVisualProfile, getWorldProjectileFlightSeconds, getWorldProjectileVisuals, sampleWorldProjectilePosition, worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import {
   getSpatialSoundGain,
   playArrowShotSound,
   playCatapultLaunchSound,
   playExplosionSound,
   playHealRepairSound,
+  playHeavyContactSound,
   playShieldBlockSound,
   playSpellCastSound,
   playSwordSwingSound,
@@ -25,6 +28,7 @@ import {
 import { createBattleAudioMixer, type BattleSound, type BattleSoundCue } from '../../lib/worldBattleAudio'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import type { WorldEntity, WorldEvent } from '../../types/world'
+import { getRangedSigil, rangedWindup, releaseSeconds } from './rangedSigils'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
 const playBattleSound: Record<BattleSound, (gain: number) => void> = {
@@ -35,12 +39,14 @@ const playBattleSound: Record<BattleSound, (gain: number) => void> = {
   shield: playShieldBlockSound,
   spell: playSpellCastSound,
   sword: playSwordSwingSound,
+  slam: playHeavyContactSound,
 }
 
 type ScheduledWorldSkillFx = {
   eventId: string
   id: number
   kind: SkillVfxEvent['kind']
+  sigil?: SkillVfxEvent['sigil']
   startTimeSeconds: number
   durationSeconds: number
   x: number
@@ -55,6 +61,7 @@ type ScheduledWorldSkillFx = {
   end?: SkillVfxEvent['end']
   playLightningCast?: boolean
   confirmedImpact?: boolean
+  melee?: SkillVfxEvent['melee']
 }
 
 const emptyProjectiles: ActiveBoulder[] = []
@@ -96,8 +103,14 @@ export const WorldCombatSkillVfx = ({
   )
 
   const scheduled = useMemo(() => {
-    const entityById = new Map(entities.map((entity) => [entity.id, entity]))
+    const entityById = new Map<string, WorldEntity>()
     const items: ScheduledWorldSkillFx[] = []
+    for (let i = 0; i < entities.length; i++) {
+      const actor = entities[i]
+      entityById.set(actor.id, actor)
+      const charge = rangedWindup(actor, elapsedSeconds, i)
+      if (charge) items.push(charge)
+    }
     const lightningHops = new Map<string, number>()
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]
@@ -185,7 +198,8 @@ export const WorldCombatSkillVfx = ({
       const dist = Math.hypot(dx, dz)
       const yaw = Math.atan2(dx, dz)
 
-      const projectileKind = ev.projectileKind ?? actorDef?.combat.projectileKind
+      const attackProfile = getWorldAttackVisualProfile(ev, actorDef)
+      const projectileKind = ev.projectileKind ?? attackProfile?.projectileKind
       // Stone blast comes from the resolved simulation event, never launch prediction.
       if (projectileKind === 'stone') continue
       if (projectileKind) {
@@ -214,13 +228,15 @@ export const WorldCombatSkillVfx = ({
         } else {
           const flight = getWorldProjectileFlightSeconds(projectileKind, dist)
           const startAt = ev.timeSeconds + flight
-          const vfxKind = profile.impactVfx.kind
-          const duration = getSkillDuration(vfxKind)
+          const sigil = getRangedSigil(projectileKind)
+          const vfxKind = sigil ? 'ranged-impact' : profile.impactVfx.kind
+          const duration = sigil ? releaseSeconds : getSkillDuration(vfxKind)
           if (elapsedSeconds - startAt > duration + 0.2) continue
           items.push({
             eventId: ev.id,
             id: numericId,
             kind: vfxKind,
+            sigil,
             startTimeSeconds: startAt,
             durationSeconds: duration,
             x: impact.x,
@@ -229,14 +245,30 @@ export const WorldCombatSkillVfx = ({
             yaw,
             radius: profile.impactVfx.radiusStuds ?? 2.2,
             color: profile.impactVfx.color,
-            accentColor: profile.impactVfx.accentColor,
+            accentColor: profile.impactVfx.accentColor ?? profile.trailColor,
             sound: profile.impactVfx.sound,
           })
         }
       } else {
-        const meleeVfx = actorDef?.combat.vfx
+        if (ev.type !== 'attack') continue
+        const meleeVfx = attackProfile?.vfx
         const vfxKind = meleeVfx?.kind ?? (roleId === 'priest' ? undefined : 'cleave')
         if (!vfxKind || (vfxKind === 'heal' && roleId === 'priest')) continue
+        // Melee resolves atomically with attack, damage and downing. Do not
+        // restart an effect for every splash target or use the coasting FX clock.
+        if (vfxKind === 'cleave' && actorDef && (roleId === 'monkey-king' || roleId === 'rake-warrior')) {
+          const groundY = target ? impact.y - (worldEntityDefinitionById.get(target.definitionId)?.body.heightStuds ?? 2) * .55 : impact.y
+          const contact = getMeleeContact(actorDef, origin, impact, groundY)
+          if (contact) {
+            if (elapsedSeconds - ev.timeSeconds <= contact.durationSeconds + .15) {
+              items.push({
+                eventId: ev.id, id: numericId, kind: vfxKind, yaw,
+                startTimeSeconds: ev.timeSeconds, confirmedImpact: true, ...contact,
+              })
+            }
+            continue
+          }
+        }
         const duration = getSkillDuration(vfxKind)
         if (elapsedSeconds - ev.timeSeconds > duration + 0.15) continue
         const isStructuralStrike = Boolean(ev.targetId && !target)
@@ -247,6 +279,7 @@ export const WorldCombatSkillVfx = ({
           kind: vfxKind,
           startTimeSeconds: ev.timeSeconds,
           durationSeconds: duration,
+          confirmedImpact: true,
           x: atImpact ? impact.x : origin.x,
           y: vfxKind === 'quake-slam'
             ? Math.max(0.08, (target?.transform.y ?? impact.y - 1.5))
@@ -271,7 +304,7 @@ export const WorldCombatSkillVfx = ({
   const visualTimeRef = useRef(elapsedSeconds)
   const lastWorldTime = useRef(elapsedSeconds)
   const flightClock = useRef(elapsedSeconds)
-  const impactPresentation = useRef(new Map<string, { worldTime: number; age: number }>())
+  const impactPresentation = useRef<WorldImpactPlayback>(new Map())
   const lastPausedFrame = useRef<{ events: WorldEvent[]; debrisVersion: number; elapsedSeconds: number }>()
 
   const battleAudioRef = useRef<ReturnType<typeof createBattleAudioMixer>>()
@@ -329,7 +362,7 @@ export const WorldCombatSkillVfx = ({
     visualTimeRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.2, visualTimeRef.current + (paused ? 0 : dt)))
     // Cosmetic flight may coast through a full stone flight (profile max 1.45s)
     // between worker snapshots. The blast still awaits a confirmed impact.
-    flightClock.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.6, flightClock.current + (paused ? 0 : dt)))
+    flightClock.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.6, flightClock.current + (paused ? 0 : Math.min(delta, .125))))
     const tNow = visualTimeRef.current
     const audioCues: BattleSoundCue[] = []
     const queueAudio = (id: string, kind: BattleSound, point: { x: number; y: number; z: number }) => {
@@ -347,8 +380,11 @@ export const WorldCombatSkillVfx = ({
       if (age < 0 || age >= p.lifetimeSeconds) continue
       const pos = sampleWorldProjectilePosition(p, projectileTime)
       if (!paused && age < .25) queueAudio(`launch:${p.id}`, getWorldProjectileProfile(p.kind).launchSound, p.start)
-      const nextPos = sampleWorldProjectilePosition(p, Math.min(p.createdAtSeconds + p.lifetimeSeconds, projectileTime + 0.02))
-      const invStep = 1 / 0.02
+      // Read the actual past arc for the stone wake. A clamped look-ahead used to
+      // collapse its length in the final 20ms, just when the shot moved fastest.
+      const step = p.kind === 'stone' ? -.12 : age < .02 ? .02 : -.02
+      const nextPos = sampleWorldProjectilePosition(p, projectileTime + step)
+      const invStep = 1 / (p.kind === 'stone' && age > 0 ? -Math.min(age, .12) : step)
       let numericId = 0
       for (let c = 0; c < p.id.length; c++) numericId = (numericId * 31 + p.id.charCodeAt(c)) | 0
       nextProjectiles.push({
@@ -372,15 +408,7 @@ export const WorldCombatSkillVfx = ({
       const fx = scheduled[i]
       let age = tNow - fx.startTimeSeconds
       if (fx.confirmedImpact) {
-        let shown = impactPresentation.current.get(fx.eventId)
-        if (!shown) {
-          if (elapsedSeconds - fx.startTimeSeconds > 0.25) continue
-          shown = { worldTime: fx.startTimeSeconds, age: 0 }
-          impactPresentation.current.set(fx.eventId, shown)
-        } else if (!paused) {
-          shown.age += dt
-        }
-        age = shown.age
+        age = getWorldImpactAge(impactPresentation.current, fx.eventId, fx.startTimeSeconds, elapsedSeconds, paused ? 0 : dt)
       }
       if (age >= 0 && age < fx.durationSeconds) {
         if (!paused && age < .25) {
@@ -396,6 +424,7 @@ export const WorldCombatSkillVfx = ({
         nextEffects.push({
           id: fx.id,
           kind: fx.kind,
+          sigil: fx.sigil,
           x: fx.x,
           y: fx.y,
           z: fx.z,
@@ -404,6 +433,7 @@ export const WorldCombatSkillVfx = ({
           color: fx.color,
           accentColor: fx.accentColor,
           masonryShape: fx.masonryShape,
+          melee: fx.melee,
           end: fx.end,
           age,
         })

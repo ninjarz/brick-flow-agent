@@ -4,8 +4,8 @@ import { startWorldScenario } from '../lib/worldScenarioImport'
 import { createDefaultWorldScenarios } from './worldScenarios'
 
 const countByWorld = {
-  'scenario-border-tavern': 4,
-  'scenario-journey-west-flaming-mountain': 19,
+  'scenario-border-tavern': 5,
+  'scenario-journey-west-long-road': 143,
   'scenario-arthur-holy-grail': 14,
   'scenario-odyssey-nostos': 19,
   'scenario-harry-potter-philosophers-stone': 12,
@@ -14,7 +14,7 @@ const countByWorld = {
 }
 
 describe('integrated architecture catalog', () => {
-  it.each(['zh-CN', 'en-US'] as const)('imports all 85 registered structures without orphaned memberships in %s', (locale) => {
+  it.each(['zh-CN', 'en-US'] as const)('imports all registered structures without orphaned memberships in %s', (locale) => {
     const worlds = createDefaultWorldScenarios(locale)
     expect(worlds.map(w => w.id).sort()).toEqual(Object.keys(countByWorld).sort())
     for (const asset of worlds) {

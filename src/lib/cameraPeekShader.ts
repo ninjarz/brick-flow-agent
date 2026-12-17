@@ -1,4 +1,4 @@
-import { Box3, Color, InstancedMesh, Matrix3, Matrix4, Mesh, Vector3, Vector4, type Intersection, type Material, type Raycaster, type WebGLProgramParametersWithUniforms } from 'three'
+import { Box3, Color, InstancedMesh, Matrix3, Matrix4, Mesh, Vector3, Vector4, type DataTexture, type Intersection, type Material, type Raycaster, type WebGLProgramParametersWithUniforms } from 'three'
 
 export const CAMERA_PEEK_CUT_DEPTH = 7.5
 export const CAMERA_PEEK_INNER_TAN = 0.27
@@ -561,8 +561,10 @@ export const applyCameraPeekToMergedStandardShader = (shader: WebGLProgramParame
 }
 
 /** Merged lines carry per-segment bounds. Individual glass uses its mould's local box. */
-const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?: Box3) => {
+type InkTable = { value: DataTexture | null }
+const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?: Box3, table?: InkTable) => {
   attachSharedUniforms(shader)
+  if (table) shader.uniforms.uPeekBrickTable = table
   if (localBox) {
     shader.uniforms.aPeekBoxMin = { value: localBox.min }
     shader.uniforms.aPeekBoxMax = { value: localBox.max }
@@ -571,8 +573,11 @@ const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?:
     .replace(
       '#include <common>',
       `#include <common>
+      ${table ? `
+      attribute float aPeekBrickIndex;
+      uniform highp sampler2D uPeekBrickTable;` : `
       ${localBox ? 'uniform' : 'attribute'} vec3 aPeekBoxMin;
-      ${localBox ? 'uniform' : 'attribute'} vec3 aPeekBoxMax;
+      ${localBox ? 'uniform' : 'attribute'} vec3 aPeekBoxMax;`}
       ${PEEK_VERTEX_PARS}`,
     )
     .replace(
@@ -580,13 +585,21 @@ const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?:
       `vec4 end = modelViewMatrix * vec4( instanceEnd, 1.0 );
       vec3 peekLocalPos = ( position.y < 0.5 ) ? instanceStart : instanceEnd;
       vPeekWorldPos = ( modelMatrix * vec4( peekLocalPos, 1.0 ) ).xyz;
+      ${table ? `
+      vPeekAlpha = 1.0;
+      if (uPeekEnabled > 0.5) {
+      int brickIndex = int(aPeekBrickIndex);
+      ivec2 coord = ivec2((brickIndex % 256) * 2, brickIndex / 256);
+      vec3 aPeekBoxMin = texelFetch(uPeekBrickTable, coord, 0).xyz;
+      vec3 aPeekBoxMax = texelFetch(uPeekBrickTable, coord + ivec2(1, 0), 0).xyz;` : ''}
       vec3 peekWorldMin = ( modelMatrix * vec4( aPeekBoxMin, 1.0 ) ).xyz;
       vec3 peekWorldMax = ( modelMatrix * vec4( aPeekBoxMax, 1.0 ) ).xyz;
       vec3 peekLo = min( peekWorldMin, peekWorldMax );
       vec3 peekHi = max( peekWorldMin, peekWorldMax );
       vec3 peekCenter = ( peekLo + peekHi ) * 0.5;
       vec3 peekHalf = ( peekHi - peekLo ) * 0.5;
-      vPeekAlpha = ${localBox ? 'uPeekActor.x <= 0.0 ? 1.0 :' : ''} computePeekAlpha( peekCenter, vec3( peekHalf.x, 0.0, 0.0 ), vec3( 0.0, peekHalf.y, 0.0 ), vec3( 0.0, 0.0, peekHalf.z ) );`,
+      vPeekAlpha = ${localBox ? 'uPeekActor.x <= 0.0 ? 1.0 :' : ''} computePeekAlpha( peekCenter, vec3( peekHalf.x, 0.0, 0.0 ), vec3( 0.0, peekHalf.y, 0.0 ), vec3( 0.0, 0.0, peekHalf.z ) );
+      ${table ? '}' : ''}`,
     )
   shader.fragmentShader = shader.fragmentShader
     .replace(
@@ -599,8 +612,8 @@ const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?:
     )
 }
 
-export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => {
-  compilePeekLines(shader)
+const compileMouldLines = (shader: WebGLProgramParametersWithUniforms, table?: InkTable) => {
+  compilePeekLines(shader, undefined, table)
   // LineSegments2 expands an edge across its supporting faces without
   // changing depth. At glancing angles that cuts holes in the 1px stroke.
   // Pull only the mould ink forward by 0.45 screen pixels in view depth,
@@ -611,6 +624,12 @@ export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUn
       clip.z += projectionMatrix[3][2] * min(0.9 / (projectionMatrix[1][1] * resolution.y), 0.035 / clip.w);
     }
     gl_Position = clip;`)
+}
+export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => compileMouldLines(shader)
+export const attachIndexedPeekToLineMaterial = <T extends Material>(material: T, table: InkTable): T => {
+  material.onBeforeCompile = shader => compileMouldLines(shader, table)
+  material.customProgramCacheKey = () => cameraPeekLineProgramCacheKey() + '-indexed'
+  return material
 }
 export const createCameraPeekLocalLineCompile = (localBox: Box3) =>
   (shader: WebGLProgramParametersWithUniforms) => compilePeekLines(shader, localBox)

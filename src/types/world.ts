@@ -115,6 +115,8 @@ export type WorldEntity = {
     cooldownRemainingSeconds: number
     /** Set while an essential entity is downed (extension E1). */
     downedUntilSeconds?: number
+    /** Story damage can defer automatic aid without disabling explicit actions. */
+    deferSupportUntilSeconds?: number
     attackTargetId?: string
     lastAttackerId?: string
     lastDamagedAtSeconds?: number
@@ -365,6 +367,7 @@ export type WorldScenarioTrigger = {
 }
 
 export type WorldScenarioCondition =
+  | { type: 'voyage-docked'; entityId: string }
   | { type: 'affinity'; actorId: string; targetId: string; comparison: 'gte' | 'lte'; value: number }
   | { type: 'health-ratio'; entityId: string; comparison: 'gte' | 'lte'; value: number }
   | { type: 'faction'; entityId: string; factionId: string }
@@ -392,8 +395,25 @@ export type WorldScenarioConditionGroup = {
   conditions: WorldScenarioCondition[]
 }
 
+export type WorldTeleportEffect = 'mist' | 'fade' | 'lightning' | 'spark'
+
+/** Presentation only. Use a graph delay after the jump to hold the next beat. */
+export type WorldTeleportAnimation = {
+  path: 'instant' | 'line' | 'arc'
+  durationSeconds: number
+  easing: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out'
+  /** Tilt around the direction of travel: 0° above the chord, ±90° to either side. */
+  arcAngleDegrees?: number
+  /** Peak distance from the straight path; endpoints remain pinned to the landing. */
+  arcRadiusStuds?: number
+  departureEffects: WorldTeleportEffect[]
+  travelEffects: WorldTeleportEffect[]
+  arrivalEffects: WorldTeleportEffect[]
+}
+
 export type WorldScenarioAction = (
-  { type: 'set-faction'; entityId: string; factionId: string; ceasefire?: boolean }
+  { type: 'start-voyage'; entityId: string; landing?: boolean }
+  | { type: 'set-faction'; entityId: string; factionId: string; ceasefire?: boolean }
   | { type: 'join-party'; entityId: string; leaderId: string; partyName?: string; status?: 'active' | 'reserve' }
   | { type: 'leave-party'; entityId: string }
   | { type: 'issue-command'; entityId: string; command: WorldEntityCommand }
@@ -414,6 +434,7 @@ export type WorldScenarioAction = (
       includeParty?: boolean
       suppressAreaEvents?: boolean
       focusCamera?: boolean
+      animation?: WorldTeleportAnimation
     }
   | {
       type: 'adjust-relationship'
@@ -428,7 +449,7 @@ export type WorldScenarioAction = (
     }
   | { type: 'set-outcome'; outcomeId: string; lock?: boolean; haltCampaign?: boolean }
   | { type: 'set-definition'; entityId: string; definitionId: string; healthMode?: 'keep-ratio' | 'full' | 'keep-value'; identity?: { name?: string; description?: string } }
-  | { type: 'set-health'; entityId: string; mode: 'set-ratio' | 'heal' | 'damage'; value: number }
+  | { type: 'set-health'; entityId: string; mode: 'set-ratio' | 'heal' | 'damage'; value: number; deferSupportSeconds?: number }
   | { type: 'revoke-clue'; entityId: string; clueId: string }
   | { type: 'set-controller'; entityId: string; controller: WorldEntityControllerKind; focusCamera?: boolean }
   | { type: 'set-scenario-state'; scenarioId: string; state: 'enabled' | 'disabled' | 'halted'; reason?: string }
@@ -765,9 +786,39 @@ export type WorldTeleportCue = {
   atSeconds: number
   from: { x: number; y: number; z: number }
   to: { x: number; y: number; z: number }
+  entityId?: string
+  animation?: WorldTeleportAnimation
+}
+
+export type WorldVoyageWalk = {
+  entityId: string
+  points: Array<{ x: number; y: number; z: number }>
+}
+
+/**
+ * One authored rigid platform. The build plan always stays at departure;
+ * deck bounds are in that space, all route points are relative to it.
+ * Rider transforms, on the other hand, are always saved in world space.
+ */
+export type WorldVoyage = {
+  phase: 'idle' | 'boarding' | 'sailing' | 'docked'
+  brickIds: string[]
+  passengerIds: string[]
+  /** Keep docked crew from starting ambient visits or wandering within this area. */
+  holdAreaId?: string
+  walking?: 'boarding' | 'landing'
+  /** Remaining world-space approach waypoints, drained from the front. */
+  routes?: WorldVoyageWalk[]
+  landing?: WorldVoyageWalk[]
+  deck: { minX: number; maxX: number; minZ: number; maxZ: number; y: number }
+  durationSeconds: number
+  elapsedSeconds: number
+  via?: Array<{ x: number; z: number }>
+  displacement: { x: number; z: number }
 }
 
 export type WorldState = {
+  voyage?: WorldVoyage
   id: string
   planId: string
   randomSeed: number
@@ -775,7 +826,7 @@ export type WorldState = {
   paused: boolean
   scenarioAssetId?: string
   /** A rebuilt scene can share all its names and IDs with a bundled original. */
-  scenarioSource?: 'file'
+  scenarioSource?: 'file' | 'renovation-example'
   entities: WorldEntity[]
   parties: WorldParty[]
   events: WorldEvent[]

@@ -1183,11 +1183,24 @@ const canBrickDescendOneStep = (
   return !hasBrickCollision(loweredBrick, bricks, collisionIndex, context)
 }
 
+// Query by connector position, including connectors outside the solid bounds.
+// The 0.6-stud snap cell covers both normal and axle connection tolerances.
+const hasIndexedSupport = (brick: PlacedBrick, state: PlanSpatialState) =>
+  getPlacedBrickConnectors(brick).some(source =>
+    state.getConnectorSnapCandidates(source).some(({ brickId, connector: target }) => {
+      if (brickId === brick.id || !areConnectorsCompatible(source, target)) return false
+      const distance = connectorDistance(source, target)
+      if (source.kind === 'axle' && target.kind === 'axle' && distance <= 0.2) return true
+      return distance <= getConnectorConnectionTolerance(source, target) && !isVerticalStudTubeConnection(source, target)
+    }),
+  )
+
 export const isBrickSupported = (
   brick: PlacedBrick,
   bricks: PlacedBrick[],
   collisionIndexOrGraph?: StructuralCollisionIndex | BuildGraph,
   context?: PlanValidationContext,
+  spatialState?: PlanSpatialState,
 ) => {
   const bounds = getBrickBounds(brick)
   if (!bounds) return true
@@ -1201,6 +1214,7 @@ export const isBrickSupported = (
   const collisionIndex: StructuralCollisionIndex | undefined = collisionIndexOrGraph
   if (!canBrickDescendOneStep(brick, bricks, collisionIndex, context)) return true
 
+  if (spatialState?.bricks === bricks) return hasIndexedSupport(brick, spatialState)
   const connectorSupported = bricks.some((other) => other.id !== brick.id && hasSupportConnectorConnection(brick, other, context))
   if (connectorSupported || hasAxleConnection(brick, bricks, context)) return true
 

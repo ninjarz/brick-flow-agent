@@ -1,4 +1,4 @@
-export type BattleSound = 'arrow' | 'catapult' | 'explosion' | 'heal' | 'shield' | 'spell' | 'sword'
+export type BattleSound = 'arrow' | 'catapult' | 'explosion' | 'heal' | 'shield' | 'spell' | 'sword' | 'slam'
 export type BattleSoundCue = { id: string; kind: BattleSound; gain: number }
 
 const soundRules: Record<BattleSound, { interval: number; priority: number; level: number }> = {
@@ -8,6 +8,7 @@ const soundRules: Record<BattleSound, { interval: number; priority: number; leve
   heal: { interval: .7, priority: 1, level: .85 },
   shield: { interval: .45, priority: 1.25, level: .8 },
   spell: { interval: .55, priority: 1.1, level: .85 },
+  slam: { interval: .5, priority: 1.05, level: .82 },
   sword: { interval: .38, priority: .85, level: .76 },
 }
 

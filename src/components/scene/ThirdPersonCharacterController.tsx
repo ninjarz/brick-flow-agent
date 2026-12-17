@@ -5,6 +5,7 @@ import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { findNearestWorldImpactBrick, getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import { canWorldLightningHit, createWorldClearSegmentTest, getWorldLightningChain } from '../../lib/worldSimulation'
+import { getMeleeContact, meleeStyles } from '../../lib/worldMeleePresentation'
 import { getWorldEntityCollisionRadius } from '../../lib/worldEntityCollision'
 import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
@@ -31,6 +32,7 @@ import {
   playExplosionSound,
   playFootstepSound,
   playHealRepairSound,
+  playHeavyContactSound,
   playJumpSound,
   playSpellCastSound,
   playSwordSwingSound,
@@ -41,15 +43,20 @@ import {
   stepThirdPersonPhysics,
   advanceFirstPersonEyeBaseY,
   syncThirdPersonCollider,
+  rideVoyageFrame,
+  confineToVoyageDeck,
   type ThirdPersonCollider,
   type ThirdPersonState,
 } from '../../lib/thirdPersonPhysics'
 import type { VoxelPlacementSurface } from '../../lib/voxelBlockState'
 import type { PlacedBrick } from '../../types/bricks'
-import type { WorldEntity } from '../../types/world'
+import type { WorldEntity, WorldVoyage } from '../../types/world'
+import { getWorldVoyageBricks } from '../../lib/worldVoyage'
+import { FIRST_PERSON_VERTICAL_FOV, isPointerLockOriginReset } from '../../lib/firstPersonWatch'
+import type { TeleportPlayback } from '../../lib/teleportPlayback'
+import { FirstPersonWatchCamera } from './FirstPersonWatchCamera'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
-const FIRST_PERSON_VERTICAL_FOV = 70
 const MAX_TRAJECTORY_POINTS = 46
 const MOUSE_LOOK_SENSITIVITY = 0.0024
 const MIN_PITCH_RAD = -Math.PI * 0.46
@@ -118,8 +125,13 @@ const emptyPlayerDebris: DebrisFragment[] = []
 
 export const ThirdPersonCharacterController = ({
   sceneFrameKey,
+  teleport,
+  watchingEntity,
+  watchLookTarget,
+  storyPromptKey,
   entity,
   worldEntities = [],
+  voyage,
   bricks,
   selectedId,
   isWeaponMode = true,
@@ -137,8 +149,13 @@ export const ThirdPersonCharacterController = ({
   onExit,
 }: {
   sceneFrameKey: string
+  teleport?: TeleportPlayback
+  watchingEntity?: WorldEntity
+  watchLookTarget?: WorldEntity
+  storyPromptKey?: string
   entity?: WorldEntity
   worldEntities?: WorldEntity[]
+  voyage?: WorldVoyage
   bricks: PlacedBrick[]
   selectedId?: string
   isWeaponMode?: boolean
@@ -158,7 +175,8 @@ export const ThirdPersonCharacterController = ({
   const { camera, controls, gl, scene, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
   const spectatorCamera = useRef<{ frameKey: string; position: Vector3; rotation: Euler; target: Vector3 }>()
-  const sessionActive = Boolean(entity)
+  const viewActor = watchingEntity ?? entity
+  const sessionActive = Boolean(viewActor)
   useLayoutEffect(() => {
     if (!orbit) return
     if (sessionActive) {
@@ -181,14 +199,20 @@ export const ThirdPersonCharacterController = ({
   }, [camera, invalidate, orbit, sceneFrameKey, sessionActive])
 
   const colliderRef = useRef<ThirdPersonCollider>()
+  const rideRef = useRef<WorldVoyage>()
+  const steeringActive = Boolean(entity)
+  const collisionBricks = useMemo(
+    () => steeringActive ? getWorldVoyageBricks(bricks, voyage) : bricks,
+    [bricks, steeringActive, voyage],
+  )
   const collider = useMemo(() => {
-    if (!entity) {
+    if (!steeringActive) {
       colliderRef.current = undefined
       return undefined
     }
-    colliderRef.current = syncThirdPersonCollider(colliderRef.current, bricks)
+    colliderRef.current = syncThirdPersonCollider(colliderRef.current, collisionBricks)
     return colliderRef.current
-  }, [bricks, entity])
+  }, [collisionBricks, steeringActive])
   const keysRef = useRef({
     forward: false,
     backward: false,
@@ -232,7 +256,7 @@ export const ThirdPersonCharacterController = ({
   onPointerLockChangeRef.current = onPointerLockChange
   entityRef.current = entity
   worldEntitiesRef.current = worldEntities
-  bricksRef.current = bricks
+  bricksRef.current = collisionBricks
 
   const forwardVec = useMemo(() => new Vector3(), [])
   const raycaster = useMemo(() => new Raycaster(), [])
@@ -266,10 +290,35 @@ export const ThirdPersonCharacterController = ({
   const isCatapult = roleId === 'catapult'
   const isMage = roleId === 'mage'
   const isPriest = roleId === 'priest'
-  const definition = entity ? worldEntityDefinitionById.get(entity.definitionId) : undefined
-  const characterHeight = (isMage ? definition?.body.heightStuds : definition?.visual.heightStuds) ?? 2.0
+  const definition = viewActor ? worldEntityDefinitionById.get(viewActor.definitionId) : undefined
+  const characterHeight = (viewActor?.definitionId === 'mage' ? definition?.body.heightStuds : definition?.visual.heightStuds) ?? 2.0
   const characterRadius = isCatapult ? 1.55 : THIRD_PERSON_RADIUS
-  const eyeOffsetY = isCatapult ? characterHeight * 0.95 : characterHeight * 0.86
+  const eyeOffsetY = viewActor?.definitionId === 'catapult' ? characterHeight * 0.95 : characterHeight * 0.86
+  const previousView = useRef<string>()
+  useLayoutEffect(() => {
+    // Keep the real lens orientation across watch ↔ control on the same actor.
+    if (viewActor && previousView.current !== viewActor.id) {
+      const { x, y, z, rotationRadians } = viewActor.transform
+      camera.position.set(x, y + eyeOffsetY, z)
+      camera.rotation.set(viewActor.definitionId === 'catapult' ? .06 : -.06, rotationRadians + Math.PI, 0, 'YXZ')
+    }
+    previousView.current = viewActor?.id
+  }, [camera, eyeOffsetY, viewActor])
+
+  const promptRef = useRef(storyPromptKey)
+  promptRef.current = storyPromptKey
+  useLayoutEffect(() => {
+    if (!storyPromptKey || !entityId) return
+    if (document.pointerLockElement === gl.domElement) document.exitPointerLock?.()
+    // A prompt may appear in the middle of a held key or click. Do not let
+    // that gesture execute a second action behind the story buttons.
+    isPointerLockedRef.current = false
+    skillRequestedRef.current = placeRequestedRef.current = pingRequestedRef.current = false
+    const keys = keysRef.current
+    keys.forward = keys.backward = keys.left = keys.right = keys.jump = keys.sprint = false
+    isBlockingRef.current = false
+    firstPersonHudStore.setShieldBlocking(false)
+  }, [entityId, gl.domElement, storyPromptKey])
 
   // Pre-allocated aiming arc line for catapults
   const aimingLine = useMemo(() => {
@@ -290,7 +339,7 @@ export const ThirdPersonCharacterController = ({
   }, [aimingLine])
 
   useEffect(() => {
-    if (!entityId || !(camera instanceof PerspectiveCamera)) return
+    if (!sessionActive || !(camera instanceof PerspectiveCamera)) return
     const previousFov = camera.fov
     camera.fov = FIRST_PERSON_VERTICAL_FOV
     camera.updateProjectionMatrix()
@@ -300,13 +349,14 @@ export const ThirdPersonCharacterController = ({
       camera.updateProjectionMatrix()
       invalidate()
     }
-  }, [camera, entityId, invalidate])
+  }, [camera, invalidate, sessionActive])
 
   // Initialize first-person state, pointer lock, mouse look, and Minecraft-style controls
   useEffect(() => {
     const activeEntity = entityRef.current
     const canvas = gl.domElement
-    skillRequestedRef.current = false
+    skillRequestedRef.current = placeRequestedRef.current = pingRequestedRef.current = false
+    rideRef.current = undefined
     if (!entityId || !activeEntity) {
       stateRef.current = undefined
       bouldersRef.current = []
@@ -334,9 +384,8 @@ export const ThirdPersonCharacterController = ({
       grounded: true,
       moving: false,
     }
-    // Look forward in the character's facing direction (Three.js -Z is yaw=0)
-    yawRef.current = rotationRadians + Math.PI
-    pitchRef.current = isCatapult ? 0.06 : -0.06
+    yawRef.current = camera.rotation.y
+    pitchRef.current = camera.rotation.x
     lastPreviewKeyRef.current = ''
 
     const applyFirstPersonCamera = (cx: number, cy: number, cz: number) => {
@@ -347,11 +396,13 @@ export const ThirdPersonCharacterController = ({
     applyFirstPersonCamera(x, y, z)
     invalidate()
 
-    // Request Pointer Lock immediately upon entering first-person mode
-    if (document.pointerLockElement !== canvas) requestCanvasPointerLock(canvas)
+    // Changing prompts never remounts the controller or reacquires the mouse.
+    if (!promptRef.current && document.pointerLockElement !== canvas) requestCanvasPointerLock(canvas)
 
+    let firstMotionAfterLock = false
     const syncLockState = () => {
       const locked = document.pointerLockElement === canvas
+      firstMotionAfterLock = locked
       isPointerLockedRef.current = locked
       onPointerLockChangeRef.current?.(locked)
       invalidate()
@@ -359,7 +410,12 @@ export const ThirdPersonCharacterController = ({
     syncLockState()
 
     const onMouseMove = (event: MouseEvent) => {
-      if (!isPointerLockedRef.current) return
+      if (!isPointerLockedRef.current || document.pointerLockElement !== canvas) return
+      if (!event.movementX && !event.movementY) return
+      if (firstMotionAfterLock) {
+        firstMotionAfterLock = false
+        if (isPointerLockOriginReset(event)) return
+      }
       yawRef.current -= event.movementX * MOUSE_LOOK_SENSITIVITY
       pitchRef.current = Math.max(
         MIN_PITCH_RAD,
@@ -542,18 +598,29 @@ export const ThirdPersonCharacterController = ({
       lastPreviewKeyRef.current = ''
       onPreviewSurfaceChangeRef.current?.(undefined)
       onPointerLockChangeRef.current?.(false)
-      const currentEntity = entityRef.current
-      if (currentEntity) {
-        currentEntity.behaviorState = 'idle'
-        currentEntity.combat.isBlocking = false
-      }
     }
-  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, isCatapult, roleId])
+  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, roleId])
 
   useFrame((_threeState, deltaSeconds) => {
     const activeEntity = entityRef.current
-    const current = stateRef.current
-    if (!activeEntity || !current || !collider) return
+    const pose = stateRef.current
+    if (!activeEntity || !pose || !collider) return
+    const ride = voyage?.passengerIds.includes(activeEntity.id) ? voyage : undefined
+    const current = rideVoyageFrame(pose, activeEntity, ride, rideRef.current)
+    rideRef.current = ride
+    if (ride?.walking || ride?.phase === 'boarding') {
+      // Scripted stair/jetty motion is authoritative. Keep mouse look, but
+      // never feed the old local pose back into the worker's next snapshot.
+      stateRef.current = current
+      eyeBaseYRef.current = advanceFirstPersonEyeBaseY(eyeBaseYRef.current, pose, current, deltaSeconds)
+      camera.position.set(current.x, eyeBaseYRef.current + eyeOffsetY, current.z)
+      camera.rotation.set(pitchRef.current, yawRef.current, 0, 'YXZ')
+      camera.updateMatrixWorld()
+      skillRequestedRef.current = false
+      pingRequestedRef.current = false
+      invalidate()
+      return
+    }
 
     // Movement needs the look direction, independent of the displayed eye height.
     camera.rotation.order = 'YXZ'
@@ -563,14 +630,14 @@ export const ThirdPersonCharacterController = ({
 
     const keys = keysRef.current
     const wasGrounded = current.grounded
-    const next = stepThirdPersonPhysics(
+    const motion = stepThirdPersonPhysics(
       current,
       {
         forward: keys.forward,
         backward: keys.backward,
         left: keys.left,
         right: keys.right,
-        jump: keys.jump,
+        jump: ride?.phase !== 'sailing' && keys.jump,
         sprint: keys.sprint,
         cameraForwardX: forwardVec.x,
         cameraForwardZ: forwardVec.z,
@@ -580,6 +647,7 @@ export const ThirdPersonCharacterController = ({
       characterHeight,
       characterRadius,
     )
+    const next = ride?.phase === 'sailing' ? confineToVoyageDeck(motion, ride, activeEntity) : motion
     if (wasGrounded && !next.grounded && next.vy > 1) {
       playJumpSound()
     }
@@ -776,7 +844,13 @@ export const ThirdPersonCharacterController = ({
       yaw = 0,
       vfxOrigin: CatapultVec3 = impact,
       pitch = 0,
+      meleeSurfaceY?: number,
     ) => {
+      const contact = vfxKind === 'cleave' ? getMeleeContact(definition, vfxOrigin, impact, meleeSurfaceY) : undefined
+      if (vfxKind === 'cleave') {
+        if (contact?.sound === 'slam') playHeavyContactSound()
+        else playSwordSwingSound()
+      }
       effectsRef.current.push({
         id: nextProjectileIdRef.current++,
         kind: vfxKind,
@@ -787,6 +861,7 @@ export const ThirdPersonCharacterController = ({
         pitch,
         radius: blastRadius,
         age: 0,
+        ...contact,
       })
       if (vfxKind === 'blast') {
         const { destroyedIds } = computeDestructionWithCollapse(bricksRef.current, impact, blastRadius, enableCollapse)
@@ -1011,7 +1086,6 @@ export const ThirdPersonCharacterController = ({
           // Knight sweeping 3D crescent sword cleave following full camera pitch (up/down/ground)
           activeEntity.transform.rotationRadians = facingYaw
           stateRef.current = { ...syncedNext, rotationRadians: facingYaw }
-          playSwordSwingSound()
           const eyeY = syncedNext.y + eyeOffsetY
           // When aiming downward, extend raycast reach so the player can always hit bricks directly underfoot
           const downwardFactor = Math.max(0, -forwardVec.y)
@@ -1041,7 +1115,8 @@ export const ThirdPersonCharacterController = ({
             y: Math.max(0.25, eyeY - 0.22),
             z: syncedNext.z,
           }
-          triggerImpactDestruction(cleaveCenter, KNIGHT_CLEAVE_RADIUS, false, 'cleave', facingYaw, slashOrigin, pitchRef.current)
+          triggerImpactDestruction(cleaveCenter, KNIGHT_CLEAVE_RADIUS, false, 'cleave', facingYaw, slashOrigin, pitchRef.current,
+            meleeHit ? Math.min(syncedNext.y, cleaveCenter.y) : undefined)
           visualsDirty = true
         }
       }
@@ -1096,7 +1171,7 @@ export const ThirdPersonCharacterController = ({
     if (effectsRef.current.length > 0) {
       effectsRef.current = effectsRef.current
         .map((fx) => ({ ...fx, age: fx.age + Math.min(deltaSeconds, 0.05) }))
-        .filter((fx) => fx.age < getEffectDuration(fx.kind))
+        .filter((fx) => fx.age < (fx.melee ? meleeStyles[fx.melee.style].durationSeconds : getEffectDuration(fx.kind)))
       visualsDirty = true
     }
 
@@ -1129,6 +1204,21 @@ export const ThirdPersonCharacterController = ({
     }
   })
 
+  if (watchingEntity) {
+    const subjectHeight = (watchLookTarget && worldEntityDefinitionById.get(watchLookTarget.definitionId)?.visual.heightStuds) ?? characterHeight
+    return <FirstPersonWatchCamera
+      key={watchingEntity.id}
+      actor={watchingEntity}
+      teleport={teleport?.entityId === watchingEntity.id ? teleport : undefined}
+      eyeHeight={eyeOffsetY}
+      target={watchLookTarget ? {
+        ...watchLookTarget.transform,
+        y: watchLookTarget.transform.y + subjectHeight * .84,
+        nameY: watchLookTarget.transform.y + subjectHeight + .65,
+      } : undefined}
+      onExit={() => onExit?.(watchingEntity.id, watchingEntity.transform)}
+    />
+  }
   if (!entityId) return null
 
   return (

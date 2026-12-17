@@ -33,9 +33,11 @@ export const buildGrayRavenTavern = () => {
   for (let i = 0; i < 6; i++) {
     const y = 0.4 + i * 1.2
     const beam = i === 5 || i === 1
-    for (const x of [-2, 7]) {
-      b.place('brick-1x4', i === 0 ? 'gray' : beam ? 'brown' : 'tan', x, y, 1, 1)
-    }
+    // Open the west wall to Mara’s ledger gallery, leaving the corner
+    // pier and a high lintel. The gallery ties into this pier from outside.
+    b.place('brick-1x4', i === 0 ? 'gray' : beam ? 'brown' : 'tan', 7, y, 1, 1)
+    if (i === 5) b.place('brick-1x3', 'brown', -2, y, 1, 1)
+    else b.place('brick-1x1', i === 0 ? 'gray' : 'brown', -2, y, 4)
     for (const x of [-1, 2, 5]) {
       b.place('brick-1x2', beam ? 'brown' : i === 2 || i === 3 ? 'trans-yellow' : 'tan', x, y, 4)
     }
@@ -49,8 +51,10 @@ export const buildGrayRavenTavern = () => {
   b.place('cone-1x1-stop', 'trans-green', -1, 3.2, 3)
   for (const x of [1, 4]) {
     b.place('hogwarts-ldraw-2343', 'pearl-gold', x, 2, 3)
-    b.place('brick-round-1x1', 'brown', x, 0.4, 2)
-    b.place('round-1x1-plate', 'red', x, 1.6, 2)
+    if (x === 4) {
+      b.place('brick-round-1x1', 'brown', x, 0.4, 2)
+      b.place('round-1x1-plate', 'red', x, 1.6, 2)
+    }
   }
   b.place('plate-round-2x2-axle', 'black', 5, 0.4, 1)
   b.place('brick-round-2x2-axle-grille', 'brown', 5, 0.8, 1)
@@ -84,6 +88,62 @@ export const buildGrayRavenTavern = () => {
   b.place('plate-1x2', 'black', 4, 14.4, 2, 0, roof)
   b.place('plate-1x2', 'yellow', 5, 14.8, 2, 0, roof)
   b.place('round-1x1-plate', 'black', 5, 15.2, 2, 0, roof)
+  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
+}
+
+/** An independent west porch with a low, crosswise tiled roof. The
+ * passage at Z=2 keeps the taproom, writing table and road in one loop. */
+export const buildGrayRavenGallery = () => {
+  const b = new ArchitectureBuilder('gr-gallery')
+  for (const x of [-10, -6]) b.place('plate-4x6', 'brown', x, 0, -1, 1)
+  for (let i = 0; i < 5; i++) {
+    const y = .4 + 1.2 * i
+    const timber = i === 0 ? 'gray' : 'brown'
+    for (const x of [-10, -3]) b.place('brick-1x1', timber, x, y, -1)
+    if (i < 4) b.place('brick-1x2', timber, -7, y, -1)
+    else {
+      b.place('plate-1x2', 'brown', -7, 5.2, -1)
+      b.place('plate-1x2', 'brown', -7, 5.6, -1)
+    }
+    b.place('brick-1x4', timber, -10, y, 4)
+    b.place('brick-1x4', i === 2 || i === 3 ? 'trans-yellow' : timber, -6, y, 4)
+  }
+  // This crossbeam bonds the separately selectable gallery to the inn.
+  b.place('brick-1x2', 'brown', -3, 6.4, 4)
+  for (const x of [-10, -6]) b.place('arch-1x4', 'brown', x, 6.4, -1)
+  b.place('brick-1x4', 'brown', -10, 6.4, 4)
+  b.place('brick-1x3', 'brown', -6, 6.4, 4)
+
+  // An open ledger and a green inkwell sit behind a pulled-out bar stool.
+  for (const x of [-9, -6]) b.place('brick-1x1', 'brown', x, .4, 3)
+  b.place('plate-1x4', 'tan', -9, 1.6, 3)
+  b.place('tile-1x2', 'white', -8, 2, 3)
+  b.place('round-1x1-plate', 'green', -6, 2, 3)
+  b.place('brick-round-1x1', 'brown', -10, .4, 2)
+  b.place('round-1x1-plate', 'red', -10, 1.6, 2)
+  // Amber sign set into the middle pier.
+  b.place('plate-2x2', 'gray', -7, 0, -3)
+  b.place('brick-1x2', 'gray', -7, .4, -2)
+  for (const y of [1.6, 2.8]) b.place('brick-1x2', 'brown', -7, y, -2)
+  b.place('plate-1x2', 'black', -7, 4, -2)
+  b.place('brick-1x2', 'trans-yellow', -7, 4.4, -2)
+  b.place('plate-1x2', 'black', -7, 5.6, -2)
+  b.place('plate-2x2', 'brown', -7, 6, -2)
+  const roof = { tag: 'roof' } as const
+  for (const x of [-10, -8, -6, -4]) b.place('plate-2x8', 'brown', x, 7.6, -2, 1, roof)
+  for (let tier = 0; tier < 2; tier++) {
+    const y = 8 + tier * 1.2
+    for (const z of [-2, 2]) {
+      b.place('slope-2x4', 'red', -10 + tier, y, z, slopeFacingRotation['-x'], roof)
+      b.place('slope-2x4', 'red', -4 - tier, y, z, slopeFacingRotation['+x'], roof)
+    }
+    if (tier === 0) {
+      for (const z of [-2, 5]) b.place('brick-1x4', 'tan', -8, y, z, 0, roof)
+    }
+  }
+  for (const z of [-2, 5]) b.place('brick-1x2', 'brown', -7, 9.2, z, 0, roof)
+  for (const x of [-8, -6]) b.place('plate-2x8', 'dark-gray', x, 10.4, -2, 1, roof)
+  b.place('plate-2x8', 'brown', -7, 10.8, -2, 1, roof)
   return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }
 

@@ -12,6 +12,7 @@ export type SceneMeadowProps = {
   bricks: readonly PlacedBrick[]
   detail?: 'low' | 'medium' | 'high'
   meadowShadows?: MeadowProjectedShade
+  openWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>
 }
 
 const budgets = {
@@ -171,12 +172,13 @@ export const isMeadowCloseView = (distance: number, wasClose: boolean) =>
 
 /** Two draws. The far field is fixed; large low-detail maps reserve a
  * bounded tail in the same grass buffer to bring back detail near the eye. */
-export function buildSceneMeadow({ fade, bricks, detail = 'medium', meadowShadows }: SceneMeadowProps) {
+export function buildSceneMeadow({ fade, bricks, detail = 'medium', meadowShadows, openWater }: SceneMeadowProps) {
   const { centerX: cx, centerZ: cz, start, end } = fade
   const budget = budgets[detail]
   const radius = start + (end - start) * .72
   const enrich = detail === 'low' && start >= 48
   const footprints = bricks.map(getBrickBounds).filter((b): b is Footprint => !!b && b.minY <= 1.2 && b.maxY >= 0)
+  if (openWater) footprints.push({ ...openWater, minY: 0, maxY: .4 })
   const blocked = groundMask(footprints, cx, cz, radius)
   const material = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, toneMapped: false })
   const viewportHeight = { value: 1 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
-import { createEmptyWorldState, createWorldEntity } from './worldEntity'
+import { createEmptyWorldState, createWorldEntity, parseStoredWorldState } from './worldEntity'
+import { createWorldObstacleIndex } from './worldObstacleIndex'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { createWorldHiddenTargetIndex, createWorldVisibilityIndex, isWorldEventVisible, isWorldStoryVisible } from './worldVisibility'
 
@@ -23,6 +24,77 @@ describe('world visibility index', () => {
     expect(edited.visibleBricks.map(brick => brick.id)).toEqual(['secret'])
     const changedBricks = [bricks[0], { ...bricks[1], pose: { ...bricks[1].pose, xStud: 12 } }]
     expect(createWorldVisibilityIndex(world, changedBricks, []).visibleBricks).toBe(changedBricks)
+  })
+
+  it('reuses immutable filtered terrain through NPC-only changes and save reload', () => {
+    const guard = createWorldEntity(worldEntityDefinitionById.get('knight')!, { id: 'guard' })
+    const world = {
+      ...createEmptyWorldState('plan'), entities: [guard],
+      hiddenTargets: [{ kind: 'structure' as const, id: 'room' }],
+    }
+    const terrain = [...bricks], rooms = [...structures]
+    Object.freeze(world.hiddenTargets); Object.freeze(terrain); Object.freeze(rooms)
+    const first = createWorldVisibilityIndex(world, terrain, rooms)
+    const during = { ...world, hiddenTargets: [...world.hiddenTargets, { kind: 'entity' as const, id: guard.id }] }
+    const hidden = createWorldVisibilityIndex(during, terrain, rooms)
+    const restored = parseStoredWorldState(JSON.parse(JSON.stringify(during)), 'plan')!
+    const reloaded = createWorldVisibilityIndex(restored, terrain, rooms)
+    const visible = createWorldVisibilityIndex(world, terrain, rooms)
+    for (const current of [hidden, reloaded, visible]) {
+      expect(current.visibleBricks).toBe(first.visibleBricks)
+      expect(current.visibleStructures).toBe(first.visibleStructures)
+    }
+    expect(hidden.visibleEntities).toEqual([])
+    expect(reloaded.visibleEntities).toEqual([])
+    expect(visible.visibleEntities).toEqual([guard])
+    expect(first.hiddenEntityIds.size).toBe(0)
+    expect(hidden.hiddenEntityIds.has(guard.id)).toBe(true)
+    expect(hidden.hiddenStructureIds).toEqual(new Set(['room']))
+    expect(terrain.map(b => b.id)).toEqual(['public', 'secret'])
+  })
+
+  it('compares hidden ID contents, not counts, and refreshes replaced structure objects', () => {
+    const world = createEmptyWorldState('plan')
+    const rooms = [...structures, { id: 'hall', name: 'Hall', description: '', brickIds: ['public'] }]
+    const hide = (id: string, kind: 'brick' | 'structure' = 'structure', groups = rooms) =>
+      createWorldVisibilityIndex({ ...world, hiddenTargets: [{ kind, id }] }, bricks, groups)
+    const first = hide('room')
+    const second = hide('hall')
+    expect(first.visibleBricks.map(b => b.id)).toEqual(['public'])
+    expect(second.visibleBricks.map(b => b.id)).toEqual(['secret'])
+    expect(second.visibleStructures.map(s => s.id)).toEqual(['room'])
+    expect(second.visibleBricks).not.toBe(first.visibleBricks)
+    expect(second.visibleStructures).not.toBe(first.visibleStructures)
+    const firstBrick = hide('secret', 'brick')
+    expect(hide('public', 'brick').visibleBricks).not.toBe(firstBrick.visibleBricks)
+
+    const beforeEdit = hide('room')
+    const renamed = [rooms[0], { ...rooms[1], name: 'New Hall' }]
+    const afterEdit = hide('room', 'structure', renamed)
+    expect(afterEdit.visibleBricks).toBe(beforeEdit.visibleBricks)
+    expect(afterEdit.visibleStructures).not.toBe(beforeEdit.visibleStructures)
+    expect(afterEdit.visibleStructures[0]).toBe(renamed[1])
+    expect(beforeEdit.visibleStructures[0]).toBe(rooms[1])
+
+    const changedMembership = [{ ...rooms[0], brickIds: ['public'] }, rooms[1]]
+    expect(hide('room', 'structure', changedMembership).visibleBricks.map(b => b.id)).toEqual(['secret'])
+    expect(hide('room-v2', 'structure', [{ ...rooms[0], id: 'room-v2' }, rooms[1]]).visibleBricks.map(b => b.id)).toEqual(['public'])
+  })
+
+  it('does not carry the closed or open door geometry across a source brick replacement', () => {
+    const door: PlacedBrick = { ...bricks[0], brickId: 'minecraft-oak-door', color: 'brown' }
+    const closed = [door, bricks[1]]
+    const opened = [{ ...door, voxelState: { open: true } }, bricks[1]]
+    const world = { ...createEmptyWorldState('plan'), hiddenTargets: [{ kind: 'structure' as const, id: 'room' }] }
+    const before = createWorldVisibilityIndex(world, closed, structures)
+    const after = createWorldVisibilityIndex(world, opened, structures)
+    const reclosed = createWorldVisibilityIndex(world, closed, structures)
+    expect(after.visibleBricks).not.toBe(before.visibleBricks)
+    expect(after.visibleBricks[0]).toBe(opened[0])
+    expect(reclosed.visibleBricks).toBe(before.visibleBricks)
+    expect(createWorldObstacleIndex(before.visibleBricks).bounds).toHaveLength(1)
+    expect(createWorldObstacleIndex(after.visibleBricks).bounds).toHaveLength(0)
+    expect(createWorldObstacleIndex(reclosed.visibleBricks).bounds).toHaveLength(1)
   })
 
   it('preserves collection identity when nothing is hidden', () => {

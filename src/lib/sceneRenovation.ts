@@ -13,7 +13,7 @@ type Snapshot = { plan: BuildPlan; world: WorldState }
 type Issue = 'unsupported' | 'stale' | 'story' | 'conflict' | 'invalid'
 export class SceneRenovationError extends Error {
   readonly code: Issue
-  constructor(code: Issue, message: string) {
+  constructor(code: Issue, message: string, readonly detail?: 'actors' | 'scripts' | 'visibility') {
     super(message)
     this.code = code
   }
@@ -38,7 +38,9 @@ function same(a: unknown, b: unknown): boolean {
     && Object.keys(right).every(k => right[k] === undefined || Object.hasOwn(left, k))
 }
 
-const storyState = (world: WorldState) => ({ ...world, id: undefined, settings: undefined })
+// Both entry paths use the same importer. The provenance is checked separately;
+// never let a source tag bypass the exact authored data comparison.
+const storyState = (world: WorldState) => ({ ...world, id: undefined, settings: undefined, scenarioSource: undefined })
 
 function readPair(input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
@@ -112,7 +114,7 @@ function resolve(spec: SceneSpec) {
   // Never swap a whole shared sea/road step as local geometry. The second sea
   // marker pair belongs to the Cyclops, not Troy.
   const exterior = plan.steps.find(step => step.id === region.exteriorStepId)!.brickIds.filter(id =>
-    spec.scene === 'odyssey' ? id === 'od-sea-9' || id === 'od-sea-10' : /^xy-cloud-path-([1-9]|1[0-5])$/.test(id))
+    spec.scene === 'odyssey' ? id === 'od-sea-9' || id === 'od-sea-10' : id.startsWith('xy-cloud-path-'))
   if (!same(plan.steps.find(step => step.id === `step-${structure.id}`)?.brickIds, structure.brickIds)) {
     throw new SceneRenovationError('story', 'The landmark is not an independent construction step.')
   }
@@ -120,7 +122,7 @@ function resolve(spec: SceneSpec) {
   const summary = {
     variant, brickCount: structure.brickIds.length, roofBrickCount: structure.roofBrickIds?.length ?? 0,
     exteriorBrickCount: exterior.length, totalBrickCount: plan.bricks.length,
-    routeId: route.id, routeTitle: route.title, routeChecked: check.valid, lengthStuds: check.lengthStuds, routeIds,
+    routeId: route.id, routeTitle: route.title, checkpoints: check.checkpoints, routeChecked: check.valid, lengthStuds: check.lengthStuds, routeIds,
   }
   return { plan, world, report, ids, summary, structure, project: { format: sceneProjectFormat, spec } }
 }
@@ -206,7 +208,7 @@ export function previewSceneRenovation(input: unknown) {
  * workspace revision immediately before the user's single same-plan edit. */
 export function prepareSceneRenovation(snapshot: Snapshot, request?: unknown) {
   const { plan, world } = snapshot
-  if (world.scenarioSource !== 'file' || plan.bricks.length > 16_000 ||
+  if ((world.scenarioSource !== 'file' && world.scenarioSource !== 'renovation-example') || plan.bricks.length > 16_000 ||
       (plan.structures?.length ?? 0) > 40 || plan.steps.length > 128) {
     throw new SceneRenovationError('unsupported', 'Use a canonical file import, not a remapped or merged scene.')
   }
@@ -216,7 +218,10 @@ export function prepareSceneRenovation(snapshot: Snapshot, request?: unknown) {
   try {
     const { before, after, result } = compare(request === undefined ? recoverPair(snapshot) : request)
     if (!matchesOpenedStory(before, world)) {
-      throw new SceneRenovationError('story', 'Story, cast, hidden objects or active references differ from the authored scene.')
+      const detail = !same(before.world.entities, world.entities) ? 'actors'
+        : !same(before.world.scenarios, world.scenarios) ? 'scripts'
+          : !same(before.world.hiddenTargets, world.hiddenTargets) ? 'visibility' : undefined
+      throw new SceneRenovationError('story', 'Story, cast, hidden objects or active references differ from the authored scene.', detail)
     }
     if (!same({ ...before.plan, title: plan.title, prompt: plan.prompt }, plan)) {
       throw new SceneRenovationError('stale', 'Edited, translated or stale geometry. Restore the matching scene first.')

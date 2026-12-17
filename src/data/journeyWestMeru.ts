@@ -52,7 +52,7 @@ const ridgeAndSanctuary: readonly Piece[] = [
   ['brick-2x8', 'gray', -44, 7.6, -38, 1],
   ['brick-2x8', 'gray', -42, 7.6, -38, 1],
   ['brick-2x8', 'gray', -40, 7.6, -38, 1],
-  ['slope-2x4', 'gray', -46, 6.4, -36, 3],
+  ['brick-2x4', 'gray', -46, 6.4, -36, 1],
   ['slope-2x2x3', 'gray', -46, 6.4, -32, 3],
   ['slope-2x2', 'lego-72', -46, 5.2, -30, 3],
   ['slope-2x2x3', 'gray', -44, 5.2, -30, 2],
@@ -86,12 +86,14 @@ const ridgeAndSanctuary: readonly Piece[] = [
   ['brick-2x4', 'lego-71', -44, 14.8, -34],
   ['brick-2x4', 'lego-71', -44, 16, -36],
   ['brick-2x4', 'lego-71', -44, 16, -34],
-  ['slope-2x2x3', 'gray', -44, 17.2, -36, 3],
-  ['slope-2x2', 'lego-72', -44, 17.2, -34, 2],
+  // The summit leans back from the temple. Alternate bonds under the
+  // offset snow cornice instead of stacking another straight-sided shaft.
+  ['brick-2x4', 'gray', -44, 17.2, -36, 1],
   ['brick-2x4', 'lego-71', -42, 17.2, -36, 1],
-  ['hogwarts-ldraw-3678b', 'lego-71', -42, 18.4, -34, 2],
-  ['brick-2x2', 'gray', -42, 18.4, -36],
-  ['slope-2x2x3', 'white', -42, 19.6, -36, 1],
+  ['brick-2x4', 'lego-71', -45, 18.4, -36],
+  ['brick-2x4', 'gray', -45, 18.4, -34],
+  ['brick-2x4', 'gray', -45, 19.6, -37, 1],
+  ['brick-2x4', 'lego-71', -43, 19.6, -37, 1],
   ['brick-2x8', 'lego-72', -24, 0.4, -36, 1],
   ['hogwarts-ldraw-2456', 'lego-72', -26, 0.4, -36, 1],
   ['brick-2x4', 'gray', -26, 0.4, -30, 1],
@@ -311,11 +313,109 @@ const ridgeAndSanctuary: readonly Piece[] = [
   ['round-1x1-plate', 'yellow', -31, 12, -32],
 ]
 
-export const buildExpandedMeru = () => {
-  const bricks = ridgeAndSanctuary.map(([brickId, color, xStud, yStud, zStud, rotationQuarterTurns = 0], index): PlacedBrick => ({
-    id: `xy-xumi-${index + 1}`,
-    brickId, color,
+const snowCrown: readonly Piece[] = [
+  ['brick-2x4', 'gray', -46, 7.6, -36, 1],
+  ['brick-2x4', 'lego-71', -46, 8.8, -36, 1],
+  ['brick-2x4', 'gray', -46, 10, -36, 1],
+  ['brick-2x4', 'gray', -46, 11.2, -36, 1],
+  ['brick-2x4', 'lego-71', -46, 12.4, -36, 1],
+  ['brick-2x4', 'gray', -46, 13.6, -36, 1],
+  ['brick-2x4', 'lego-71', -46, 14.8, -36, 1],
+  ['brick-2x2', 'gray', -46, 16, -36],
+  ['brick-2x2', 'gray', -46, 17.2, -36],
+  ['hogwarts-ldraw-3678b', 'lego-71', -46, 16, -34, 2],
+  ['brick-2x4', 'gray', -45, 20.8, -37],
+  ['brick-2x4', 'lego-71', -45, 20.8, -35],
+  ['slope-2x2x3', 'gray', -45, 22, -35, 3],
+  ['slope-2x2', 'white', -43, 22, -35, 2],
+  ['brick-2x4', 'lego-71', -45, 22, -37],
+  ['brick-2x4', 'lego-71', -45, 23.2, -37],
+  ['hogwarts-ldraw-3678b', 'lego-71', -43, 24.4, -37, 1],
+  ['brick-2x2', 'gray', -45, 24.4, -37],
+  ['brick-2x2', 'white', -45, 25.6, -37],
+  ['slope-2x2x3', 'white', -45, 26.8, -37, 3],
+]
+
+// Lower, wind-scoured buttresses flank the original quest envelope. Like
+// the approach to Moyun these remain landscape, so walking past the pine
+// will not trigger the fan landing or lift the sanctuary's little roof.
+export function buildMeruFoothills(): PlacedBrick[] {
+  const pieces: Piece[] = [
+    ['plate-4x8', 'lego-72', -52, 0, -40],
+    ['plate-4x6', 'gray', -52, 0, -36],
+    ['plate-4x8', 'lego-28', -54, 0, -32],
+    ['plate-2x6', 'lego-72', -52, 0, -28],
+    ['plate-4x6', 'gray', -50, 0, -44],
+  ]
+
+  // Two overlapping rock fins. Drop each outer layer at a different
+  // course, leaving one exposed shelf for a wind-bent pine.
+  for (const y of [.4, 1.6, 2.8, 4, 5.2, 6.4, 7.6, 8.8, 10, 11.2, 12.4, 13.6]) {
+    const dark = y === 4 || y === 5.2 || y === 11.2
+    if (y < 5.2) pieces.push(['brick-2x8', dark ? 'gray' : 'lego-72', -52, y, -38, 1])
+    if (y < 10) pieces.push(['brick-2x8', dark ? 'lego-72' : 'gray', -50, y, -40, 1])
+    else pieces.push(['brick-2x4', y < 12 ? 'gray' : 'lego-71', -50, y, -38, 1])
+    if (y < 6.4) pieces.push(['brick-2x8', 'lego-72', -48, y, -40, 1])
+    else pieces.push(['brick-2x4', y < 12 ? 'gray' : 'lego-71', -48, y, -38, 1])
+  }
+  pieces.push(
+    ['slope-2x2', 'gray', -52, 5.2, -38],
+    ['slope-2x2x3', 'gray', -52, 5.2, -36, 3],
+    ['hogwarts-ldraw-3678b', 'lego-72', -52, 5.2, -34, 3],
+    ['slope-2x2', 'green', -52, 5.2, -32, 2],
+    ['slope-2x2x3', 'gray', -50, 10, -40],
+    ['slope-2x2x3', 'gray', -50, 10, -34, 2],
+    ['hogwarts-ldraw-3678b', 'lego-71', -48, 6.4, -40],
+    ['slope-2x2', 'green', -48, 6.4, -34, 2],
+    ['slope-2x2x3', 'gray', -50, 14.8, -38, 3],
+    ['slope-2x2', 'green', -50, 14.8, -36, 2],
+    ['brick-2x4', 'lego-71', -48, 14.8, -38, 1],
+    ['hogwarts-ldraw-3678b', 'lego-71', -48, 16, -36, 2],
+    ['brick-2x2', 'gray', -48, 16, -38],
+    ['slope-2x2x3', 'white', -48, 17.2, -38, 1],
+    ['hogwarts-ldraw-2456', 'lego-72', -46, .4, -44, 1],
+    ['slope-2x2', 'gray', -46, 1.6, -44],
+    ['slope-2x4', 'gray', -46, 1.6, -42, 1],
+    ['slope-2x4', 'green', -50, .4, -44],
+    ['slope-2x4', 'gray', -50, .4, -42],
+    ['slope-2x2', 'green', -52, .4, -40, 3],
+    ['brick-2x4', 'gray', -54, .4, -32, 1],
+    ['slope-2x2x3', 'gray', -54, 1.6, -32, 3],
+    ['slope-2x2', 'green', -54, 1.6, -30, 2],
+    ['slope-2x2', 'gray', -52, .4, -30, 3],
+    ['slope-2x2', 'green', -52, .4, -28, 2],
+  )
+  for (const y of [.4, 1.6, 2.8, 4]) {
+    pieces.push(['hogwarts-ldraw-2456', y < 3 ? 'lego-72' : 'lego-71', -50, y, -32, 1])
+    pieces.push(['brick-2x4', y < 3 ? 'gray' : 'lego-28', -48, y, -32, 1])
+  }
+  pieces.push(
+    ['hogwarts-ldraw-3678b', 'lego-71', -50, 5.2, -32, 3],
+    ['slope-2x2', 'green', -50, 5.2, -30, 3],
+    ['slope-2x2', 'gray', -50, 5.2, -28, 2],
+    ['slope-2x2', 'gray', -48, .4, -28, 2],
+    ['plate-2x4', 'green', -48, 5.2, -32, 1],
+    ['brick-round-2x2-axle', 'brown', -48, 5.6, -31],
+    ['brick-round-2x2-axle', 'brown', -48, 6.8, -31],
+    ['plate-2x4', 'brown', -50, 8, -31],
+    ['brick-2x2', 'brown', -49, 8.4, -31],
+    ['plate-2x6', 'lego-28', -52, 9.6, -31],
+    ['slope-2x2', 'green', -52, 10, -31, 3],
+    ['slope-2x2', 'green', -48, 10, -31, 1],
+    ['brick-2x2', 'lego-28', -50, 10, -31],
+    ['slope-2x2', 'green', -50, 11.2, -31, 3],
+  )
+  return placeMeruPieces(pieces, 'xy-xumi-spur')
+}
+
+function placeMeruPieces(pieces: readonly Piece[], prefix: string): PlacedBrick[] {
+  return pieces.map(([brickId, color, xStud, yStud, zStud, rotationQuarterTurns = 0], index) => ({
+    id: `${prefix}-${index + 1}`, brickId, color,
     pose: { xStud, yStud, zStud, rotationQuarterTurns },
   }))
-  return { bricks, roofBrickIds: bricks.slice(279).map(brick => brick.id) }
+}
+
+export const buildExpandedMeru = () => {
+  const bricks = placeMeruPieces([...ridgeAndSanctuary, ...snowCrown], 'xy-xumi')
+  return { bricks, roofBrickIds: bricks.slice(279, ridgeAndSanctuary.length).map(brick => brick.id) }
 }

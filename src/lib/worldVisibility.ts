@@ -58,6 +58,12 @@ export const isWorldStoryVisible = (
   return true
 }
 
+const sameIds = (left: ReadonlySet<string>, right: ReadonlySet<string>) => {
+  if (left.size !== right.size) return false
+  for (const id of left) if (!right.has(id)) return false
+  return true
+}
+
 const sceneVisibilityCache = new WeakMap<PlacedBrick[], {
   structures: BrickStructure[]
   hiddenKey: string
@@ -68,8 +74,9 @@ const sceneVisibilityCache = new WeakMap<PlacedBrick[], {
 
 /**
  * Resolves authoring-only hidden targets once for all runtime consumers.
- * Collection identity is preserved when a target kind has nothing hidden so
- * downstream WeakMap caches remain effective in the normal simulation path.
+ * NPC visibility and terrain visibility change independently. Keep the
+ * already filtered immutable scene arrays when their exclusions are equal
+ * so the obstacle, ground and walking-step caches survive NPC cues.
  */
 export const createWorldVisibilityIndex = (
   world: Pick<WorldState, 'entities' | 'events' | 'hiddenTargets' | 'narrative'>,
@@ -83,8 +90,16 @@ export const createWorldVisibilityIndex = (
     const hidden = createWorldHiddenTargetIndex(world.hiddenTargets, structures)
     scene = {
       structures, hiddenKey, hidden,
-      visibleBricks: hidden.hiddenBrickIds.size === 0 ? bricks : bricks.filter(brick => !hidden.hiddenBrickIds.has(brick.id)),
-      visibleStructures: hidden.hiddenStructureIds.size === 0 ? structures : structures.filter(structure => !hidden.hiddenStructureIds.has(structure.id)),
+      // Cache lookup already establishes the same source brick array. A
+      // replacement (including an opened door) must build a fresh view.
+      visibleBricks: scene && sameIds(scene.hidden.hiddenBrickIds, hidden.hiddenBrickIds)
+        ? scene.visibleBricks
+        : hidden.hiddenBrickIds.size === 0 ? bricks : bricks.filter(brick => !hidden.hiddenBrickIds.has(brick.id)),
+      // Even with equal IDs, replacement structures may have different
+      // names, members or ordering. Do not reuse the prior filtered objects.
+      visibleStructures: scene && scene.structures === structures && sameIds(scene.hidden.hiddenStructureIds, hidden.hiddenStructureIds)
+        ? scene.visibleStructures
+        : hidden.hiddenStructureIds.size === 0 ? structures : structures.filter(structure => !hidden.hiddenStructureIds.has(structure.id)),
     }
     sceneVisibilityCache.set(bricks, scene)
   }

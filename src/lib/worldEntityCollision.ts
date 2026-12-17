@@ -323,11 +323,12 @@ export const resolveOverlappingWorldEntities = (
   entities: WorldEntity[],
   isBlockedByTerrain?: (entity: WorldEntity, point: WorldEntityGroundPoint) => boolean,
   nowSeconds?: number,
+  pinnedIds?: ReadonlySet<string>,
 ) => {
   const resolved: WorldEntity[] = []
   const occupancy = createWorldEntityOccupancyIndex([])
   for (const entity of entities) {
-    if (isEntityDownedAt(entity, nowSeconds)) {
+    if (pinnedIds?.has(entity.id) || isEntityDownedAt(entity, nowSeconds)) {
       resolved.push(entity)
       updateWorldEntityOccupancy(occupancy, entity, nowSeconds)
       continue

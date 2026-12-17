@@ -12,6 +12,7 @@ import { WorldScenarioEditor } from './WorldScenarioEditor'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 
 type WorldTavernProps = {
+  playMode?: boolean
   world: WorldState
   llmConfigured: boolean
   worldSettings: WorldSettings
@@ -87,6 +88,7 @@ const getInitialWindowRect = (): WindowRect => {
 const RESIZE_HANDLES: readonly ResizeDirection[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 export const WorldTavern = ({
+  playMode,
   world,
   llmConfigured,
   worldSettings,
@@ -392,6 +394,8 @@ export const WorldTavern = ({
             </section>}
             {tab === 'story' && (
               <WorldScenarioEditor
+                playMode={playMode}
+                passengerIds={world.voyage?.passengerIds}
                 scenarios={world.scenarios}
                 entities={world.entities}
                 structures={structures}

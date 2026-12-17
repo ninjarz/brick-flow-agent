@@ -1,4 +1,5 @@
 import type { PlacedBrick } from '../types/bricks'
+import { getVoyageFrameParts } from './worldVoyage'
 import { getBrickBounds } from './planUtils'
 import { brickById } from '../data/basicBricks'
 import { getBrickFootprintWorldBounds } from './ldrawBounds'
@@ -12,6 +13,17 @@ const groundBoundsCache = new WeakMap<PlacedBrick[], WorldGroundBounds>()
 export const getWorldGroundBounds = (bricks: PlacedBrick[]): WorldGroundBounds => {
   const cached = groundBoundsCache.get(bricks)
   if (cached) return cached
+  const frame = getVoyageFrameParts(bricks)
+  if (frame) {
+    const base = getWorldGroundBounds(frame.stationary)
+    const moving = getWorldGroundBounds(frame.moving)
+    const bounds = {
+      minX: Math.min(base.minX, moving.minX), maxX: Math.max(base.maxX, moving.maxX),
+      minZ: Math.min(base.minZ, moving.minZ), maxZ: Math.max(base.maxZ, moving.maxZ),
+    }
+    groundBoundsCache.set(bricks, bounds)
+    return bounds
+  }
   const brickBounds = bricks.map(getBrickBounds).filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
   const modelMinX = Math.min(0, ...brickBounds.map((bounds) => bounds.minX))
   const modelMaxX = Math.max(0, ...brickBounds.map((bounds) => bounds.maxX))
@@ -34,6 +46,8 @@ export type WorldObstacleBounds = NonNullable<ReturnType<typeof getBrickBounds>>
 export type WorldObstacleIndex = {
   bounds: WorldObstacleBounds[]
   cells: Map<number, number[]>
+  /** Optional overlay for the live ship; its cells never alter the static map. */
+  moving?: WorldObstacleIndex
 }
 
 const cellSizeStuds = 2
@@ -84,7 +98,7 @@ type WorldObstacleArea = { minX: number; maxX: number; minZ: number; maxZ: numbe
 export const queryWorldObstacleBounds = (
   index: WorldObstacleIndex,
   area: WorldObstacleArea,
-) => {
+): WorldObstacleBounds[] => {
   const candidateIndices = new Set<number>()
   const minX = Math.floor(area.minX / cellSizeStuds)
   const maxX = Math.floor(area.maxX / cellSizeStuds)
@@ -97,7 +111,7 @@ export const queryWorldObstacleBounds = (
       for (let i = 0; i < bucket.length; i += 1) candidateIndices.add(bucket[i])
     }
   }
-  const result: WorldObstacleBounds[] = []
+  const result: WorldObstacleBounds[] = index.moving ? queryWorldObstacleBounds(index.moving, area) : []
   for (const candidate of candidateIndices) result.push(index.bounds[candidate])
   return result
 }
@@ -107,7 +121,8 @@ export const someWorldObstacleBounds = (
   index: WorldObstacleIndex,
   area: WorldObstacleArea,
   matches: (bounds: WorldObstacleBounds) => boolean,
-) => {
+): boolean => {
+  if (index.moving && someWorldObstacleBounds(index.moving, area, matches)) return true
   const minX = Math.floor(area.minX / cellSizeStuds)
   const maxX = Math.floor(area.maxX / cellSizeStuds)
   const minZ = Math.floor(area.minZ / cellSizeStuds)
@@ -132,7 +147,8 @@ export const forEachWorldObstacleBounds = (
   minZStuds: number,
   maxZStuds: number,
   visit: (bounds: WorldObstacleBounds) => void,
-) => {
+): void => {
+  if (index.moving) forEachWorldObstacleBounds(index.moving, minXStuds, maxXStuds, minZStuds, maxZStuds, visit)
   const minX = Math.floor(minXStuds / cellSizeStuds)
   const maxX = Math.floor(maxXStuds / cellSizeStuds)
   const minZ = Math.floor(minZStuds / cellSizeStuds)
@@ -157,7 +173,8 @@ export const someWorldObstacleBoundsAlongSegment = (
   endZ: number,
   margin: number,
   matches: (bounds: WorldObstacleBounds) => boolean,
-) => {
+): boolean => {
+  if (index.moving && someWorldObstacleBoundsAlongSegment(index.moving, startX, startZ, endX, endZ, margin, matches)) return true
   const pad = margin > 0 ? Math.ceil(margin / cellSizeStuds) : 0
   let cx = Math.floor(startX / cellSizeStuds)
   let cz = Math.floor(startZ / cellSizeStuds)

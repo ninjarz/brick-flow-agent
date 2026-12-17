@@ -15,7 +15,6 @@ import { scenarioAuthoredActions, validateWorldScenario } from '../lib/worldScen
 import { isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from '../lib/worldSimulation'
 import type { WorldEvent, WorldState } from '../types/world'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
-import { createDefaultWorldScenarios } from './worldScenarios'
 import {
   JOURNEY_WEST_CAMPAIGN_ID,
   JOURNEY_WEST_CELL_DOOR,
@@ -477,11 +476,9 @@ const ev = (id: string, timeSeconds: number, type: WorldEvent['type'], actorId: 
 })
 
 describe('Journey to the West Stage 3: cast, validation, registration & end-to-end storylines', () => {
-  it('registers in createDefaultWorldScenarios and starts cleanly via startWorldScenario', () => {
-    const zhList = createDefaultWorldScenarios('zh-CN')
-    const enList = createDefaultWorldScenarios('en-US')
-    const zhAsset = zhList.find((item) => item.id === 'scenario-journey-west-flaming-mountain')
-    const enAsset = enList.find((item) => item.id === 'scenario-journey-west-flaming-mountain')
+  it('imports the authored Journey core in both locales before it is expanded into Long Road', () => {
+    const zhAsset = createJourneyWestScenario('zh-CN')
+    const enAsset = createJourneyWestScenario('en-US')
     expect(zhAsset).toBeDefined()
     expect(enAsset).toBeDefined()
     expect(enAsset!.title).not.toBe(zhAsset!.title)
@@ -531,6 +528,26 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     expect(world.narrative.relationshipsByEntityId[E.bullKing]?.[E.wukong]).toMatchObject({ hostility: 60 })
   })
 
+  it.each(['xy-m7-say', 'xy-m7-scattered-say'])('turns the Earth God to Tang Monk for the solo shrine line %s', nodeId => {
+    const { world } = makePlayableWorld()
+    const story = world.scenarios.find(scenario => scenario.graph?.nodes.some(node => node.id === nodeId))!
+    const line = story.graph!.nodes.find(node => node.id === nodeId)!
+    if (line.kind !== 'dialogue') throw new Error('Expected the Earth God’s dialogue')
+    expect(line.lines).toHaveLength(1)
+    expect(line.lines[0]).toMatchObject({ speakerId: E.earthGod, listenerId: E.tang })
+    const actors = world.entities.filter(entity => entity.id === E.earthGod || entity.id === E.tang)
+      .map(entity => ({ ...entity, transform: { ...entity.transform, x: entity.id === E.earthGod ? 0 : 7, z: 0, rotationRadians: 0 } }))
+    const playing = advanceWorldScenarios({
+      ...world, entities: actors, hiddenTargets: [],
+      scenarios: [{ ...story, graphState: undefined, graph: {
+        nodes: [{ id: 'start', kind: 'start', title: 'Start' }, line],
+        edges: [{ id: 'start-line', from: { nodeId: 'start', port: 'out' }, to: line.id }],
+      } }],
+    })
+    expect(playing.entities.find(entity => entity.id === E.earthGod)?.transform.rotationRadians).toBeCloseTo(Math.PI / 2)
+    expect(playing.entities.find(entity => entity.id === E.tang)?.transform.rotationRadians).toBeCloseTo(-Math.PI / 2)
+  })
+
   it('passes validateWorldScenario with zero errors and zero warnings across all 6 storylines', () => {
     const { asset, world } = makePlayableWorld()
     expect(world.scenarios).toHaveLength(6)
@@ -571,6 +588,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
 
     // m2: Tang enters Baihu Ridge
     w = advanceStory(withPartyAtRidge(w), plan, tick(), ev('e-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
+    expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'arc', durationSeconds: 3.6 } })
     expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.maiden)).toBe(false)
 
     // m3 & m4: expose maiden & old woman (trust intact!)
@@ -607,6 +625,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = parseStoredWorldState(w, w.planId)!
     expect(getWorldStoryDelay(w.scenarios[0], w.elapsedSeconds)).toEqual({ label: '罗刹女正展开芭蕉扇', remainingSeconds: 5 })
     w = advanceStory(w, plan, tick(5))
+    expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'arc', easing: 'ease-out', travelEffects: ['mist'] } })
     // s4-1 should have fired automatically on landing at Xumi, advancing to s4-2
     expect(w.scenarios.find((s) => s.id === 'xy-side-xumi')?.graphState?.tokens.some((tok) => tok.nodeId === 'xy-s4-2')).toBe(true)
 
@@ -614,6 +633,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = advanceStory(w, plan, tick(), ev('e-s42', tick(), 'interaction', E.wukong, E.lingji))
     w = advanceStory(w, plan, tick(3))
     expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-false-fan')).toBe(true)
+    expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'instant', travelEffects: [] } })
     // The return from Mount Meru is the only teleport; the fan exchange takes place at the gate.
     expect(w.scenarios.find((s) => s.id === 'xy-main-journey')?.graphState?.nodeRunCounts['xy-m9']).toBe(1)
     const atGate = w.entities.find((e) => e.id === E.wukong)!
@@ -686,6 +706,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
 
     // s2-1: Tang enters Black Pine -> captured with valid waypoint guard command; s2-2 direct rescue frees Tang
     w = advanceStory(w, plan, tick(), ev('s-s21', tick(), 'area-enter', E.tang, 'xy-area-black-pine'))
+    expect(w.teleportCue).toMatchObject({ entityId: E.tang, animation: { path: 'instant', travelEffects: [] } })
     expect(w.entities.find((e) => e.id === E.tang)?.factionId).toBe('neutral')
     expect(w.narrative.stories.filter((item) => item.title === 'Scenario command rejected')).toEqual([])
     w = advanceStory(w, plan, tick(), ev('s-s22', tick(), 'health-threshold', E.bajie, E.yellowRobe, { threshold: 0.2 }))
@@ -735,14 +756,17 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = advanceStory(w, plan, tick(), ev('u-s21', tick(), 'area-enter', E.tang, 'xy-area-black-pine'))
     // First Bajie <-> WhiteHorse interaction fires s2-2 retreat ONLY (mutexGroup blocks s3-1 from firing on same event)
     w = advanceStory(w, plan, tick(), ev('u-horse-1', tick(), 'interaction', E.bajie, E.whiteHorse))
+    expect(w.teleportCue).toMatchObject({ entityId: E.bajie, animation: { path: 'instant', arrivalEffects: ['fade'] } })
     expect(w.entities.find((e) => e.id === E.whiteHorse)?.definitionId).toBe('dragon')
     expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-seek-monkey')).toBe(true)
     expect(w.scenarios.find((s) => s.id === 'xy-side-monkey-return')?.graphState?.tokens.some((tok) => tok.nodeId === 'xy-s3-1')).toBe(true)
 
     // Second Bajie <-> WhiteHorse interaction fires s3-1 -> flies to Huaguo Mountain -> s3-2 recalls Wukong
     w = advanceStory(w, plan, tick(), ev('u-horse-2', tick(), 'interaction', E.bajie, E.whiteHorse))
+    expect(w.teleportCue).toMatchObject({ entityId: E.bajie, animation: { path: 'arc', durationSeconds: 4 } })
     expect(w.scenarios.find((s) => s.id === 'xy-side-monkey-return')?.graphState?.tokens.some((tok) => tok.nodeId === 'xy-s3-2')).toBe(true)
     w = advanceStory(w, plan, tick(), ev('u-s32', tick(), 'interaction', E.bajie, E.wukong))
+    expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'arc', durationSeconds: 5 } })
     expect(w.entities.find((e) => e.id === E.wukong)?.controller).toBe('player')
     expect(w.cameraFocusRequest?.entityId).toBe(E.wukong)
 
