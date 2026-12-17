@@ -2247,7 +2247,7 @@ const VoxelOptimizedScene = memo(function VoxelOptimizedSceneLayer({
     const result = buildLDrawSceneBatches(preferDetailedGeometry ? bricks : [], {
       selectedId, highlightedIds: highlightedIdSet, supportedByBrickId, displayColorByBrickId, showEdges,
       excludedIds: batchExcludedIds, hiddenPrintIds: hiddenPrintIdSet, keepSelectionInBaseBatches, spatialBodies, streamInk: spatialBodies,
-    }, transientBatches ? placementBatchCache.current ?? ldrawBatchCache.current : preparedResources?.scene ?? ldrawBatchCache.current)
+    }, transientBatches ? placementBatchCache.current ?? ldrawBatchCache.current : ldrawBatchCache.current ?? preparedResources?.scene)
     if (transientBatches) placementBatchCache.current = result
     else { ldrawBatchCache.current = result; placementBatchCache.current = undefined }
     return result

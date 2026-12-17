@@ -474,3 +474,62 @@ it('applies the wide-map split only with room in a bounded overview draw budget'
   expect(wide.every(batch => batch.geometry === mould && batch.cullTail)).toBe(true)
   mould.dispose()
 })
+
+it('updates only group outlines for a fixed selected brick and restores the base on deselect', async () => {
+  await loadLDrawGeneratedVisual(['3005'])
+  const pieces = Array.from({ length: 800 }, (_, i) => makeBrick('brick-1x1', 'red', i, 0, 0))
+  const options = {
+    selectedId: pieces[0].id, excludedIds: new Set([pieces[2].id]), highlightedIds: new Set<string>(),
+    supportedByBrickId: new Map([[pieces[1].id, false]]), showEdges: true, keepSelectionInBaseBatches: true,
+  }
+  const base = buildLDrawSceneBatches(pieces, options)
+  const group = { ...options, highlightedIds: new Set(pieces.slice(0, 5).map(b => b.id)) }
+  const selected = buildLDrawSceneBatches(pieces, group, base)
+  expect(selected.meshBatches).toBe(base.meshBatches)
+  const outlines = (scene: typeof base) => scene.lineBatches.filter(b => b.key.startsWith('highlight:'))
+  expect(outlines(selected)).toEqual(outlines(buildLDrawSceneBatches(pieces, group)))
+  expect(outlines(selected)).not.toHaveLength(0)
+  expect(buildLDrawSceneBatches(pieces, options, selected).lineBatches).toEqual(base.lineBatches)
+  expect(buildLDrawSceneBatches(pieces, { ...group, showEdges: false }, selected).meshBatches).not.toBe(base.meshBatches)
+})
+
+it('reuses streamed terrain ink, but invalidates batches after real edits', async () => {
+  await loadLDrawGeneratedVisual(['3005'])
+  const pieces = Array.from({ length: 805 }, (_, i) => makeBrick('brick-1x1', 'red', i * 2, 0, 0))
+  const options = {
+    highlightedIds: new Set<string>(), supportedByBrickId: new Map([[pieces[1].id, false]]),
+    excludedIds: new Set<string>(), showEdges: true, keepSelectionInBaseBatches: true,
+    spatialBodies: true, streamInk: true,
+  }
+  const base = buildLDrawSceneBatches(pieces, options)
+  const picking = { ...options, highlightedIds: new Set([pieces[1].id, pieces[2].id]) }
+  const selected = buildLDrawSceneBatches(pieces, picking, base)
+  const reference = buildLDrawSceneBatches(pieces, picking)
+  const byKey = <T extends { key: string }>(items: T[]) => [...items].sort((a, b) => a.key.localeCompare(b.key))
+  expect(base.lineCells?.length).toBeGreaterThan(0)
+  expect(selected.lineCells).toBe(base.lineCells)
+  expect(selected.meshBatches).toBe(base.meshBatches)
+  expect(selected.printBatches).toBe(base.printBatches)
+  expect(byKey(selected.lineBatches)).toEqual(byKey(reference.lineBatches))
+  expect(buildLDrawSceneBatches(pieces, options, selected).lineBatches).toEqual(base.lineBatches)
+
+  const moved = { ...pieces[1], pose: { ...pieces[1].pose, xStud: 33 } }
+  const recolored = { ...pieces[1], color: 'blue' as const }
+  const displayed = { ...picking, displayColorByBrickId: new Map([[pieces[1].id, '#334455']]) }
+  for (const [edited, state] of [
+    [[pieces[0], moved, ...pieces.slice(2)], picking],
+    [[pieces[0], recolored, ...pieces.slice(2)], picking],
+    [[pieces[0], ...pieces.slice(2)], picking],
+    [pieces, displayed],
+  ] satisfies Array<[typeof pieces, typeof picking & { displayColorByBrickId?: Map<string, string> }]>) {
+    const updated = buildLDrawSceneBatches(edited, state, selected)
+    const fresh = buildLDrawSceneBatches(edited, state)
+    const digest = (scene: typeof base) => scene.meshBatches.flatMap(batch => batch.instances.map(
+      item => [item.brick.id, item.color, item.matrix.toArray()],
+    ))
+    expect(updated.meshBatches).not.toBe(base.meshBatches)
+    expect(digest(updated)).toEqual(digest(fresh))
+    expect(byKey(updated.lineBatches).map(line => line.sources.map(source => source.brick.id)))
+      .toEqual(byKey(fresh.lineBatches).map(line => line.sources.map(source => source.brick.id)))
+  }
+})

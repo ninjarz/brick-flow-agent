@@ -24,6 +24,10 @@ const reflected = new WeakMap<BufferGeometry, BufferGeometry>()
 const box = new BoxGeometry(1, 1, 1)
 const boxEdges = getLDrawEdgePoints(box)
 const edgeChunkSize = 16
+const edgeChunk = (brick: PlacedBrick) =>
+  `${Math.floor(brick.pose.xStud / edgeChunkSize)}:${Math.floor(brick.pose.zStud / edgeChunkSize)}`
+const highlightKey = (brick: PlacedBrick, rigid: boolean) =>
+  `highlight:${rigid ? 'active:' : ''}${edgeChunk(brick)}`
 /** Tightly fitted oriented bounding-box matrix in world space for selection/highlight outlines. */
 export const getBrickOrientedBoundsMatrix = (
   definition: BrickDefinition,
@@ -151,16 +155,16 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
   if (prepared && snapshots.get(prepared)?.version === visualVersion
     && (!previous || snapshots.get(previous)?.bricks !== bricks)) previous = prepared
   const snapshot = previous && snapshots.get(previous)
-  if (bricks.length >= 800 && snapshot?.version === visualVersion && snapshot.bricks === bricks && snapshot.options.selectedId === options.selectedId
+  const sameBase = bricks.length >= 800 && snapshot?.version === visualVersion && snapshot.bricks === bricks && snapshot.options.selectedId === options.selectedId
     && Boolean(snapshot.options.streamInk) === Boolean(options.streamInk)
     && Boolean(snapshot.options.spatialBodies) === Boolean(options.spatialBodies)
     && snapshot.options.showEdges === options.showEdges
     && snapshot.options.keepSelectionInBaseBatches === options.keepSelectionInBaseBatches
     && snapshot.options.supportedByBrickId === options.supportedByBrickId
     && snapshot.options.displayColorByBrickId === options.displayColorByBrickId
-    && sameSet(snapshot.options.highlightedIds, options.highlightedIds)
     && sameSet(snapshot.options.hiddenPrintIds ?? emptyPrintIds, options.hiddenPrintIds ?? emptyPrintIds)
-    && sameSet(snapshot.options.excludedIds, options.excludedIds)) return previous!
+    && sameSet(snapshot.options.excludedIds, options.excludedIds)
+  if (sameBase && sameSet(snapshot.options.highlightedIds, options.highlightedIds)) return previous!
   const groups = new Map<string, LDrawMeshBatch>()
   const lines = new Map<string, LDrawLineGroup>()
   const individualBricks: PlacedBrick[] = []
@@ -171,6 +175,23 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     const group = lines.get(key) ?? { color, items: [], length: 0, rigid }
     group.items.push({ points, matrix, brick }); group.length += points.length
     lines.set(key, group)
+  }
+  // With ordinary edges enabled, connected selection only changes the
+  // orange outlines. Keep the exact body, ink, print and warning resources.
+  if (sameBase && previous && options.keepSelectionInBaseBatches && options.showEdges
+    && mergeLines === mergeLDrawLineBatches && mergePrints === mergeLDrawPrintBatches) {
+    const individual = new Set(previous.individualBricks)
+    const rigid = options.highlightedIds.size > 1
+    for (const brick of bricks) {
+      if (!options.highlightedIds.has(brick.id) || individual.has(brick)) continue
+      const matrix = getBrickOrientedBoundsMatrix(brickById.get(brick.brickId)!, brick, .16, .2, .16)
+      appendLines(highlightKey(brick, rigid), '#f59e0b', boxEdges, matrix, brick, rigid)
+    }
+    const base = previous.lineBatches.filter(batch => !batch.key.startsWith('highlight:'))
+    const highlights = mergeLines(lines, previous.lineBatches.filter(batch => batch.key.startsWith('highlight:')))
+    const result = { ...previous, lineBatches: [...base, ...highlights] }
+    snapshots.set(result, { ...snapshot, options: { ...snapshot.options, highlightedIds: new Set(options.highlightedIds) } })
+    return result
   }
   const addMesh = (geometry: BufferGeometry, matrix: Matrix4, brick: PlacedBrick, color: string, print: boolean, doubleSide: boolean, opacity: number) => {
     const positive = getPositiveLDrawGeometry(geometry, matrix)
@@ -219,14 +240,14 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     const highlighted = options.highlightedIds.has(brick.id)
     const floating = options.supportedByBrickId.get(brick.id) === false
     const splitBaseLines = splitSelection && highlighted
-    const chunk = `${Math.floor(brick.pose.xStud / edgeChunkSize)}:${Math.floor(brick.pose.zStud / edgeChunkSize)}`
+    const chunk = edgeChunk(brick)
     if (options.showEdges || highlighted || floating) {
       appendLines(`body:${splitBaseLines ? 'active:' : ''}${chunk}`, '#172033', getLDrawEdgePoints(body), matrix, brick, splitBaseLines)
     }
     if (highlighted || floating) {
       const boundsMatrix = (x: number, y: number, z: number) => getBrickOrientedBoundsMatrix(definition, brick, x, y, z)
       const rigid = options.highlightedIds.size > 1 && highlighted
-      if (highlighted) appendLines(`highlight:${rigid ? 'active:' : ''}${chunk}`, '#f59e0b', boxEdges, boundsMatrix(.16, .2, .16), brick, rigid)
+      if (highlighted) appendLines(highlightKey(brick, rigid), '#f59e0b', boxEdges, boundsMatrix(.16, .2, .16), brick, rigid)
       if (floating) appendLines(`floating:${splitBaseLines ? 'active:' : ''}${chunk}`, '#ef4444', boxEdges, boundsMatrix(.14, .18, .14), brick, splitBaseLines)
     }
   }
