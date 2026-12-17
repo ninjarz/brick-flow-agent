@@ -15,7 +15,6 @@ import { scenarioAuthoredActions, validateWorldScenario } from '../lib/worldScen
 import { isWorldEntityGroundPointBlockedByBricks, stepWorldSimulation } from '../lib/worldSimulation'
 import type { WorldEvent, WorldState } from '../types/world'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
-import { createDefaultWorldScenarios } from './worldScenarios'
 import {
   JOURNEY_WEST_CAMPAIGN_ID,
   JOURNEY_WEST_CELL_DOOR,
@@ -477,11 +476,9 @@ const ev = (id: string, timeSeconds: number, type: WorldEvent['type'], actorId: 
 })
 
 describe('Journey to the West Stage 3: cast, validation, registration & end-to-end storylines', () => {
-  it('registers in createDefaultWorldScenarios and starts cleanly via startWorldScenario', () => {
-    const zhList = createDefaultWorldScenarios('zh-CN')
-    const enList = createDefaultWorldScenarios('en-US')
-    const zhAsset = zhList.find((item) => item.id === 'scenario-journey-west-flaming-mountain')
-    const enAsset = enList.find((item) => item.id === 'scenario-journey-west-flaming-mountain')
+  it('imports the authored Journey core in both locales before it is expanded into Long Road', () => {
+    const zhAsset = createJourneyWestScenario('zh-CN')
+    const enAsset = createJourneyWestScenario('en-US')
     expect(zhAsset).toBeDefined()
     expect(enAsset).toBeDefined()
     expect(enAsset!.title).not.toBe(zhAsset!.title)

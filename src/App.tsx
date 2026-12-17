@@ -45,7 +45,7 @@ import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import type { ActorViewportVisibility } from './lib/actorViewportFocus'
 import { getWorldEntityCollisionRadius } from './lib/worldEntityCollision'
-import { createDefaultWorldScenario, createDefaultWorldScenarios } from './data/worldScenarios'
+import { createDefaultWorldScenario, createDefaultWorldScenarios, hasDefaultWorldScenario } from './data/worldScenarios'
 import { DeferBrickGlyphs } from './lib/deferBrickGlyphs'
 import { frameSceneLandmark, frameStoryTravel, getSceneLandmarks } from './lib/sceneLandmarks'
 import { getLinkedSceneVisuals, getTourBrickIds, resolveLinkedSceneLandmark } from './lib/linkedSceneVisuals'
@@ -368,8 +368,6 @@ function App() {
   // The original editor restores its real glyphs when the preview exits.
   const previewIsRefining = linkedPreview && linkStage !== 'ready'
   const deferAssetLibrary = linkedPreview && !isAssetLibraryOpen
-  const worldScenarios = useMemo(() => deferAssetLibrary && linkedScenario
-    ? [linkedScenario] : createDefaultWorldScenarios(locale), [deferAssetLibrary, linkedScenario, locale])
   const [isLoadingAsset, setIsLoadingAsset, isLoadingAssetRef] = useIntentState(false)
   const [isObjImportOpen, setIsObjImportOpen] = useState(false)
   const debugMode = isDebugModeEnabled(window.location.search)
@@ -1079,10 +1077,11 @@ function App() {
     prevHiddenScenarioBrickIdsRef.current = next
     return next
   }, [activeControlledWorldEntityId, isPlayMode, plan.bricks, plan.structures, selectedWorldEntityId, storyCameraKeepsRoofs, world, worldHiddenTargets])
-  const scenarioLandmarks = useMemo(() => {
-    const asset = worldScenarios.find(scenario => scenario.id === world.scenarioAssetId)
-    return getSceneLandmarks(world.scenarioAssetId, plan.structures, asset?.plan.structures, worldHiddenTargets.hiddenStructureIds)
-  }, [plan.structures, world.scenarioAssetId, worldHiddenTargets.hiddenStructureIds, worldScenarios])
+  const landmarkSource = useMemo(() => linkedScenario?.id === world.scenarioAssetId
+    ? linkedScenario : createDefaultWorldScenario(locale, world.scenarioAssetId), [linkedScenario, locale, world.scenarioAssetId])
+  const scenarioLandmarks = useMemo(() => getSceneLandmarks(
+    world.scenarioAssetId, plan.structures, landmarkSource?.plan.structures, worldHiddenTargets.hiddenStructureIds,
+  ), [plan.structures, world.scenarioAssetId, worldHiddenTargets.hiddenStructureIds, landmarkSource])
   const landmarkMode = Boolean(scenarioPlaytest?.linked && deferPreviewDetail && previewLandmark !== undefined && !generationPreview)
   const tourBrickIds = useMemo(() => {
     if (!landmarkMode || !linkedScenario) return
@@ -1257,6 +1256,9 @@ function App() {
       setIsWorldStoryDockOpen(false)
     }
   }, [clearDestructionHistory, isPlayMode, launchParams, linkedScenario, locale, openingLink, workspaceSession, workspaceStorage.hydrated])
+  // Do not build the full catalog (including the 35k-brick Long Road) until its tab opens.
+  const worldScenarios = useMemo(() => isAssetLibraryOpen && assetLibraryKind === 'scenarios'
+    ? createDefaultWorldScenarios(locale) : [], [assetLibraryKind, isAssetLibraryOpen, locale])
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
     if (!query) return worldScenarios
@@ -3843,7 +3845,7 @@ function App() {
   }
 
   const applyWorldScenario = (mode: 'start' | 'add', scenarioId: string) => {
-    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId)
+    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId) ?? createDefaultWorldScenario(locale, scenarioId)
     if (!scenario) return
     if (mode === 'start' && planRef.current.bricks.length > 0 && !window.confirm(t('asset.startScenarioConfirm'))) return
     const result = mode === 'start'
@@ -4179,7 +4181,7 @@ function App() {
       setIsTavernOpen(false)
       return
     }
-    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId)
+    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId) ?? createDefaultWorldScenario(locale, scenarioId)
     const result = scenario && startWorldScenario(scenario)
     if (!scenario || !result) {
       setGenerationFailure(t('error.assetNoSpace'))
@@ -5199,7 +5201,7 @@ function App() {
           <WorldTavern
             playMode={isPlayMode}
             world={world}
-            onRestartStory={worldScenarios.some(asset => asset.id === world.scenarios[0]?.assetId)
+            onRestartStory={hasDefaultWorldScenario(world.scenarios[0]?.assetId)
               ? () => restartWorldStory(world.scenarios[0].assetId)
               : undefined}
             llmConfigured={llmConfigComplete}

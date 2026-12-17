@@ -1,3 +1,4 @@
+import { LEGACY_JOURNEY_WEST_ID } from '../data/worldScenarioIds'
 import {
   collectExpiredPlayRuns, leaseRun, loadRun, removeRun, validRunId, writeRun,
   type Lease, type RenovationGuide, type RunIndex, type RunMarker, type RunSnapshot,
@@ -97,6 +98,13 @@ export const createPlayRunStorage = () => {
       try {
         const result = await loadRun(marker)
         if (!result || ticket !== generation || !sameMarker(marker, readMarker())) return
+        // Never restore old stock Journey progress over the replacement map.
+        // Project data is in a different store and is not modified. Imported
+        // and independent user-authored campaigns do not inherit this policy.
+        const { base, live } = result.snapshot
+        if (!base.world.scenarioSource && !live.world.scenarioSource
+          && base.world.scenarioAssetId === LEGACY_JOURNEY_WEST_ID
+          && live.world.scenarioAssetId === LEGACY_JOURNEY_WEST_ID) return
         resumed = { marker, index: result.index }
         return result.snapshot
       } catch { return undefined }

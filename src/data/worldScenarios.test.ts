@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { startWorldScenario } from '../lib/worldScenarioImport'
+import { createJourneyWestScenario } from './worldScenarioJourneyWest'
+import { LEGACY_JOURNEY_WEST_ID, LONG_ROAD_ID } from './worldScenarioIds'
 import { createDefaultWorldScenario, createDefaultWorldScenarios } from './worldScenarios'
 
 describe('direct world previews', () => {
@@ -16,9 +18,9 @@ describe('direct world previews', () => {
     }
   })
 
-  it('opens Long Road by URL without adding another Journey to the regular catalog', () => {
-    const base = createDefaultWorldScenario('zh-CN', 'scenario-journey-west-flaming-mountain')!
-    const id = 'scenario-journey-west-long-road'
+  it('replaces classic Journey in the catalog and maps its old URL to the same campaign', () => {
+    const base = createJourneyWestScenario('zh-CN')
+    const id = LONG_ROAD_ID
     const preview = createDefaultWorldScenario('zh-CN', id)!
     expect(preview.id).toBe(id)
     expect(preview.world.planId).toBe(preview.plan.id)
@@ -28,7 +30,13 @@ describe('direct world previews', () => {
     expect(imported.plan.bricks).toHaveLength(preview.plan.bricks.length)
     expect(imported.world.scenarios.map(scenario => scenario.id)).toHaveLength(1 + preview.additionalScenarios!.length)
     expect(imported.world.scenarios.at(-1)?.areas?.every(area => Boolean(area.shape))).toBe(true)
-    expect(createDefaultWorldScenarios('zh-CN').some(asset => asset.id === id)).toBe(false)
+    const journeys = createDefaultWorldScenarios('zh-CN').filter(asset => asset.id === id || asset.id === LEGACY_JOURNEY_WEST_ID)
+    expect(journeys.map(asset => asset.id)).toEqual([id])
+    const alias = createDefaultWorldScenario('zh-CN', LEGACY_JOURNEY_WEST_ID)!
+    expect(alias.id).toBe(id)
+    expect(alias.plan).toEqual(preview.plan)
+    expect(imported.world.scenarioAssetId).toBe(id)
+    expect(imported.world.elapsedSeconds).toBe(0)
   })
 
   it('leaves unknown or missing scene parameters to normal project startup', () => {

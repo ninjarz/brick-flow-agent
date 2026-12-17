@@ -1,9 +1,9 @@
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 
-const longRoadId = 'scenario-journey-west-long-road'
+import { LEGACY_JOURNEY_WEST_ID, LONG_ROAD_ID } from '../data/worldScenarioIds'
 
 function usesLandmarkDetail(scenarioId: string | null, visual: string | null) {
-  return scenarioId === longRoadId && visual === 'landmark'
+  return (scenarioId === LONG_ROAD_ID || scenarioId === LEGACY_JOURNEY_WEST_ID) && visual === 'landmark'
 }
 
 /**
@@ -26,7 +26,7 @@ export function resolveLinkedSceneLandmark<T extends { canonicalId: string }>(
 ): T | 'overview' | undefined {
   const match = requested && visible.find(stop => stop.canonicalId === requested)
   if (match) return match
-  if (scenarioId === longRoadId && (requested === 'overview' || usesLandmarkDetail(scenarioId, visual))) return 'overview'
+  if (scenarioId === LONG_ROAD_ID && (requested === 'overview' || usesLandmarkDetail(scenarioId, visual))) return 'overview'
 }
 
 /** Pool every tour stop once, with the installed (not URL) IDs. The large

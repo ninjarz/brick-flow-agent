@@ -82,6 +82,39 @@ const scene = (id: string): WorkspaceSnapshot => ({
   prompt: '',
 })
 describe('tab-local play resumes', () => {
+  it.each([
+    ['stock classic', 'scenario-journey-west-flaming-mountain', undefined, false],
+    ['file with the classic ID', 'scenario-journey-west-flaming-mountain', 'file', true],
+    ['user project', undefined, undefined, true],
+    ['Long Road', 'scenario-journey-west-long-road', undefined, true],
+    ['other built-in', 'scenario-odyssey-nostos', undefined, true],
+  ] as const)('filters only the obsolete stock run: %s', async (_, scenarioAssetId, scenarioSource, resumable) => {
+    const base = scene('release-switch')
+    base.world = { ...base.world, scenarioAssetId, scenarioSource }
+    const live = { ...base, world: { ...base.world, elapsedSeconds: 12 } }
+    const storage = createPlayRunStorage()
+    storage.begin('project:saved')
+    await storage.save(base, live)
+    const saved = marker()
+    const oldPayload = db.values.get(payload(saved.id))
+
+    const restored = await createPlayRunStorage().read('project:saved')
+    expect(restored?.live.world.elapsedSeconds).toBe(resumable ? 12 : undefined)
+    expect(db.values.get(payload(saved.id))).toBe(oldPayload)
+    expect(marker()).toEqual(saved)
+  })
+
+  it('does not consume a classic linked run when the alias opens the canonical route', async () => {
+    const source = createPlayRunStorage()
+    const base = scene('classic-linked')
+    base.world.scenarioAssetId = 'scenario-journey-west-flaming-mountain'
+    source.begin('linked:scenario-journey-west-flaming-mountain')
+    await source.save(base, { ...base, world: { ...base.world, elapsedSeconds: 12 } })
+    const saved = marker()
+    await expect(createPlayRunStorage().read('linked:scenario-journey-west-long-road')).resolves.toBeUndefined()
+    expect(db.values.has(payload(saved.id))).toBe(true)
+  })
+
   it('does not persist or replay a transient teleport when resuming either a new or older save', async () => {
     const source = createPlayRunStorage()
     const base = scene('travel')

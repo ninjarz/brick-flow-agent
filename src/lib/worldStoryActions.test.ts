@@ -2,7 +2,9 @@ import type { WorldEvent, WorldState } from '../types/world'
 import { stepWorldSimulation } from './worldSimulation'
 import { issueWorldEntityCommand, parseStoredWorldState } from './worldEntity'
 import { describe, expect, it } from 'vitest'
-import { createDefaultWorldScenarios } from '../data/worldScenarios'
+import { createDefaultWorldScenario, createDefaultWorldScenarios } from '../data/worldScenarios'
+import { createJourneyWestScenario } from '../data/worldScenarioJourneyWest'
+import { LEGACY_JOURNEY_WEST_ID, LONG_ROAD_ID } from '../data/worldScenarioIds'
 import { createArthurScenario } from '../data/worldScenarioArthur'
 import { advanceWorldSimulationSteps } from './worldSimulationRuntime'
 import { startWorldScenario } from './worldScenarioImport'
@@ -24,7 +26,9 @@ import { getWorldStoryActions, getWorldStoryEnding, getWorldStoryPendingTimer } 
 
 /** Reusable driver that advances any flagship scenario strictly via getWorldStoryActions & getWorldStoryPendingTimer. */
 const createOneClickStoryDriver = (assetId: string) => {
-  const asset = createDefaultWorldScenarios('zh-CN').find(item => item.id === assetId)!
+  // The original core remains the fixture for deterministic branch walks.
+  const asset = assetId === LEGACY_JOURNEY_WEST_ID
+    ? createJourneyWestScenario('zh-CN') : createDefaultWorldScenario('zh-CN', assetId)!
   const started = startWorldScenario(asset)!
   const structures = started.plan.structures ?? []
   const mainScenarioId = started.world.scenarios[0].id
@@ -271,7 +275,7 @@ describe('player-facing story actions', () => {
 
   it('resolves scene-specific story dock and nameplate defaults without overriding saved preferences', () => {
     const scenarios = createDefaultWorldScenarios('zh-CN')
-    const jttw = startWorldScenario(scenarios.find(item => item.id === 'scenario-journey-west-flaming-mountain')!)!
+    const jttw = startWorldScenario(scenarios.find(item => item.id === LONG_ROAD_ID)!)!
     const arthur = startWorldScenario(scenarios.find(item => item.id === 'scenario-arthur-holy-grail')!)!
     const odyssey = startWorldScenario(scenarios.find(item => item.id === 'scenario-odyssey-nostos')!)!
     const harryPotter = startWorldScenario(scenarios.find(item => item.id === 'scenario-harry-potter-philosophers-stone')!)!
@@ -995,10 +999,10 @@ describe('player-facing story actions', () => {
       enTitle: string
     }> = [
       // Journey to the West (4 campaign endings)
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 0, outcomeId: 'xy-ending-scattered', zhTitle: '结局 · 师徒离散', enTitle: 'Ending · Fellowship Scattered' },
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 0, outcomeId: 'xy-ending-root-extinguished', zhTitle: '结局 · 断绝火根·师徒圆满', enTitle: 'Ending · Flame Root Extinguished' },
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 0, outcomeId: 'xy-ending-united', zhTitle: '结局 · 师徒齐心过火焰山', enTitle: 'Ending · Across Flaming Mountain Together' },
-      { assetId: 'scenario-journey-west-flaming-mountain', storylineIndex: 1, outcomeId: 'xy-ending-halted', zhTitle: '结局 · 取经中断', enTitle: 'Ending · Pilgrimage Halted' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 0, outcomeId: 'xy-ending-scattered', zhTitle: '结局 · 师徒离散', enTitle: 'Ending · Fellowship Scattered' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 0, outcomeId: 'xy-ending-root-extinguished', zhTitle: '结局 · 断绝火根·师徒圆满', enTitle: 'Ending · Flame Root Extinguished' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 0, outcomeId: 'xy-ending-united', zhTitle: '结局 · 师徒齐心过火焰山', enTitle: 'Ending · Across Flaming Mountain Together' },
+      { assetId: LONG_ROAD_ID, storylineIndex: 1, outcomeId: 'xy-ending-halted', zhTitle: '结局 · 取经中断', enTitle: 'Ending · Pilgrimage Halted' },
       // King Arthur (7 main endings)
       { assetId: 'scenario-arthur-holy-grail', storylineIndex: 0, outcomeId: 'ar-ending-golden-age', zhTitle: '结局 · 圆桌永固', enTitle: 'Ending · Golden Age of Camelot' },
       { assetId: 'scenario-arthur-holy-grail', storylineIndex: 0, outcomeId: 'ar-ending-galahad-grail', zhTitle: '结局 · 加拉哈德取得圣杯', enTitle: 'Ending · Galahad Achieves the Grail' },
@@ -1037,7 +1041,7 @@ describe('player-facing story actions', () => {
   })
 
   it('never suggests walking to passive teleport-only enclaves like Little Mount Meru even on legacy saves without stage-status gates', () => {
-    const asset = createDefaultWorldScenarios('zh-CN').find(item => item.id === 'scenario-journey-west-flaming-mountain')!
+    const asset = createJourneyWestScenario('zh-CN')
     const started = startWorldScenario(asset)!
     const structures = started.plan.structures ?? []
 
@@ -1061,7 +1065,7 @@ describe('player-facing story actions', () => {
 
   it('enforces playerControlScope settings (all / player-only / whitelist), persists them, and reports active controlled entities', () => {
     const scenarios = createDefaultWorldScenarios('zh-CN')
-    const jttw = startWorldScenario(scenarios.find(item => item.id === 'scenario-journey-west-flaming-mountain')!)!
+    const jttw = startWorldScenario(scenarios.find(item => item.id === LONG_ROAD_ID)!)!
     const siege = startWorldScenario(scenarios.find(item => item.id === 'scenario-castle-siege')!)!
 
     // Story worlds default to player-only; non-story worlds default to unrestricted (all)

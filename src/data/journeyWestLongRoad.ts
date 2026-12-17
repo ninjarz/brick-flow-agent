@@ -232,8 +232,7 @@ function reedDivideTail(zh: boolean) {
   }
 }
 
-/** Opt in at the loading boundary. Never alter the existing factory, append
- * a region to a saved world, or register a second copy of the empty core. */
+/** Compose a new campaign from the authored base; never append regions to a saved world. */
 export function createJourneyWestLongRoadScenario(locale: Locale, builders: DistrictBuilders): WorldScenarioAsset {
   const zh = locale === 'zh-CN'
   const base = createJourneyWestScenario(locale)

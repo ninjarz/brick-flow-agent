@@ -5,7 +5,7 @@ import { createDefaultWorldScenarios } from './worldScenarios'
 
 const countByWorld = {
   'scenario-border-tavern': 5,
-  'scenario-journey-west-flaming-mountain': 19,
+  'scenario-journey-west-long-road': 135,
   'scenario-arthur-holy-grail': 14,
   'scenario-odyssey-nostos': 19,
   'scenario-harry-potter-philosophers-stone': 12,

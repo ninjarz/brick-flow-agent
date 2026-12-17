@@ -1,10 +1,12 @@
+import { LONG_ROAD_ID } from './worldScenarioIds'
 import type { WorldStoryAction } from '../lib/worldStoryActions'
 import type { SceneCheckpoint } from '../lib/sceneArchitectureRoutes'
 import type { Locale } from '../types/locale'
 import type { WorldEntity, WorldScenarioArea, WorldState } from '../types/world'
 import type { LongRoadDistrict } from './journeyWestLongRoad'
 
-export const LONG_ROAD_ID = 'scenario-journey-west-long-road'
+export { LONG_ROAD_ID }
+
 
 const prefix = 'xy-trail-guide-'
 const cachedAreas = new WeakMap<WorldScenarioArea[], ReadonlyMap<string, WorldScenarioArea>>()

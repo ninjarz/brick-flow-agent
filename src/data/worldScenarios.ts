@@ -1,3 +1,4 @@
+import { LEGACY_JOURNEY_WEST_ID } from './worldScenarioIds'
 import { extendMoyunVault } from './journeyWestMoyunVault'
 import { installTemplePrecinct } from './journeyWestTemplePrecinct'
 import { buildBlackrockOutpost, buildGrayRavenGallery, buildGrayRavenTavern, buildGrayRavenYard, buildOldQuarryDoor } from './grayRavenArchitecture'
@@ -9,7 +10,6 @@ import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createArthurScenario } from './worldScenarioArthur'
 import { createHarryPotterScenario } from './worldScenarioHarryPotter'
-import { createJourneyWestScenario } from './worldScenarioJourneyWest'
 import { createJourneyWestLongRoadScenario, LONG_ROAD_EXTENSION_APPROACHES, LONG_ROAD_ID, placeLongRoadDistrict } from './journeyWestLongRoad'
 import { mountMeruAscent } from './journeyWestMeruAscent'
 import { buildJourneyWestCanalStory } from './journeyWestCanalStory'
@@ -1603,11 +1603,57 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
   }
 }
 
+const buildLongRoad = (locale: Locale): WorldScenarioAsset => {
+  const market = buildPilgrimMarket(locale === 'zh-CN')
+  const refuge = buildJourneyWestRefuge(locale === 'zh-CN')
+  const canal = buildCanalDistrict(locale === 'zh-CN')
+  const scriptorium = buildScriptorium(locale === 'zh-CN')
+  const stoneMarket = buildStoneMarket(locale === 'zh-CN')
+  const highPass = buildHighPass(locale === 'zh-CN')
+  const courier = buildCourierGarden(locale === 'zh-CN')
+  const wetland = buildPilgrimageWetland(locale === 'zh-CN')
+  const sunset = buildSunsetGorge(locale === 'zh-CN')
+  const reedFerry = buildReedFerry(locale === 'zh-CN')
+  const terminus = buildTerminus(locale === 'zh-CN')
+  const cloud = buildCloudPost(locale === 'zh-CN')
+  const asset = createJourneyWestLongRoadScenario(locale, {
+    market: () => market, refuge: () => refuge, canal: () => canal,
+    scriptorium: () => scriptorium, stoneMarket: () => stoneMarket, highPass: () => highPass, courierGarden: () => courier, pilgrimageWetland: () => wetland, sunsetGorge: () => sunset, reedFerry: () => reedFerry, cloudPost: () => cloud, lanternForest: buildLanternForest, terminus: () => terminus,
+  })
+  installTemplePrecinct(asset.plan, locale === 'zh-CN')
+  mountMeruAscent(asset.plan, locale === 'zh-CN')
+  // The high-street story waypoints
+  // must be in authoring space so import can remap them with the cast.
+  const story = buildJourneyWestMarketStory(locale, placeLongRoadDistrict('market', market).anchors)
+  const canalStory = buildJourneyWestCanalStory(locale, placeLongRoadDistrict('canal', canal).anchors)
+  const printStory = buildJourneyWestScriptoriumStory(locale, placeLongRoadDistrict('scriptorium', scriptorium).anchors)
+  const stoneStory = buildJourneyWestStoneMarketStory(locale, placeLongRoadDistrict('stoneMarket', stoneMarket).anchors)
+  const pass = placeLongRoadDistrict('highPass', highPass)
+  const gorge = placeLongRoadDistrict('sunsetGorge', sunset)
+  const finalCourt = placeLongRoadDistrict('terminus', terminus)
+  const passStory = buildJourneyWestHighPassStory(locale, pass)
+  passStory.areas = [...(passStory.areas ?? []), ...buildJourneyWestTrailGuideAreas(locale, {
+    highPass: pass, sunsetGorge: gorge, cloudPost: placeLongRoadDistrict('cloudPost', cloud), terminus: finalCourt,
+  }, [
+    LONG_ROAD_EXTENSION_APPROACHES.highPass[0],
+    { ...LONG_ROAD_EXTENSION_APPROACHES.highPass[2], nameZh: '高岭驿道东口', nameEn: 'High Pass east entrance' },
+    LONG_ROAD_EXTENSION_APPROACHES.sunsetGorge[2], LONG_ROAD_EXTENSION_APPROACHES.terminus[2],
+  ])]
+  const courierStory = buildJourneyWestCourierGardenStory(locale, placeLongRoadDistrict('courierGarden', courier).anchors)
+  const wetlandStory = buildJourneyWestWetlandStory(locale, placeLongRoadDistrict('pilgrimageWetland', wetland).anchors)
+  const sunsetStory = buildJourneyWestSunsetGorgeStory(locale, gorge.anchors)
+  const ferryStory = buildJourneyWestReedFerryStory(locale, placeLongRoadDistrict('reedFerry', reedFerry).anchors)
+  const epilogue = buildJourneyWestRefugeStory(locale, placeLongRoadDistrict('refuge', refuge).anchors)
+  const finale = buildJourneyWestTerminusStory(locale, finalCourt)
+  extendMoyunVault(asset.plan, locale === 'zh-CN')
+  return { ...asset, additionalScenarios: [...(asset.additionalScenarios ?? []), story, canalStory, printStory, courierStory, wetlandStory, ferryStory, epilogue, stoneStory, passStory, sunsetStory, finale] }
+}
+
 // A direct preview only needs its own plan. Building the whole catalog also
 // constructs all other districts, two armies and every story graph.
 const scenarioFactories = new Map<string, (locale: Locale) => WorldScenarioAsset>([
   ['scenario-border-tavern', createBorderTavernScenario],
-  ['scenario-journey-west-flaming-mountain', createJourneyWestScenario],
+  [LONG_ROAD_ID, buildLongRoad],
   ['scenario-arthur-holy-grail', createArthurScenario],
   ['scenario-odyssey-nostos', createOdysseyScenario],
   ['scenario-harry-potter-philosophers-stone', createHarryPotterScenario],
@@ -1615,56 +1661,13 @@ const scenarioFactories = new Map<string, (locale: Locale) => WorldScenarioAsset
   ['scenario-castle-siege', createCastleSiegeScenario],
 ])
 
-export const createDefaultWorldScenario = (locale: Locale, id?: string | null) => {
-  // Preview by direct link while Long Road is still an opt-in campaign. It
-  // must not add another heavy copy of Journey to the normal scene catalog.
-  if (id === LONG_ROAD_ID) {
-    const market = buildPilgrimMarket(locale === 'zh-CN')
-    const refuge = buildJourneyWestRefuge(locale === 'zh-CN')
-    const canal = buildCanalDistrict(locale === 'zh-CN')
-    const scriptorium = buildScriptorium(locale === 'zh-CN')
-    const stoneMarket = buildStoneMarket(locale === 'zh-CN')
-    const highPass = buildHighPass(locale === 'zh-CN')
-    const courier = buildCourierGarden(locale === 'zh-CN')
-    const wetland = buildPilgrimageWetland(locale === 'zh-CN')
-    const sunset = buildSunsetGorge(locale === 'zh-CN')
-    const reedFerry = buildReedFerry(locale === 'zh-CN')
-    const terminus = buildTerminus(locale === 'zh-CN')
-    const cloud = buildCloudPost(locale === 'zh-CN')
-    const asset = createJourneyWestLongRoadScenario(locale, {
-      market: () => market, refuge: () => refuge, canal: () => canal,
-      scriptorium: () => scriptorium, stoneMarket: () => stoneMarket, highPass: () => highPass, courierGarden: () => courier, pilgrimageWetland: () => wetland, sunsetGorge: () => sunset, reedFerry: () => reedFerry, cloudPost: () => cloud, lanternForest: buildLanternForest, terminus: () => terminus,
-    })
-    installTemplePrecinct(asset.plan, locale === 'zh-CN')
-    mountMeruAscent(asset.plan, locale === 'zh-CN')
-    // Only the opt-in edition carries the high-street story. Its waypoints
-    // must be in authoring space so import can remap them with the cast.
-    const story = buildJourneyWestMarketStory(locale, placeLongRoadDistrict('market', market).anchors)
-    const canalStory = buildJourneyWestCanalStory(locale, placeLongRoadDistrict('canal', canal).anchors)
-    const printStory = buildJourneyWestScriptoriumStory(locale, placeLongRoadDistrict('scriptorium', scriptorium).anchors)
-    const stoneStory = buildJourneyWestStoneMarketStory(locale, placeLongRoadDistrict('stoneMarket', stoneMarket).anchors)
-    const pass = placeLongRoadDistrict('highPass', highPass)
-    const gorge = placeLongRoadDistrict('sunsetGorge', sunset)
-    const finalCourt = placeLongRoadDistrict('terminus', terminus)
-    const passStory = buildJourneyWestHighPassStory(locale, pass)
-    passStory.areas = [...(passStory.areas ?? []), ...buildJourneyWestTrailGuideAreas(locale, {
-      highPass: pass, sunsetGorge: gorge, cloudPost: placeLongRoadDistrict('cloudPost', cloud), terminus: finalCourt,
-    }, [
-      LONG_ROAD_EXTENSION_APPROACHES.highPass[0],
-      { ...LONG_ROAD_EXTENSION_APPROACHES.highPass[2], nameZh: '高岭驿道东口', nameEn: 'High Pass east entrance' },
-      LONG_ROAD_EXTENSION_APPROACHES.sunsetGorge[2], LONG_ROAD_EXTENSION_APPROACHES.terminus[2],
-    ])]
-    const courierStory = buildJourneyWestCourierGardenStory(locale, placeLongRoadDistrict('courierGarden', courier).anchors)
-    const wetlandStory = buildJourneyWestWetlandStory(locale, placeLongRoadDistrict('pilgrimageWetland', wetland).anchors)
-    const sunsetStory = buildJourneyWestSunsetGorgeStory(locale, gorge.anchors)
-    const ferryStory = buildJourneyWestReedFerryStory(locale, placeLongRoadDistrict('reedFerry', reedFerry).anchors)
-    const epilogue = buildJourneyWestRefugeStory(locale, placeLongRoadDistrict('refuge', refuge).anchors)
-    const finale = buildJourneyWestTerminusStory(locale, finalCourt)
-    extendMoyunVault(asset.plan, locale === 'zh-CN')
-    return { ...asset, additionalScenarios: [...(asset.additionalScenarios ?? []), story, canalStory, printStory, courierStory, wetlandStory, ferryStory, epilogue, stoneStory, passStory, sunsetStory, finale] }
-  }
-  return id ? scenarioFactories.get(id)?.(locale) : undefined
-}
+const defaultScenarioId = (id: string) => id === LEGACY_JOURNEY_WEST_ID ? LONG_ROAD_ID : id
+
+export const hasDefaultWorldScenario = (id?: string | null) =>
+  Boolean(id && scenarioFactories.has(defaultScenarioId(id)))
+
+export const createDefaultWorldScenario = (locale: Locale, id?: string | null) =>
+  id ? scenarioFactories.get(defaultScenarioId(id))?.(locale) : undefined
 
 export const createDefaultWorldScenarios = (locale: Locale): WorldScenarioAsset[] =>
   Array.from(scenarioFactories.values(), create => create(locale))
