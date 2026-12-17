@@ -32,8 +32,9 @@ describe('wheel-to-keyboard camera handoff', () => {
   let canvas: EventTarget
   let windowEvents: EventTarget
   let manualInput: ManualCameraInput
-  let orbit: { target: Vector3; enabled: boolean; update: () => void; dispatchEvent: ReturnType<typeof vi.fn> }
+  let orbit: { target: Vector3; enabled: boolean; enablePan: boolean; update: () => void; dispatchEvent: ReturnType<typeof vi.fn> }
   let requested: boolean
+  let bounds: Box3[]
 
   beforeEach(() => {
     now = 1000
@@ -45,7 +46,7 @@ describe('wheel-to-keyboard camera handoff', () => {
     camera = new PerspectiveCamera(42, 1.6, .1, 2000)
     camera.position.set(0, 0, 90)
     orbit = {
-      enabled: true,
+      enabled: true, enablePan: true,
       target: new Vector3(),
       update: () => { camera.lookAt(orbit.target); camera.updateMatrixWorld() },
       dispatchEvent: vi.fn(),
@@ -53,7 +54,7 @@ describe('wheel-to-keyboard camera handoff', () => {
     requested = false
     harness.state = { camera, controls: orbit, gl: { domElement: canvas }, invalidate: () => { requested = true } }
     manualInput = { keyboardActive: false }
-    const bounds: Box3[] = []
+    bounds = []
     CameraKeyboardNavigation({ enabled: true, bounds, manualInput })
     AdaptiveCameraControls({ enabled: true, bounds, maxDistance: 500, manualInput })
   })
@@ -87,38 +88,49 @@ describe('wheel-to-keyboard camera handoff', () => {
     expect(requested).toBe(false)
   })
 
-  it('ends a pending glide before starting keyboard control and ignores residual wheel ticks while held', () => {
-    wheel(120)
+  it('keeps the keyboard translation while zooming and after release', () => {
+    wheel(-120)
     frame(16)
-    const radius = camera.position.distanceTo(orbit.target)
     key('keydown')
-    for (let index = 0; index < 10; index++) {
-      wheel(20)
-      frame(16)
-    }
-    expect(camera.position.distanceTo(orbit.target)).toBeCloseTo(radius, 8)
-    expect(camera.position.x).toBeGreaterThan(4)
+    wheel(-120)
+    for (let i = 0; i < 10; i++) frame(16)
     key('keyup')
-    expect(orbit.dispatchEvent.mock.calls.map(([event]) => event.type)).toEqual(['start', 'change', 'end', 'start', 'end'])
-
-    wheel(120)
-    for (let index = 0; index < 50; index++) frame(16)
-    expect(camera.position.distanceTo(orbit.target)).toBeCloseTo(radius * Math.exp(.11), 8)
+    const x = camera.position.x
+    expect(x).toBeGreaterThan(3)
+    for (let i = 0; i < 60; i++) frame(16)
+    expect(camera.position.x).toBeCloseTo(x)
+    expect(orbit.target.x).toBeCloseTo(x)
+    expect(camera.position.z).toBeCloseTo(90 * Math.exp(-.22))
   })
 
-  it('does not start another wheel glide during an active left drag', () => {
-    const fields = { pointerId: 1, button: 0, pointerType: 'mouse' }
-    wheel(120)
-    frame(16)
+  it('keeps a right drag and a wheel glide active together', () => {
+    const fields = { pointerId: 1, button: 2, pointerType: 'mouse', clientX: 400, clientY: 250 }
     dispatch(canvas, 'pointerdown', fields)
-    const radius = camera.position.distanceTo(orbit.target)
-    wheel(120)
-    frame(120)
-    expect(camera.position.distanceTo(orbit.target)).toBeCloseTo(radius, 8)
+    wheel(-120)
+    frame(16)
+    dispatch(windowEvents, 'pointermove', { ...fields, clientX: 450 })
     dispatch(windowEvents, 'pointerup', fields)
-    wheel(120)
-    for (let index = 0; index < 50; index++) frame(16)
-    expect(camera.position.distanceTo(orbit.target)).toBeCloseTo(radius * Math.exp(.11), 8)
+    const x = camera.position.x
+    expect(x).toBeLessThan(-1)
+    for (let i = 0; i < 60; i++) frame(16)
+    expect(camera.position.x).toBeCloseTo(x)
+    expect(camera.position.z).toBeCloseTo(90 * Math.exp(-.11))
   })
 
+  it('zooms during rotation without retaining an absolute glide', () => {
+    dispatch(canvas, 'pointerdown', { pointerId: 1, button: 0, pointerType: 'mouse' })
+    wheel(-120)
+    expect(camera.position.z).toBeCloseTo(90 * Math.exp(-.11))
+    dispatch(windowEvents, 'pointerup', { pointerId: 1 })
+  })
+
+  it('recovers a four-stud pivot when the left edge building is 300 studs away', () => {
+    orbit.target.z = 86
+    const x = -.75 * 300 * camera.aspect * Math.tan(camera.fov * Math.PI / 360)
+    bounds.push(new Box3(new Vector3(x - 5, -5, -220), new Vector3(x + 5, 5, -210)))
+    dispatch(canvas, 'wheel', { clientX: 100, clientY: 250, deltaY: -120, deltaMode: 0 })
+    for (let i = 0; i < 60; i++) frame(16)
+    expect(90 - camera.position.z).toBeCloseTo(300 * (1 - Math.exp(-.11)))
+    expect(new Vector3(x, 0, -210).project(camera).x).toBeCloseTo(-.75)
+  })
 })

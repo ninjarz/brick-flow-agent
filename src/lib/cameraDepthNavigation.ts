@@ -27,6 +27,7 @@ export const sampleViewportFocusDepth = (
   pointerNdc: Vector2,
   bounds: readonly Box3[],
   fallbackDistance: number,
+  maxDepth = MAX_CAMERA_NAV_DEPTH,
 ) => {
   camera.updateMatrixWorld()
   tempRaycaster.setFromCamera(pointerNdc, camera)
@@ -58,7 +59,7 @@ export const sampleViewportFocusDepth = (
   }
 
   const raw = depth ?? fallbackDistance
-  return Math.max(MIN_CAMERA_NAV_DEPTH, Math.min(MAX_CAMERA_NAV_DEPTH, raw))
+  return Math.max(MIN_CAMERA_NAV_DEPTH, Math.min(maxDepth, raw))
 }
 
 /**

@@ -3,7 +3,7 @@ import { OrthographicCamera, PerspectiveCamera, Vector3, type Camera } from 'thr
 /** Shared by the two manual controls so neither can overwrite the other's pose. */
 export type ManualCameraInput = {
   keyboardActive: boolean
-  cancelWheelGlide?: () => void
+  translateWheelGoal?: (delta: Vector3) => void
 }
 
 // Catch up through an ordinary slow frame, but don't teleport the view

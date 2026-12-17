@@ -18,8 +18,9 @@ export const CameraKeyboardNavigation = ({ enabled, bounds, manualInput }: { ena
   const move = useCallback((seconds: number) => {
     if (!orbit?.enabled || !seconds) return
     const delta = getCameraNavigationDelta(camera, orbit.target, held.current, seconds, visibleDepth.current)
+    manualInput.translateWheelGoal?.(delta)
     camera.position.add(delta); orbit.target.add(delta); orbit.update(); invalidate()
-  }, [camera, orbit, invalidate])
+  }, [camera, orbit, invalidate, manualInput])
   const advance = useCallback(() => {
     const now = performance.now()
     const elapsed = getManualCameraFrameTime((now - lastPanTime.current) / 1000)
@@ -53,10 +54,7 @@ export const CameraKeyboardNavigation = ({ enabled, bounds, manualInput }: { ena
       if (!first) advance() // Account for the held direction before changing the chord.
       keys.add(key)
       if (first) {
-        // End the wheel gesture before starting keyboard navigation. In
-        // particular, story follow must not see a late wheel end.
         manualInput.keyboardActive = true
-        manualInput.cancelWheelGlide?.()
         // Local orbit targets can be only a few studs away even when a
         // much larger scene is ahead. Sample once per gesture, not per frame.
         const radius = camera.position.distanceTo(orbit.target)

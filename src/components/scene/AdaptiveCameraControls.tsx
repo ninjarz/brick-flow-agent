@@ -4,6 +4,7 @@ import { Box3, PerspectiveCamera, Vector2, Vector3 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { getManualCameraFrameTime, type ManualCameraInput } from '../../lib/cameraNavigation'
 import {
+  MIN_CAMERA_ORBIT_DISTANCE,
   computeDepthZoomStep,
   computeScreenSpacePanDelta,
   sampleViewportFocusDepth,
@@ -69,7 +70,12 @@ export const AdaptiveCameraControls = ({
       orbit.dispatchEvent({ type: 'end', target: orbit })
     }
 
-    manualInput.cancelWheelGlide = cancelZoomGlide
+    const translateGoal = (delta: Vector3) => {
+      zoomGoalRef.current?.position.add(delta)
+      zoomGoalRef.current?.target.add(delta)
+    }
+    manualInput.translateWheelGoal = translateGoal
+    const anchorNdc = new Vector2()
 
     const toNdc = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect()
@@ -87,9 +93,6 @@ export const AdaptiveCameraControls = ({
       if (!rect) return
       event.preventDefault()
       event.stopImmediatePropagation()
-      // A Mac trackpad can keep emitting wheel momentum after keydown.
-      // Do not start another absolute wheel glide during keyboard pan.
-      if (manualInput.keyboardActive || orbitPointerId !== undefined || panSession) return
 
       const deltaY = event.deltaMode === 1
         ? event.deltaY * 16
@@ -101,24 +104,43 @@ export const AdaptiveCameraControls = ({
       const wasGliding = Boolean(zoomGoalRef.current)
       // Chain consecutive wheel ticks from the active glide goal so rapid scrolling stays responsive
       const basePos = zoomGoalRef.current ? zoomGoalRef.current.position : camera.position
-      const baseTarget = zoomGoalRef.current ? zoomGoalRef.current.target : orbit.target
+      let baseTarget = zoomGoalRef.current ? zoomGoalRef.current.target : orbit.target
 
       scratchCam.copy(camera)
       scratchCam.position.copy(basePos)
       scratchCam.updateMatrixWorld()
 
+      // The map centre can be hundreds of studs in front of a distant
+      // landmark. Rebase along the view axis without changing orientation.
+      // Keep a stable pivot for a wheel burst, including its reverse ticks.
+      if (deltaY < 0 && (!wasGliding || anchorNdc.distanceToSquared(pointerNdc) > .0025)) {
+        anchorNdc.copy(pointerNdc)
+        const radius = basePos.distanceTo(baseTarget)
+        const focus = sampleViewportFocusDepth(scratchCam, pointerNdc, boundsRef.current, radius, maxDistanceRef.current)
+        if (focus > radius * 1.1 || focus < radius * .9) {
+          baseTarget = basePos.clone().addScaledVector(scratchCam.getWorldDirection(new Vector3()), Math.max(MIN_CAMERA_ORBIT_DISTANCE, focus))
+        }
+      }
       const next = computeDepthZoomStep(scratchCam, baseTarget, pointerNdc, deltaY, undefined, maxDistanceRef.current)
       // Limits should not start a new motion cycle or cancel a scripted
       // camera move when this wheel tick has nowhere left to travel.
       if (next.position.distanceToSquared(basePos) < 1e-14 && next.target.distanceToSquared(baseTarget) < 1e-14) return
+      // OrbitControls owns orientation while rotating. Apply the tick now
+      // rather than interpolating toward an obsolete camera direction.
+      if (orbitPointerId !== undefined) {
+        camera.position.copy(next.position)
+        orbit.target.copy(next.target)
+        orbit.update()
+        invalidate()
+        return
+      }
       if (!wasGliding) orbit.dispatchEvent({ type: 'start', target: orbit })
       zoomGoalRef.current = next
       invalidate()
     }
 
     const onPointerDown = (event: PointerEvent) => {
-      // Any manual orbit or pan immediately cancels an active zoom glide so it never fights the pointer
-      cancelZoomGlide()
+      if (!isPanGesture(event)) cancelZoomGlide()
       if (!orbit.enabled) return
       if (!orbit.enablePan || !isPanGesture(event)) {
         // Wheel momentum must not move a pivot underneath a mouse drag.
@@ -154,6 +176,7 @@ export const AdaptiveCameraControls = ({
       if (!rect.height) return
       event.stopImmediatePropagation()
       const delta = computeScreenSpacePanDelta(camera, dx, dy, rect.height, panSession.depth)
+      translateGoal(delta)
       camera.position.add(delta)
       orbit.target.add(delta)
       orbit.update()
@@ -198,7 +221,7 @@ export const AdaptiveCameraControls = ({
     canvas.addEventListener('contextmenu', onContextMenu)
 
     return () => {
-      if (manualInput.cancelWheelGlide === cancelZoomGlide) delete manualInput.cancelWheelGlide
+      if (manualInput.translateWheelGoal === translateGoal) delete manualInput.translateWheelGoal
       cancelZoomGlide()
       endPan()
       canvas.removeEventListener('wheel', onWheel, true)
