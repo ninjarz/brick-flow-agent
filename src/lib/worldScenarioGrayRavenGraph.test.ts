@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDefaultWorldScenarios } from '../data/worldScenarios'
+import { createDefaultWorldScenario } from '../data/worldScenarios'
 import type { WorldEvent, WorldState } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { parseStoredWorldState } from './worldEntity'
@@ -8,7 +8,7 @@ import { startWorldScenario } from './worldScenarioImport'
 import { getWorldScenarioObjectives } from './worldScenarioObjectives'
 import { validateWorldScenario } from './worldScenarioValidation'
 
-const asset = createDefaultWorldScenarios('zh-CN').find((item) => item.id === 'scenario-border-tavern')!
+const asset = createDefaultWorldScenario('zh-CN', 'scenario-border-tavern')!
 
 const load = (source: WorldScenarioAsset) => {
   let index = 0
@@ -37,7 +37,7 @@ const idsOf = (world: WorldState) => {
     roland: byName('罗兰'), eileen: byName('艾琳'), mara: byName('玛拉'), envoy: byName('黑岩使者'), gareth: byName('加雷斯'),
     quarry: structures.find((structure) => structure.id.endsWith('quarry-entrance'))!.id,
     courtyard: structures.find((structure) => structure.id.endsWith('courtyard'))!.id,
-    outpost: structures.find((structure) => structure.id.endsWith('blackrock-outpost'))!.id,
+    raidApproach: world.scenarios[0].areas![0].id,
   }
 }
 
@@ -72,7 +72,7 @@ const paths: Record<string, (ids: Ids) => WorldEvent[]> = {
     talk('investigate', 1, ids.roland, ids.eileen),
     arrive('quarry', 20, ids.roland, ids.quarry),
     talk('confront', 21, ids.roland, ids.envoy),
-    arrive('raid', 50, ids.roland, ids.outpost),
+    { id: 'raid', timeSeconds: 50, type: 'area-enter', actorId: ids.roland, targetId: ids.raidApproach },
     defeat('victory', 90, ids.roland, ids.envoy),
     talk('rescue', 100, ids.roland, ids.gareth),
   ],
@@ -134,7 +134,7 @@ describe('Gray Raven storylines as node graphs', () => {
       expect(validateWorldScenario(scenario, { entityIds, structureIds, brickIds: loaded.plan.bricks.map((brick) => brick.id) })).toEqual([])
     }
     for (const locale of ['zh-CN', 'en-US'] as const) {
-      const other = createDefaultWorldScenarios(locale).find((item) => item.id === 'scenario-border-tavern')!
+      const other = createDefaultWorldScenario(locale, 'scenario-border-tavern')!
       expect(other.scenario?.graph?.nodes.length).toBe(asset.scenario?.graph?.nodes.length)
     }
   })
