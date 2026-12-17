@@ -3,7 +3,7 @@ import { Box3, Frustum, Matrix4, PerspectiveCamera, Vector3 } from 'three'
 import { generateBuildPlan } from './localGenerator'
 import { getBrickBounds } from './planUtils'
 import { MAX_CAMERA_ORBIT_DISTANCE } from './cameraDepthNavigation'
-import { getFocusCameraPosition, getFocusTravelProgress, getSceneCameraFar, getSceneCameraFrameRequestKey } from './sceneCamera'
+import { getFocusCameraPosition, getFocusTravelProgress, getSceneCameraFar, getSceneCameraFrameRequestKey, getSceneCameraNear } from './sceneCamera'
 import { getBattleShotDistance } from './worldBattleFocus'
 
 describe('scene camera framing', () => {
@@ -90,5 +90,17 @@ describe('scene camera framing', () => {
     const offset = getFocusCameraPosition(waypoint, { x: -3, z: 4 }, 42, 1).sub(waypoint)
     expect(offset.x / offset.z).toBeCloseTo(-3 / 4)
     expect(offset.y / Math.hypot(offset.x, offset.z)).toBeCloseTo(1.16)
+  })
+})
+
+describe('scene camera depth precision', () => {
+  it('keeps the original near clip for close views and protected camera modes', () => {
+    expect(getSceneCameraNear(16, true)).toBe(0.1)
+    expect(getSceneCameraNear(500, false)).toBe(0.1)
+  })
+
+  it('ramps up with height, caps at 8, and returns to near-view precision', () => {
+    expect([16, 112, 208, 500, 79].map(y => getSceneCameraNear(y, true)))
+      .toEqual([0.1, 2, 8, 8, 0.1])
   })
 })

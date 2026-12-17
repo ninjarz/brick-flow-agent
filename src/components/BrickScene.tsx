@@ -66,7 +66,7 @@ import { getVisibleBricksDuringPlacement, getVisibleSceneBricks } from '../lib/b
 import { splitPreviewBricks } from '../lib/linkedSceneVisuals'
 import { createBuildGraph, getBrickBounds } from '../lib/planUtils'
 import { crowdedBattleEntityThreshold, getScenePerformanceSettings, getWorldAnimationFps, shouldInstanceVoxelGroup } from '../lib/scenePerformance'
-import { getFocusCameraPosition, getSceneCameraFar, getSceneCameraFrameRequestKey } from '../lib/sceneCamera'
+import { getFocusCameraPosition, getSceneCameraFar, getSceneCameraFrameRequestKey, getSceneCameraNear, SCENE_CAMERA_NEAR } from '../lib/sceneCamera'
 import { analyzeBuildStability, getStabilityRiskColor, type StabilityAnalysis } from '../lib/stabilityAnalysis'
 import { getBrickWorldRenderStructuralCellBoxes, type StructuralCellKind, type WorldStructuralCellBox } from '../lib/structuralGrid'
 import { WORLD_EDIT_STEP_STUDS, getBrickConnectors, getBrickWorldFrame, poseToWorld } from '../lib/brickUnits'
@@ -888,12 +888,22 @@ const CameraFrame = ({ centerX, centerY, centerZ, size, frameKey, azimuthDegrees
         centerZ + Math.cos(azimuth) * horizontalDistance,
       )
     }
-    camera.near = 0.1
+    camera.near = SCENE_CAMERA_NEAR
     camera.far = getSceneCameraFar(distance)
     camera.lookAt(centerX, centerY, centerZ)
     camera.updateProjectionMatrix()
   }, [camera, frameKey])
 
+  return null
+}
+
+const CameraDepthPrecision = ({ enabled }: { enabled: boolean }) => {
+  useFrame(({ camera }) => {
+    const near = getSceneCameraNear(camera.position.y, enabled)
+    if (camera.near === near) return
+    camera.near = near
+    camera.updateProjectionMatrix()
+  })
   return null
 }
 
@@ -3300,6 +3310,7 @@ export const BrickScene = ({
         onPointerLockChange={onThirdPersonPointerLockChange}
         onExit={onExitThirdPersonControl}
       />
+      <CameraDepthPrecision enabled={sunlit && !firstPersonTarget} />
       {firstPersonTarget && !firstPersonWatching && firstPersonHeldBrick && (
         <FirstPersonHeldBrick brick={firstPersonHeldBrick} />
       )}

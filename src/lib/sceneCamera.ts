@@ -7,6 +7,12 @@ export const getSceneCameraFrameRequestKey = (
   brickIds: readonly string[],
 ) => explicitFrameKey ?? brickIds.join('|')
 
+export const SCENE_CAMERA_NEAR = 0.1
+
+// Retain the near-view clip distance while preserving depth precision over large maps.
+export const getSceneCameraNear = (cameraHeight: number, allowFarViewDepth: boolean) =>
+  allowFarViewDepth ? Math.min(8, Math.max(SCENE_CAMERA_NEAR, (cameraHeight - 80) / 16)) : SCENE_CAMERA_NEAR
+
 // Compact editor models must stay inside the render frustum at the wheel
 // limit. Leave room past the orbit pivot for the back of the scene; preserve
 // the original projection for large maps where the fit already covers it.
