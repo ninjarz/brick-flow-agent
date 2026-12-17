@@ -19,15 +19,110 @@ export const JOURNEY_WEST_MOYUN_ROUTE = [
 export function buildMoyunApproach() {
   const b = new ArchitectureBuilder('xy-cloud-path')
   b.place('plate-1x4', 'lego-70', 18, 0, -3)
-  for (const x of [16, 22]) {
-    b.place('brick-2x2', 'black', x, 0, -9)
-    b.place('plate-2x2', 'lego-72', x, 1.2, -9)
-    b.place('brick-round-2x2-axle', 'lego-70', x, 1.6, -9)
-    b.place('plate-2x2', 'tan', x, 2.8, -9)
-    b.place('brick-round-2x2-axle', 'trans-orange', x, 3.2, -9)
-    b.place('plate-2x2', 'black', x, 4.4, -9)
-    b.place('slope-2x2', 'lego-72', x, 4.8, -9, 2)
+  // The trail reads as a cleft in the rock, not a second freestanding
+  // gateway. The taller beacon is offset from the low east marker.
+  b.place('brick-2x2', 'black', 16, 0, -9)
+  b.place('brick-2x2', 'gray', 16, H, -9)
+  b.place('plate-2x2', 'lego-70', 16, 2 * H, -9)
+  b.place('brick-round-2x2-axle', 'trans-orange', 16, 2 * H + P, -9)
+  b.place('slope-2x2', 'black', 16, 3 * H + P, -9, 2)
+  b.place('brick-2x2', 'black', 14, 0, -9)
+  b.place('slope-2x2', 'lego-72', 14, H, -9, 3)
+  // Keep the loose talus clear of the classic Earth God shrine when this
+  // expanded entrance is fitted into the classic campaign.
+  b.place('slope-2x2', 'gray', 12, 0, -9, 2)
+
+  b.place('brick-2x2', 'black', 22, 0, -9)
+  b.place('plate-2x2', 'lego-70', 22, H, -9)
+  b.place('brick-round-2x2-axle', 'trans-orange', 22, H + P, -9)
+  b.place('plate-2x2', 'black', 22, 2 * H + P, -9)
+  b.place('slope-2x2', 'lego-72', 24, 0, -9, 1)
+  b.place('slope-2x2', 'gray', 22, 0, -5, 2)
+  return b.bricks
+}
+
+/** A side passage behind Jade's screen leads out to an open-air spring.
+ * Keep these outcrops with the exterior, not the audience chamber: its
+ * bounds drive the story trigger and must not stretch to the fire pass. */
+export function buildMoyunSpring() {
+  const b = new ArchitectureBuilder('xy-cloud-path-spring')
+  // The north spur rises from the cave's low western shoulder to a cleft
+  // summit, with a long sloping tail facing the Black Pine crossroads.
+  for (let row = 0; row < 9; row++) {
+    b.place('brick-2x8', row === 0 || row === 6 ? 'black' : 'lego-72', 4, row * H, -21)
   }
+  for (let row = 0; row < 7; row++) {
+    b.place('brick-2x4', row === 3 || row === 6 ? 'gray' : 'black', 4, row * H, -19)
+  }
+  for (let row = 0; row < 3; row++) {
+    b.place('brick-2x4', 'black', 4, 10.8 + row * H, -21)
+  }
+  b.place('slope-2x2x3', 'gray', 4, 14.4, -21, 3)
+  b.place('brick-2x2', 'black', 6, 14.4, -21)
+  b.place('brick-2x2', 'black', 6, 15.6, -21)
+  b.place('slope-2x2x3', 'black', 6, 16.8, -21, 1)
+  // A wind-bent pine reaches over the lip, its plates tied back into
+  // the masonry so the foliage never needs an invisible support.
+  b.place('brick-round-1x1', 'lego-70', 8, 10.8, -20)
+  b.place('plate-1x2', 'lego-70', 8, 12, -20)
+  b.place('brick-round-1x1', 'lego-70', 9, 12.4, -20)
+  b.place('plate-2x4', 'lego-330', 8, 13.6, -20)
+  b.place('plate-2x3', 'dark-green', 9, 14, -19)
+  b.place('plate-2x3', 'dark-green', 8, 14.4, -20)
+  b.place('slope-1x2', 'lego-330', 9, 14.8, -19)
+  b.place('slope-1x2', 'lego-72', 8, 10.8, -21)
+  b.place('slope-2x2', 'lego-72', 10, 10.8, -21, 1)
+  b.place('slope-2x2x3', 'black', 6, 8.4, -19, 2)
+  b.place('slope-2x2', 'lego-72', 4, 8.4, -19, 2)
+  for (let row = 0; row < 6; row++) {
+    b.place('brick-2x4', row === 4 ? 'gray' : 'black', 2, row * H, -19, 1)
+  }
+  b.place('slope-2x2x3', 'gray', 2, 7.2, -19, 3)
+  b.place('slope-2x2', 'lego-72', 2, 7.2, -17, 2)
+  b.place('brick-2x4', 'black', 0, 0, -20, 1)
+  b.place('slope-2x2x3', 'gray', 0, H, -20, 3)
+  b.place('slope-2x2', 'lego-72', 0, H, -18, 2)
+  b.place('slope-2x2x3', 'black', 2, 0, -21, 3)
+
+  // Most of the stream is opaque blue against basalt. Keep the glass
+  // to the lip, streaks and ripples rather than a column of alpha draws.
+  for (let row = 0; row < 6; row++) {
+    b.place('brick-1x2', 'lego-72', 4, row * H, -17)
+    b.place('brick-1x2', row === 1 || row === 4 ? 'trans-cyan' : 'lego-322', 4, row * H, -16)
+  }
+  b.place('slope-2x2', 'trans-clear', 4, 7.2, -17, 2)
+  for (let row = 0; row < 3; row++) b.place('brick-2x2', 'black', 6, row * H, -17)
+  b.place('slope-2x2x3', 'gray', 6, 3 * H, -17, 1)
+  b.place('plate-2x4', 'cyan', 4, 0, -15)
+  b.place('plate-2x4', 'cyan', 4, 0, -13)
+  b.place('slope-1x2', 'trans-clear', 4, P, -15, 2)
+  b.place('round-1x1-plate', 'trans-clear', 5, P, -14)
+  b.place('tile-1x2', 'cyan', 6, P, -15, 1)
+  b.place('tile-2x2', 'trans-clear', 4, P, -13)
+  b.place('tile-2x2', 'cyan', 6, P, -13)
+  b.place('brick-2x4', 'black', 4, 0, -11)
+  b.place('slope-2x2x3', 'gray', 4, H, -11, 2)
+  b.place('slope-2x2', 'lego-72', 6, H, -11, 2)
+
+  // A four-stud gallery turns south past the water. Its timber trim
+  // continues the colour of the lamp walk on the far side of the cavern.
+  b.place('plate-4x4', 'gray', 8, 0, -19)
+  b.place('plate-1x4', 'lego-70', 8, 0, -15)
+  b.place('plate-2x4', 'brown', 8, 0, -14)
+  b.place('plate-1x4', 'lego-70', 8, 0, -12)
+  b.place('brick-2x4', 'black', 8, 0, -11)
+  b.place('slope-2x2', 'lego-72', 8, H, -11, 2)
+  b.place('brick-2x2', 'gray', 10, H, -11)
+  b.place('slope-2x2x3', 'black', 10, 2 * H, -11, 1)
+
+  // Wine cools against the rock beside a low serving table.
+  for (const z of [-15, -12]) b.place('brick-1x1', 'brown', 11, P, z)
+  b.place('plate-1x4', 'lego-70', 11, 1.6, -15, 1)
+  for (const z of [-15, -14]) {
+    b.place('brick-round-1x1', z === -15 ? 'trans-green' : 'lego-70', 11, 2, z)
+    b.place('round-1x1-plate', 'pearl-gold', 11, 3.2, z)
+  }
+  b.place('hogwarts-ldraw-2343', 'lego-297', 11, 2, -12)
   return b.bricks
 }
 
@@ -69,21 +164,30 @@ function basaltChamber(b: ArchitectureBuilder) {
   for (const x of [12, 24]) {
     // The split seam glows cool over Jade's dresser and warm over the cups.
     b.wallSegment({ axis: 'z', from: -19, to: -11, fixed: x, y0: 0, courses: 6,
-      color: (_, layer) => layer < 2 || layer === 5 ? 'black' : 'gray',
-      openings: [{ from: -17, to: -13, yStart: 3.6, yEnd: 4.8, glazeColor: x === 12 ? 'trans-green' : 'trans-orange' }],
+      // Uneven basalt bands break the straight walls without occupying the
+      // circulation space or shifting the bounding box used by the story.
+      color: (z, layer) => layer === 5 || layer === 0 || (z + layer + x) % 3 === 0 ? 'black' : 'gray',
+      openings: x === 12 ? [
+        { from: -19, to: -16, yStart: 0, yEnd: 7.2 },
+        { from: -16, to: -13, yStart: 3.6, yEnd: 4.8, glazeColor: 'trans-green' },
+      ] : [{ from: -17, to: -13, yStart: 3.6, yEnd: 4.8, glazeColor: 'trans-orange' }],
     })
   }
 
-  // Recessed paired wooden piers on bronze collars. The full six-stud
-  // portal admits the king without forcing him to slide through the posts.
+  b.place('plate-2x3', 'lego-72', 12, 0, -19, 1)
+
+  // The ox carving is fitted into irregular stone shoulders. Their
+  // footprints stay put so the six-stud king's route remains open.
   for (const x of [15, 23]) {
+    const west = x === 15
     b.place('brick-2x2', 'black', x, 0, -11)
-    b.place('brick-2x2', 'tan', x, 1.2, -11)
-    for (const y of [2.4, 3.6]) b.place('brick-round-2x2-axle', 'lego-70', x, y, -11)
-    b.place('plate-2x2', 'lego-70', x, 4.8, -11)
-    b.place('plate-2x2', 'trans-cyan', x, 5.2, -11)
-    b.place('plate-2x2', 'tan', x, 5.6, -11)
-    b.place('brick-2x2', 'black', x, 6, -11)
+    b.place('brick-2x2', 'gray', x, H, -11)
+    b.place('brick-2x2', west ? 'gray' : 'black', x, 2 * H, -11)
+    b.place('brick-2x2', west ? 'black' : 'gray', x, 3 * H, -11)
+    b.place('plate-2x2', west ? 'trans-green' : 'lego-70', x, 4 * H, -11)
+    b.place('plate-2x2', west ? 'black' : 'trans-orange', x, 4 * H + P, -11)
+    b.place('plate-2x2', 'lego-72', x, 4 * H + 2 * P, -11)
+    b.place('brick-2x2', 'black', x, 5 * H, -11)
   }
   for (let layer = 0; layer < 6; layer++) {
     const y = layer * H
@@ -214,6 +318,15 @@ function hornLintel(b: ArchitectureBuilder) {
   b.place('slope-1x2', 'lego-72', 20, 11.6, -11)
 }
 
+/** A fractured shoulder masks the square west corner of the entrance.
+ * Built entirely above the ceiling: the support keys into the
+ * existing roof deck, leaving the lane and the roof-cutaway threshold alone. */
+function frontRockSpur(b: ArchitectureBuilder) {
+  b.place('brick-2x2', 'black', 12, 8.8, -11)
+  b.place('slope-2x2x3', 'gray', 12, 10, -11, 3)
+  b.place('slope-1x2', 'lego-72', 14, 8.8, -11, 1)
+}
+
 export function buildMoyunChamber() {
   const b = new ArchitectureBuilder('xy-moyun')
   audienceFloor(b)
@@ -222,5 +335,6 @@ export function buildMoyunChamber() {
   const roofStart = b.bricks.length
   smokeRoof(b)
   hornLintel(b)
+  frontRockSpur(b)
   return { bricks: b.bricks, roofBrickIds: b.bricks.slice(roofStart).map(part => part.id) }
 }

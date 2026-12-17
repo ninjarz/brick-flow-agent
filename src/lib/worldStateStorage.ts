@@ -1,3 +1,6 @@
+import { migrateJourneyWestExile } from './journeyWestExile'
+import { migrateJourneyWestSupport } from './journeyWestSupport'
+import { parseStoredVoyage } from './worldVoyageStorage'
 import { isWorldCoordinate } from './worldCoordinates'
 import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldEntityGoal, WorldDirectorEntry, WorldDirectorEvent, WorldDirectorCheckpoint, WorldPlayerControlScope, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioTrigger, WorldSettings, WorldState, WorldTargetRef } from '../types/world'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -132,7 +135,7 @@ const parseStoredCommand = (value: unknown): WorldEntityCommand | undefined => {
   return { type: value.type, target } as WorldEntityCommand
 }
 
-const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
+const parseStoredEntity = (value: unknown, elapsedSeconds: number): WorldEntity | undefined => {
   if (!isRecord(value) || typeof value.id !== 'string' || !value.id.trim()) return undefined
   if (typeof value.definitionId !== 'string' || typeof value.name !== 'string' || !value.name.trim()) return undefined
   const definition = worldEntityDefinitionById.get(value.definitionId)
@@ -226,6 +229,9 @@ const parseStoredEntity = (value: unknown): WorldEntity | undefined => {
         : {}),
       ...(isRecord(value.combat) && isFiniteNumber(value.combat.damageIndicatorExpiresAtSeconds)
         ? { damageIndicatorExpiresAtSeconds: Math.max(0, value.combat.damageIndicatorExpiresAtSeconds) }
+        : {}),
+      ...(isRecord(value.combat) && isFiniteNumber(value.combat.deferSupportUntilSeconds)
+        ? { deferSupportUntilSeconds: Math.min(elapsedSeconds + 30, Math.max(0, value.combat.deferSupportUntilSeconds)) }
         : {}),
       ...(isRecord(value.combat) && isFiniteNumber(value.combat.downedUntilSeconds) && health > 0
         ? { downedUntilSeconds: Math.max(0, value.combat.downedUntilSeconds) }
@@ -632,10 +638,16 @@ const parseStoredAiConfig = (value: unknown, entityIds: Set<string>): WorldScena
 
 export const parseStoredWorldState = (value: unknown, planId: string) => {
   if (!isRecord(value) || value.planId !== planId || !Array.isArray(value.entities)) return undefined
-  const entities = value.entities.map(parseStoredEntity)
+  const elapsedSeconds = isFiniteNumber(value.elapsedSeconds) ? Math.max(0, value.elapsedSeconds) : 0
+  const entities = value.entities.map(entry => parseStoredEntity(entry, elapsedSeconds))
   if (entities.some((entity) => !entity)) return undefined
-  const safeEntities = resolveOverlappingWorldEntities(entities as WorldEntity[])
-  const entityIds = new Set(safeEntities.map((entity) => entity.id))
+  const parsedEntities = entities as WorldEntity[]
+  const entityIds = new Set(parsedEntities.map((entity) => entity.id))
+  const voyage = parseStoredVoyage(value.voyage, entityIds)
+  // Never separate a tight formation off a gangway or into water on reload.
+  const pinned = voyage && (voyage.walking || voyage.phase === 'boarding' || voyage.phase === 'sailing')
+    ? new Set(voyage.passengerIds) : undefined
+  const safeEntities = resolveOverlappingWorldEntities(parsedEntities, undefined, undefined, pinned)
   const claimedPartyMemberIds = new Set<string>()
   const parties: WorldState['parties'] = Array.isArray(value.parties)
     ? value.parties.flatMap((party) => {
@@ -804,6 +816,10 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
       navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
     }
   })
+  if (value.scenarioSource !== 'file') {
+    migrateJourneyWestExile(scenarios, restoredEntities)
+    migrateJourneyWestSupport(scenarios, restoredEntities, elapsedSeconds)
+  }
   const directorTurns = parseStoredDirectorTurns(narrative.directorTurns, planId)
   const storedDirectorMemory = isRecord(narrative.directorMemory) ? narrative.directorMemory : undefined
   const directorMemory = storedDirectorMemory
@@ -861,12 +877,14 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     id: typeof value.id === 'string' && value.id.trim() ? value.id.trim() : `world-${planId}`,
     planId,
     randomSeed: isFiniteNumber(value.randomSeed) ? Math.floor(value.randomSeed) : 1,
-    elapsedSeconds: isFiniteNumber(value.elapsedSeconds) ? Math.max(0, value.elapsedSeconds) : 0,
+    elapsedSeconds,
     paused: value.paused === true,
     ...(scenarioAssetId ? { scenarioAssetId } : {}),
-    ...(value.scenarioSource === 'file' ? { scenarioSource: 'file' as const } : {}),
+    ...(value.scenarioSource === 'file' || value.scenarioSource === 'renovation-example'
+      ? { scenarioSource: value.scenarioSource } : {}),
     ...(parsedSettings ? { settings: parsedSettings } : {}),
     entities: restoredEntities,
+    ...(voyage ? { voyage } : {}),
     parties,
     events: migratedEvents,
     ...(Array.isArray(value.appliedObjectEventIds) ? { appliedObjectEventIds: value.appliedObjectEventIds.filter((id): id is string => typeof id === 'string').slice(-1_000) } : {}),

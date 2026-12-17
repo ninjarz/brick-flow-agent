@@ -1,7 +1,10 @@
+import type { WorldEntity, WorldVoyage } from '../types/world'
+import { getWorldEntityCollisionRadius } from './worldEntityCollision'
+import { getVoyageFrameParts, getWorldVoyageOffset } from './worldVoyage'
 import { brickById } from '../data/basicBricks'
 import type { PlacedBrick } from '../types/bricks'
 import { getBrickLocalBounds } from './ldrawBounds'
-import { getLDrawSceneMatrix } from './ldrawSceneBatches'
+import { getLDrawSceneMatrix } from './ldrawSceneMatrix'
 import { getWorldBrickBodyBounds } from './worldObstacleIndex'
 import { worldWalkingStepStuds } from './worldCoordinates'
 import { THIRD_PERSON_RADIUS } from './worldPlayerDimensions'
@@ -157,6 +160,8 @@ const removeBrickFromCollider = (
   entriesByBrickId.delete(brickId)
 }
 
+const shipColliderBase = new WeakMap<ThirdPersonCollider, PlacedBrick[]>()
+
 /** Builds a fast 2D spatial hash of brick bounds (with exact OBBs for angled bricks) for 60 FPS collision. */
 export const createThirdPersonCollider = (bricks: PlacedBrick[]): ThirdPersonCollider => {
   const cells = new Map<string, ThirdPersonBox[]>()
@@ -164,7 +169,10 @@ export const createThirdPersonCollider = (bricks: PlacedBrick[]): ThirdPersonCol
   for (let i = 0; i < bricks.length; i++) {
     insertBrickIntoCollider(cells, entriesByBrickId, bricks[i])
   }
-  return { cellSize: COLLIDER_CELL_SIZE, cells, entriesByBrickId }
+  const collider = { cellSize: COLLIDER_CELL_SIZE, cells, entriesByBrickId }
+  const frame = getVoyageFrameParts(bricks)
+  if (frame) shipColliderBase.set(collider, frame.stationary)
+  return collider
 }
 
 /** Incrementally updates an existing collider in O(Δ) when bricks are broken or placed during combat. */
@@ -174,6 +182,19 @@ export const syncThirdPersonCollider = (
 ): ThirdPersonCollider => {
   if (!collider?.entriesByBrickId) return createThirdPersonCollider(bricks)
   const entries = collider.entriesByBrickId
+  const frame = getVoyageFrameParts(bricks)
+  // Once partitioned, the only possible changes in this frame are the
+  // ship's bricks. A plan edit always invalidates the shared base.
+  if (frame && shipColliderBase.get(collider) === frame.stationary) {
+    for (const brick of frame.moving) {
+      if (entries.get(brick.id)?.brick === brick) continue
+      removeBrickFromCollider(collider.cells, entries, brick.id)
+      insertBrickIntoCollider(collider.cells, entries, brick)
+    }
+    return collider
+  }
+  if (frame) shipColliderBase.set(collider, frame.stationary)
+  else shipColliderBase.delete(collider)
   const currentIds = new Set<string>()
   for (let i = 0; i < bricks.length; i++) {
     const brick = bricks[i]
@@ -250,6 +271,43 @@ const resolveHorizontalTarget = (
     }
   }
   return { blocked: false, stepY }
+}
+
+/**
+ * The controller owns a pose at render rate. Between worker snapshots it
+ * may be ahead of the simulated actor, so carry that pose by the ship's
+ * delta instead of overwriting the player's latest local input.
+ */
+export function rideVoyageFrame(
+  state: ThirdPersonState,
+  actor: WorldEntity,
+  voyage?: WorldVoyage,
+  previous?: WorldVoyage,
+): ThirdPersonState {
+  if (!voyage || !voyage.passengerIds.includes(actor.id)) return state
+  if (voyage.walking || previous?.walking || voyage.phase === 'boarding' || previous?.phase === 'boarding') {
+    return { ...state, ...actor.transform, grounded: true, vy: 0, moving: actor.behaviorState === 'moving' }
+  }
+  if (previous?.phase !== 'sailing' || previous === voyage) return state
+  const from = getWorldVoyageOffset(previous)
+  const to = getWorldVoyageOffset(voyage)
+  return { ...state, x: state.x + (to.x - from.x), z: state.z + (to.z - from.z) }
+}
+
+/**
+ * Close the gangways at sea. Reserve space for the story capsule here:
+ * the smaller first-person capsule alone could wedge a sailor against a
+ * rail where the first scripted step ashore would never pass collision.
+ */
+export function confineToVoyageDeck(state: ThirdPersonState, voyage: WorldVoyage, actor: WorldEntity) {
+  const { deck } = voyage
+  const { x, z } = getWorldVoyageOffset(voyage)
+  const margin = Math.max(getWorldEntityCollisionRadius(actor), 0.5)
+  return {
+    ...state,
+    x: Math.max(deck.minX + x + margin, Math.min(deck.maxX + x - margin, state.x)),
+    z: Math.max(deck.minZ + z + margin, Math.min(deck.maxZ + z - margin, state.z)),
+  }
 }
 
 const normalizeAngleDelta = (delta: number) => Math.atan2(Math.sin(delta), Math.cos(delta))

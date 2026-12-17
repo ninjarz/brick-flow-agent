@@ -151,6 +151,7 @@ describe('buildWorldNarrativeFeed', () => {
 
     const [item] = buildWorldNarrativeFeed(world)
     expect(item.kind).toBe('active-dialogue')
+    expect(item.id).toBe('active:story-scenario-dialogue-scenario-meeting-trigger-event-main')
     expect(item.createdAtSeconds).toBe(12)
     expect(item.blocks.map((block) => block.type)).toEqual(['dialogue', 'dialogue'])
     expect(item.blocks.map((block) => 'text' in block ? block.text : '')).toEqual([
@@ -162,6 +163,7 @@ describe('buildWorldNarrativeFeed', () => {
   it('uses branch dialogue and omits an active duplicate after it is persisted', () => {
     const world = makeWorld()
     const storyId = makeScenarioDialogueStoryId('scenario', 'choice', 'event', 'peace')
+    expect(storyId).toBe('story-scenario-dialogue-scenario-choice-event-peace')
     world.narrative.stories = [{
       id: storyId,
       title: 'Peace',

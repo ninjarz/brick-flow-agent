@@ -21,16 +21,16 @@ const landmarks = [
   {
     scene: 'odyssey', target: 'struct-troy-shore', shared: 'step-od-sea',
     classic: { brickCount: 161, roofBrickCount: 0, exteriorBrickCount: 2, routeId: 'troy-muster' },
-    expanded: { brickCount: 233, roofBrickCount: 0, exteriorBrickCount: 2, routeId: 'troy-slipway' },
+    expanded: { brickCount: 304, roofBrickCount: 20, exteriorBrickCount: 2, routeId: 'troy-slipway' },
     addition: { id: 'port-1', intent: 'gate', scale: 'compact', palette: 'jade', x: -74, z: -43, rotation: 1 },
-    added: 233, removed: 161, moved: 2,
+    added: 304, removed: 161, moved: 2,
   },
   {
     scene: 'journey-west', target: 'struct-moyun-cave', shared: 'step-xy-roads',
     classic: { brickCount: 132, roofBrickCount: 0, exteriorBrickCount: 0, routeId: 'moyun-porch' },
-    expanded: { brickCount: 251, roofBrickCount: 80, exteriorBrickCount: 15, routeId: 'moyun-audience' },
+    expanded: { brickCount: 256, roofBrickCount: 83, exteriorBrickCount: 104, routeId: 'moyun-audience' },
     addition: { id: 'tea-semantic-gate', intent: 'pavilion', scale: 'compact', palette: 'jade', x: -64, z: -48, rotation: 2 },
-    added: 260, removed: 126, moved: 6,
+    added: 354, removed: 126, moved: 6,
   },
 ] as const
 

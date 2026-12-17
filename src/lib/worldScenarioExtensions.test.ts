@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldEvent, WorldScenarioAction, WorldScenarioGraph, WorldScenarioRuntime, WorldState } from '../types/world'
+import { teleportAnimationPresets } from './teleportAnimation'
 import { makeBrick } from './planUtils'
 import { createEmptyWorldState, createWorldEntity, joinWorldParty } from './worldEntity'
 import { scenarioGraph } from './worldScenarioGraphBuilder'
@@ -232,6 +233,25 @@ describe('scenario extensions v2: actions', () => {
     events: [...world.events, interaction('act', 'act', world.elapsedSeconds)],
     scenarios: [scenario('actions', simpleWait('act', 'act', actions))],
   }, plan ? { plan } : {})
+
+  it('keeps the authored flight visible through same-tick staging without delaying either landing', () => {
+    const flight = {
+      type: 'teleport', entityId: 'hero', target: { kind: 'waypoint', id: 'point:10,0,0' },
+      animation: teleportAnimationPresets.cloud,
+    } as const
+    const staging = {
+      type: 'teleport', entityId: 'friend', target: { kind: 'waypoint', id: 'point:20,0,0' },
+    } as const
+    const moved = runActions(baseWorld(), [flight, staging])
+    expect(moved.entities[0].transform.x).toBe(10)
+    expect(moved.entities[1].transform.x).toBe(20)
+    expect(moved.teleportCue).toMatchObject({ entityId: 'hero', animation: flight.animation, to: { x: 10 } })
+
+    const legacy = runActions(baseWorld(), [{ ...flight, animation: undefined }, staging])
+    expect(legacy.teleportCue?.to.x).toBe(20)
+    const later = runActions(baseWorld({ elapsedSeconds: 0.05, teleportCue: moved.teleportCue }), [staging])
+    expect(later.teleportCue).toMatchObject({ atSeconds: 0.05, to: { x: 20 } })
+  })
 
   it('teleports an entity and its party, optionally suppressing area events (A1, S1)', () => {
     let world = baseWorld()

@@ -1,15 +1,53 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { brickById } from '../data/basicBricks'
-import { transformBrickLocalPoint } from './brickUnits'
-import { getBrickWorldBounds, seedLDrawContactHull, transformBrickLocalBounds, type BrickBounds } from './ldrawBounds'
+import * as units from './brickUnits'
+import {
+  getBrickFootprintWorldBounds, getBrickWorldBounds, seedLDrawContactHull,
+  seedLDrawLocalBounds, transformBrickLocalBounds, type BrickBounds,
+} from './ldrawBounds'
 import type { BrickPose } from '../types/bricks'
 
 const directCorners = (bounds: BrickBounds, pose: BrickPose) => {
-  const points = [bounds.minX,bounds.maxX].flatMap(x => [bounds.minY,bounds.maxY].flatMap(y => [bounds.minZ,bounds.maxZ].map(z => transformBrickLocalPoint(brickById.get('brick-1x1')!,pose,{x,y,z}))))
+  const points = [bounds.minX,bounds.maxX].flatMap(x => [bounds.minY,bounds.maxY].flatMap(y => [bounds.minZ,bounds.maxZ].map(z => units.transformBrickLocalPoint(brickById.get('brick-1x1')!,pose,{x,y,z}))))
   return {minX:Math.min(...points.map(p=>p.x)),maxX:Math.max(...points.map(p=>p.x)),minY:Math.min(...points.map(p=>p.y)),maxY:Math.max(...points.map(p=>p.y)),minZ:Math.min(...points.map(p=>p.z)),maxZ:Math.max(...points.map(p=>p.z))}
 }
 
 describe('shared rotated bounds', () => {
+  it('rotates a repeated fallback footprint just once and returns independent world boxes', () => {
+    const definition = { ...brickById.get('brick-1x1')!, partNumber: 'test-streaming-plate' }
+    const pose: BrickPose = { xStud: 0, yStud: 0, zStud: 0, rotationQuarterTurns: 1 }
+    const transform = vi.spyOn(units, 'transformBrickLocalPoint')
+    try {
+      const first = getBrickWorldBounds(definition, pose)
+      const width = first.maxX - first.minX
+      first.maxX = 999
+      for (let xStud = 1; xStud <= 32; xStud++) {
+        const placed = { ...pose, xStud }
+        expect(getBrickWorldBounds(definition, placed).maxX).toBe(xStud + width)
+        expect(getBrickFootprintWorldBounds(definition, placed).maxX).toBe(xStud + width)
+      }
+      expect(transform).toHaveBeenCalledTimes(8)
+    } finally {
+      transform.mockRestore()
+    }
+  })
+
+  it('switches from streamed footprints to new bounds and exact contact without changing deck height', () => {
+    const definition = {
+      ...brickById.get('brick-1x1')!, partNumber: 'test-streaming-extrema',
+      footprint: { widthStuds: 2, heightStuds: 1, depthStuds: 3 },
+    }
+    const pose: BrickPose = { xStud: 4, yStud: 1, zStud: 5, rotationQuarterTurns: 1 }
+    expect(getBrickWorldBounds(definition, pose).maxY).toBe(2)
+    definition.footprint.heightStuds = 2
+    expect(getBrickWorldBounds(definition, pose).maxY).toBe(3)
+    seedLDrawLocalBounds(definition.partNumber, { minX: 0, maxX: 2, minY: 0, maxY: 2.25, minZ: 0, maxZ: 3 })
+    expect(getBrickWorldBounds(definition, pose).maxY).toBe(3.25)
+    seedLDrawContactHull(definition.partNumber, [0, 0, 0, 2, 2.125, 3])
+    expect(getBrickWorldBounds(definition, pose).maxY).toBe(3.125)
+    expect(getBrickFootprintWorldBounds(definition, pose).maxY).toBe(3)
+  })
+
   it('does not use an empty rotated AABB corner as the ground contact surface', () => {
     const definition = { ...brickById.get('brick-1x1')!, partNumber: 'test-contact-tetrahedron', footprint: { widthStuds: 2, heightStuds: 2, depthStuds: 2 } }
     seedLDrawContactHull(definition.partNumber, [0,0,0, 2,0,0, 0,2,0, 0,0,2])

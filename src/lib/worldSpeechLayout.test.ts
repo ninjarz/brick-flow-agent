@@ -2,7 +2,7 @@ import type { WorldEntity } from '../types/world'
 import { createWorldEntity } from './worldEntity'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { describe, expect, it } from 'vitest'
-import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeechClose, layoutStorySpeech, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
+import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeechClose, layoutFirstPersonSpeech, layoutStorySpeech, layoutWorldSpeechBubbles, selectWorldSpeechEntities } from './worldSpeechLayout'
 
 const overlaps = (
   left: ReturnType<typeof layoutWorldSpeechBubbles>[number]['rect'],
@@ -10,6 +10,34 @@ const overlaps = (
 ) => left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top
 
 describe('world speech bubble layout', () => {
+  it.each([320, 390, 1080])('keeps a first-person line readable around controls and a dragged dock at %dpx', width => {
+    const viewport = { width, height: 600 }
+    const toolbar = { left: 0, right: width, top: 0, bottom: 68 }
+    const controls = { left: 40, right: width - 40, top: 70, bottom: 120 }
+    const dock = { left: 10, right: width - 10, top: 290, bottom: 590, dock: true }
+    const moved = { ...dock, top: 130, bottom: 430 }
+    for (const panel of [dock, moved]) {
+      const hud = [toolbar, controls, panel]
+      const slot = layoutFirstPersonSpeech(viewport, hud)!
+      expect(slot.tail).toBe('none')
+      expect(slot.width).toBe(280)
+      expect(slot.left + slot.width / 2).toBe(width / 2)
+      const rect = { ...slot, right: slot.left + slot.width, bottom: slot.top + 44 }
+      expect(hud.some(r => overlaps(rect, r))).toBe(false)
+      expect(rect.bottom).toBeLessThanOrEqual(viewport.height)
+    }
+  })
+
+  it('uses a side opening for first-person speech without covering the transcript or the relock button', () => {
+    const dock = { left: 0, right: 390, top: 0, bottom: 260, dock: true }
+    const lock = { left: 520, right: 655, top: 60, bottom: 120 }
+    const slot = layoutFirstPersonSpeech({ width: 704, height: 260 }, [dock, lock])!
+    expect(slot.left).toBeGreaterThan(dock.right)
+    expect(slot.top + 44 <= lock.top || slot.top >= lock.bottom).toBe(true)
+    expect(slot.width).toBe(280)
+    expect(layoutFirstPersonSpeech({ width: 390, height: 260 }, [dock])).toBeUndefined()
+  })
+
   it('lifts a single story line above both nearby nameplates without cropping the viewport', () => {
     const viewport = { width: 850, height: 960 }
     const speaker = { left: 296, right: 366, top: 238, bottom: 366 }

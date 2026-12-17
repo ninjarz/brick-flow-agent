@@ -3,13 +3,13 @@ import { ARCH_BRICK_H as H, ARCH_PLATE_H as P, ArchitectureBuilder, slopeFacingR
 export const AEOLIA = {
   id: 'struct-aeolia',
   nameZh: '风神岛', nameEn: 'Island of Aeolia',
-  descriptionZh: '从南栈桥穿过青铜风门，走进天井下的风袋王厅。折返东阶，沿上层柱廊走到白色风标下的望海台。',
-  descriptionEn: 'Pass through the bronze wind gate to the open lantern above the Hall of Winds. Take the eastern stair to the high gallery and the lookout beneath the white pennant.',
+  descriptionZh: '从南栈桥穿过青铜风门，走进天井下的风袋王厅。西阶绕上临海的潮汐风琴台，从另一侧返回王厅；东阶通往白色风标下的望海台。',
+  descriptionEn: 'Pass through the bronze wind gate to the open lantern above the Hall of Winds. Loop past the tide organ on the western balcony, or take the eastern stair to the lookout beneath the white pennant.',
   bounds: { minX: 2, maxX: 24, minZ: -44, maxZ: -14 },
 } as const
 
-/** The scripted party still arrives in the audience chamber. Either side of
- * that landing is an optional walk: south to the pier or up to the east light. */
+/** The scripted party still arrives in the audience chamber. The inspection
+ * walk includes the western organ loop before climbing to the east light. */
 export const ODYSSEY_AEOLIA_ROUTE = [
   { id: 'bronze-quay', x: 13, y: P, z: -16, nameZh: '青铜栈桥', nameEn: 'Bronze quay' },
   { id: 'wind-gate', x: 13, y: P, z: -25, nameZh: '迎风门', nameEn: 'Wind gate' },
@@ -20,6 +20,10 @@ export const ODYSSEY_AEOLIA_ROUTE = [
   { id: 'inner-colonnade', x: 10, y: P, z: -30, nameZh: '西柱廊', nameEn: 'West colonnade' },
   { id: 'return', x: 13, y: P, z: -30, nameZh: '折返南廊', nameEn: 'Back to the portico' },
   { id: 'stair-turn', x: 13, y: P, z: -22, nameZh: '东阶岔口', nameEn: 'East turn' },
+  { id: 'organ-balcony', x: 6, y: 3.2, z: -22, nameZh: '西阶海台', nameEn: 'West balcony' },
+  { id: 'tide-organ', x: 6, y: 3.2, z: -27, nameZh: '潮汐风琴', nameEn: 'Tide organ' },
+  { id: 'organ-return', x: 13, y: P, z: -27, nameZh: '风门内阶', nameEn: 'Inner stair' },
+  { id: 'gate-exit', x: 13, y: P, z: -22, nameZh: '折返东阶', nameEn: 'Return to east stair' },
   { id: 'stair-foot', x: 20, y: P, z: -22, nameZh: '望海长阶', nameEn: 'Lookout stair' },
   { id: 'upper-gallery', x: 20, y: 6.8, z: -34, nameZh: '上层风廊', nameEn: 'High gallery' },
   { id: 'wind-lookout', x: 20, y: 6.8, z: -40, nameZh: '白帆望海台', nameEn: 'Pennant lookout' },
@@ -238,11 +242,57 @@ function lookout(b: ArchitectureBuilder) {
   b.place('cone-1x1-stop', 'lego-297', 21, 18, -42)
 }
 
+/** A second way through the wind gate. The salt-water pipes are tuned
+ * in ascending thirds along the edge of the rock shelf. Leave the
+ * original surf tiles visible under the cantilever; two short piers carry the deck
+ * independently of the bag-hall cutaway. */
+function tideOrgan(b: ArchitectureBuilder) {
+  // From either side of the gate, two limestone treads reach the same
+  // continuous six-stud balcony. Both routes clear the lamp above.
+  for (const z of [-28, -24]) {
+    const tread = z === -28 ? 'brick-1x2' : 'brick-1x3'
+    b.place(tread, 'white', 10, P, z, 1)
+    b.place(tread, 'tan', 9, P, z, 1)
+    b.place(tread, 'white', 9, 1.6, z, 1)
+  }
+  for (const y of [P, 1.6]) {
+    b.place('brick-2x2', 'lego-28', 4, y, -27)
+    b.place('brick-1x2', 'lego-28', 4, y, -23)
+  }
+  b.place('plate-6x8', 'tan', 3, 2.8, -28, 1)
+  b.place('plate-1x4', 'tan', 4, 2.8, -29)
+  for (const y of [3.2, 4.4]) {
+    b.place('brick-1x4', 'lego-28', 4, y, -29)
+    for (const x of [3, 6, 7, 10]) b.place('brick-1x1', y === 3.2 ? 'lego-28' : 'white', x, y, -21)
+  }
+  b.place('plate-1x4', 'white', 4, 5.6, -29)
+  b.place('plate-1x8', 'tan', 3, 5.6, -21)
+  for (const x of [3, 10]) {
+    b.place('round-1x1-plate', 'pearl-gold', x, 6, -21)
+    b.place('cone-1x1-stop', 'lego-297', x, 6.4, -21)
+  }
+
+  // The blind side of the wind gate becomes a two-sided brass screen.
+  for (const y of [3.2, 4.4]) b.place('brick-1x2', 'lego-28', 8, y, -26, 1)
+  b.place('tile-1x2', 'lego-297', 8, 5.6, -26, 1)
+  for (const [z, courses] of [[-27, 8], [-25, 6], [-23, 4]]) {
+    b.place('brick-2x2', 'lego-28', 3, 3.2, z)
+    for (let i = 1; i < courses; ++i) {
+      b.place('brick-round-2x2-axle-grille', i === 2 ? 'white' : 'lego-308', 3, 3.2 + H * i, z)
+    }
+    const rim = 3.2 + H * courses
+    b.place('plate-round-2x2-axle', 'tan', 3, rim, z)
+    b.place('brick-round-2x2-axle', 'trans-cyan', 3, rim + P, z)
+    b.place('plate-round-2x2-axle', 'white', 3, rim + P + H, z)
+  }
+}
+
 export function buildAeolia() {
   const b = new ArchitectureBuilder('od-aeolia')
   breakwater(b)
   court(b)
   windLantern(b)
   lookout(b)
+  tideOrgan(b)
   return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }

@@ -2,12 +2,14 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefOb
 import { useFrame, useThree } from '@react-three/fiber'
 import { Box3, Matrix4, Mesh, Vector3, type Group, type Object3D } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
+import { getMeleeArmPose } from '../../lib/worldMeleePresentation'
 import { resolveWorldEntityVisualRole } from '../../lib/minifigureCostumes'
 import { MINIFIGURE_EXPRESSIONS, type MinifigureExpression } from '../../lib/minifigurePrints'
 import { catapultLoadedArmAngle, createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
 import type { WorldEntity } from '../../types/world'
 import type { IdlePose } from '../../lib/worldEntityIdlePose'
 import { registerWorldEntityRig, type WorldEntityFrameReader, type WorldEntityModelRegistry } from '../../lib/worldEntityRig'
+import { isolateTeleportMaterials, type TeleportPlayback } from '../../lib/teleportPlayback'
 import { BoundsOutline } from './BoundsOutline'
 
 const catapultCooldownSeconds = worldEntityDefinitionById.get('catapult')!.combat.cooldownSeconds
@@ -53,9 +55,10 @@ const UnitSelectionBounds = ({ model }: { model?: Group }) => {
 }
 
 export const WorldEntityModel = memo(function WorldEntityModel({
-  entity, elapsedSeconds, ghost, paused: initialPaused, motionRoot, bodyPivot, fallAmount, idlePose, registry, selected, readFrame,
+  entity, elapsedSeconds, ghost, teleportFade, paused: initialPaused, motionRoot, bodyPivot, fallAmount, idlePose, registry, selected, readFrame,
 }: {
   entity: WorldEntity
+  teleportFade?: TeleportPlayback
   elapsedSeconds: number
   ghost: boolean
   paused: boolean
@@ -103,6 +106,15 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     return () => { canceled = true }
   }, [invalidate, definitionId])
   const model = useMemo(() => ready || visualRole === 'catapult' ? createWorldEntityVisual(visualRole, factionId, ghost, visualScale) : undefined, [ready, visualRole, factionId, ghost, visualScale])
+  const placeholder = useRef<Group>(null)
+  const fade = useRef<ReturnType<typeof isolateTeleportMaterials>>()
+  useLayoutEffect(() => {
+    const root = model ?? placeholder.current
+    if (!teleportFade || !root || registry || ghost) return
+    const materials = isolateTeleportMaterials(root)
+    fade.current = materials
+    return () => { materials.dispose(); fade.current = undefined }
+  }, [teleportFade, model, registry, ghost])
   const isCatapult = definitionId === 'catapult'
   const joints = useMemo(() => model && !isCatapult
     ? ['left-leg', 'right-leg', 'left-arm', 'right-arm'].map(name => model.getObjectByName(name) as Group)
@@ -144,6 +156,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     activeFaceRef.current = 'idle'
   }, [faceMeshes])
   useFrame((_state, delta) => {
+    if (teleportFade) fade.current?.setOpacity(teleportFade.opacity)
     if (!model || ghost) return
     const frame = readFrame?.(id)
     const actor = frame?.entity ?? entity
@@ -286,7 +299,14 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     }
     if (alive && (behaviorState === 'attacking' || behaviorState === 'reviving')) {
       const smooth = 1 - Math.exp(-delta * 26)
-      if (definitionId === 'archer') {
+      if (definitionId === 'monkey-king' || definitionId === 'rake-warrior') {
+        const pose = getMeleeArmPose(worldEntityDefinitionById.get(definitionId)!, cooldown)
+        const blend = pose.contact ? 1 : smooth
+        rightArmAngle.current += (pose.right - rightArmAngle.current) * blend
+        leftArmAngle.current += (pose.left - leftArmAngle.current) * blend
+        joints[3].rotation.set(rightArmAngle.current, 0, pose.roll)
+        joints[2].rotation.x = leftArmAngle.current
+      } else if (definitionId === 'archer') {
         // Archer: synchronize bow draw -> release recoil -> nock with archerCombat cooldown & windup
         // Right arm at -0.65 cancels weapon mount +0.65 so the bow stands cleanly vertical toward the target
         const sinceShot = archerCombat.cooldownSeconds - cooldown
@@ -419,7 +439,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   return <>
     {model ? (registry
       ? <group ref={batchAnchor} />
-      : <primitive object={model} dispose={null} />) : <group>
+      : <primitive object={model} dispose={null} />) : <group ref={placeholder}>
       <mesh position={[0, 2.7, 0]}><boxGeometry args={[1.9, 1.8, 1]} /><meshStandardMaterial color={ghost ? '#22d3ee' : '#64748b'} transparent={ghost} opacity={ghost ? .38 : 1} depthWrite={!ghost} /></mesh>
       <mesh position={[0, 4.1, 0]}><cylinderGeometry args={[.65, .65, 1.4, 16]} /><meshStandardMaterial color={ghost ? '#22d3ee' : '#ffcd42'} transparent={ghost} opacity={ghost ? .38 : 1} depthWrite={!ghost} /></mesh>
     </group>}

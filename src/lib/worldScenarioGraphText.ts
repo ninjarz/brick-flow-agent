@@ -53,7 +53,9 @@ export const graphTriggerText = (trigger: WorldScenarioTrigger, context: GraphTe
     case 'area-exit': text = zh ? `${actor} 离开 ${nameOf(context, trigger.targetId, '区域')}` : `${actor} leaves ${nameOf(context, trigger.targetId, 'area')}`; break
     case 'health-threshold': text = zh ? `${target} 血量跌破 ${percent(trigger.threshold ?? 0.35)}` : `${target} below ${percent(trigger.threshold ?? 0.35)} health`; break
     case 'downed': text = zh ? `${target} 倒地` : `${target} downed`; break
-    case 'stage-timer': text = zh ? `到达后 ${trigger.delaySeconds ?? 0} 秒` : `${trigger.delaySeconds ?? 0}s after arrival`; break
+    case 'stage-timer':
+      if (!trigger.delaySeconds && trigger.readyWhen) return graphConditionsText(trigger.readyWhen, context)
+      text = zh ? `到达后 ${trigger.delaySeconds ?? 0} 秒` : `${trigger.delaySeconds ?? 0}s after arrival`; break
     default: text = scenarioTriggerLabel(trigger.eventType, zh)
   }
   if (trigger.conditions?.conditions.length) text += zh ? ' · 有条件' : ' · if'
@@ -84,6 +86,7 @@ const conditionText = (condition: WorldScenarioCondition, context: GraphTextCont
     case 'in-area': return zh ? `${nameOf(context, condition.entityId)} 在 ${nameOf(context, condition.areaId)}` : `${nameOf(context, condition.entityId)} in ${nameOf(context, condition.areaId)}`
     case 'party-size': return zh ? `${nameOf(context, condition.leaderId)} 队伍人数` : `${nameOf(context, condition.leaderId)} party size`
     case 'alive-count': return zh ? `存活 ${condition.entityIds.length} 人中` : `alive of ${condition.entityIds.length}`
+    case 'voyage-docked': return zh ? `${nameOf(context, condition.entityId)} 的船已靠岸` : `${nameOf(context, condition.entityId)}’s ship docked`
     case 'entity-downed': return zh ? `${nameOf(context, condition.entityId)} ${condition.downed ? '倒地' : '未倒地'}` : `${nameOf(context, condition.entityId)} ${condition.downed ? 'downed' : 'not downed'}`
     default: return condition.type
   }
@@ -109,7 +112,7 @@ export const graphActionText = (action: WorldScenarioAction, context: GraphTextC
     case 'grant-clue': text = zh ? `${e(action.entityId)} 得到线索 ${action.clue.id}` : `${e(action.entityId)} learns ${action.clue.id}`; break
     case 'set-visibility': text = `${action.visible ? (zh ? '显示' : 'Show') : (zh ? '隐藏' : 'Hide')} ${targetName(context, action.target)}`; break
     case 'world-object': text = zh ? `物件 ${action.action}` : `Object ${action.action}`; break
-    case 'teleport': text = zh ? `瞬移 ${e(action.entityId)} → ${targetName(context, action.target)}` : `Teleport ${e(action.entityId)} → ${targetName(context, action.target)}`; break
+    case 'teleport': text = zh ? `位移 ${e(action.entityId)} → ${targetName(context, action.target)}` : `Relocate ${e(action.entityId)} → ${targetName(context, action.target)}`; break
     case 'adjust-relationship': text = zh ? `${e(action.fromId)} → ${e(action.toId)} 关系变化` : `${e(action.fromId)} → ${e(action.toId)} relationship`; break
     case 'set-outcome': text = zh ? `结局 ${action.outcomeId}` : `Outcome ${action.outcomeId}`; break
     case 'set-definition': text = zh ? `${e(action.entityId)} 变身 ${action.definitionId}` : `${e(action.entityId)} → ${action.definitionId}`; break
@@ -119,6 +122,9 @@ export const graphActionText = (action: WorldScenarioAction, context: GraphTextC
     case 'revoke-clue': text = zh ? `${e(action.entityId)} 失去线索 ${action.clueId}` : `${e(action.entityId)} forgets ${action.clueId}`; break
     case 'set-controller': text = zh ? `${e(action.entityId)} 交给 ${action.controller}` : `${e(action.entityId)} → ${action.controller}`; break
     case 'set-scenario-state': text = `${nameOf(context, action.scenarioId)} → ${action.state}`; break
+    case 'start-voyage': text = zh
+      ? `${e(action.entityId)} · ${action.landing ? '下船登岸' : '全员登船后启航'}`
+      : `${e(action.entityId)} · ${action.landing ? 'Disembark' : 'Sail once all aboard'}`; break
     case 'set-essential': text = zh ? `${e(action.entityId)} ${action.essential ? '开启' : '关闭'}保护` : `${e(action.entityId)} protection ${action.essential ? 'on' : 'off'}`; break
   }
   return action.delaySeconds ? (zh ? `先等 ${action.delaySeconds} 秒 · ${text}` : `after ${action.delaySeconds}s · ${text}`) : text

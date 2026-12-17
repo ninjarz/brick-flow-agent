@@ -23,7 +23,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type {
   WorldEntity,
   WorldScenarioGraph,
@@ -64,8 +64,11 @@ import {
   type ComputedSwimlane,
 } from '../lib/worldScenarioCanvasLayout'
 import { graphNodeRowTexts, graphTokenStatusText, type GraphTextContext } from '../lib/worldScenarioGraphText'
+import { scenarioTrace, type ScenarioTraceStatus } from '../lib/worldScenarioTrace'
+import { TraceJump, TraceLegend, TraceMark } from './ScenarioTraceControls'
 
 type Props = {
+  playMode?: boolean
   scenarios: WorldScenarioRuntime[]
   selectedScenarioId: string
   selectedNodeId: string
@@ -168,6 +171,7 @@ const storylineLocationSummary = (scenario: WorldScenarioRuntime, zh: boolean) =
 }
 
 export const WorldScenarioGraphEditor = ({
+  playMode,
   scenarios,
   selectedScenarioId,
   selectedNodeId,
@@ -227,6 +231,40 @@ export const WorldScenarioGraphEditor = ({
   const activeScenario = scenarios.find((item) => item.id === selectedScenarioId) ?? scenarios[0]
   const activeScenarioHasStart = Boolean(activeScenario?.graph.nodes.some((node) => node.kind === 'start'))
   const allScenariosHaveStart = scenarios.length > 0 && scenarios.every((item) => item.graph.nodes.some((node) => node.kind === 'start'))
+
+  const traces = useMemo(() => playMode ? new Map(scenarios.map(item => [item.id, scenarioTrace(item)])) : undefined, [playMode, scenarios])
+  const [traceFocus, setTraceFocus] = useState<{ scenarioId: string; nodeId: string }>()
+  const locateCurrent = (scenarioId: string, nodeId: string) => {
+    setSelectedEdge(null)
+    setCreateMenu(null)
+    if (collapsedIds.has(scenarioId)) {
+      const next = new Set(collapsedIds)
+      next.delete(scenarioId)
+      setCollapsedIds(next)
+    }
+    if (isOverview) setZoom(0.85)
+    if (sidebarOpen && (viewportRef.current?.clientWidth ?? 0) < 330) setSidebarOpen(false)
+    onSelectNode(scenarioId, nodeId)
+    setTraceFocus({ scenarioId, nodeId })
+  }
+
+  // Measure after expanding the lane and leaving overview. Do not track tokens
+  // continuously: switching branches or a game tick must never steal the viewport.
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!traceFocus || !viewport) return
+    const { scenarioId, nodeId } = traceFocus
+    const card = viewport.querySelector<HTMLElement>(`[data-scenario-id="${CSS.escape(scenarioId)}"][data-node-id="${CSS.escape(nodeId)}"]`)
+    if (!card) return
+    const box = card.getBoundingClientRect()
+    const view = viewport.getBoundingClientRect()
+    const usableHeight = Math.max(0, viewport.clientHeight - 56)
+    viewport.scrollTo({
+      left: viewport.scrollLeft + box.left - view.left + (box.width - viewport.clientWidth) / 2,
+      top: viewport.scrollTop + box.top - view.top + Math.min(-16, (box.height - usableHeight) / 2),
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    })
+  }, [traceFocus])
 
   const defaultsFor = useCallback((scenario: WorldScenarioRuntime) => {
     const validIds = (scenario.castEntityIds?.length ? scenario.castEntityIds : entities.map((entity) => entity.id))
@@ -774,7 +812,7 @@ export const WorldScenarioGraphEditor = ({
 
   return (
     <section
-      className={`scenario-flow-map scenario-flow-editor scenario-graph-editor scenario-unified-studio${sidebarOpen ? '' : ' sidebar-collapsed'}`}
+      className={`scenario-flow-map scenario-flow-editor scenario-graph-editor scenario-unified-studio${playMode ? ' tracing' : ''}${sidebarOpen ? '' : ' sidebar-collapsed'}`}
       aria-label={zh ? '剧情节点图' : 'Storyline node graph'}
     >
       <header className="scenario-flow-studio-header scenario-unified-header">
@@ -835,6 +873,13 @@ export const WorldScenarioGraphEditor = ({
             )}
           </div>
         </div>
+        {traces && activeScenario && (
+          <div className="scenario-trace-bar">
+            <TraceJump zh={zh} currentIds={traces.get(activeScenario.id)?.currentIds ?? []} selectedId={selectedNodeId}
+              locate={(id) => locateCurrent(activeScenario.id, id)} />
+            <TraceLegend zh={zh} />
+          </div>
+        )}
       </header>
 
       <div className="scenario-graph-body scenario-unified-body">
@@ -1021,6 +1066,8 @@ export const WorldScenarioGraphEditor = ({
 
                           <span className={`scenario-flow-count-badge status-${status.tone}`}>{status.label}</span>
                           <span className="scenario-swimlane-meta">{zh ? `${item.graph.nodes.length} 节点` : `${item.graph.nodes.length}`}</span>
+                          {traces && <TraceJump compact zh={zh} currentIds={traces.get(item.id)?.currentIds ?? []}
+                            selectedId={selected ? selectedNodeId : ''} locate={(id) => locateCurrent(item.id, id)} />}
                           {laneIssues.length > 0 && (
                             <span className={`scenario-flow-count-badge ${laneErrors ? 'error' : 'warning'}`}>
                               {laneErrors ? (zh ? `${laneErrors} 错` : `${laneErrors}E`) : ''}
@@ -1033,7 +1080,7 @@ export const WorldScenarioGraphEditor = ({
                               {item.outcomeLocked ? '🔒 ' : ''}{item.outcomeId}
                             </span>
                           )}
-                          {lane.collapsed && <small className="scenario-swimlane-where">{locationText}</small>}
+                          {lane.collapsed && !traces && <small className="scenario-swimlane-where">{locationText}</small>}
 
                           <div className="scenario-swimlane-actions" onPointerDown={(event) => event.stopPropagation()}>
                             {lane.hasCustomPosition && (
@@ -1211,7 +1258,7 @@ export const WorldScenarioGraphEditor = ({
                   {renderedEdges.map(({ scenarioId, edge, d, className }) => {
                     const isSelected = selectedEdge?.scenarioId === scenarioId && selectedEdge.edgeId === edge.id
                     return (
-                      <g key={`${scenarioId}:${edge.id}`} className={`scenario-graph-edge ${className}${isSelected ? ' selected' : ''}`}>
+                      <g key={`${scenarioId}:${edge.id}`} data-trace-target={traces?.get(scenarioId)?.byId.get(edge.to)} className={`scenario-graph-edge ${className}${isSelected ? ' selected' : ''}`}>
                         <path
                           className="hit"
                           d={d}
@@ -1299,6 +1346,7 @@ export const WorldScenarioGraphEditor = ({
                         issues={issuesByNodeKey.get(key) ?? []}
                         tokens={tokensByNodeKey.get(key) ?? []}
                         runCount={runCounts[node.id] ?? 0}
+                        traceState={traces?.get(item.id)?.byId.get(node.id)}
                         crossLinkCount={crossLinkCountByNodeKey.get(key) ?? 0}
                         elapsedSeconds={elapsedSeconds}
                         connectedPorts={new Set(item.graph.edges.filter((edge) => edge.from.nodeId === node.id).map((edge) => edge.from.port))}
@@ -1386,6 +1434,7 @@ const GraphNodeCard = ({
   issues,
   tokens,
   runCount,
+  traceState,
   crossLinkCount,
   elapsedSeconds,
   connectedPorts,
@@ -1404,6 +1453,7 @@ const GraphNodeCard = ({
   issues: WorldScenarioValidationIssue[]
   tokens: NonNullable<WorldScenarioRuntime['graphState']>['tokens']
   runCount: number
+  traceState?: ScenarioTraceStatus
   crossLinkCount: number
   elapsedSeconds?: number
   connectedPorts: Set<string>
@@ -1411,13 +1461,14 @@ const GraphNodeCard = ({
   onStartConnect: (port: string) => (event: ReactPointerEvent<HTMLButtonElement>) => void
 }) => {
   const size = graphNodeGeometry(node)
+  const showToken = tokens.length > 0 && (!traceState || traceState === 'active' || traceState === 'waiting')
   const hasError = issues.some((issue) => issue.severity === 'error')
   const classes = [
     'scenario-graph-node',
     `kind-${node.kind}`,
     overview ? 'overview' : '',
     selected ? 'selected' : '',
-    tokens.length ? 'has-token' : '',
+    showToken ? 'has-token' : '',
     dropTarget ? (canDrop ? 'drop-target' : 'drop-refused') : '',
     issues.length ? (hasError ? 'has-errors' : 'has-warnings') : '',
   ].filter(Boolean).join(' ')
@@ -1427,6 +1478,7 @@ const GraphNodeCard = ({
       id={`scenario-graph-node-${scenarioId}-${node.id}`}
       data-scenario-id={scenarioId}
       data-node-id={node.id}
+      data-trace-state={traceState}
       style={{ left: position.x, top: position.y, width: size.width, height: size.height }}
       onPointerDown={onPointerDown}
     >
@@ -1434,13 +1486,14 @@ const GraphNodeCard = ({
       <header>
         <b>{graphNodeKindLabel(node.kind, zh)}</b>
         <strong title={node.title ?? node.id}>{node.title ?? ''}</strong>
+        {traceState && <TraceMark status={traceState} zh={zh} />}
         {crossLinkCount > 0 && (
           <em className="xlink" title={zh ? `${crossLinkCount} 条跨剧情线依赖` : `${crossLinkCount} cross-storyline link(s)`}>↗{crossLinkCount}</em>
         )}
         {runCount > 0 && <em title={zh ? '通过次数' : 'Times passed'}>×{runCount}</em>}
         {issues.length > 0 && <em className={hasError ? 'error' : 'warning'} title={issues.map((issue) => issue.code).join(', ')}>!{issues.length}</em>}
       </header>
-      {tokens.length > 0 && (
+      {showToken && (
         <span className="scenario-graph-token" title={tokens.map((token) => graphTokenStatusText(token, zh, elapsedSeconds)).join('\n')}>
           {graphTokenStatusText(tokens[0], zh, elapsedSeconds)}{tokens.length > 1 ? ` ×${tokens.length}` : ''}
         </span>

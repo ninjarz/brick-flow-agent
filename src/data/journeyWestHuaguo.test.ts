@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { createBuildGraph, validateBuildPlanStructural } from '../lib/planUtils'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
@@ -6,7 +7,10 @@ import { createThirdPersonCollider, stepThirdPersonPhysics } from '../lib/thirdP
 import { applyScenarioExtensionAction, getScenarioStructureBounds } from '../lib/worldScenarioExtensions'
 import { createWorldClearSegmentTest } from '../lib/worldSimulation'
 import { brickById } from './basicBricks'
-import { JOURNEY_WEST_HUAGUO_ROUTE as route, JOURNEY_WEST_WATER_CURTAIN_WALK as curtain, reshapeHuaguoRim } from './journeyWestHuaguo'
+import {
+  JOURNEY_WEST_HUAGUO_GALLERY as gallery, JOURNEY_WEST_HUAGUO_ROUTE as route,
+  JOURNEY_WEST_WATER_CURTAIN_WALK as curtain, reshapeHuaguoRim,
+} from './journeyWestHuaguo'
 import { createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS as E } from './worldScenarioJourneyWest'
 
 describe('Flower-Fruit Mountain: enclosure and Water Curtain Cave', () => {
@@ -51,19 +55,39 @@ describe('Flower-Fruit Mountain: enclosure and Water Curtain Cave', () => {
     }
   })
 
-  it('keeps the peaks, fruit trees and teleport paving without adding moulds', () => {
+  it('raises the western peak while preserving the peach grove, footprint, paving and map mould set', () => {
     expect(former).toHaveLength(240)
-    expect(parts.length).toBeLessThanOrEqual(former.length + 24)
+    expect(parts.length).toBeLessThanOrEqual(300)
     expect(createBuildGraph(rim).components).toHaveLength(1)
     expect([...rim, ...cave].filter(b => b.color === 'red')).toEqual([])
     const otherMoulds = new Set(asset.plan.bricks.filter(p => !rim.includes(p) && !cave.includes(p)).map(p => p.brickId))
     expect([...rim, ...cave].every(b => otherMoulds.has(b.brickId))).toBe(true)
     const protectedParts = preCave.filter(({ brickId, pose }) =>
-      (pose.zStud >= -34 && brickId !== 'hogwarts-ldraw-3062b') ||
-      (pose.yStud >= 7.2 && pose.zStud < -34))
+      pose.zStud >= -34 && brickId !== 'hogwarts-ldraw-3062b')
     const afterById = new Map(parts.map(p => [p.id, p]))
     expect(protectedParts.map(p => afterById.get(p.id))).toEqual(protectedParts)
-    expect(getScenarioStructureBounds(asset.plan, id)).toEqual(getScenarioStructureBounds(classic.plan, id))
+    const previous = getScenarioStructureBounds(classic.plan, id)!
+    const current = getScenarioStructureBounds(asset.plan, id)!
+    expect(current).toEqual({ ...previous, maxY: current.maxY })
+    expect(current.maxY - previous.maxY).toBeGreaterThanOrEqual(6)
+  })
+
+  it('only lifts the upper ridge inside the gallery, never at either cloud landing or in first person', () => {
+    const roof = asset.plan.structures!.find(s => s.id === id)!.roofBrickIds!
+    const hero = asset.world.entities.find(e => e.id === E.wukong)!
+    const hidden = (x: number, z: number, firstPersonId?: string) =>
+      getAutoHiddenRoofBrickIds(asset.plan.structures, asset.plan.bricks, {
+        entities: [{ ...hero, transform: { ...hero.transform, x, y: .4, z } }], hiddenTargets: [],
+      }, firstPersonId)
+    expect(roof.length).toBeGreaterThan(20)
+    for (const z of [-30, -31.5]) expect(hidden(11, z)).toEqual([])
+    for (const x of [7, 13, 16]) {
+      expect(hidden(x, -36)).toEqual(roof)
+      expect(hidden(x, -36, hero.id)).toEqual([])
+    }
+    const uncovered = parts.filter(p => !roof.includes(p.id))
+    expect(validateBuildPlanStructural({ ...asset.plan, bricks: uncovered })
+      .filter(i => i.type === 'unsupported')).toEqual([])
   })
 
   it('keeps new cave and waterfall pieces supported and out of neighbouring bricks', () => {
@@ -93,6 +117,15 @@ describe('Flower-Fruit Mountain: enclosure and Water Curtain Cave', () => {
         stops.push(Math.hypot(p.x - to.x, p.z - to.z))
       }
       return { p, stops }
+    }
+    for (const path of [gallery, [...gallery].reverse()]) {
+      const report = validateSceneRoute(asset.plan.bricks, path)
+      expect(report.failure).toBeUndefined()
+      expect(report).toMatchObject({ valid: true, lengthStuds: 34, maxStepStuds: .4 })
+      expect(report.minHeadroomStuds).toBeGreaterThanOrEqual(6)
+      const lap = walk(parts, path)
+      expect(lap.stops.every(d => d < .2), JSON.stringify(lap)).toBe(true)
+      expect(lap.p).toMatchObject({ grounded: true, y: .4 })
     }
     const entering = walk(parts)
     expect(entering.stops.every(distance => distance < .2)).toBe(true)

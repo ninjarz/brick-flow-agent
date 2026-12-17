@@ -7,11 +7,14 @@ import { ProjectileBatch } from './ProjectileBatch'
 import { CombatSparkBatch } from './CombatSparkBatch'
 import { CombatRingBatch } from './CombatRingBatch'
 import { DebrisBatch } from './DebrisBatch'
+import type { MeleeStroke } from '../../lib/worldMeleePresentation'
 import type { WorldMasonryDustShape } from '../../lib/worldDestruction'
+import type { RangedSigil } from './rangedSigils'
 
 export type SkillVfxEvent = {
   id: number
-  kind: 'blast' | 'fire-blast' | 'quake-slam' | 'necro-slash' | 'pike-thrust' | 'collapse-dust' | 'masonry-dust' | 'cleave' | 'arrow-hit' | 'shield-block' | 'lightning' | 'heal' | 'revive' | 'ping-move' | 'ping-attack'
+  sigil?: RangedSigil
+  kind: 'ranged-windup' | 'ranged-impact' | 'blast' | 'fire-blast' | 'quake-slam' | 'necro-slash' | 'pike-thrust' | 'collapse-dust' | 'masonry-dust' | 'cleave' | 'arrow-hit' | 'shield-block' | 'lightning' | 'heal' | 'revive' | 'ping-move' | 'ping-attack'
   x: number
   y: number
   z: number
@@ -23,6 +26,7 @@ export type SkillVfxEvent = {
   accentColor?: string
   masonryShape?: WorldMasonryDustShape
   end?: CatapultVec3
+  melee?: MeleeStroke
 }
 
 export const ThirdPersonSkillVfx = ({
@@ -43,7 +47,7 @@ export const ThirdPersonSkillVfx = ({
   return (
     <group>
       <LightningBatch effects={effects} effectsRef={effectsRef} />
-      <ProjectileBatch projectiles={projectiles} projectilesRef={projectilesRef} />
+      <ProjectileBatch projectiles={projectiles} projectilesRef={projectilesRef} effects={effects} effectsRef={effectsRef} />
       <CombatSparkBatch effects={effects} effectsRef={effectsRef} />
       <CombatRingBatch effects={effects} effectsRef={effectsRef} />
       <ImpactDustBatch effects={effects} effectsRef={effectsRef} />

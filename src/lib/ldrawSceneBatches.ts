@@ -1,3 +1,5 @@
+import { limitLDrawBodyDrawRange } from './ldrawBodyDrawRange'
+import { describeLDrawLineCell, type LDrawLineCell } from './ldrawLineCells'
 import { mergeLDrawLineBatches, prepareLDrawLineBatches, type LDrawLineGroup } from './ldrawLineBatches'
 import type { LDrawLineBatch } from './ldrawLineBatches'
 export type { LDrawLineBatch } from './ldrawLineBatches'
@@ -9,7 +11,8 @@ import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import { brickById, colorHex, colorOpacity } from '../data/basicBricks'
 import type { BrickDefinition, PlacedBrick } from '../types/bricks'
 import { mergeLDrawPrintBatches, prepareLDrawPrintBatches, prepareLDrawPickingGeometry, type LDrawPrintBatch } from './ldrawPrintBatches'
-import { getBrickWorldFrame } from './brickUnits'
+import { getLDrawSceneMatrix } from './ldrawSceneMatrix'
+export { getLDrawSceneMatrix } from './ldrawSceneMatrix'
 import { getBrickLocalBounds } from './ldrawBounds'
 import { getLDrawEdgePoints } from './ldrawEdgePoints'
 import { onLDrawGeneratedVisualLoaded } from './ldrawGeneratedVisualLoader'
@@ -21,26 +24,6 @@ const reflected = new WeakMap<BufferGeometry, BufferGeometry>()
 const box = new BoxGeometry(1, 1, 1)
 const boxEdges = getLDrawEdgePoints(box)
 const edgeChunkSize = 16
-const matrices = new WeakMap<BrickDefinition, WeakMap<PlacedBrick, Matrix4>>()
-
-/** Exactly the same nested yaw / pitch / roll / source matrix as BrickPoseRotation. */
-export const getLDrawSceneMatrix = (definition: BrickDefinition, brick: PlacedBrick) => {
-  let byBrick = matrices.get(definition)
-  if (!byBrick) { byBrick = new WeakMap(); matrices.set(definition, byBrick) }
-  const cached = byBrick.get(brick)
-  if (cached) return cached
-  const frame = getBrickWorldFrame(definition, brick.pose)
-  const { pose } = brick
-  const matrix = new Matrix4().makeTranslation(frame.x, frame.y, frame.z)
-  matrix.multiply(new Matrix4().makeRotationY(-pose.rotationQuarterTurns * Math.PI / 2))
-  matrix.multiply(new Matrix4().makeRotationX(-(pose.verticalQuarterTurns ?? 0) * Math.PI / 2))
-  matrix.multiply(new Matrix4().makeRotationZ((pose.rollQuarterTurns ?? 0) * Math.PI / 2))
-  const m = pose.orientationMatrix
-  if (m) matrix.multiply(new Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1))
-  byBrick.set(brick, matrix)
-  return matrix
-}
-
 /** Tightly fitted oriented bounding-box matrix in world space for selection/highlight outlines. */
 export const getBrickOrientedBoundsMatrix = (
   definition: BrickDefinition,
@@ -81,10 +64,10 @@ export const getPositiveLDrawGeometry = (geometry: BufferGeometry, matrix: Matri
 }
 
 export type LDrawBatchInstance = { brick: PlacedBrick; matrix: Matrix4; color: string }
-export type LDrawMeshBatch = { key: string; geometry: BufferGeometry; instances: LDrawBatchInstance[]; print: boolean; doubleSide: boolean; opacity?: number; scope?: 'active'; transform?: Matrix4 }
+export type LDrawMeshBatch = { key: string; geometry: BufferGeometry; instances: LDrawBatchInstance[]; print: boolean; doubleSide: boolean; opacity?: number; scope?: 'active'; transform?: Matrix4; cullTail?: boolean }
 
 
-export type LDrawSceneBatches = { meshBatches: LDrawMeshBatch[]; printBatches: LDrawPrintBatch[]; lineBatches: LDrawLineBatch[]; individualBricks: PlacedBrick[]; printSources: LDrawMeshBatch[] }
+export type LDrawSceneBatches = { meshBatches: LDrawMeshBatch[]; printBatches: LDrawPrintBatch[]; lineBatches: LDrawLineBatch[]; lineCells?: LDrawLineCell[]; individualBricks: PlacedBrick[]; printSources: LDrawMeshBatch[] }
 
 /** Matches the opacity used by an individually rendered, risk-coloured brick. */
 const DISPLAY_COLOR_BATCH_OPACITY = 0.92
@@ -98,6 +81,57 @@ type Options = {
   hiddenPrintIds?: Set<string>
   showEdges: boolean
   keepSelectionInBaseBatches?: boolean
+  spatialBodies?: boolean
+  streamInk?: boolean
+}
+
+// A map-wide mould group intersects almost every view, even at eye level.
+const normalTerrainSplit = { triangles: 160_000, span: 48, depth: 3 }
+const wideTerrainSplit = { triangles: 230_000, span: 84, depth: 6 }
+const wideTerrainMinBricks = 30_000
+
+const splitSpatialBodies = (batch: LDrawMeshBatch, policy = normalTerrainSplit): LDrawMeshBatch[] => {
+  if (batch.print || batch.scope || (batch.opacity ?? 1) < 1) return [batch]
+  batch.cullTail = true
+  if (batch.instances.length < 16) return [batch]
+  const triangles = (batch.geometry.index?.count ?? batch.geometry.getAttribute('position').count) / 3
+  const result: LDrawMeshBatch[] = []
+  const visit = (instances: LDrawBatchInstance[], path: string) => {
+    if (path.length < policy.depth && instances.length * triangles >= policy.triangles) {
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+      for (const { matrix: { elements } } of instances) {
+        minX = Math.min(minX, elements[12]); maxX = Math.max(maxX, elements[12])
+        minZ = Math.min(minZ, elements[14]); maxZ = Math.max(maxZ, elements[14])
+      }
+      const width = maxX - minX, depth = maxZ - minZ
+      if (Math.max(width, depth) >= policy.span) {
+        // Centers assign ownership only. updateLDrawBatchMesh still unions the
+        // full transformed geometry, including any overhang across a split.
+        const axis = width > depth ? 12 : 14
+        const mid = width > depth ? (minX + maxX) / 2 : (minZ + maxZ) / 2
+        const low: LDrawBatchInstance[] = [], high: LDrawBatchInstance[] = []
+        for (const instance of instances) (instance.matrix.elements[axis] < mid ? low : high).push(instance)
+        visit(low, path + '0')
+        visit(high, path + '1')
+        return
+      }
+    }
+    result.push(path ? { ...batch, key: batch.key + ':region:' + path, instances } : batch)
+  }
+  visit(batch.instances, '')
+  return result
+}
+
+/** On fourfold maps, subdivide the expensive, widely scattered moulds more
+ * precisely without multiplying small batches. Full overview and the light
+ * frustum see all of these extra draws, so cap growth against the ordinary
+ * policy and leave narrower or unusual maps on that reliable baseline. */
+export function partitionLDrawSpatialBodies(batches: LDrawMeshBatch[], brickCount: number) {
+  const ordinary = batches.flatMap(batch => splitSpatialBodies(batch))
+  if (brickCount < wideTerrainMinBricks) return ordinary
+  const wide = batches.flatMap(batch => splitSpatialBodies(batch, wideTerrainSplit))
+  const fullDraws = (groups: LDrawMeshBatch[]) => groups.reduce((n, batch) => n + Number(!batch.print), 0)
+  return fullDraws(wide) <= Math.floor(1.25 * fullDraws(ordinary)) ? wide : ordinary
 }
 
 let visualVersion = 0
@@ -118,6 +152,8 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     && (!previous || snapshots.get(previous)?.bricks !== bricks)) previous = prepared
   const snapshot = previous && snapshots.get(previous)
   if (bricks.length >= 800 && snapshot?.version === visualVersion && snapshot.bricks === bricks && snapshot.options.selectedId === options.selectedId
+    && Boolean(snapshot.options.streamInk) === Boolean(options.streamInk)
+    && Boolean(snapshot.options.spatialBodies) === Boolean(options.spatialBodies)
     && snapshot.options.showEdges === options.showEdges
     && snapshot.options.keepSelectionInBaseBatches === options.keepSelectionInBaseBatches
     && snapshot.options.supportedByBrickId === options.supportedByBrickId
@@ -194,12 +230,23 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
       if (floating) appendLines(`floating:${splitBaseLines ? 'active:' : ''}${chunk}`, '#ef4444', boxEdges, boundsMatrix(.14, .18, .14), brick, splitBaseLines)
     }
   }
+  const lineCells: LDrawLineCell[] = []
+  if (options.streamInk && options.spatialBodies && options.showEdges) {
+    const previousCells = new Map(previous?.lineCells?.map(cell => [cell.key, cell]))
+    for (const [key, group] of lines) {
+      if (group.rigid || !key.startsWith('body:') || !group.length) continue
+      lineCells.push(describeLDrawLineCell(key, group, previousCells.get(key)))
+      lines.delete(key)
+      if (performance.now() - sliceStart >= 8) { yield; sliceStart = performance.now() }
+    }
+  }
   const lineBatches = mergeLines(lines, previous?.lineBatches)
   const previousMeshes = new Map([...(previous?.meshBatches ?? []), ...(previous?.printSources ?? [])].map(batch => [batch.key, batch]))
-  const allMeshes = [...groups.values()].map(batch => {
+  const batches = [...groups.values()]
+  const allMeshes = (options.spatialBodies ? partitionLDrawSpatialBodies(batches, bricks.length) : batches).map(batch => {
     const cached = previousMeshes.get(batch.key)
     const sameInstances = cached?.instances.length === batch.instances.length
-    if (sameInstances && batch.instances.every((instance, i) => instance.brick === cached.instances[i].brick && instance.color === cached.instances[i].color)) return cached
+    if (sameInstances && cached.cullTail === batch.cullTail && batch.instances.every((instance, i) => instance.brick === cached.instances[i].brick && instance.color === cached.instances[i].color)) return cached
     if (!batch.print && batch.scope === 'active' && sameInstances && batch.instances.every((instance, i) => instance.brick.id === cached.instances[i].brick.id)) {
       const delta = getSharedBatchTransform(batch.instances.map(instance => instance.matrix), cached.instances.map(instance => instance.matrix))
       if (delta) return { ...batch, transform: delta.multiply(cached.transform ?? new Matrix4()) }
@@ -207,7 +254,7 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     return batch
   })
   const printSources = allMeshes.filter(batch => batch.print)
-  const result = { meshBatches: allMeshes.filter(batch => !batch.print), printBatches: mergePrints(printSources, previous?.printBatches), printSources, lineBatches, individualBricks }
+  const result = { meshBatches: allMeshes.filter(batch => !batch.print), printBatches: mergePrints(printSources, previous?.printBatches), printSources, lineBatches, lineCells, individualBricks }
   snapshots.set(result, { bricks, version: visualVersion, options: { ...options, highlightedIds: new Set(options.highlightedIds), excludedIds: new Set(options.excludedIds) } })
   return result
 }
@@ -221,7 +268,7 @@ export const buildLDrawSceneBatches = (bricks: PlacedBrick[], options: Options, 
   }
 }
 
-type BatchMeshState = { batch: LDrawMeshBatch; localMatrices: Matrix4[]; query: ReturnType<typeof createInstanceBoundsQuery> }
+type BatchMeshState = { batch: LDrawMeshBatch; bounds: Box3[]; localMatrices: Matrix4[]; query: ReturnType<typeof createInstanceBoundsQuery> }
 const batchMeshStates = new WeakMap<InstancedMesh, BatchMeshState>()
 
 /** Reuse allocated GPU storage while preserving the instance IDs used by picking. */
@@ -262,7 +309,7 @@ export const updateLDrawBatchMesh = (mesh: InstancedMesh, batch: LDrawMeshBatch)
   if (mesh.instanceColor) { mesh.instanceColor.setUsage(DynamicDrawUsage); mark(mesh.instanceColor, firstColor, lastColor, 3) }
   mesh.count = batch.instances.length
   if (firstMatrix === Infinity && previous?.localMatrices.length === localMatrices.length) {
-    batchMeshStates.set(mesh, { batch, localMatrices, query: previous.query })
+    batchMeshStates.set(mesh, { batch, localMatrices, bounds: previous.bounds, query: previous.query })
     return
   }
   if (!batch.geometry.boundingBox) batch.geometry.computeBoundingBox()
@@ -271,7 +318,7 @@ export const updateLDrawBatchMesh = (mesh: InstancedMesh, batch: LDrawMeshBatch)
   for (const box of bounds) envelope.union(box)
   mesh.boundingBox = envelope
   mesh.boundingSphere = envelope.getBoundingSphere(new Sphere())
-  batchMeshStates.set(mesh, { batch, localMatrices, query: createInstanceBoundsQuery(bounds) })
+  batchMeshStates.set(mesh, { batch, localMatrices, bounds, query: createInstanceBoundsQuery(bounds) })
 }
 
 /** Local BVH per shared mould, without changing Mesh.prototype or other scenes. */
@@ -288,6 +335,10 @@ export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => {
   mesh.instanceMatrix.setUsage(DynamicDrawUsage)
   mesh.castShadow = !batch.print; mesh.receiveShadow = !batch.print; mesh.renderOrder = batch.print ? 1 : 0
   updateLDrawBatchMesh(mesh, batch)
+  limitLDrawBodyDrawRange(mesh, () => {
+    const state = batchMeshStates.get(mesh)
+    return state?.batch.cullTail ? state.bounds : undefined
+  })
   const proxy = new Mesh(geometry, material)
   const hits: Intersection[] = []
   const nativeRaycast = mesh.raycast.bind(mesh)
@@ -311,7 +362,13 @@ export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => {
 
 /** Prepare immutable large scenes cooperatively before enabling detailed view. */
 export const prepareLDrawSceneBatches = async (bricks: PlacedBrick[], onProgress?: (fraction: number) => void, options?: Options, canceled: () => boolean = () => false) => {
-  if (bricks.length < 800 || preparedScenes.has(bricks)) { onProgress?.(1); return preparedScenes.get(bricks) }
+  const prepared = preparedScenes.get(bricks)
+  const prior = prepared && snapshots.get(prepared)?.options
+  if (bricks.length < 800 || (prepared && Boolean(prior?.spatialBodies) === Boolean(options?.spatialBodies)
+    && Boolean(prior?.streamInk) === Boolean(options?.streamInk))) {
+    onProgress?.(1)
+    return prepared
+  }
   let lineSources = new Map<string, LDrawLineGroup>()
   const builder = generateLDrawSceneBatches(bricks, options ?? {
     highlightedIds: new Set(), excludedIds: new Set(), supportedByBrickId: new Map(), showEdges: true,
@@ -338,7 +395,7 @@ export const prepareLDrawSceneBatches = async (bricks: PlacedBrick[], onProgress
   scene.lineBatches = await prepareLDrawLineBatches(lineSources, fraction => onProgress?.(.8 + fraction * .2), canceled)
   if (canceled()) return undefined
   // Undo history can keep plan arrays alive long after their derived buffers retire.
-  if (preparedScenes.size >= 2) preparedScenes.delete(preparedScenes.keys().next().value!)
+  if (!preparedScenes.has(bricks) && preparedScenes.size >= 2) preparedScenes.delete(preparedScenes.keys().next().value!)
   preparedScenes.set(bricks, scene)
   onProgress?.(1)
   return scene

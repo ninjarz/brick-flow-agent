@@ -290,7 +290,34 @@ describe('Harry Potter Hogwarts deterministic LEGO map builder (8 complexes + sh
     }
   })
 
-  it('lifts only the cottage gable inside, not at the yard, forest or retreat anchors', () => {
+  it('crosses the harvest arch and exits west to the forest at keeper scale without a step', () => {
+    const route = [[-25, 22], [-25, 25], [-27, 25], [-27, 29], [-33, 29], [-33, 26], [-36, 26], [-36, 30]]
+      .map(([x, z], i) => ({ x, z, y: 0.4, id: String(i) }))
+    const collider = createThirdPersonCollider(plan.bricks)
+    const walk = createSceneRouteValidator(plan.bricks)
+    const height = 6.5
+    for (const path of [route, [...route].reverse()]) {
+      const report = walk(path, { width: 2, height })
+      expect(report.failure).toBeUndefined()
+      expect(report.maxStepStuds).toBe(0)
+      expect(report.minHeadroomStuds).toBeGreaterThanOrEqual(7.2)
+      let state = { x: path[0].x, z: path[0].z, y: 0.4, vy: 0, grounded: true, moving: false, rotationRadians: 0 }
+      for (const to of path.slice(1)) {
+        const dx = to.x - state.x
+        const dz = to.z - state.z
+        const move = {
+          forward: true, backward: false, left: false, right: false, sprint: false, jump: false,
+          cameraForwardX: Math.sign(dx), cameraForwardZ: Math.sign(dz),
+        }
+        for (let tick = 0; tick < 8 * Math.hypot(dx, dz); tick++) {
+          state = stepThirdPersonPhysics(state, move, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), height)
+        }
+        expect(state).toMatchObject({ x: to.x, z: to.z, y: to.y, grounded: true })
+      }
+    }
+  })
+
+  it('lifts the joined cottage and shed roofs inside, not at the yard, forest or retreat anchors', () => {
     const hut = plan.structures!.find(s => s.id === 'struct-hagrid-hut')!
     const roof = plan.bricks.filter(b => hut.roofBrickIds?.includes(b.id))
     expect(createBuildGraph(roof).components).toHaveLength(1)
@@ -302,9 +329,10 @@ describe('Harry Potter Hogwarts deterministic LEGO map builder (8 complexes + sh
       { ...world, entities: [{ ...hero, transform: { ...hero.transform, ...p, y: 0.4 } }] },
       thirdPerson ? hero.id : undefined,
     )
-    const inside = { x: -21, z: 29 }
-    expect(hiddenAt(inside)).toEqual(hut.roofBrickIds)
-    expect(hiddenAt(inside, true)).toEqual([])
+    for (const inside of [{ x: -21, z: 29 }, { x: -27, z: 29 }]) {
+      expect(hiddenAt(inside)).toEqual(hut.roofBrickIds)
+      expect(hiddenAt(inside, true)).toEqual([])
+    }
     for (const p of [HP_WAYPOINTS.hagridYard, HP_WAYPOINTS.hagridRetreat, HP_WAYPOINTS.norbertPatch,
       HP_WAYPOINTS.forestClearing, { x: -21, z: 24 }]) {
       expect(hiddenAt(p)).toEqual([])
@@ -549,6 +577,24 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
     }
   })
 
+  it('uses endpoint cuts across rooms, with one lead per rescue or party return', () => {
+    const { world } = makePlayableHpWorld()
+    const moves = world.scenarios.flatMap((sc) => scenarioAuthoredActions(sc))
+      .filter((action) => action.type === 'teleport')
+    expect(moves).toHaveLength(15)
+    // Three office resets, one dais reset and a teacher setting up the corridor rescue.
+    expect(moves.filter((move) => !move.animation).map((move) => move.entityId).sort())
+      .toEqual([E.dumbledore, E.mcgonagall, E.snape, E.snape, E.snape].sort())
+    for (const move of moves) {
+      if (move.animation) expect(move.animation).toMatchObject({ path: 'instant', travelEffects: [] })
+      if (move.includeParty) expect(move).toMatchObject({
+        entityId: E.harry, suppressAreaEvents: true, animation: { path: 'instant' },
+      })
+    }
+    expect(moves.find((move) => move.entityId === E.quirrell)?.animation)
+      .toMatchObject({ departureEffects: ['fade'], arrivalEffects: ['fade'] })
+  })
+
   it('verifies Ending A (solo), Ending B (all 3 triggers), Quirrell neutral->red, and locked outcome preservation through m10', () => {
     const { asset, world: initial } = makePlayableHpWorld()
     const plan = asset.plan
@@ -589,6 +635,7 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
     {
       let w = reachSoloM9()
       w = advanceStory(w, plan, tickOf(w), ev('a-m9', tickOf(w), 'defeated', E.harry, E.quirrell))
+      expect(w.teleportCue).toMatchObject({ entityId: E.harry, animation: { path: 'instant', travelEffects: [] } })
       expect(w.scenarios.find((s) => s.id === 'hp-main-stone')?.outcomeId).toBe('hp-ending-solo-victory')
       expect(w.scenarios.find((s) => s.id === 'hp-main-stone')?.outcomeLocked).toBe(true)
       expect(w.scenarios.find((s) => s.id === 'hp-side-trio')?.haltedAtSeconds).toBeDefined()
@@ -602,6 +649,7 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       let w = reachSoloM9()
       w = { ...w, entities: w.entities.map((e) => e.id === E.harry ? { ...e, health: 30 } : e) }
       w = advanceStory(w, plan, tickOf(w), ev('b1-hp', tickOf(w), 'health-threshold', E.quirrell, E.harry, { threshold: 0.35 }))
+      expect(w.teleportCue).toMatchObject({ entityId: E.harry, animation: { path: 'instant', travelEffects: [] } })
       expect(w.scenarios.find((s) => s.id === 'hp-main-stone')?.outcomeId).toBe('hp-ending-phoenix-rescue')
       expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.quirrell)).toBe(true)
       expect(w.entities.find((e) => e.id === E.harry)!.health).toBeGreaterThanOrEqual(62)
@@ -663,6 +711,7 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       expect(w.entities.find((e) => e.id === E.harry)!.health).toBe(hpBeforeFlame)
       w = walkHarry(w, plan, 46, 2)
       w = advanceStory(w, plan, tickOf(w), ev('c-m8', tickOf(w), 'interaction', E.harry, E.quirrell))
+      expect(w.teleportCue).toMatchObject({ entityId: E.snape, animation: { path: 'instant', travelEffects: [] } })
       expect(w.entities.find((e) => e.id === E.quirrell)!.health).toBe(240 - 48)
       expect(w.entities.find((e) => e.id === E.snape)!.factionId).toBe('blue')
       return w
@@ -672,6 +721,7 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
     {
       let w = reachTrioM9()
       w = advanceStory(w, plan, tickOf(w), ev('c-m9', tickOf(w), 'defeated', E.harry, E.quirrell))
+      expect(w.teleportCue).toMatchObject({ entityId: E.harry, animation: { path: 'instant', travelEffects: [] } })
       expect(w.scenarios.find((s) => s.id === 'hp-main-stone')?.outcomeId).toBe('hp-ending-trio-victory')
       w = advanceStory(w, plan, tickOf(w), ev('c-m10', tickOf(w), 'interaction', E.harry, E.dumbledore))
       expect(w.scenarios.find((s) => s.id === 'hp-main-stone')?.outcomeId).toBe('hp-ending-trio-victory')
@@ -699,7 +749,9 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       w = walkHarry(w, plan, -26, -20) // m3 library
       // Trigger Troll crisis -> Hermione <= 30% -> McGonagall saves & returns to (-4,-6)
       w = advanceStory(w, plan, tickOf(w), ev('f-s31', tickOf(w), 'interaction', E.harry, E.mcgonagall))
+      expect(w.teleportCue).toMatchObject({ entityId: E.hermione, animation: { path: 'instant', travelEffects: [] } })
       w = advanceStory(w, plan, tickOf(w), ev('f-s32', tickOf(w), 'health-threshold', E.troll, E.hermione, { threshold: 0.3 }))
+      expect(w.teleportCue).toMatchObject({ entityId: E.mcgonagall, animation: { path: 'instant', travelEffects: [] } })
       expect(w.scenarios.find((s) => s.id === 'hp-side-troll')?.outcomeId).toBe('hp-troll-teacher-saved')
       expect(w.entities.find((e) => e.id === E.mcgonagall)!.transform).toMatchObject({ x: -4, z: -6 })
 
@@ -707,6 +759,7 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       w = advanceStory(w, plan, tickOf(w), ev('f-s61', tickOf(w), 'interaction', E.harry, E.hagrid))
       w = walkHarry(w, plan, -36, 30)
       w = advanceStory(w, plan, tickOf(w), ev('f-s62', tickOf(w), 'health-threshold', E.forestShadow, E.harry, { threshold: 0.3 }))
+      expect(w.teleportCue).toMatchObject({ entityId: E.harry, animation: { path: 'instant', travelEffects: [] } })
       expect(w.scenarios.find((s) => s.id === 'hp-side-forest')?.outcomeId).toBe('hp-forest-retreat')
       expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.norbert)).toBe(true)
     }

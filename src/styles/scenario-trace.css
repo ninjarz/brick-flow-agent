@@ -1,0 +1,106 @@
+/* The trace is a play-only overlay. Node geometry, ports and saved positions stay unchanged. */
+.scenario-trace-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid #eadfc9;
+  container: trace-bar / inline-size;
+}
+
+.scenario-trace-bar .scenario-trace-jump,
+.scenario-swimlane-header .scenario-trace-jump {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid #b7d1f5;
+  border-radius: 7px;
+  color: #194d98;
+  background: #eff6ff;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.scenario-swimlane-header .scenario-trace-jump { min-height: 24px; padding: 0 5px; }
+.scenario-trace-jump small { font-size: 11px; font-variant-numeric: tabular-nums; }
+.tracing .scenario-trace-jump:hover:not(:disabled) { background: #dbeafe; color: #153e77; border-color: #92b8eb; }
+.tracing .scenario-trace-jump:focus-visible { outline: 2px solid #2458aa; outline-offset: 2px; }
+.tracing .scenario-trace-jump:disabled { background: #f8f5ee; border-color: #e8dfcd; color: #76654e; opacity: 1; cursor: default; }
+
+.scenario-trace-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 13px;
+  align-items: center;
+}
+
+.scenario-trace-mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  color: var(--trace-ink);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.scenario-trace-mark.trace-active { --trace-ink: #1d4ed8; }
+.scenario-trace-mark.trace-waiting { --trace-ink: #126575; }
+.scenario-trace-mark.trace-completed { --trace-ink: #187248; }
+.scenario-trace-mark.trace-skipped { --trace-ink: #995005; }
+.scenario-trace-mark.trace-unreachable { --trace-ink: #525c6b; }
+.scenario-trace-mark.trace-pending { --trace-ink: #76654e; }
+.scenario-trace-mark.trace-active svg { fill: currentColor; }
+.scenario-graph-node > header .scenario-trace-mark {
+  border-radius: 6px;
+  background: #ffffffdc;
+  padding: 2px;
+}
+.scenario-graph-node[data-trace-state="completed"] { background: #f3fbf6; }
+.scenario-graph-node[data-trace-state="completed"] > header { background: #dff4e7; }
+.scenario-graph-node[data-trace-state="skipped"] { border-style: dashed; border-left-style: solid; }
+.scenario-graph-node[data-trace-state="skipped"] > header { background: #fbedd5; }
+.scenario-graph-node[data-trace-state="unreachable"] {
+  background: repeating-linear-gradient(-45deg, #f6f7f9, #f6f7f9 5px, #ebeef2 5px, #ebeef2 7px);
+  color: #515b67;
+}
+.scenario-graph-node[data-trace-state="unreachable"] > header { background: #e3e7ec; }
+.scenario-graph-node[data-trace-state="unreachable"]:not(:hover, .selected, .has-errors, .has-warnings) {
+  border-color: #a7b1bd;
+  box-shadow: none;
+}
+.scenario-graph-edge[data-trace-target="skipped"]:not(.selected) .line { stroke: #b8864b; stroke-dasharray: 5 5; }
+.scenario-graph-edge[data-trace-target="unreachable"]:not(.selected) .line { stroke: #a2aab4; stroke-dasharray: 2 5; }
+.tracing .scenario-graph-node[data-trace-state="waiting"] {
+  animation: none;
+  box-shadow: 0 0 0 3px #15839b45;
+}
+.tracing .scenario-graph-node[data-trace-state="waiting"] .scenario-graph-token { background: #126575; }
+.tracing .scenario-graph-node[data-trace-state].selected { outline: 2px solid #2563eb; outline-offset: 3px; }
+.tracing .scenario-unified-stage { container: trace-stage / inline-size; }
+@container trace-stage (max-width: 730px) {
+  .tracing .scenario-selection-pill { bottom: 58px; max-width: calc(100% - 28px); overflow-x: auto; }
+  .tracing .scenario-selection-name { display: none; }
+  .tracing .scenario-floating-controls { max-width: calc(100% - 28px); overflow-x: auto; }
+}
+@container trace-stage (max-width: 440px) {
+  .tracing .scenario-swimlane-title { max-width: 96px; }
+  .tracing .scenario-swimlane-meta { display: none; }
+}
+@container trace-bar (max-width: 490px) {
+  .scenario-trace-legend { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 8px; }
+}
+@container trace-bar (max-width: 310px) {
+  .scenario-trace-legend { display: flex; gap: 5px; }
+  .scenario-trace-mark > span { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tracing .scenario-graph-node.has-token { animation: none; }
+}

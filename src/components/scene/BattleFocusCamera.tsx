@@ -2,10 +2,12 @@ import { useEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { PerspectiveCamera, Vector3 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
-import { getFocusCameraPosition } from '../../lib/sceneCamera'
+import { getFocusCameraPosition, getFocusTravelProgress } from '../../lib/sceneCamera'
+import { createTeleportLens, type TeleportPlayback } from '../../lib/teleportPlayback'
 import type { BattleFocusShot } from '../../lib/worldBattleFocus'
 
-export const BattleFocusCamera = ({ focus, onInterrupt, onSettled }: {
+export const BattleFocusCamera = ({ focus, teleport, onInterrupt, onSettled }: {
+  teleport?: TeleportPlayback
   focus?: BattleFocusShot; onInterrupt?: () => void; onSettled?: (shot: BattleFocusShot) => void
 }) => {
   const { camera, controls, invalidate } = useThree()
@@ -18,7 +20,9 @@ export const BattleFocusCamera = ({ focus, onInterrupt, onSettled }: {
     toCamera: Vector3
     progress: number
     duration: number
+    startedAt: number
     shot: BattleFocusShot
+    lens?: ReturnType<typeof createTeleportLens>
   }>()
 
   useEffect(() => {
@@ -28,7 +32,7 @@ export const BattleFocusCamera = ({ focus, onInterrupt, onSettled }: {
     const toCamera = getFocusCameraPosition(focus, heading, camera.getEffectiveFOV(), aspect)
     transition.current = {
       fromTarget: orbit.target.clone(), fromCamera: camera.position.clone(),
-      toTarget: target, toCamera, progress: 0, shot: focus,
+      toTarget: target, toCamera, progress: 0, shot: focus, startedAt: performance.now(),
       duration: Math.min(1.5, .65 + Math.max(camera.position.distanceTo(toCamera), orbit.target.distanceTo(target)) / 120),
     }
     const interrupt = () => { transition.current = undefined; onInterrupt?.() }
@@ -43,10 +47,22 @@ export const BattleFocusCamera = ({ focus, onInterrupt, onSettled }: {
   useFrame((_state, dt) => {
     const move = transition.current
     if (!move || !orbit?.enabled) return
-    move.progress = Math.min(1, move.progress + Math.min(dt, .075) / move.duration)
-    const t = move.progress * move.progress * (3 - 2 * move.progress)
-    orbit.target.lerpVectors(move.fromTarget, move.toTarget, t)
-    camera.position.lerpVectors(move.fromCamera, move.toCamera, t)
+    if (teleport && move.shot.teleportCueId === teleport.cue.id) {
+      move.lens ??= createTeleportLens(teleport, move.fromTarget, move.fromCamera, move.toTarget, move.toCamera)
+      move.lens.sample()
+      orbit.target.copy(move.lens.target)
+      camera.position.copy(move.lens.position)
+      move.progress = teleport.progress
+    } else if (move.lens) {
+      // A later cue, disappearance or reset cancelled this shot.
+      transition.current = undefined
+      return
+    } else {
+      move.progress = getFocusTravelProgress(move.progress, dt, (performance.now() - move.startedAt) / 1_000, move.duration, Boolean(move.shot.landmarkTour))
+      const t = move.progress * move.progress * (3 - 2 * move.progress)
+      orbit.target.lerpVectors(move.fromTarget, move.toTarget, t)
+      camera.position.lerpVectors(move.fromCamera, move.toCamera, t)
+    }
     orbit.update()
     if (move.progress === 1) {
       transition.current = undefined

@@ -1,3 +1,4 @@
+import { getFirstPersonActor } from '../lib/firstPersonWatch'
 import { addWorldCombatTotals } from '../lib/worldCombatTotals'
 import { recordWorldCombatNumber } from '../lib/worldCombatPresentation'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
@@ -26,6 +27,9 @@ type UnitPose = Pick<WorldEntity['transform'], 'x' | 'y' | 'z' | 'rotationRadian
 
 const suspendUnitOrders = (entity: WorldEntity): WorldEntity => ({
   ...entity,
+  // The controller mutates its frame-local pose. Never share it with the
+  // editor checkpoint or the saved opening frame used by Reset.
+  transform: { ...entity.transform },
   controller: 'player',
   activeCommand: undefined,
   commandQueue: [],
@@ -57,6 +61,8 @@ export const useFirstPersonSession = ({
   onClearSelections,
 }: UseFirstPersonSessionParams) => {
   const [controlledWorldEntityId, setControlledWorldEntityId] = useState('')
+  const [watching, setWatching] = useState(false)
+  const firstPersonWatching = Boolean(controlledWorldEntityId) && watching
   const suspendedOrders = useRef<ControlledUnitOrders>()
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
   const [thirdPersonHotbarSlots, setThirdPersonHotbarSlots] = useState<Array<{ brickId: string; color: BrickColor }>>([])
@@ -65,12 +71,7 @@ export const useFirstPersonSession = ({
   const [sfxMuted, setSfxMuted] = useState(isSoundMuted)
   const lastBlockedDamageAtRef = useRef(-1)
 
-  const controlledWorldEntity = useMemo(
-    () => (controlledWorldEntityId
-      ? world.entities.find((entity) => entity.id === controlledWorldEntityId && entity.health > 0)
-      : undefined),
-    [controlledWorldEntityId, world.entities],
-  )
+  const controlledWorldEntity = getFirstPersonActor(world, controlledWorldEntityId)
   const activeControlledWorldEntityId = controlledWorldEntity?.id ?? ''
 
   const releaseControl = useCallback((entityId: string, pose?: UnitPose) => {
@@ -90,18 +91,18 @@ export const useFirstPersonSession = ({
       releaseControl(controlledWorldEntityId)
       setControlledWorldEntityId('')
       firstPersonHudStore.setShieldBlocking(false)
-    } else {
-      const settings = resolveWorldSettings(world)
-      if (settings.playerControlScope === 'whitelist' && !settings.controllableEntityIds.includes(controlledWorldEntity.id)) {
+    } else if (!firstPersonWatching) {
+      if (!canPlayerControlWorldEntity(controlledWorldEntity, resolveWorldSettings(world))) {
         releaseControl(controlledWorldEntity.id, controlledWorldEntity.transform)
         setControlledWorldEntityId('')
         firstPersonHudStore.setShieldBlocking(false)
       }
     }
-  }, [controlledWorldEntity, controlledWorldEntityId, releaseControl, world])
+  }, [controlledWorldEntity, controlledWorldEntityId, firstPersonWatching, releaseControl, world])
 
   // Tab ally-switch & Q/E tactical squad commands
   useEffect(() => {
+    if (!controlledWorldEntityId || firstPersonWatching) return
     const onSwitchAlly = () => {
       const currentId = controlledWorldEntityId
       if (!currentId) return
@@ -195,7 +196,7 @@ export const useFirstPersonSession = ({
       window.removeEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
       window.removeEventListener('brick-flow-fp-squad-command', onSquadCommand)
     }
-  }, [controlledWorldEntityId, locale, setWorld, worldRef])
+  }, [controlledWorldEntityId, firstPersonWatching, locale, setWorld, worldRef])
 
   // Play metallic shield block SFX when the controlled Knight blocks an incoming hit
   useEffect(() => {
@@ -207,9 +208,21 @@ export const useFirstPersonSession = ({
     }
   }, [controlledWorldEntity, world.elapsedSeconds])
 
+  const enterFirstPersonWatch = useCallback((entityId: string) => {
+    const current = worldRef.current
+    if (!getFirstPersonActor(current, entityId)) return
+    // A direct watch is entirely read-only. A hand-off first returns any
+    // suspended route to the simulation at the actor's current position.
+    if (controlledWorldEntityId) releaseControl(controlledWorldEntityId)
+    setWatching(true)
+    setControlledWorldEntityId(entityId)
+    firstPersonHudStore.setShieldBlocking(false)
+    onClearSelections()
+  }, [controlledWorldEntityId, onClearSelections, releaseControl, worldRef])
+
   const enterThirdPersonControl = useCallback((entityId: string) => {
     const current = worldRef.current
-    const target = current.entities.find(entity => entity.id === entityId && entity.health > 0)
+    const target = getFirstPersonActor(current, entityId)
     if (!target || suspendedOrders.current?.id === entityId && suspendedOrders.current.planId === current.planId) return
     if (!canPlayerControlWorldEntity(target, resolveWorldSettings(current))) return
     const previous = suspendedOrders.current
@@ -223,30 +236,23 @@ export const useFirstPersonSession = ({
         return entity
       }),
     }))
+    setWatching(false)
     setControlledWorldEntityId(entityId)
     onClearSelections()
   }, [onClearSelections, setWorld, worldRef])
 
   const switchThirdPersonControlTarget = useCallback((entityId: string) => {
     const current = worldRef.current
-    const target = current.entities.find(entity => entity.id === entityId && entity.health > 0)
-    if (!target || target.id === controlledWorldEntityId) return
+    const target = getFirstPersonActor(current, entityId)
+    if (firstPersonWatching || !target || target.id === controlledWorldEntityId) return
     if (!canPlayerControlWorldEntity(target, resolveWorldSettings(current))) {
       firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? '当前世界设置不允许操控该角色' : 'World settings restrict controlling this character')
       return
     }
-    const { id, controller, activeCommand, commandQueue } = target
-    suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: current.planId }
-    setWorld(next => next.planId !== current.planId ? next : ({
-      ...next,
-      entities: next.entities.map(entity => (
-        entity.id === target.id && entity.health > 0 ? suspendUnitOrders(entity) : entity
-      )),
-    }))
-    setControlledWorldEntityId(target.id)
+    enterThirdPersonControl(target.id)
     firstPersonHudStore.setShieldBlocking(false)
     firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `已切换操控：${target.name}` : `Switched to: ${target.name}`)
-  }, [controlledWorldEntityId, locale, setWorld, worldRef])
+  }, [controlledWorldEntityId, enterThirdPersonControl, firstPersonWatching, locale, worldRef])
 
   const exitThirdPersonControl = useCallback((entityId?: string, finalTransform?: UnitPose) => {
     const targetId = entityId || controlledWorldEntityId
@@ -258,7 +264,7 @@ export const useFirstPersonSession = ({
 
   // Populate default 1-9 hotbar slots once per plan so building/breaking never reshuffles slots
   useEffect(() => {
-    if (!activeControlledWorldEntityId) return
+    if (!activeControlledWorldEntityId || firstPersonWatching) return
     if (thirdPersonHotbarSlots.length === 9 && hotbarInitializedPlanIdRef.current === planId) return
     const currentBricks = planRef.current.bricks
     const colorById = new Map<string, BrickColor>()
@@ -282,7 +288,7 @@ export const useFirstPersonSession = ({
         color: colorById.get(def.id) ?? getDefaultBrickColor(def),
       })),
     )
-  }, [activeControlledWorldEntityId, planId, planRef, thirdPersonHotbarSlots.length])
+  }, [activeControlledWorldEntityId, firstPersonWatching, planId, planRef, thirdPersonHotbarSlots.length])
 
   const thirdPersonHotbar = useMemo(() => (
     thirdPersonHotbarSlots.flatMap((slot) => {
@@ -409,6 +415,8 @@ export const useFirstPersonSession = ({
     setIsThirdPersonPointerLocked,
     sfxMuted,
     setSfxMuted,
+    firstPersonWatching,
+    enterFirstPersonWatch,
     enterThirdPersonControl,
     switchThirdPersonControlTarget,
     exitThirdPersonControl,

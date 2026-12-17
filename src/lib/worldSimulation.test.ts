@@ -146,6 +146,37 @@ describe('WorldEntity simulation', () => {
     }
   })
 
+  it.each(['rule', 'player'] as const)('keeps a 200-stud %s walk cancellable and retries a newly opened destination', controller => {
+    const walker = createWorldEntity(worldEntityDefinitionById.get('priest')!, {
+      id: 'walker', controller, transform: { x: 219.56, z: 70, rotationRadians: -Math.PI / 2 },
+    })
+    const actor = { ...walker, autonomy: { ...walker.autonomy, longPlayerRoutes: true } }
+    const open = [
+      makeBrick('brick-2x4', 'gray', 222, 0, 75),
+      ...[65, 67].map(z => makeBrick('plate-2x4', 'gray', 17, 0, z)),
+    ]
+    const closed = [...open, ...[0.4, 1.6, 2.8].map(y => makeBrick('brick-2x4', 'gray', 17, y, 66))]
+    const target = 'point:19.1,0.4,67'
+    const world = { ...createEmptyWorldState('walk'), entities: [actor] }
+    const command = issueWorldEntityCommand(world, actor.id, {
+      type: 'move', target: { kind: 'waypoint', id: target },
+    }, () => true, 'replace')
+    let state = stepWorldSimulation(command.world, closed)
+    expect(state.entities[0].navigation.status).toBe('blocked')
+    for (let i = 0; i < 6; i++) state = stepWorldSimulation(state, open)
+    expect(state.entities[0].navigation.status).toBe('moving')
+    expect(state.entities[0].activeCommand).toMatchObject({ target: { id: target } })
+    expect(state.entities[0].commandQueue).toHaveLength(0)
+    const stopped = issueWorldEntityCommand(state, actor.id, { type: 'stop' }, () => true, 'replace').world
+    const cancelled = stepWorldSimulation(stopped, open).entities[0]
+    expect(cancelled.transform).toEqual(state.entities[0].transform)
+    expect(cancelled.navigation.path).toHaveLength(0)
+    expect(cancelled.activeCommand).toBeUndefined()
+    for (let i = 0; i < 1_400 && state.entities[0].activeCommand; i++) state = stepWorldSimulation(state, open)
+    expect(state.entities[0].activeCommand).toBeUndefined()
+    expect(state.entities[0].transform).toMatchObject({ x: 19, y: 0.4, z: 67 })
+  })
+
   it('replans an escort from ground to an occupied plate floor without stepping through a closed gate', () => {
     const leader = createWorldEntity(worldEntityDefinitionById.get('knight')!, {
       id: 'leader', controller: 'player', transform: { x: 2, y: 0.4, z: 0 },
@@ -1126,6 +1157,42 @@ describe('WorldEntity simulation', () => {
     expect(world.events).toContainEqual(expect.objectContaining({
       type: 'revive', actorId: priest.id, targetId: casualties[1].id,
     }))
+  })
+
+  it('keeps Tang Sanzang with Bajie when the White Horse repeatedly becomes slightly nearer', () => {
+    const tang = createWorldEntity(worldEntityDefinitionById.get('priest')!, {
+      id: 'xy-tang', factionId: 'blue', transform: { x: 0, z: 0 },
+    })
+    const actor = (definitionId: string, id: string, x: number) => createWorldEntity(
+      worldEntityDefinitionById.get(definitionId)!,
+      { id, controller: 'player', factionId: 'blue', transform: { x, z: 0 } },
+    )
+    const bajie = actor('rake-warrior', 'xy-bajie', 8)
+    const horse = actor('white-horse', 'xy-white-horse', -8)
+    let world = joinWorldParty({ ...createEmptyWorldState('pilgrim-escort'), entities: [tang, bajie, horse] }, tang.id, bajie.id)
+    world = joinWorldParty(world, horse.id, bajie.id)
+    const targets = []
+    for (let step = 0; step < 12; step += 1) {
+      const currentX = world.entities[0].transform.x
+      world = { ...world, entities: world.entities.map(entity => entity.id === horse.id
+        ? { ...entity, transform: { ...entity.transform, x: currentX - (8 - currentX) + (step % 2 ? .18 : -.18) } }
+        : entity) }
+      world = stepWorldSimulation(world, [], .05)
+      const command = world.entities[0].activeCommand
+      targets.push(command?.type === 'follow' ? command.target.id : undefined)
+    }
+    expect(targets).toEqual(Array(12).fill(bajie.id))
+    expect(world.entities[0].transform.x).toBeGreaterThan(tang.transform.x)
+    const leaderUnavailable = stepWorldSimulation({
+      ...world, hiddenTargets: [{ kind: 'entity', id: bajie.id }],
+    }, [], .05)
+    expect(leaderUnavailable.entities[0].activeCommand).toMatchObject({ type: 'follow', target: { id: horse.id } })
+    const reducedHealth = world.entities.find(entity => entity.id === horse.id)!.maxHealth / 3
+    world = { ...world, entities: world.entities.map(entity => entity.id === horse.id
+      ? { ...entity, health: reducedHealth }
+      : entity) }
+    world = stepWorldSimulation(world, [], .05)
+    expect(world.entities[0].activeCommand).toMatchObject({ type: 'follow', target: { id: horse.id } })
   })
 
   it('reassesses support after moving into heal range instead of crowding one wounded ally', () => {

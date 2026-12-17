@@ -59,6 +59,23 @@ const createOneClickStoryDriver = (assetId: string) => {
       const synced = syncAreas(before, current)
       current = synced.world
       if (synced.addedEvents > 0) continue
+      // Advancing the clock alone cannot board a crew or move the galley.
+      // Run the same fixed steps as Play until the last sailor is ashore.
+      if (current.voyage?.phase === 'boarding' || current.voyage?.phase === 'sailing' || current.voyage?.walking) {
+        const paused = current.paused
+        const engine = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false, suspendAutomaticControllers: true }
+        const phases = new Set<string>()
+        current = { ...current, paused: false }
+        for (let tick = 0; tick < 350 && (current.voyage?.walking || current.voyage?.phase !== 'docked'); tick++) {
+          phases.add(current.voyage!.walking ?? current.voyage!.phase)
+          current = advanceWorldSimulationSteps(current, started.plan, 1, engine)
+        }
+        expect([...phases]).toEqual(['boarding', 'sailing', 'landing'])
+        expect(current.voyage?.phase).toBe('docked')
+        expect(current.voyage?.walking).toBeUndefined()
+        current = { ...current, paused }
+        continue
+      }
       const dialogueScenario = current.scenarios.find(sc => sc.graphState?.tokens.some(tok => tok.status === 'dialogue'))
       if (dialogueScenario) {
         current = advanceWorldScenarioDialogue(current, dialogueScenario.id, { plan: started.plan })

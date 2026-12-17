@@ -7,7 +7,7 @@
  * with verified catalog brickIds & legal colors, exact Section 3.2 bounding boxes, and zero overlap.
  */
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
-import type { Locale } from '../lib/i18n'
+import type { Locale } from '../types/locale'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import {
@@ -35,6 +35,7 @@ import type {
   WorldScenarioCondition,
   WorldScenarioRuntime,
   WorldState,
+  WorldTeleportAnimation,
 } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
@@ -1585,22 +1586,40 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     entityId,
     clueId,
   })
+  // A march across sealed terrain is a scene cut, not a flight. Only the
+  // final crossing from Camlann has a known, open approach to the jetty.
+  const sceneCut = (): WorldTeleportAnimation => ({
+    path: 'instant', durationSeconds: 1.4, easing: 'linear',
+    departureEffects: ['fade'], travelEffects: [], arrivalEffects: ['fade'],
+  })
+  const lakeMist = (): WorldTeleportAnimation => ({
+    path: 'instant', durationSeconds: 2, easing: 'ease-in-out',
+    departureEffects: ['mist', 'fade'], travelEffects: [], arrivalEffects: ['mist', 'fade', 'spark'],
+  })
+  const shadowEscape = (): WorldTeleportAnimation => ({
+    path: 'instant', durationSeconds: 1.8, easing: 'ease-out',
+    departureEffects: ['spark', 'mist', 'fade'], travelEffects: [], arrivalEffects: ['fade'],
+  })
+  const avalonCrossing: WorldTeleportAnimation = {
+    path: 'arc', durationSeconds: 3.6, easing: 'ease-in-out', arcRadiusStuds: 7, arcAngleDegrees: -20,
+    departureEffects: ['mist'], travelEffects: ['mist'], arrivalEffects: ['mist', 'spark'],
+  }
   const teleportPoint = (
     entityId: string,
     x: number,
     z: number,
-    options: { delaySeconds?: number; includeParty?: boolean; suppressAreaEvents?: boolean } = {},
+    options: { includeParty?: boolean; suppressAreaEvents?: boolean; animation?: WorldTeleportAnimation; focusCamera?: boolean } = {},
   ): WorldScenarioAction => ({
     type: 'teleport',
     entityId,
     target: { kind: 'waypoint', id: `point:${x},0,${z}` },
     ...options,
   })
-  const teleportEntity = (entityId: string, targetId: string, delaySeconds?: number): WorldScenarioAction => ({
+  const summonLady = (): WorldScenarioAction => ({
     type: 'teleport',
-    entityId,
-    target: { kind: 'entity', id: targetId },
-    ...(delaySeconds ? { delaySeconds } : {}),
+    entityId: E.ladyLake,
+    target: { kind: 'entity', id: E.arthur },
+    animation: lakeMist(),
   })
   const haltMordredPlot: WorldScenarioAction = {
     type: 'set-scenario-state',
@@ -1866,8 +1885,8 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.port(m4, 'default'),
       g.acts('ar-m4-show', [
         setFaction(E.galahad, 'blue'),
-        show({ kind: 'entity', id: E.galahad }),
         teleportPoint(E.galahad, 0, -6),
+        show({ kind: 'entity', id: E.galahad }),
       ]),
       g.say('ar-m4-say', [
         [E.merlin, zh ? '看那北侧的危险席位——唯有心无尘垢之人方能安坐。加拉哈德已经到来。' : 'Behold the Siege Perilous—only the spotless knight may sit there unharmed. Galahad has arrived.'],
@@ -1891,7 +1910,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.acts('ar-m5-act', [
         grantClue(E.arthur, 'ar-clue-grail-vision', '圣杯在圆桌上显现，骑士们立誓踏上寻杯之旅。', 'The Grail appeared above the Round Table and the knights swore the quest.', ['圣杯', '立誓']),
         { type: 'leave-party', entityId: E.merlin },
-        teleportPoint(E.merlin, -28, 18),
+        teleportPoint(E.merlin, -28, 18, { animation: { ...sceneCut(), durationSeconds: 1.8, departureEffects: ['spark', 'fade'] } }),
       ]),
       m6,
     )
@@ -1992,7 +2011,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.kay, zh ? '陛下不好了！快马急报，莫德雷德已在卡姆兰举旗称王，王国危在旦夕！' : 'Sire, dire news! Mordred has raised his rebel banner at Camlann!'],
         [E.arthur, zh ? '圣杯在前，王国在后——圆桌众将，随我急赴卡姆兰平叛！' : 'Then the Grail must wait—knights of the Round Table, ride with me to Camlann!'],
       ]),
-      g.act('ar-m10-camlann-tp', teleportPoint(E.arthur, -10, 31, { includeParty: true })),
+      g.act('ar-m10-camlann-tp', teleportPoint(E.arthur, -10, 31, { includeParty: true, animation: sceneCut(), focusCamera: true })),
       m11,
     )
     g.chain(
@@ -2075,7 +2094,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.acts('ar-m11-avalon-act', [
         hide({ kind: 'entity', id: E.rebel1 }),
         hide({ kind: 'entity', id: E.rebel2 }),
-        teleportEntity(E.ladyLake, E.arthur),
+        summonLady(),
         healthRatio(E.arthur, 0.4),
         story(
           zh ? '结局 · 卡姆兰·提前离场' : 'Ending · Camlann · Borne to Avalon',
@@ -2085,7 +2104,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.say('ar-m11-avalon-say', [
         [E.ladyLake, zh ? '尘世之战已尽，陛下随我回湖畔登舟，前往阿瓦隆疗伤吧。' : 'Your mortal battle ends here, Majesty. Come to the shore—the barge to Avalon awaits.'],
       ]),
-      g.act('ar-m11-avalon-tp', teleportPoint(E.arthur, -28, 18, { suppressAreaEvents: true })),
+      g.act('ar-m11-avalon-tp', teleportPoint(E.arthur, -28, 18, { suppressAreaEvents: true, animation: avalonCrossing, focusCamera: true })),
       g.outcome('ar-m11-avalon-end', 'ar-ending-camlann-avalon', {
         title: zh ? '结局 · 卡姆兰·提前离场' : 'Ending · Camlann · Borne to Avalon',
         lock: true,
@@ -2117,7 +2136,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         hide({ kind: 'entity', id: E.rebel1 }),
         hide({ kind: 'entity', id: E.rebel2 }),
         { type: 'set-health', entityId: E.arthur, mode: 'damage', value: 999 },
-        teleportEntity(E.ladyLake, E.arthur),
+        summonLady(),
         story(
           zh ? '结局 · 卡姆兰悲剧' : 'Ending · Tragedy of Camlann',
           zh ? '莫德雷德倒下，但失去剑鞘护体的亚瑟亦身负致命重伤。湖中仙女乘黑舟现身，将永恒之王载向阿瓦隆。' : 'Mordred is slain, yet Arthur suffers a mortal wound without the scabbard and is carried away on the dark barge to Avalon.',
@@ -2302,8 +2321,8 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       ]),
       g.delay('ar-s2-1-d3', 3),
       g.acts('ar-s2-1-out', [
-        teleportPoint(E.greenKnight, -38, -26),
         hide({ kind: 'entity', id: E.greenKnight }),
+        teleportPoint(E.greenKnight, -38, -26),
       ]),
       s22,
     )
@@ -2461,7 +2480,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.port(s41, 'default'),
       g.acts('ar-s4-1-act', [
         { type: 'leave-party', entityId: E.mordred },
-        teleportPoint(E.mordred, 0, -13),
+        teleportPoint(E.mordred, 0, -13, { animation: sceneCut() }),
         { type: 'adjust-relationship', fromId: E.mordred, toId: E.arthur, hostilityDelta: 30, reason: zh ? '独掌卡美洛摄政权' : 'Left alone as regent of Camelot' },
       ]),
       g.say('ar-s4-1-say', [
@@ -2477,7 +2496,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       ]),
       g.acts('ar-s4-2-exile-act', [
         setFaction(E.mordred, 'neutral'),
-        teleportPoint(E.mordred, 38, -26),
+        teleportPoint(E.mordred, 38, -26, { animation: sceneCut() }),
       ]),
       g.outcome('ar-s4-2-exile-end', 'ar-mordred-exiled', { lock: true }),
     )
@@ -2486,7 +2505,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.acts('ar-s4-2-rebel-act', [
         { type: 'set-essential', entityId: E.mordred, essential: false },
         setFaction(E.mordred, 'red'),
-        teleportPoint(E.mordred, -10, 31),
+        teleportPoint(E.mordred, -10, 31, { animation: sceneCut() }),
         show({ kind: 'entity', id: E.rebel1 }),
         show({ kind: 'entity', id: E.rebel2 }),
         story(
@@ -2577,7 +2596,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.morgan, zh ? '这样贵重的剑鞘留在军营岂不可惜？姑且由妹妹替王兄收在东北古堡吧。' : 'Such a precious scabbard is wasted in camp—let your sister keep it safe in my eastern fortress.'],
       ]),
       g.delay('ar-s5-2-delay', 2),
-      g.act('ar-s5-2-tp', teleportPoint(E.morgan, 38, -26)),
+      g.act('ar-s5-2-tp', teleportPoint(E.morgan, 38, -26, { animation: shadowEscape() })),
       s53,
     )
     g.chain(
@@ -2616,7 +2635,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.acts('ar-s5-5-fled-act', [
         setFaction(E.morgan, 'neutral'),
         { type: 'issue-command', entityId: E.morgan, command: { type: 'stop' } },
-        teleportPoint(E.morgan, -28, 18),
+        teleportPoint(E.morgan, -28, 18, { animation: shadowEscape() }),
       ]),
       g.say('ar-s5-5-fled-say', [
         [E.morgan, zh ? '罢了……剑鞘还你，我们终将在湖畔再见。' : 'Enough… take your scabbard. We shall meet again by the lake.'],
@@ -2666,14 +2685,18 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     g.chain(g.start('ar-avalon-start'), s61)
     g.chain(
       g.port(s61, 'rescue'),
-      g.act('ar-s6-1-in', teleportEntity(E.ladyLake, E.arthur)),
+      g.act('ar-s6-1-in', summonLady()),
       g.say('ar-s6-1-say', [
         [E.ladyLake, zh ? '湖水托起了陛下，且随我退回湖岸歇息片刻。' : 'The lake waters lift you, Majesty—return to the shore to recover.'],
       ]),
       g.act('ar-s6-1-heal', healthRatio(E.arthur, 0.6)),
       g.delay('ar-s6-1-delay', 2),
       g.acts('ar-s6-1-tp', [
-        teleportPoint(E.arthur, -28, 18, { includeParty: true, suppressAreaEvents: true }),
+        // Rescue can start anywhere, even indoors. Keep the party together and
+        // leave the Lady’s subsequent reset unanimated so Arthur owns this cue.
+        teleportPoint(E.arthur, -28, 18, {
+          includeParty: true, suppressAreaEvents: true, animation: lakeMist(), focusCamera: true,
+        }),
         teleportPoint(E.ladyLake, -36, 18),
       ]),
       countCheck,

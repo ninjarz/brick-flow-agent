@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bakeBrickLightField, getBrickLightField } from './brickLightField'
+import { buildMoyunChamber, buildMoyunApproach } from '../data/journeyWestMoyunCave'
+import { buildTroySlipway } from '../data/odysseyTroySlipway'
 import type { PlacedBrick } from '../types/bricks'
 
 const floor = { minX: -6, maxX: 7, minY: 0, maxY: .4, minZ: -5, maxZ: 6 }
@@ -61,5 +63,67 @@ describe('cinematic brick light field', () => {
     const f = bakeBrickLightField([island], true)!
     expect(f.data.byteLength).toBeLessThanOrEqual(2 * 1024 * 1024)
     expect(bakeBrickLightField(Array(8).fill(island), true)).toBeUndefined()
+  })
+})
+
+// The same byte is a sun mask only for projected shadows. With real
+// shadow maps it can carry a local amber bounce instead.
+describe('bounded warm glass lighting', () => {
+  const warmth = (f: Field, x: number, y: number, z: number) => {
+    expect(f.warm).toBe(true)
+    return probe(f, x, y, z).sunBlock
+  }
+  it('keeps the lit hearth and quay readable without spilling past the cave wall', () => {
+    const chamber = buildMoyunChamber()
+    const cave = getBrickLightField([...chamber.bricks, ...buildMoyunApproach()], false)!
+    expect(warmth(cave, 19.5, 3, -17.5)).toBeGreaterThan(175)
+    expect(warmth(cave, 19.5, 3, -21.5)).toBe(0)
+    const troy = getBrickLightField(buildTroySlipway().bricks, false)!
+    expect(warmth(troy, -55.5, 3.4, -33.5)).toBeGreaterThan(175)
+  })
+
+  const coals: PlacedBrick = {
+    id: 'coals', brickId: 'cone-1x1-stop', color: 'trans-orange',
+    pose: { xStud: -1, zStud: 0, yStud: .4, rotationQuarterTurns: 0 },
+  }
+  const slab: PlacedBrick = { id: 'slab', brickId: 'plate-8x16', color: 'gray',
+    pose: { xStud: -6, zStud: -4, yStud: 0, rotationQuarterTurns: 0 } }
+  it('responds to small amber lamps, not stained windows or ordinary plastic', () => {
+    const lit = getBrickLightField([slab, coals], false)!
+    const empty = getBrickLightField([slab], false)!
+    expect(lit.warm).toBe(true)
+    expect(empty.warm).toBe(false)
+    expect(lit.data.byteLength).toBe(empty.data.byteLength)
+    const near = warmth(lit, -.5, .6, .5)
+    const mid = warmth(lit, 1.5, .6, .5)
+    expect(near).toBeGreaterThan(mid)
+    expect(mid).toBeGreaterThan(0)
+    expect(warmth(lit, 3.5, .6, .5)).toBe(0)
+    for (const glass of [{ ...coals, brickId: 'brick-1x4' }, { ...coals, color: 'trans-green' as const }]) {
+      expect(getBrickLightField([slab, glass], false)).toEqual(empty)
+    }
+    expect(getBrickLightField([slab, { ...coals, color: 'red' }], false)!.warm).toBe(false)
+    expect(getBrickLightField([slab, coals], true)).toEqual(getBrickLightField([slab], true))
+  })
+
+  it('keeps light on the hearth side of stone and avoids additive white spots', () => {
+    const lamp = { x: -1.5, y: 1, z: .5 }
+    const atWall = bakeBrickLightField([floor, wall], false, false, [lamp])!
+    expect(warmth(atWall, -1.5, 1, .5)).toBe(255)
+    expect(warmth(atWall, -3.5, 1, .5)).toBe(0)
+    expect(warmth(bakeBrickLightField([floor], false, false, [lamp])!, -3.5, 1, .5)).toBeGreaterThan(0)
+    expect(bakeBrickLightField([wall, floor], false, false, [lamp, lamp])).toEqual(atWall)
+  })
+
+  it('only bakes local warmth on oversized worlds and bounds work on lamp-heavy imports', () => {
+    const far = { minX: 174, maxX: 175, minY: 35, maxY: 36, minZ: 109, maxZ: 110 }
+    const lamp = { x: .5, y: 1.8, z: .5 }
+    const tall = bakeBrickLightField([floor, far], false, false, [lamp])!
+    expect(tall.dy).toBe(.4)
+    expect(tall.data.byteLength).toBeLessThan(10_000)
+    expect(probe(tall, .5, .2, .5).contact).toBe(0)
+    expect(warmth(tall, .5, 1.8, .5)).toBeGreaterThan(0)
+    expect(bakeBrickLightField([floor, far], true)).toBeUndefined()
+    expect(bakeBrickLightField([floor], false, false, Array(2000).fill(lamp))!.warm).toBe(false)
   })
 })

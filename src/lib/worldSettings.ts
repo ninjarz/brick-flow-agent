@@ -52,6 +52,7 @@ type WorldSettingsContext = {
 const nameplateDefaultByScenario = new Map<string, boolean>([
   ['scenario-border-tavern', true],
   ['scenario-journey-west-flaming-mountain', true],
+  ['scenario-journey-west-long-road', true],
   ['scenario-odyssey-nostos', true],
   ['scenario-arthur-holy-grail', true],
   ['scenario-harry-potter-philosophers-stone', true],

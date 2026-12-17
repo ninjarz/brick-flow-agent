@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { TeleportAnimationEditor } from './TeleportAnimationEditor'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { getVoxelInteractionKind } from '../lib/voxelBlockState'
 import { isAreaTrigger, scenarioTriggerLabel, scenarioTriggerTypes, withTriggerDefaults } from '../lib/worldScenarioAuthoringOptions'
@@ -25,6 +26,7 @@ import type {
  */
 
 export type ScenarioAuthoringContext = {
+  passengerIds?: string[]
   entities: WorldEntity[]
   structures: BrickStructure[]
   bricks: PlacedBrick[]
@@ -105,7 +107,7 @@ const actionLabel = (type: WorldScenarioAction['type'], zh: boolean) => {
     'add-story': ['剧情段落', 'Passage'],
     'set-visibility': ['显示/隐藏', 'Visibility'],
     'world-object': ['世界物件', 'World object'],
-    teleport: ['瞬移', 'Teleport'],
+    teleport: ['位移', 'Relocate'],
     'adjust-relationship': ['改关系', 'Relationship'],
     'set-outcome': ['锁定结局', 'Outcome'],
     'set-definition': ['变身', 'Transform'],
@@ -114,6 +116,7 @@ const actionLabel = (type: WorldScenarioAction['type'], zh: boolean) => {
     'set-controller': ['切换主控', 'Controller'],
     'set-scenario-state': ['启停剧情线', 'Storyline state'],
     'set-essential': ['开关保护', 'Protection'],
+    'start-voyage': ['船队航程', 'Voyage'],
   }
   return labels[type][zh ? 0 : 1]
 }
@@ -172,11 +175,13 @@ const ScenarioActionFields = ({ action, onChange, context }: {
     case 'set-visibility':
       return <>
         <select value={action.target.kind} onChange={(event) => {
-          const kind = event.target.value as 'entity' | 'structure'
-          onChange({ ...action, target: { kind, id: kind === 'entity' ? firstEntityId : structures[0]?.id ?? '' } })
-        }}><option value="entity">{zh ? '单位' : 'Entity'}</option><option value="structure">{zh ? '建筑' : 'Structure'}</option></select>
+          const kind = event.target.value as 'entity' | 'structure' | 'brick'
+          onChange({ ...action, target: { kind, id: kind === 'entity' ? firstEntityId : kind === 'brick' ? bricks[0]?.id ?? '' : structures[0]?.id ?? '' } })
+        }}><option value="entity">{zh ? '单位' : 'Entity'}</option><option value="structure">{zh ? '建筑' : 'Structure'}</option>{action.target.kind === 'brick' && <option value="brick">{zh ? '零件' : 'Part'}</option>}</select>
         <select value={action.target.id} onChange={(event) => onChange({ ...action, target: { ...action.target, id: event.target.value } })}>
-          {(action.target.kind === 'entity' ? entities : structures).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          {action.target.kind === 'brick'
+            ? <option value={action.target.id}>{bricks.find(b => b.id === action.target.id)?.brickId ?? action.target.id}</option>
+            : (action.target.kind === 'entity' ? entities : structures).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
         <select value={action.visible ? 'show' : 'hide'} onChange={(event) => onChange({ ...action, visible: event.target.value === 'show' })}><option value="show">{zh ? '显示登场' : 'Reveal'}</option><option value="hide">{zh ? '隐藏退场' : 'Hide'}</option></select>
       </>
@@ -198,8 +203,8 @@ const ScenarioActionFields = ({ action, onChange, context }: {
         onChange({ ...action, target: { kind: 'waypoint', id: `point:${next.x},${next.y},${next.z}` } })
       }
       return <>
-        <EntitySelect value={action.entityId} entities={entities} onChange={(entityId) => onChange({ ...action, entityId })} />
-        <select value={targetValue} aria-label={zh ? '瞬移目标' : 'Teleport target'} onChange={(event) => {
+        <EntitySelect value={action.entityId} label={zh ? '位移角色' : 'Character to relocate'} entities={entities} onChange={(entityId) => onChange({ ...action, entityId })} />
+        <select value={targetValue} aria-label={zh ? '位移目标' : 'Relocation target'} onChange={(event) => {
           const value = event.target.value
           if (value === 'point') { setPoint({}); return }
           const [kind, ...rest] = value.split(':')
@@ -215,6 +220,10 @@ const ScenarioActionFields = ({ action, onChange, context }: {
         </>}
         <label><input type="checkbox" checked={action.includeParty ?? false} onChange={(event) => onChange({ ...action, includeParty: event.target.checked || undefined })} />{zh ? '带上队伍' : 'With party'}</label>
         <label title={zh ? '落点所在区域不产生进入区域事件（S1）' : 'Do not raise area-enter for the landing area (S1)'}><input type="checkbox" checked={action.suppressAreaEvents ?? false} onChange={(event) => onChange({ ...action, suppressAreaEvents: event.target.checked || undefined })} />{zh ? '不触发区域' : 'No area events'}</label>
+        <label className="teleport-focus-camera">
+          <input type="checkbox" checked={action.focusCamera ?? false} onChange={event => onChange({ ...action, focusCamera: event.target.checked || undefined })} />
+          {zh ? '镜头聚焦角色（可跟拍飞行，不接管手动第一人称）' : 'Focus camera on actor (can follow flight; manual first person stays in control)'}
+        </label>
       </>
     }
     case 'adjust-relationship':
@@ -290,6 +299,15 @@ const ScenarioActionFields = ({ action, onChange, context }: {
         </select>
         <input value={action.reason ?? ''} placeholder={zh ? '原因（可选）' : 'Reason (optional)'} onChange={(event) => onChange({ ...action, reason: event.target.value || undefined })} />
       </>
+    case 'start-voyage':
+      return <>
+        <EntitySelect value={action.entityId} entities={entities.filter(e => context.passengerIds?.includes(e.id))}
+          label={zh ? '随船角色' : 'Passenger'} onChange={(entityId) => onChange({ ...action, entityId })} />
+        <select value={action.landing ? 'land' : 'board'} onChange={event => onChange({ ...action, landing: event.target.value === 'land' || undefined })}>
+          <option value="board">{zh ? '全员登船后启航' : 'Sail once all aboard'}</option>
+          <option value="land">{zh ? '靠岸后下船' : 'Disembark on arrival'}</option>
+        </select>
+      </>
     case 'set-essential':
       return <>
         <EntitySelect value={action.entityId} entities={entities} onChange={(entityId) => onChange({ ...action, entityId })} />
@@ -324,6 +342,7 @@ const newActionFor = (type: WorldScenarioAction['type'], context: ScenarioAuthor
     case 'set-controller': return { type, entityId, controller: 'player' }
     case 'set-scenario-state': return { type, scenarioId: '', state: 'halted' }
     case 'set-essential': return { type, entityId, essential: false }
+    case 'start-voyage': return { type, entityId: context.passengerIds?.[0] ?? entityId }
   }
 }
 
@@ -429,6 +448,9 @@ const ExtensionConditionFields = ({ condition, onChange, context, currentScenari
         <input type="number" min="0" max="40" value={condition.value} onChange={(event) => onChange({ ...condition, value: Math.floor(num(event.target.value, 0, 40)) })} />
         <label><input type="checkbox" checked={condition.includeHidden ?? false} onChange={(event) => onChange({ ...condition, includeHidden: event.target.checked || undefined })} />{zh ? '含隐藏角色' : 'Include hidden'}</label>
       </>
+    case 'voyage-docked':
+      return <EntitySelect value={condition.entityId} entities={entities.filter(e => context.passengerIds?.includes(e.id))}
+        label={zh ? '随船角色' : 'Passenger'} onChange={(entityId) => onChange({ ...condition, entityId })} />
     case 'entity-downed':
       return <>
         <EntitySelect value={condition.entityId} entities={entities} onChange={(entityId) => onChange({ ...condition, entityId })} />
@@ -621,6 +643,7 @@ const makeCondition = (
   if (type === 'definition') return { type, entityId: firstEntityId, definitionId: '' }
   if (type === 'stage-elapsed') return { type, comparison: 'gte', seconds: 30 }
   if (type === 'alive-count') return { type, entityIds: firstEntityId ? [firstEntityId] : [], comparison: 'lte', value: 0 }
+  if (type === 'voyage-docked') return { type, entityId: firstEntityId }
   if (type === 'entity-downed') return { type, entityId: firstEntityId, downed: true }
   return { type, entityId: firstEntityId, alive: true }
 }
@@ -667,7 +690,7 @@ export const ScenarioConditionEditor = ({
       </div>
       {conditions.map((condition, index) => (
         <div className="scenario-condition-row" key={`${condition.type}-${index}`}>
-          <select value={condition.type} onChange={(event) => patchCondition(index, makeCondition(event.target.value as WorldScenarioCondition['type'], firstEntityId, secondEntityId, firstStructureId))}>
+          <select value={condition.type} onChange={(event) => patchCondition(index, makeCondition(event.target.value as WorldScenarioCondition['type'], event.target.value === 'voyage-docked' ? context.passengerIds?.[0] ?? firstEntityId : firstEntityId, secondEntityId, firstStructureId))}>
             <option value="affinity">{zh ? '角色好感' : 'Affinity'}</option>
             <option value="health-ratio">{zh ? '生命比例' : 'Health ratio'}</option>
             <option value="faction">{zh ? '所属阵营' : 'Faction'}</option>
@@ -676,6 +699,8 @@ export const ScenarioConditionEditor = ({
             <option value="entity-alive">{zh ? '存活状态' : 'Alive state'}</option>
             <option value="visibility">{zh ? '显隐状态' : 'Visibility'}</option>
             <option value="scenario-outcome">{zh ? '流程结果' : 'Flow outcome'}</option>
+            {(Boolean(context.passengerIds?.length) || condition.type === 'voyage-docked') &&
+              <option value="voyage-docked">{zh ? '船只已靠岸' : 'Ship docked'}</option>}
             <ExtensionConditionOptions zh={zh} />
           </select>
           <ExtensionConditionFields condition={condition} context={context} currentScenarioId={currentScenarioId} onChange={(next) => patchCondition(index, next)} />
@@ -851,6 +876,7 @@ export const ScenarioSingleActionEditor = ({ action, onChange, context }: {
 }) => {
   const { zh } = context
   const types = [...baseActionTypes, ...extensionActionTypes]
+  if (context.passengerIds?.length || action.type === 'start-voyage') types.push('start-voyage')
   return <>
     <label>{zh ? '行为' : 'Action'}
       <select value={action.type} onChange={(event) => {
@@ -867,6 +893,13 @@ export const ScenarioSingleActionEditor = ({ action, onChange, context }: {
     <div className="scenario-action-row scenario-single-action">
       <ScenarioActionFields action={action} context={context} onChange={(next) => onChange(next)} />
     </div>
+    {action.type === 'teleport' && (
+      <TeleportAnimationEditor value={action.animation} includeParty={action.includeParty} zh={zh} onChange={animation => {
+        const next = { ...action, animation }
+        if (!animation) delete next.animation
+        onChange(next)
+      }} />
+    )}
     <label>{zh ? '先等几秒再执行' : 'Wait before running'}
       <input type="number" min="0" max="120" step="0.5" value={action.delaySeconds ?? 0} onChange={(event) => onChange({ ...action, delaySeconds: num(event.target.value, 0, 120) || undefined })} />
     </label>

@@ -3,30 +3,62 @@ import type { WorldEntityCommand } from '../types/world'
 import { getBrickBounds } from './planUtils'
 import type { BattleFocusShot } from './worldBattleFocus'
 
+const journeyTour = [
+  'struct-ancient-temple', 'struct-xy-lotus-court', 'struct-xy-sutra-hall',
+  'struct-baihu-ridge', 'struct-bowl-cave', 'struct-xy-moonwell', 'struct-huaguo-mountain',
+  'struct-banana-cave', 'struct-moyun-cave', 'struct-xumi-mountain', 'struct-flaming-mountain-north',
+] as const
+
 /** Canonical IDs; a linked scene remaps them when installed in the workspace. */
 const featured = new Map<string, readonly string[]>([
-  ['scenario-journey-west-flaming-mountain', [
-    'struct-ancient-temple', 'struct-xy-lotus-court', 'struct-xy-sutra-hall',
-    'struct-baihu-ridge', 'struct-bowl-cave', 'struct-xy-moonwell', 'struct-banana-cave', 'struct-moyun-cave', 'struct-flaming-mountain-north',
+  ['scenario-border-tavern', ['scenario-border-tavern-structure', 'scenario-border-tavern-ledger-gallery', 'scenario-border-tavern-courtyard']],
+  ['scenario-harry-potter-philosophers-stone', ['struct-great-hall', 'struct-hagrid-hut', 'struct-quidditch-pitch']],
+  ['scenario-journey-west-flaming-mountain', journeyTour],
+  ['scenario-journey-west-long-road', [
+    'struct-xy-atlas-market-bell', 'struct-xy-atlas-market-hostel', 'struct-xy-atlas-canal-bridge', 'struct-xy-atlas-script-library', 'struct-xy-courier-guesthouse', 'struct-xy-atlas-wetland-marker', ...journeyTour,
+    'struct-xy-temple-hall', 'struct-xy-temple-gallery', 'struct-xy-temple-tea', 'struct-xy-jade-vault',
+    'struct-xy-meru-ascent', 'struct-xy-atlas-lantern-bridge', 'struct-xy-reed-north-bridge',
+    'struct-xy-refuge-tea', 'struct-xy-refuge-source', 'struct-xy-stone-river', 'struct-xy-pass-beacon', 'struct-xy-atlas-sunset-stars',
+    'struct-xy-cloud-gatehouse', 'struct-xy-atlas-terminus-rain', 'struct-xy-atlas-terminus-overlook',
   ]],
   ['scenario-odyssey-nostos', [
     'struct-troy-shore', 'struct-cyclops-island', 'struct-aeolia', 'struct-aeaea',
-    'struct-ithaca-agora', 'struct-ithaca-court', 'struct-ithaca-palace', 'struct-ithaca-stoa', 'struct-ithaca-port',
+    'struct-ithaca-shore', 'struct-ithaca-agora', 'struct-ithaca-court', 'struct-ithaca-palace', 'struct-ithaca-stoa', 'struct-ithaca-port',
   ]],
 ])
 
 // Stand on the approach side, not behind the stage set. Angles follow the
 // renderer's orbit convention: 0 is south, -90 west, +90 east.
 const approachAzimuth = new Map<string, number>([
+  ['scenario-border-tavern-structure', 23],
+  ['scenario-border-tavern-ledger-gallery', -142],
+  ['scenario-border-tavern-courtyard', 37],
+  ['struct-hagrid-hut', 47],
+  ['struct-xy-atlas-canal-bridge', 42],
+  ['struct-xy-atlas-script-library', 18],
+  ['struct-xy-stone-river', 35],
+  ['struct-xy-atlas-lantern-bridge', 28],
+  ['struct-xy-reed-north-bridge', 40],
+  ['struct-xy-cloud-gatehouse', 46],
+  ['struct-xy-atlas-terminus-rain', 36],
+  ['struct-xy-atlas-terminus-overlook', 62],
   ['struct-troy-shore', 35],
   ['struct-cyclops-island', -66],
   ['struct-aeolia', -31],
   ['struct-aeaea', -56],
   ['struct-ancient-temple', 52],
+  ['struct-xy-temple-hall', 20],
+  ['struct-xy-temple-gallery', 24],
+  ['struct-xy-temple-tea', -30],
   ['struct-baihu-ridge', -43],
   ['struct-bowl-cave', 166],
   ['struct-xy-moonwell', 167],
+  ['struct-huaguo-mountain', 24],
   ['struct-moyun-cave', 16],
+  ['struct-xy-jade-vault', -38],
+  ['struct-xumi-mountain', 24],
+  ['struct-xy-meru-ascent', 36],
+  ['struct-ithaca-shore', 38],
   ['struct-flaming-mountain-north', 67],
   ['struct-ithaca-palace', -27],
   ['struct-ithaca-agora', -32],
@@ -55,7 +87,7 @@ export function getSceneLandmarks(
   })
 }
 
-const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>, landmarkId?: string): BattleFocusShot | undefined => {
+const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>, ids?: ReadonlySet<string>, landmarkId?: string, wideOverview = false): BattleFocusShot | undefined => {
   let x0 = Infinity, y0 = Infinity, z0 = Infinity
   let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
   for (const brick of bricks) {
@@ -67,6 +99,23 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
     z0 = Math.min(z0, b.minZ); z1 = Math.max(z1, b.maxZ)
   }
   if (!Number.isFinite(x0 + x1 + y0 + y1 + z0 + z1)) return undefined
+  if (wideOverview) {
+    const x = (x1 - x0) / 2, y = (y1 - y0) / 2, z = (z1 - z0) / 2
+    return {
+      x: x0 + x, y: y0 + y, z: z0 + z, radius: Math.max(4, Math.hypot(x, y, z)),
+      // View across the short axis so the long road remains readable. For
+      // Long Road, west (the finale) is left and east (the start) is right.
+      azimuthDegrees: x >= z ? 0 : 90, elevationDegrees: 58,
+      overviewHalfExtents: { x, y, z },
+    }
+  }
+  // A low angle keeps the gate, eaves and altar visible below the high ridge.
+  if (landmarkId === 'struct-xy-temple-hall') return {
+    x: (x0 + x1) / 2 - 2, y: y0 + 12, z: (z0 + z1) / 2, radius: 24, elevationDegrees: 23,
+  }
+  if (landmarkId === 'struct-xy-temple-tea' || landmarkId === 'struct-xy-temple-gallery') return {
+    x: (x0 + x1) / 2, y: y0 + 6, z: (z0 + z1) / 2, radius: 18, elevationDegrees: 27,
+  }
   // The pass lies just beyond the north ridge's southern edge. Deriving the
   // shot from this always-visible ridge works before and after the fire falls,
   // even when scene import moves the canonical geometry to new coordinates.
@@ -99,8 +148,9 @@ export function frameSceneLandmark(
   id: string,
   hiddenBricks: ReadonlySet<string>,
   canonicalId = id,
+  wideOverview = false,
 ): BattleFocusShot | undefined {
-  if (id === 'overview') return frame(plan.bricks, hiddenBricks)
+  if (id === 'overview') return frame(plan.bricks, hiddenBricks, undefined, undefined, wideOverview)
   const structure = plan.structures?.find(item => item.id === id)
   return structure ? frame(plan.bricks, hiddenBricks, new Set(structure.brickIds), canonicalId) : undefined
 }

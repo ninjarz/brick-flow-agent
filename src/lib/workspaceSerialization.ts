@@ -9,6 +9,20 @@ export type WorkspaceStorageValue = {
   world: WorldState
 }
 
+/** Keep authored animations, never already-fired effects or camera requests. */
+export function withoutPresentationCues(world: WorldState): WorldState {
+  if (!world.teleportCue && !world.cameraFocusRequest) return world
+  const copy = { ...world }
+  delete copy.teleportCue
+  delete copy.cameraFocusRequest
+  return copy
+}
+
+export function snapshotForStorage<T extends { world: WorldState }>(snapshot: T): T {
+  const world = withoutPresentationCues(snapshot.world)
+  return world === snapshot.world ? snapshot : { ...snapshot, world }
+}
+
 export const createWorkspaceSerializer = (
   stringify: (value: unknown) => string = JSON.stringify,
 ) => {
@@ -23,8 +37,7 @@ export const createWorkspaceSerializer = (
     const promptJson = stringify(prompt)
     const prefix = `{"schemaVersion":2,"savedAt":${savedAt},"prompt":${promptJson},"plan":`
     const middle = ',"world":'
-    const storedWorld = world.teleportCue ? { ...world } : world
-    if (storedWorld !== world) delete storedWorld.teleportCue
+    const storedWorld = withoutPresentationCues(world)
     const value: WorkspaceStorageValue = { schemaVersion: 2, savedAt, prompt, plan, world: storedWorld }
     const available = inlineLimit - prefix.length - cachedPlanJson.length - middle.length - 1
     if (available < 2) return { value, serialized: undefined }

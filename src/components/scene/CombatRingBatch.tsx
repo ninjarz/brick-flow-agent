@@ -4,6 +4,8 @@ import {
   Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Euler, IcosahedronGeometry,
   InstancedBufferAttribute, InstancedMesh, Object3D, RingGeometry, ShaderMaterial, type BufferGeometry, type Group,
 } from 'three'
+import { meleeStyles } from '../../lib/worldMeleePresentation'
+import { createMeleeRibbon, sampleMeleeRibbon } from './meleeTrail'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 
 const VERTEX_SHADER = /* glsl */ `
@@ -44,6 +46,7 @@ const makeLayer = (geometry: BufferGeometry): RingLayer => ({
 const ensureCapacity = (root: Group, layer: RingLayer, count: number, name: string) => {
   if (count > 0 && (!layer.mesh || layer.mesh.instanceMatrix.count < count)) {
     layer.mesh?.removeFromParent()
+    layer.mesh?.geometry.dispose()
     layer.mesh?.dispose()
     const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, count)))
     const geometry = layer.geometry.clone()
@@ -107,6 +110,7 @@ const createResources = () => ({
   ring: makeLayer(new RingGeometry(0.72, 1.0, 24)),
   // Crescent arc (shared by knight cleave outer & inner arcs)
   crescent: makeLayer(new RingGeometry(0.55, 1.0, 20, 1, -Math.PI * 0.42, Math.PI * 0.84)),
+  ribbon: makeLayer(createMeleeRibbon()),
   // Vertical cylinder beam (revive light pillar)
   beam: makeLayer(new CylinderGeometry(1.05, 1.45, 5.8, 16, 1, true)),
   // Blast flash core
@@ -119,7 +123,7 @@ const emptyEffects: readonly SkillVfxEvent[] = []
 
 /**
  * Batches all combat rings, cleave arcs, revive beams, and blast flashes into
- * 4 InstancedMesh layers driven via ref in useFrame (0 React re-renders per frame).
+ * shared InstancedMesh layers driven via ref in useFrame (0 React re-renders per frame).
  */
 export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
   effects?: readonly SkillVfxEvent[]
@@ -131,9 +135,10 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
 
   useLayoutEffect(() => {
     const cache = createResources()
+    cache.ribbon.material.forceSinglePass = true
     resources.current = cache
     return () => {
-      for (const layer of [cache.ring, cache.crescent, cache.beam, cache.flash]) {
+      for (const layer of [cache.ring, cache.crescent, cache.ribbon, cache.beam, cache.flash]) {
         if (layer.mesh) {
           layer.mesh.removeFromParent()
           layer.mesh.geometry.dispose()
@@ -155,12 +160,16 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
 
     let ringCount = 0
     let crescentCount = 0
+    let ribbonCount = 0
     let beamCount = 0
     let flashCount = 0
 
     for (const fx of list) {
       if (fx.age < 0) continue
-      if (fx.kind === 'cleave' && fx.age < 0.34) crescentCount += 2
+      if (fx.melee) {
+        const style = meleeStyles[fx.melee.style]
+        if (fx.age < style.trailSeconds) ribbonCount += style.ribbons
+      } else if (fx.kind === 'cleave' && fx.age < 0.34) crescentCount += 2
       else if (fx.kind === 'necro-slash' && fx.age < 0.38) { crescentCount += 2; ringCount += 1 }
       else if (fx.kind === 'pike-thrust' && fx.age < 0.3) { beamCount += 1; ringCount += 1 }
       else if (fx.kind === 'quake-slam' && fx.age < 0.62) {
@@ -183,21 +192,32 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
 
     const ringMesh = ensureCapacity(group, cache.ring, ringCount, 'combat-ring-instances')
     const crescentMesh = ensureCapacity(group, cache.crescent, crescentCount, 'combat-cleave-instances')
+    const ribbonMesh = ensureCapacity(group, cache.ribbon, ribbonCount, 'combat-melee-ribbons')
     const beamMesh = ensureCapacity(group, cache.beam, beamCount, 'combat-beam-instances')
     const flashMesh = ensureCapacity(group, cache.flash, flashCount, 'combat-flash-instances')
 
     const ringOp = ringMesh?.geometry.getAttribute('instanceOpacity')
     const crescentOp = crescentMesh?.geometry.getAttribute('instanceOpacity')
+    const ribbonOp = ribbonMesh?.geometry.getAttribute('instanceOpacity')
     const beamOp = beamMesh?.geometry.getAttribute('instanceOpacity')
     const flashOp = flashMesh?.geometry.getAttribute('instanceOpacity')
 
-    let ri = 0; let ci = 0; let bi = 0; let fi = 0
+    let ti = 0; let ri = 0; let ci = 0; let bi = 0; let fi = 0
     const { transform, euler } = cache
 
     for (const fx of list) {
       if (fx.age < 0) continue
 
-      if (fx.kind === 'cleave' && fx.age < 0.34 && crescentMesh && crescentOp) {
+      if (fx.melee) {
+        const style = meleeStyles[fx.melee.style]
+        if (!ribbonMesh || !ribbonOp || fx.age >= style.trailSeconds) continue
+        for (let lane = 0; lane < style.ribbons; lane++) {
+          const alpha = sampleMeleeRibbon(fx, fx.melee, lane, transform, euler)
+          ribbonMesh.setMatrixAt(ti, transform.matrix)
+          ribbonMesh.setColorAt(ti, ringTint(lane === 1 ? fx.accentColor : fx.color, COLORS.cleaveInner))
+          ribbonOp.setX(ti++, alpha)
+        }
+      } else if (fx.kind === 'cleave' && fx.age < 0.34 && crescentMesh && crescentOp) {
         const t = fx.age / 0.34
         const sweepOffset = -0.95 + t * 1.9
         const alpha = Math.pow(1 - t, 1.3)
@@ -409,6 +429,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
 
     commitLayer(ringMesh, ri)
     commitLayer(crescentMesh, ci)
+    commitLayer(ribbonMesh, ti)
     commitLayer(beamMesh, bi)
     commitLayer(flashMesh, fi)
   }, [])

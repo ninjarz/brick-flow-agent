@@ -17,20 +17,26 @@ const easeFall = (value: number) => {
 export const getWorldKnockdownPose = (entity: WorldEntity, timeSeconds: number) => {
   const reaction = entity.combat.knockdown
   const defeated = entity.health <= 0
+  // Story essentials are downed at 1 HP. Hold their pose until recovery
+  // rather than presenting an idle, standing actor for the entire timeout.
+  const until = entity.combat.downedUntilSeconds ?? 0
+  const downed = !defeated && until > timeSeconds
+  const held = defeated || downed
+  const heldAmount = downed ? easeFall((until - timeSeconds) / knockdownRiseSeconds) : 1
   if (reaction) {
     const { startedAtSeconds, landedAtSeconds, directionX, directionZ } = reaction
     const recoveredAt = landedAtSeconds === undefined ? Infinity
       : getWorldKnockdownRecoveryAt(startedAtSeconds, landedAtSeconds)
-    if ((defeated ? entity.combat.lastDamagedAtSeconds ?? 0 : timeSeconds) < recoveredAt) {
+    if ((held ? entity.combat.lastDamagedAtSeconds ?? 0 : timeSeconds) < recoveredAt) {
       const fall = easeFall((timeSeconds - startedAtSeconds) / knockdownFallSeconds)
-      const rise = defeated ? 0 : easeFall((timeSeconds - (recoveredAt - knockdownRiseSeconds)) / knockdownRiseSeconds)
-      return { amount: fall * (1 - rise), directionX, directionZ }
+      const rise = held ? 0 : easeFall((timeSeconds - (recoveredAt - knockdownRiseSeconds)) / knockdownRiseSeconds)
+      return { amount: fall * (1 - rise) * heldAmount, directionX, directionZ }
     }
   }
-  if (!defeated) return undefined
+  if (!held) return undefined
   const hitAt = entity.combat.lastDamagedAtSeconds
   return {
-    amount: hitAt === undefined ? 1 : easeFall((timeSeconds - hitAt) / knockdownFallSeconds),
+    amount: heldAmount * (hitAt === undefined ? 1 : easeFall((timeSeconds - hitAt) / knockdownFallSeconds)),
     directionX: -Math.sin(entity.transform.rotationRadians),
     directionZ: -Math.cos(entity.transform.rotationRadians),
   }
@@ -74,4 +80,23 @@ export const getWorldCombatPresentationPhase = (
     ? definition?.support?.reviveWindupSeconds ?? 0
     : definition?.combat.windupSeconds ?? 0
   return entity.combat.cooldownRemainingSeconds <= windup + 0.001 ? 'windup' : 'recover'
+}
+
+export type WorldImpactPlayback = Map<string, { worldTime: number; age: number }>
+
+/** Presentation starts at the first frame that actually contains the result,
+ * even if the visual clock coasted ahead between simulation snapshots. */
+export function getWorldImpactAge(
+  playback: WorldImpactPlayback, id: string, hitTime: number, elapsed: number, delta: number,
+) {
+  if (elapsed < hitTime) return -1
+  const shown = playback.get(id)
+  if (shown) {
+    shown.age += delta
+    return shown.age
+  }
+  // A worker may return up to three 100ms steps. Ignore older history on load.
+  if (elapsed - hitTime > .25) return -1
+  playback.set(id, { worldTime: hitTime, age: 0 })
+  return 0
 }

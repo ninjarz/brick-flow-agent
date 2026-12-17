@@ -9,7 +9,7 @@
  * - Strict sequential gating: Forbidden Gate -> Trapdoor Seal -> Flame Barrier -> Mirror Chamber
  */
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
-import type { Locale } from '../lib/i18n'
+import type { Locale } from '../types/locale'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
 import { createWorldObstacleIndex } from '../lib/worldObstacleIndex'
 import {
@@ -35,9 +35,11 @@ import type {
   WorldScenarioArea,
   WorldScenarioRuntime,
   WorldState,
+  WorldTeleportAnimation,
 } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
+import { openQuidditchSouthExit } from './hogwartsQuidditchExit'
 
 const BRICK_H = 1.2
 const PLATE_H = 0.4
@@ -118,8 +120,8 @@ export const HP_STRUCTURE_SPECS: readonly HarryPotterStructureSpec[] = [
     id: 'struct-hagrid-hut',
     nameZh: '海格小屋与禁林边缘',
     nameEn: 'Hagrid’s Hut & Forbidden Forest Edge',
-    descriptionZh: '坡顶石木小屋配橙色南瓜田，西侧接深沙色巨岩与茂密禁林树冠，留出禁林空地。',
-    descriptionEn: 'Pitched-roof stone cottage beside a pumpkin patch, bordered west by dark crags and the Forbidden Forest clearing.',
+    descriptionZh: '石木小屋紧挨篱笆南瓜畦，穿过西侧石板顶的收获棚，便是禁林空地。',
+    descriptionEn: 'A stone cottage and fenced pumpkin patch. Follow the slate-roofed harvest walk west to the forest clearing.',
     bounds: { minX: -38, maxX: -18, minZ: 16, maxZ: 32 },
   },
   {
@@ -758,7 +760,36 @@ const buildQuidditchPitch = () => {
     addGoalHoop(13, 14, z, layers)
   }
 
-  return [...s.bricks, ...galleries.bricks]
+  return openQuidditchSouthExit([...s.bricks, ...galleries.bricks])
+}
+
+// An open-sided produce shed. The four-stud north arch and west opening
+// make the roofed court a route through to the clearing, not a second house.
+const buildHarvestWalk = (archY: number) => {
+  const walk = createBrickSink('harvest')
+  for (const [x, z] of [[-30, 26], [-25, 26], [-30, 31], [-25, 31]]) {
+    for (let layer = 0; layer < 6; layer++) {
+      walk.place('brick-1x1', layer < 2 ? 'gray' : 'brown', x, PLATE_H + layer * BRICK_H, z)
+    }
+  }
+  walk.place('hogwarts-ldraw-92950', 'lego-70', -30, archY, 26)
+  walk.wallX1(-30, -24, 31, archY, 1, 'brown')
+  // Back counter: harvested squash and a pair of jars, clear of the through path.
+  walk.place('brick-1x4', 'brown', -29, PLATE_H, 31)
+  walk.place('plate-1x4', 'tan', -29, 1.6, 31)
+  walk.place('brick-round-1x1', 'orange', -29, 2, 31)
+  walk.place('round-1x1-plate', 'green', -29, 3.2, 31)
+  for (const x of [-27, -26]) {
+    walk.place('brick-round-1x1', 'trans-orange', x, 2, 31)
+    walk.place('round-1x1-plate', 'black', x, 3.2, 31)
+  }
+  // Leave the southern path open between the patch and the door.
+  for (const x of [-33, -28]) {
+    walk.place('brick-1x4', 'brown', x, PLATE_H, 20, 1)
+    walk.place('plate-1x4', 'tan', x, 1.6, 20, 1)
+    for (const z of [20, 23]) walk.place('brick-1x1', 'brown', x, 2, z)
+  }
+  return walk.bricks
 }
 
 /** ⑤ 海格小屋与禁林边缘: X[-38,-18] Z[+16,+32] (20x16). Stone-timber cottage, pumpkin patch, crags & forest clearing. */
@@ -811,7 +842,23 @@ const buildHagridHut = () => {
   const roofY = archY + BRICK_H
   s.place('plate-4x6', 'brown', -24, roofY, 26)
   s.place('plate-2x6', 'brown', -24, roofY, 30)
-  for (const x of [-24, -22, -20]) roof.place('plate-2x6', 'black', x, 9.2, 26, 1)
+  // Lap the cottage and the new shed with common eaves. The two roofs
+  // lift as one connected shell without hiding the garden or its posts.
+  roof.place('plate-4x6', 'brown', -30, roofY, 26)
+  roof.place('plate-2x6', 'brown', -30, roofY, 30)
+  for (const z of [26, 28, 30]) {
+    roof.place('plate-2x8', 'black', -26, 9.2, z)
+    roof.place('plate-2x4', 'black', -30, 9.2, z)
+  }
+  for (const [z, turn] of [[26, 0], [30, 2]]) {
+    roof.place('slope-2x4', 'lego-72', -30, 9.6, z, turn)
+    roof.place('slope-2x2', 'black', -26, 9.6, z, turn)
+  }
+  roof.place('brick-2x4', 'brown', -30, 9.6, 28)
+  roof.place('brick-2x2', 'brown', -26, 9.6, 28)
+  roof.place('plate-2x6', 'lego-72', -30, 10.8, 28)
+  roof.place('tile-1x6', 'tan', -30, 11.2, 28)
+  roof.place('tile-1x6', 'tan', -30, 11.2, 29)
   for (const z of [26, 28, 30]) {
     s.place('slope-2x2', 'brown', -24, 9.6, z, 3)
     s.place('slope-2x2', 'brown', -20, 9.6, z, 1)
@@ -830,7 +877,7 @@ const buildHagridHut = () => {
   const roofBrickIds = [...s.bricks.slice(roofStart), ...roof.bricks].map(b => b.id)
 
   // Orange pumpkin patch (clear of Norbert (-33,26) and Forest Shadow (-36,30))
-  for (const [px, pz] of [[-29, 26], [-28, 29], [-30, 30]] as const) {
+  for (const [px, pz] of [[-32, 20], [-30, 20], [-30, 22]] as const) {
     s.place('brick-2x2', 'orange', px, PLATE_H, pz, 0)
     s.place('round-1x1-plate', 'green', px, 1.6, pz, 0)
   }
@@ -839,7 +886,7 @@ const buildHagridHut = () => {
   addHogwartsTree(s, -22, 16, PLATE_H, { trunkLayers: 3 })
   addHogwartsTree(s, -37, 20, PLATE_H, { trunkLayers: 3 })
 
-  return { bricks: [...s.bricks, ...timber.bricks, ...roof.bricks], roofBrickIds }
+  return { bricks: [...s.bricks, ...timber.bricks, ...roof.bricks, ...buildHarvestWalk(archY)], roofBrickIds }
 }
 
 /** ⑥ 四楼禁区走廊: X[+11,+29] Z[-28,-16] (18x12). Sealed except West Forbidden Gate & South Trapdoor. */
@@ -1479,11 +1526,26 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     entityId: E.harry,
     clue: { id, text: zh ? textZh : textEn, kind: 'fact', confidence: 1, tags },
   })
+  // These cuts cross walls or start at a free-roaming actor, not a clear flight lane.
+  // Keep the actual landing immediate. Each node owns its editable effect lists.
+  const cut = (
+    durationSeconds: number,
+    departureEffects: WorldTeleportAnimation['departureEffects'],
+    arrivalEffects: WorldTeleportAnimation['arrivalEffects'],
+  ): WorldTeleportAnimation => ({
+    path: 'instant', durationSeconds, easing: 'ease-in-out',
+    departureEffects, travelEffects: [], arrivalEffects,
+  })
+  // The hall returns reset teachers in the same beat. Only the party leads the cue.
+  const hallReturn = () => ({
+    includeParty: true, suppressAreaEvents: true,
+    animation: cut(2.4, ['mist', 'fade'], ['spark', 'fade']),
+  })
   const teleportPoint = (
     entityId: string,
     x: number,
     z: number,
-    options: { delaySeconds?: number; includeParty?: boolean; suppressAreaEvents?: boolean } = {},
+    options: { animation?: WorldTeleportAnimation; includeParty?: boolean; suppressAreaEvents?: boolean } = {},
   ): WorldScenarioAction => ({
     type: 'teleport',
     entityId,
@@ -1784,7 +1846,8 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     // --- Wiring m7 (hermionePuzzle vs bruteForce -> shared open Flame Barrier & place neutral Quirrell -> m8) ---
     const m7Open = g.acts('hp-m7-open', [
       hide({ kind: 'structure', id: 'struct-flame-barrier' }),
-      teleportPoint(E.quirrell, 49, 2),
+      // No telltale particles before the reveal.
+      teleportPoint(E.quirrell, 49, 2, { animation: cut(1, ['fade'], ['fade']) }),
     ])
     g.link(m7Open[m7Open.length - 1], m8)
     g.chain(
@@ -1825,7 +1888,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       ]),
       g.acts('hp-m8-ps-act', [
         { type: 'set-health', entityId: E.quirrell, mode: 'damage', value: 48 },
-        teleportPoint(E.snape, 42, 6),
+        teleportPoint(E.snape, 42, 6, { animation: cut(0.9, ['fade'], ['mist', 'fade']) }),
         setFaction(E.snape, 'blue'),
         { type: 'issue-command', entityId: E.snape, command: { type: 'attack', target: { kind: 'entity', id: E.shadow1 } } },
       ]),
@@ -1852,7 +1915,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     g.chain(
       g.port(m9, 'phoenixRescue'),
       g.acts('hp-m9-b-in', [
-        teleportPoint(E.dumbledore, 42, 2),
+        teleportPoint(E.dumbledore, 42, 2, { animation: cut(1.2, ['spark', 'fade'], ['spark', 'mist', 'fade']) }),
         { type: 'issue-command', entityId: E.dumbledore, command: { type: 'attack', target: { kind: 'entity', id: E.quirrell } } },
       ]),
       g.delay('hp-m9-b-d1', 2.5),
@@ -1873,7 +1936,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       }),
       g.delay('hp-m9-b-d3', 3),
       g.acts('hp-m9-b-return', [
-        teleportPoint(E.harry, 0, 3, { includeParty: true, suppressAreaEvents: true }),
+        teleportPoint(E.harry, 0, 3, hallReturn()),
         teleportPoint(E.dumbledore, 0, -6),
         teleportPoint(E.snape, -31, 0),
       ]),
@@ -1895,7 +1958,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       }),
       g.delay('hp-m9-c-d3', 3),
       g.acts('hp-m9-c-return', [
-        teleportPoint(E.harry, 0, 3, { includeParty: true, suppressAreaEvents: true }),
+        teleportPoint(E.harry, 0, 3, hallReturn()),
         teleportPoint(E.snape, -31, 0),
       ]),
       m10,
@@ -1916,7 +1979,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       }),
       g.delay('hp-m9-a-d3', 3),
       g.acts('hp-m9-a-return', [
-        teleportPoint(E.harry, 0, 3, { includeParty: true, suppressAreaEvents: true }),
+        teleportPoint(E.harry, 0, 3, hallReturn()),
         teleportPoint(E.snape, -31, 0),
       ]),
       m10,
@@ -2054,7 +2117,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.mcgonagall, zh ? '全体学生立刻回寝室！一头山地巨怪闯进了西北廊道——糟糕，赫敏·格兰杰还在图书馆外！' : 'Students, return to your dormitories! A mountain troll is loose in the northwest corridor—and Hermione Granger is still out there!'],
       ]),
       g.acts('hp-s3-1-act', [
-        teleportPoint(E.hermione, -17, -14),
+        teleportPoint(E.hermione, -17, -14, { animation: cut(1.2, ['fade'], ['fade']) }),
         show({ kind: 'entity', id: E.troll }),
         { type: 'issue-command', entityId: E.troll, command: { type: 'move', target: { kind: 'waypoint', id: 'point:-17,0,-13' }, engage: true } },
       ]),
@@ -2065,7 +2128,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.acts('hp-s3-2-b1', [
         teleportPoint(E.mcgonagall, -15, -10),
         healthRatio(E.hermione, 0.5),
-        teleportPoint(E.hermione, -4, 4),
+        teleportPoint(E.hermione, -4, 4, { animation: cut(1.6, ['spark', 'fade'], ['fade']) }),
       ]),
       g.say('hp-s3-2-b-say', [
         [E.mcgonagall, zh ? '昏昏倒地！格兰杰小姐快回礼堂休息，这头巨怪交给教授处理！' : 'Stupefy! Back to the Great Hall, Miss Granger—I have the troll under control!'],
@@ -2073,7 +2136,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.delay('hp-s3-2-b-d', 3),
       g.acts('hp-s3-2-b2', [
         hide({ kind: 'entity', id: E.troll }),
-        teleportPoint(E.mcgonagall, -4, -6),
+        teleportPoint(E.mcgonagall, -4, -6, { animation: cut(1.4, ['mist', 'fade'], ['fade']) }),
       ]),
       g.outcome('hp-s3-2-b-end', 'hp-troll-teacher-saved', { lock: true }),
     )
@@ -2226,7 +2289,10 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       g.acts('hp-s6-2-retreat', [
         healthRatio(E.harry, 0.5),
         // CRITICAL (v3.1 / S1): suppressAreaEvents so landing at (-25, 20) inside hp-area-hagrid-hut does NOT trigger s5-1!
-        teleportPoint(E.harry, -25, 20, { includeParty: true, suppressAreaEvents: true }),
+        teleportPoint(E.harry, -25, 20, {
+          includeParty: true, suppressAreaEvents: true,
+          animation: cut(2, ['mist', 'fade'], ['mist', 'fade']),
+        }),
         hide({ kind: 'entity', id: E.forestShadow }),
       ]),
       g.outcome('hp-s6-2-retreat-end', 'hp-forest-retreat', { lock: true }),

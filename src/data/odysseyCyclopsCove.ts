@@ -161,7 +161,7 @@ function anchorage(b: ArchitectureBuilder) {
     b.place('brick-1x4', 'brown', -34, y, -34, 1)
     for (const z of [-45, -29]) b.place('hogwarts-ldraw-3008', 'lego-72', -27, y, z, 1)
     b.place('brick-1x2', 'gray', -27, y, -37, 1)
-    b.place('brick-1x6', 'gray', -27, y, -21, 1)
+    b.place('brick-1x3', 'gray', -27, y, -21, 1)
   }
   for (let x = -33; x < -25; x++) b.place('plate-1x4', x % 2 ? 'brown' : 'tan', x, P, -34, 1)
   for (const x of [-34, -28]) {
@@ -190,7 +190,7 @@ function headland(b: ArchitectureBuilder) {
     if (z !== -23) b.place('plate-1x1', 'tan', -18, 0, z + 6)
   }
   // The first faces shelter the bay; the lower southern rim leaves a view.
-  for (const z of [-45, -43, -17]) {
+  for (const z of [-45, -43]) {
     for (let i = 0; i < (z === -45 ? 5 : 4); i++) {
       b.place('brick-2x8', i === 3 ? 'gray' : 'lego-72', -26, i * H, z)
       b.place('brick-1x2', 'lego-72', -18, i * H, z, 1)
@@ -198,7 +198,11 @@ function headland(b: ArchitectureBuilder) {
   }
   b.place('hogwarts-ldraw-38317', 'lego-72', -22, 6, -45)
   for (const x of [-26, -22]) b.place('slope-2x4', 'green', x, 4.8, -43, 2)
-  for (const x of [-25, -21]) b.place('slope-2x4', 'lego-72', x, 4.8, -17, 0)
+  // A recessed berth under the lookout. Its two removable rails keep the
+  // coast closed to pedestrians whenever the galley is not alongside.
+  for (let i = 0; i < 4; i++) b.place('brick-1x2', 'lego-72', -18, i * H, -17, 1)
+  for (const y of [2, 3.2]) b.place('brick-1x4', 'lego-72', -22, y, -19)
+  b.place('plate-1x4', 'tan', -22, 4.4, -19)
   // Two shoulders between the cave mouth and the coast.
   for (const z of [-41, -28]) {
     b.place('hogwarts-ldraw-38317', 'lego-72', -19, P, z, 3)
@@ -216,10 +220,16 @@ function headland(b: ArchitectureBuilder) {
   // Four 0.4-stud risers to a full-width stone overlook.
   b.stairs({ x0: -24, z0: -26, width: 4, steps: 4, y0: P, climbDirection: '+z', color: 'gray', stepTrimColor: 'tan' })
   for (const z of [-22, -20]) b.place('brick-2x4', 'gray', -24, P, z)
-  b.place('brick-1x4', 'gray', -24, P, -18)
+  b.place('brick-2x2', 'gray', -26, P, -20)
+  b.place('brick-1x2', 'gray', -18, P, -20, 1)
+  b.place('brick-2x2', 'gray', -20, P, -20)
   b.place('plate-4x4', 'tan', -24, 1.6, -22)
-  b.place('plate-1x4', 'tan', -24, 1.6, -18)
+  b.place('plate-2x2', 'tan', -26, 1.6, -20)
+  b.place('plate-2x2', 'tan', -20, 1.6, -20)
+  b.place('plate-1x2', 'tan', -18, 1.6, -20, 1)
 }
+
+export const COVE_RAIL = 'od-cove-rail'
 
 export function buildCyclopsCove() {
   const b = new ArchitectureBuilder('od-cove')
@@ -229,5 +239,7 @@ export function buildCyclopsCove() {
   hearth(b)
   headland(b)
   anchorage(b)
-  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
+  const rail = new ArchitectureBuilder(COVE_RAIL)
+  for (const y of [2, 3.2]) rail.place('brick-1x4', 'brown', -26, y, -19)
+  return { bricks: [...b.bricks, ...rail.bricks], roofBrickIds: b.getRoofBrickIds() }
 }

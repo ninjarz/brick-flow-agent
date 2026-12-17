@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, PlaneGeometry, ShaderMaterial, type Group } from 'three'
+import { meleeStyles } from '../../lib/worldMeleePresentation'
 import { worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 
@@ -128,7 +129,10 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
       blast: [], 'fire-blast': [], 'quake-slam': [], 'masonry-dust': [], 'collapse-dust': [],
     }
     for (const fx of list) {
-      if (isDustKind(fx.kind) && fx.age >= 0 && fx.age < dustLayers[fx.kind].duration) clouds[fx.kind].push(fx)
+      if (fx.melee?.style === 'rake' && fx.melee.groundY !== undefined && fx.age >= 0 && fx.age < meleeStyles.rake.durationSeconds) {
+        // Reuse the cool dust pass; no new material, layer or per-hit mesh.
+        clouds['collapse-dust'].push(fx)
+      } else if (isDustKind(fx.kind) && fx.age >= 0 && fx.age < dustLayers[fx.kind].duration) clouds[fx.kind].push(fx)
     }
     const view = camera.matrixWorldInverse.elements
     const depth = (fx: SkillVfxEvent) => fx.x * view[2] + fx.y * view[6] + fx.z * view[10]
@@ -172,8 +176,11 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
       let index = 0
       for (const fx of items) {
         const shape = fx.masonryShape
-        positions.setXYZW(index, fx.x - center.x, (shape?.baseY ?? fx.y) - center.y, fx.z - center.z, fx.radius)
-        animation.setXY(index, fx.age / layer.duration, fx.id % 67)
+        const baseY = fx.melee?.groundY ?? shape?.baseY ?? fx.y
+        const dx = fx.melee ? Math.sin(fx.yaw) * .82 : 0
+        const dz = fx.melee ? Math.cos(fx.yaw) * .82 : 0
+        positions.setXYZW(index, fx.x - center.x - dx, baseY - center.y, fx.z - center.z - dz, fx.melee ? 1.67 : fx.radius)
+        animation.setXY(index, fx.age / (fx.melee ? meleeStyles.rake.durationSeconds : layer.duration), fx.id % 67)
         profile.setXYZW(index++, shape?.spreadX ?? 0, shape?.spreadZ ?? 0, shape?.rise ?? 0, 0)
         if (!shape) continue
         positions.setXYZW(index, fx.x - center.x, fx.y - center.y, fx.z - center.z, fx.radius)

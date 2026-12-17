@@ -1,15 +1,20 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
+import { prepareLDrawBinaryAssets } from '../../server/ldrawBinaryAssets'
 import { brickDefinitions } from '../data/basicBricks'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
+import { loadPrecomputedStructuralCells } from './ldrawStructuralCache'
 import {
   getBrickInteractionStructuralCells,
   getBrickRenderStructuralCells,
   getBrickStructuralCells,
+  seedBrickStructuralCells,
   structuralCellBlocksCollision,
   STRUCTURAL_VOXEL_SIZE,
   type StructuralCell,
 } from './structuralGrid'
+
+vi.mock('./ldrawBinaryVisual', () => import('./ldrawCatalogueAuditFixture'))
 
 const expandedVoxelKeys = (cells: StructuralCell[]) => {
   const keys = new Set<string>()
@@ -26,7 +31,18 @@ const expandedVoxelKeys = (cells: StructuralCell[]) => {
 describe('structural voxel audit', () => {
   beforeAll(async () => {
     // This audit loads the complete catalogue, including large replica artwork.
+    await prepareLDrawBinaryAssets(process.cwd())
     await loadLDrawGeneratedVisual()
+    // ldrawStructuralCache.test.ts separately recomputes every LEGO mould from
+    // raw mesh and verifies its entire ordered cell array (including metadata)
+    // against these fixtures. Reuse the exact inputs here to audit compaction
+    // and rendering without voxelizing the same catalogue a second time.
+    for (const definition of brickDefinitions) {
+      if (definition.pack !== 'lego') continue
+      const cells = await loadPrecomputedStructuralCells(definition)
+      if (!cells) throw new Error(`Missing structural audit fixture: ${definition.id}`)
+      seedBrickStructuralCells(definition, cells)
+    }
   }, 60_000)
 
   it('preserves every reviewed non-rectangular part shape', () => {

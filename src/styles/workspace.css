@@ -311,6 +311,49 @@ button.status-pill:hover {
   --viewer-story-max-height: calc(100% - 12px);
 }
 
+/* First-person controls occupy the space below the measured toolbars,
+   not the bottom row reserved for dialogue, choices and the composer. */
+.viewer:has(.world-story-dock) > .third-person-hud-stack {
+  grid-row: 3 / 5;
+  width: max-content;
+  top: 0;
+  bottom: auto;
+}
+
+.viewer:has(.third-person-hud-stack) .world-story-dock {
+  --viewer-story-max-height: calc(100% - var(--viewer-hud-height, 56px) - 20px);
+}
+.viewer:has(.third-person-relock-banner) .world-story-dock {
+  --viewer-story-max-height: calc(100% - var(--viewer-hud-height, 156px) - 56px);
+}
+.viewer:has(.world-story-dock) .fp-compass-bar { display: none; }
+.viewer:has(.world-story-dock) .first-person-status-bar { max-width: 100%; }
+.viewer:has(.world-story-dock) .third-person-relock-banner {
+  grid-row: 3 / 5;
+  top: calc(var(--viewer-hud-height, 156px) + 6px);
+  width: max-content;
+  max-width: calc(100% - 16px);
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  font-size: 12px;
+}
+.viewer .third-person-hud-stack { width: max-content; }
+.viewer .third-person-hotbar { max-width: 100%; overflow-x: auto; }
+.viewer .third-person-hotbar-slot { flex: none; }
+@container scene (width < 840px) {
+  .third-person-hud .first-person-hint,
+  .viewer:has(.world-story-dock) .fp-stats-group { display: none; }
+}
+@container scene (width < 520px) {
+  .viewer .third-person-hud { gap: 4px; padding: 4px 6px; border-radius: 14px; }
+  .viewer .third-person-hud > strong { max-width: 6em; }
+  .viewer .first-person-mode-switch > button { padding-inline: 6px; }
+  .viewer .first-person-mode-switch svg, .viewer .third-person-mute-button { display: none; }
+}
+@container scene (height < 460px) {
+  .viewer:has(.world-story-dock) :is(.third-person-hotbar, .first-person-status-bar) { display: none; }
+}
+
 /* When two columns would squeeze the live dialogue, give it its own row. */
 @container scene (width < 1040px) {
   .viewer:has(.world-story-dock):has(.world-entity-roster:not([hidden])):has(.brick-editor-window)
@@ -374,14 +417,26 @@ button.status-pill:hover {
   white-space: nowrap;
 }
 
+/* Measure the controls as one grid row. A resized sidebar can make the
+   viewer narrow even when the viewport is desktop-size. */
+.viewer > .scene-toolbar-row {
+  grid-area: 1 / 1 / 2 / -1;
+  z-index: 19;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 5px 10px;
+  padding: 12px 12px 8px;
+  min-width: 0;
+  pointer-events: none;
+}
+.scene-toolbar-row > * { pointer-events: auto; }
 .scene-display-toolbar {
   position: relative;
-  grid-row: 1;
-  place-self: start;
-  margin: 12px 0 8px 12px;
-  z-index: 19;
+  z-index: 1;
+  flex: none;
   width: var(--display-width);
-  max-width: calc(100% - 24px);
+  max-width: 100%;
   min-height: 40px;
   padding: 4px;
   display: grid;
@@ -503,23 +558,20 @@ button.status-pill:hover {
 }
 
 .world-simulation-controls {
-  grid-row: 1;
-  place-self: start end;
-  z-index: 19;
   min-width: 0;
-  margin: 12px 12px 8px 0;
-  max-width: calc(100% - var(--display-width) - 32px);
+  width: max-content;
+  max-width: 100%;
+  margin-inline-start: auto;
 }
 
 .world-simulation-toolbar {
-  overflow-x: auto;
-  scrollbar-width: thin;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 5px 8px;
   padding: 6px 7px 6px 10px;
   border: 1px solid rgba(14, 116, 144, 0.28);
-  border-radius: 999px;
+  border-radius: 14px;
   background: rgba(236, 254, 255, 0.92);
   color: #155e75;
   font-size: 11px;
@@ -554,11 +606,12 @@ button.status-pill:hover {
   background: #0e7490;
 }
 
-@media (max-width: 499px) {
-  /* Keep Edit and Play within the first swipe; the unit count is still available at the end. */
-  .world-simulation-toolbar > span:first-child { order: 1; }
+/* Keep focus in DOM order even after wrapping, and never clip the ring. */
+.world-simulation-toolbar button:focus-visible {
+  outline: 2px solid #0e7490;
+  outline-offset: 1px;
 }
-@media (max-width: 389px) {
+@container scene (width < 390px) {
   .world-simulation-toolbar { padding-inline: 4px; }
   .world-simulation-toolbar .workspace-mode-switch button { padding-inline: 3px; }
   .world-simulation-toolbar .workspace-mode-switch svg { display: none; }

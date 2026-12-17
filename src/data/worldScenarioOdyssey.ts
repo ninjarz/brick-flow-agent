@@ -17,10 +17,11 @@ import { AEOLIA, buildAeolia as buildAeoliaWindHall } from './odysseyAeolia'
 export { ODYSSEY_AEOLIA_ROUTE } from './odysseyAeolia'
 import { buildCircePalace, CIRCE_PALACE } from './odysseyCircePalace'
 export { ODYSSEY_CIRCE_ROUTE } from './odysseyCircePalace'
-import { buildCyclopsCove, CYCLOPS_COVE } from './odysseyCyclopsCove'
+import { buildCyclopsCove, COVE_RAIL, CYCLOPS_COVE } from './odysseyCyclopsCove'
 export { ODYSSEY_CYCLOPS_ROUTE } from './odysseyCyclopsCove'
-import { ITHACA_DISTRICTS, ithacaDistrictBuilders, type IthacaDistrictId } from './odysseyIthacaEstate'
+import { buildEumaeusWings, ITHACA_DISTRICTS, ithacaDistrictBuilders, type IthacaDistrictId } from './odysseyIthacaEstate'
 export { ODYSSEY_ITHACA_ROUTE } from './odysseyIthacaEstate'
+import { createTroyVoyage } from './odysseyTroyVoyage'
 import { buildTroySlipway, TROY_SLIPWAY } from './odysseyTroySlipway'
 export { ODYSSEY_TROY_ROUTE } from './odysseyTroySlipway'
 import { createEmptyWorldState, createWorldEntity } from '../lib/worldEntity'
@@ -48,6 +49,7 @@ import type {
   WorldScenarioArea,
   WorldScenarioRuntime,
   WorldState,
+  WorldTeleportAnimation,
 } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
@@ -64,7 +66,7 @@ export const ODYSSEY_CLASSIC_MAP_BOUNDS = {
   maxZ: 45,
 } as const
 
-export const ODYSSEY_MAP_BOUNDS = { ...ODYSSEY_CLASSIC_MAP_BOUNDS, maxX: 90, maxZ: 73 } as const
+export const ODYSSEY_MAP_BOUNDS = { ...ODYSSEY_CLASSIC_MAP_BOUNDS, minX: -76, maxX: 90, maxZ: 73 } as const
 
 export type OdysseyTopLevelStructureId =
   | IthacaDistrictId
@@ -234,6 +236,11 @@ export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
     if (spec.id === CYCLOPS_COVE.id) return CYCLOPS_COVE
     if (spec.id === AEOLIA.id) return AEOLIA
     if (spec.id === CIRCE_PALACE.id) return CIRCE_PALACE
+    if (spec.id === 'struct-ithaca-shore') return {
+      ...spec,
+      descriptionZh: '循橄榄林走到欧迈俄斯的庄院：红瓦下生着炉火，葡萄架后是留宿的石屋。东侧石门直通王宫。',
+      descriptionEn: 'Through the olive grove, Eumaeus keeps a hearth under red tiles and a guest bed beyond the vine arbour. The east gate leads to the palace.',
+    }
     return spec
   }),
   ...ITHACA_DISTRICTS,
@@ -829,7 +836,7 @@ const buildIthacaShore = (expanded: boolean) => {
     ground.plateFloor(1, 9, 26, 30, 0, 'green')
     ground.plateFloor(9, 24, 26, 30, 0, 'tan')
     ground.plateFloor(1, 8, 30, 34, 0, 'green')
-    ground.plateFloor(8, 24, 30, 42, 0, 'green')
+    ground.plateFloor(8, 24, 30, 42, 0, (x, z) => x === 8 && z === 36 ? 'tan' : 'green')
     ground.plateFloor(1, 2, 34, 40, 0, 'green')
     ground.plateFloor(3, 8, 35, 39, 0, 'tan')
     ground.plateFloor(1, 8, 40, 42, 0, 'green')
@@ -863,7 +870,9 @@ const buildIthacaShore = (expanded: boolean) => {
   addOdysseyTree(s, 18, 15, expanded ? PLATE_H : 0, { trunkLayers: 3 })
   addOdysseyTree(s, 2, 24, expanded ? PLATE_H : 0, { trunkLayers: 3 })
   s.place('hogwarts-ldraw-30136', 'lego-70', 18, PLATE_H, 33, 0)
-  return expanded ? { bricks: s.bricks, roofBrickIds } : s.bricks
+  if (!expanded) return s.bricks
+  const wings = buildEumaeusWings()
+  return { bricks: [...s.bricks, ...wings.bricks], roofBrickIds: [...roofBrickIds, ...wings.roofBrickIds] }
 }
 
 /** The west-facing megaron has a low terracotta gable, not a pagoda-style roof.
@@ -1220,7 +1229,7 @@ const createCastEntity = (
   return entity
 }
 
-const buildOdysseyCast = (locale: Locale): WorldEntity[] => {
+const buildOdysseyCast = (locale: Locale, meetsAtLandfall: boolean): WorldEntity[] => {
   const zh = locale === 'zh-CN'
   const E = ODYSSEY_ENTITY_IDS
   return [
@@ -1322,7 +1331,9 @@ const buildOdysseyCast = (locale: Locale): WorldEntity[] => {
       name: zh ? '埃俄罗斯' : 'Aeolus',
       description: zh ? '掌管诸风的漂浮岛之王，慷慨款待奥德修斯并将逆风尽数封入牛皮风袋。' : 'Keeper of the winds who seals every adverse gale inside a leather bag for Odysseus.',
       factionId: 'neutral',
-      x: 13, z: -34,
+      // The six surviving sailors form a ring around the king on landing.
+      // Greet him at the audience court before they can block his approach.
+      ...(meetsAtLandfall ? { x: 10, z: -34.4 } : { x: 13, z: -34 }),
       essential: true,
       spark: { motive: zh ? '以顺风相助受神眷顾的英雄归乡' : 'Grant fair winds to a worthy voyager.', temperament: zh ? '豪爽威严' : 'Generous yet stern.', voice: zh ? '朗声如风' : 'Breezy and regal.', initiative: 0.55 },
     }),
@@ -1547,7 +1558,12 @@ const buildOdysseyCast = (locale: Locale): WorldEntity[] => {
   ]
 }
 
-const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldScenarioRuntime[] => {
+const odysseyCrew = (E: typeof ODYSSEY_ENTITY_IDS) => [
+  E.eurylochus, E.polites, E.perimedes, E.elpenor,
+  E.sailor1, E.sailor2, E.sailor3, E.sailor4,
+] as const
+
+const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds: string[]): WorldScenarioRuntime[] => {
   const zh = locale === 'zh-CN'
   const E = ODYSSEY_ENTITY_IDS
   const partyName = zh ? '伊萨卡船队' : 'Ithaca Fleet'
@@ -1556,10 +1572,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
   const eastGallery = edition === 'expanded'
   const sleepSpot = eastGallery ? '东廊' : '屋顶'
 
-  const allCrewIds = [
-    E.eurylochus, E.polites, E.perimedes, E.elpenor,
-    E.sailor1, E.sailor2, E.sailor3, E.sailor4,
-  ] as const
+  const allCrewIds = odysseyCrew(E)
   const potentialSurvivorIds = [E.eurylochus, E.perimedes, E.elpenor, E.sailor4, E.polites] as const
   const cattleIds = [E.cattle1, E.cattle2, E.cattle3, E.cattle4]
   const suitorAndTraitorIds = [E.antinous, E.eurymachus, E.amphinomus, E.ctesippus, E.agelaus, E.leodes, E.melanthius]
@@ -1587,11 +1600,21 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
     trustDelta: delta,
     reason: zh ? reasonZh : reasonEn,
   })
+  // These cuts compress hours of sailing or a magical change of state. Never
+  // interpolate a character through unrelated islands. Troy's voyage uses the
+  // actual ship instead. Keep formation adjustments unanimated and unfocused.
+  const cut = (
+    durationSeconds: number,
+    departureEffects: WorldTeleportAnimation['departureEffects'],
+    arrivalEffects: WorldTeleportAnimation['arrivalEffects'],
+  ): WorldTeleportAnimation => ({
+    path: 'instant', easing: 'ease-in-out', durationSeconds, departureEffects, travelEffects: [], arrivalEffects,
+  })
   const teleportPoint = (
     entityId: string,
     x: number,
     z: number,
-    options: { delaySeconds?: number; includeParty?: boolean; suppressAreaEvents?: boolean; focusCamera?: boolean } = {},
+    options: { delaySeconds?: number; includeParty?: boolean; suppressAreaEvents?: boolean; focusCamera?: boolean; animation?: WorldTeleportAnimation } = {},
   ): WorldScenarioAction => ({
     type: 'teleport',
     entityId,
@@ -1600,12 +1623,19 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
   })
   // The player chose to progress the chapter; frame its new destination once.
   // Other teleports are staging only and must not take over the camera.
-  const arriveAt = (x: number, z: number, options: { includeParty?: boolean; suppressAreaEvents?: boolean } = {}) =>
-    teleportPoint(E.odysseus, x, z, { ...options, ...(edition === 'expanded' ? { focusCamera: true } : {}) })
+  const arriveAt = (
+    x: number, z: number,
+    options: { includeParty?: boolean; suppressAreaEvents?: boolean; animation?: WorldTeleportAnimation } = {},
+  ) =>
+    teleportPoint(E.odysseus, x, z, {
+      animation: cut(1.6, ['fade'], ['mist', 'fade']),
+      ...options,
+      ...(edition === 'expanded' ? { focusCamera: true } : {}),
+    })
   const teleportEntity = (
     entityId: string,
     targetId: string,
-    options: { delaySeconds?: number; suppressAreaEvents?: boolean } = {},
+    options: { delaySeconds?: number; suppressAreaEvents?: boolean; animation?: WorldTeleportAnimation } = {},
   ): WorldScenarioAction => ({
     type: 'teleport',
     entityId,
@@ -1881,6 +1911,53 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
       command: { type: 'guard', target: { kind: 'waypoint', id: 'point:-7,0.4,-32' } },
     })
 
+    // Wake immediately, but release only when the simulation reports a
+    // physical berth. The second gate also waits for the last sailor to
+    // cross the threshold: the moving boulder must never bisect the party.
+    const sailFromTroy = () => {
+      if (!railIds.length) return [
+        g.delay('od-m1-sail-d', 6),
+        ...(edition === 'expanded' ? [g.act('od-m1-hearth', teleportPoint(E.polyphemus, -7, -32, { suppressAreaEvents: true }))] : []),
+        g.act('od-m1-tp', arriveAt(-8, -32, { includeParty: true })),
+      ]
+      const docked = { type: 'voyage-docked', entityId: E.odysseus } as const
+      const rails = (visible: boolean) => railIds.map((id, index) => g.act(
+        `od-m1-${visible ? 'close' : 'open'}-rail-${index + 1}`,
+        { type: 'set-visibility', visible, target: { kind: 'brick', id } },
+        { title: visible ? (zh ? '合上栈桥护栏' : 'Close quay rail') : (zh ? '移开栈桥护栏' : 'Open quay rail') },
+      ))
+      return [
+        g.act('od-m1-board', { type: 'start-voyage', entityId: E.odysseus }, { title: zh ? '整队登船' : 'All aboard' }),
+        g.wait('od-m1-dock', {
+          out: { ...afterSeconds(0), readyWhen: { mode: 'all', conditions: [docked] } },
+        }, {
+          title: zh ? '乘黑船前往独眼巨人岛' : 'Sail for the Cyclops’s island',
+          description: zh ? '等八名水手和奥德修斯登船，一起驶向南崖栈桥。' : 'Odysseus and all eight sailors must board before the galley leaves for the south quay.',
+        }),
+        g.act('od-m1-hearth', teleportPoint(E.polyphemus, -7, -32, { suppressAreaEvents: true })),
+        // Hold the hearth while the sailors disembark. Otherwise a social
+        // visit can take the giant outside before the gate closes behind them.
+        g.act('od-m1-keep-hearth', guardHearth()),
+        ...rails(false),
+        g.act('od-m1-unseal', hide({ kind: 'structure', id: 'struct-cyclops-boulder' })),
+        g.act('od-m1-land', { type: 'start-voyage', entityId: E.odysseus, landing: true }, { title: zh ? '全员下船' : 'Go ashore' }),
+        g.wait('od-m1-ashore', {
+          out: {
+            ...afterSeconds(0),
+            readyWhen: { mode: 'all', conditions: [
+              docked,
+              ...[E.odysseus, ...allCrewIds].map(entityId => ({ type: 'in-area' as const, entityId, areaId: 'od-area-cyclops-cave' })),
+            ] },
+          },
+        }, {
+          title: zh ? '沿石阶进洞' : 'Enter the cavern',
+          description: zh ? '从南崖下到海滩，跟随船队进入洞窟。' : 'Follow the crew down the steps and across the beach into the cavern.',
+        }),
+        g.act('od-m1-seal', show({ kind: 'structure', id: 'struct-cyclops-boulder' })),
+        ...rails(true),
+      ]
+    }
+
     // --- Wiring m1 ---
     g.chain(g.start('od-main-start'), m1)
     g.chain(
@@ -1896,9 +1973,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
         [E.odysseus, zh ? '弟兄们，特洛伊已成往事！带上马戎的烈酒，随我扬帆回伊萨卡！' : 'Comrades, Troy lies behind us! Bring Maron’s wine and hoist sail for Ithaca!'],
         [E.eurylochus, zh ? '风帆已满，全船听候国王号令！' : 'Sails are set—the crew follows your helm, my king!'],
       ]),
-      g.delay('od-m1-sail-d', 6),
-      ...(edition === 'expanded' ? [g.act('od-m1-hearth', teleportPoint(E.polyphemus, -7, -32, { suppressAreaEvents: true }))] : []),
-      g.act('od-m1-tp', arriveAt(-8, -32, { includeParty: true })),
+      ...sailFromTroy(),
       ...(edition === 'expanded' ? [g.act('od-m1-guard', guardHearth())] : []),
       g.delay('od-m1-cave-d', 4),
       g.say('od-m1-cyclops-say', [
@@ -2036,8 +2111,9 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
       g.acts('od-m5-act', [
         { type: 'set-definition', entityId: E.polites, definitionId: 'pikeman', healthMode: 'keep-ratio' },
         { type: 'set-definition', entityId: E.sailor4, definitionId: 'knight', healthMode: 'keep-ratio' },
+        // One cue for both sailors, mirrored by the curse in od-h1-swine.
         teleportEntity(E.polites, E.odysseus, { suppressAreaEvents: true }),
-        teleportEntity(E.sailor4, E.odysseus, { suppressAreaEvents: true }),
+        teleportEntity(E.sailor4, E.odysseus, { suppressAreaEvents: true, animation: cut(1.6, ['mist', 'fade'], ['spark', 'fade']) }),
         { type: 'join-party', entityId: E.polites, leaderId: E.odysseus, partyName, status: 'active' },
         { type: 'join-party', entityId: E.sailor4, leaderId: E.odysseus, partyName, status: 'active' },
         grantOdClue('od-clue-beeswax', '喀耳刻赠予的蜂蜡，塞住双耳即可免受塞壬歌声迷惑。', 'Circe’s beeswax to stop the sailors’ ears against the Sirens.', ['蜂蜡']),
@@ -2054,7 +2130,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
     )
     g.chain(
       g.port(m5SailWait, 'sail'),
-      g.act('od-m5-tp-underworld', arriveAt(-22, -6, { includeParty: true })),
+      g.act('od-m5-tp-underworld', arriveAt(-22, -6, { includeParty: true, animation: cut(2.2, ['mist', 'fade'], ['mist', 'fade']) })),
       m6,
     )
 
@@ -2199,7 +2275,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
     g.chain(
       m9WreckActs[m9WreckActs.length - 1],
       g.delay('od-m9-wreck-d', 5),
-      g.act('od-m9-tp-ogygia', arriveAt(-22, 20)),
+      g.act('od-m9-tp-ogygia', arriveAt(-22, 20, { animation: cut(2.4, ['lightning', 'fade'], ['mist', 'fade']) })),
       m10,
     )
     g.chain(
@@ -2344,7 +2420,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
     g.chain(
       g.port(m13, 'athenaPeace'),
       g.acts('od-m13-peace-act', [
-        teleportPoint(E.athena, 40, 25, { suppressAreaEvents: true }),
+        teleportPoint(E.athena, 40, 25, { suppressAreaEvents: true, animation: cut(1.8, ['fade'], ['spark', 'mist', 'fade']) }),
         ...suitorAndTraitorIds.flatMap((id): WorldScenarioAction[] => [
           edition === 'expanded' ? { type: 'set-faction', entityId: id, factionId: 'neutral', ceasefire: true } : setFaction(id, 'neutral'),
           { type: 'issue-command', entityId: id, command: { type: 'stop' } },
@@ -2635,7 +2711,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition): WorldS
         { type: 'leave-party', entityId: E.polites },
         { type: 'leave-party', entityId: E.sailor4 },
         teleportPoint(E.polites, 52, -24, { suppressAreaEvents: true }),
-        teleportPoint(E.sailor4, 52, -24, { suppressAreaEvents: true }),
+        teleportPoint(E.sailor4, 52, -24, { suppressAreaEvents: true, animation: cut(1.6, ['spark', 'fade'], ['mist', 'fade']) }),
         story(zh ? '先遣水手中咒变猪' : 'Scouts Turned to Swine', zh ? '橡树林深处传来惊呼——波利忒斯与水手丁误饮喀耳刻的魔药，被变成了猪关进东侧猪圈！' : 'Polites and a shipmate drank Circe’s draft and were turned into swine inside her eastern sty!'),
       ]),
       h1,
@@ -2948,10 +3024,12 @@ const groundOdysseyEntitiesOnFloorPlates = (entities: WorldEntity[], bricks: Pla
 
 export const createOdysseyScenario = (
   locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded', troy: OdysseyEdition = edition,
+  firstPassage: 'voyage' | 'static' = 'voyage',
 ): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
   const plan = buildOdysseyMapPlan(locale, edition, troy)
-  const entities = groundOdysseyEntitiesOnFloorPlates(buildOdysseyCast(locale), plan.bricks)
+  const sailsFromTroy = firstPassage === 'voyage' && edition === 'expanded' && troy === 'expanded'
+  const entities = groundOdysseyEntitiesOnFloorPlates(buildOdysseyCast(locale, sailsFromTroy), plan.bricks)
   const E = ODYSSEY_ENTITY_IDS
   if (edition === 'expanded') {
     // Random social visits used to pull the nurse/queen outside their
@@ -2960,17 +3038,22 @@ export const createOdysseyScenario = (
       E.eumaeus, E.philoetius, E.telemachus, E.eurycleia, E.penelope,
       E.antinous, E.eurymachus, E.amphinomus, E.ctesippus, E.agelaus, E.leodes, E.melanthius,
     ])
+    if (sailsFromTroy) posts.add(E.aeolus)
     for (const entity of entities) {
       if (posts.has(entity.id)) entity.autonomy.holdPositionWhenIdle = true
       if (entity.id === E.odysseus) entity.autonomy.longPlayerRoutes = true
     }
   }
-  const [mainScenario, ...additionalScenarios] = buildOdysseyStorylines(locale, edition)
+  const voyage = sailsFromTroy
+    ? createTroyVoyage(plan, [E.odysseus, ...odysseyCrew(E)]) : undefined
+  const rails = voyage ? plan.bricks.filter(brick => brick.id.startsWith(COVE_RAIL + '-')).map(brick => brick.id) : []
+  const [mainScenario, ...additionalScenarios] = buildOdysseyStorylines(locale, edition, rails)
 
   const world: WorldState = {
     ...createEmptyWorldState(plan.id),
     paused: true,
     randomSeed: 7500,
+    ...(voyage && { voyage }),
     entities,
     hiddenTargets: [
       { kind: 'structure', id: 'struct-ogygia-raft' },

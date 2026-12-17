@@ -1,4 +1,4 @@
-import { Gamepad2, Swords, Volume2, VolumeX } from 'lucide-react'
+import { Eye, Gamepad2, Swords, Volume2, VolumeX } from 'lucide-react'
 import { memo } from 'react'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { getVisibleWorldCombatNumbers } from '../lib/worldCombatPresentation'
@@ -22,6 +22,10 @@ type FirstPersonHudOverlayProps = {
   entities: WorldEntity[]
   elapsedSeconds: number
   paused: boolean
+  watching: boolean
+  canControl: boolean
+  onWatch: () => void
+  onControl: () => void
   isPointerLocked: boolean
   sfxMuted: boolean
   hotbarIndex: number
@@ -47,6 +51,10 @@ export const FirstPersonHudOverlay = memo(({
   entities,
   elapsedSeconds,
   paused,
+  watching,
+  canControl,
+  onWatch,
+  onControl,
   isPointerLocked,
   sfxMuted,
   hotbarIndex,
@@ -77,7 +85,7 @@ export const FirstPersonHudOverlay = memo(({
 
   return (
     <>
-      <div className="fp-compass-bar" aria-hidden="true">
+      {!watching && <div className="fp-compass-bar" aria-hidden="true">
         {COMPASS_CARDINALS.map((c) => {
           const left = relPercent(c.angle)
           if (left < 4 || left > 96) return null
@@ -104,9 +112,9 @@ export const FirstPersonHudOverlay = memo(({
             />
           )
         })}
-      </div>
+      </div>}
 
-      {squadCommandToast && (
+      {!watching && squadCommandToast && (
         <div className="fp-squad-toast" role="status">{squadCommandToast}</div>
       )}
 
@@ -114,7 +122,7 @@ export const FirstPersonHudOverlay = memo(({
         <div className="first-person-damage-vignette" aria-hidden="true" />
       )}
 
-      {isPointerLocked && (
+      {!watching && isPointerLocked && (
         <div className="third-person-crosshair" aria-hidden="true">
           {hitmarkerTone !== 'none' && (
             <span className={`third-person-hitmarker tone-${hitmarkerTone}`} />
@@ -122,7 +130,7 @@ export const FirstPersonHudOverlay = memo(({
         </div>
       )}
 
-      {!isPointerLocked && (
+      {!watching && !isPointerLocked && (
         <button
           type="button"
           className="third-person-relock-banner"
@@ -133,13 +141,24 @@ export const FirstPersonHudOverlay = memo(({
       )}
 
       <div className="third-person-hud-stack">
-        <div className="third-person-hud" role="status">
-          <Gamepad2 size={16} />
-          <strong>{controlledEntity.name}</strong>
-          <span>
-            {locale === 'zh-CN'
-              ? `0 武器 · 1-9 搭砖 · Tab 切人 · Q/E 指挥${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
-              : `0 Weapon · 1-9 Build · Tab Switch · Q/E Squad${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
+        <div className="third-person-hud" data-mode={watching ? 'watch' : 'control'} data-actor-id={controlledEntity.id}>
+          <strong title={controlledEntity.name}>{controlledEntity.name}</strong>
+          <div className="first-person-mode-switch" role="group" aria-label={locale === 'zh-CN' ? '第一人称' : 'First person'}>
+            <button type="button" data-mode="control" aria-pressed={!watching} disabled={!canControl}
+              title={!canControl ? (locale === 'zh-CN' ? '当前场景不允许操控此角色' : 'Control restricted by scene settings') : t('worldEntity.enterThirdPerson')}
+              onClick={onControl}>
+              <Gamepad2 size={15} />{locale === 'zh-CN' ? '操控' : 'Control'}
+            </button>
+            <button type="button" data-mode="watch" aria-pressed={watching} onClick={onWatch}>
+              <Eye size={15} />{locale === 'zh-CN' ? '观看' : 'Watch'}
+            </button>
+          </div>
+          <span className="first-person-hint">
+            {watching
+              ? (locale === 'zh-CN' ? '拖动环顾 · 可点剧情选项' : 'Drag to look · Click story choices')
+              : locale === 'zh-CN'
+                ? `0 武器 · 1-9 搭砖 · Tab 切人 · Q/E 指挥${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
+                : `0 Weapon · 1-9 Build · Tab Switch · Q/E Squad${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
           </span>
           <button
             type="button"
@@ -155,11 +174,11 @@ export const FirstPersonHudOverlay = memo(({
             className="third-person-exit-button"
             onClick={onExit}
           >
-            {t('worldEntity.exitThirdPerson')}
+            {watching ? (locale === 'zh-CN' ? '退出观看 (Esc)' : 'Exit (Esc)') : t('worldEntity.exitThirdPerson')}
           </button>
         </div>
 
-        <div className={`first-person-status-bar${isRecentlyHit ? ' damaged' : ''}`} aria-label={locale === 'zh-CN' ? '角色状态与数值' : 'Character health and stats'}>
+        {!watching && <div className={`first-person-status-bar${isRecentlyHit ? ' damaged' : ''}`} aria-label={locale === 'zh-CN' ? '角色状态与数值' : 'Character health and stats'}>
           <div className="fp-health-group">
             <span className="fp-health-label">HP</span>
             <div className="fp-health-track">
@@ -188,9 +207,9 @@ export const FirstPersonHudOverlay = memo(({
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '移速' : 'SPD'} <strong>{controlledDef.movement.speedStudsPerSecond}</strong></span>
             </div>
           )}
-        </div>
+        </div>}
 
-        <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
+        {!watching && <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
           <button
             type="button"
             className={`third-person-hotbar-slot weapon-slot${hotbarIndex === 0 ? ' active' : ''}`}
@@ -228,7 +247,7 @@ export const FirstPersonHudOverlay = memo(({
               />
             </button>
           ))}
-        </div>
+        </div>}
       </div>
     </>
   )

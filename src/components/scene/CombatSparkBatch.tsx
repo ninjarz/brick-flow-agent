@@ -4,6 +4,7 @@ import {
   Color, DynamicDrawUsage, Euler, InstancedBufferAttribute, InstancedMesh,
   Object3D, OctahedronGeometry, ShaderMaterial, Vector3, type Group,
 } from 'three'
+import { meleeStyles } from '../../lib/worldMeleePresentation'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 
 const sparkOffsets = [
@@ -32,7 +33,13 @@ const resolveTint = (hex: string | undefined, fallback: Color) => {
   }
   return cached
 }
-const sparkProfile = (kind: SkillVfxEvent['kind']) => profiles[kind as keyof typeof profiles]
+const staffSparks = { ...profiles.cleave, count: 4, duration: meleeStyles.staff.sparkSeconds }
+const rakeSparks = { ...profiles.cleave, duration: meleeStyles.rake.sparkSeconds }
+const sparkProfile = (fx: SkillVfxEvent) => {
+  if (!fx.melee) return profiles[fx.kind as keyof typeof profiles]
+  if (fx.melee.groundY === undefined) return
+  return fx.melee.style === 'staff' ? staffSparks : rakeSparks
+}
 
 const resourcesForSparks = () => ({
   geometry: new OctahedronGeometry(1, 0),
@@ -90,7 +97,7 @@ export const CombatSparkBatch = ({ effects = emptyEffects, effectsRef }: {
     if (list.length === 0 && wasEmptyRef.current) return
     wasEmptyRef.current = list.length === 0
     const count = list.reduce((total, effect) => {
-      const profile = sparkProfile(effect.kind)
+      const profile = sparkProfile(effect)
       return profile && effect.age >= 0 && effect.age < profile.duration ? total + profile.count : total
     }, 0)
     if (count && (!cache.mesh || cache.mesh.instanceMatrix.count < count)) {
@@ -117,12 +124,12 @@ export const CombatSparkBatch = ({ effects = emptyEffects, effectsRef }: {
     const opacity = cache.geometry.getAttribute('instanceOpacity')
     let index = 0
     for (const fx of list) {
-      const profile = sparkProfile(fx.kind)
+      const profile = sparkProfile(fx)
       if (!profile || fx.age < 0 || fx.age >= profile.duration) continue
       const t = fx.age / profile.duration
       const fade = 1 - t
       origin.set(fx.x, fx.y, fx.z)
-      rotation.set(fx.kind === 'cleave' ? -(fx.pitch ?? 0) : 0,
+      rotation.set(fx.kind === 'cleave' && !fx.melee ? -(fx.pitch ?? 0) : 0,
         fx.kind === 'cleave' || fx.kind === 'shield-block' ? fx.yaw : 0, 0)
       transform.quaternion.setFromEuler(rotation)
       for (let spark = 0; spark < profile.count; spark += 1) {
@@ -131,6 +138,14 @@ export const CombatSparkBatch = ({ effects = emptyEffects, effectsRef }: {
         let alpha = fade
         switch (fx.kind) {
           case 'cleave':
+            if (fx.melee) {
+              const heavy = fx.melee.style === 'rake'
+              size = (heavy ? .18 : .15) * fade
+              alpha = fade ** 1.25
+              transform.position.set(x * (1.13 + t * (heavy ? .99 : 1.44)),
+                .45 + y * (.68 + t * 1.3) - t * t * (heavy ? 2.4 : .38), -1.06 + z * (.18 + t * .58))
+              break
+            }
             size = .14 * fade
             alpha = fade ** 1.3
             transform.position.set(x * (.6 + t * 1.7), y * (.4 + t * 1.1), Math.abs(z) * (.6 + t * 1.7))

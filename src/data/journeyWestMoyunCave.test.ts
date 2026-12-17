@@ -12,24 +12,52 @@ import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import { getWorldStoryActions } from '../lib/worldStoryActions'
 import type { WorldState } from '../types/world'
 import { brickById } from './basicBricks'
+import { buildMoyunApproach } from './journeyWestMoyunCave'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import {
   createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS as E, JOURNEY_WEST_MOYUN_ROUTE as route,
 } from './worldScenarioJourneyWest'
 
-describe('Moyun: bronze lantern walk, ox-mask gate and audience chamber', () => {
+describe('Moyun: rock cleft, staggered lanterns and audience cavern', () => {
   const asset = createJourneyWestScenario()
   const { plan, world } = asset
   const cave = plan.structures!.find(s => s.id === 'struct-moyun-cave')!
   const members = new Set(cave.brickIds)
   const chamber = plan.bricks.filter(b => members.has(b.id))
+  const spring = plan.bricks.filter(b => b.id.startsWith('xy-cloud-path-spring-'))
   const king = world.entities.find(e => e.id === E.bullKing)!
   const jade = world.entities.find(e => e.id === E.yumian)!
 
   beforeAll(async () => {
-    const moulds = new Set(chamber.map(b => b.brickId))
+    const moulds = new Set([...chamber, ...spring].map(b => b.brickId))
     await prepareAnalysisGeometry([...moulds].map(id => brickById.get(id)!), [])
   }, 30_000)
+
+  it('marks the walk with two staggered lights without adding approach geometry', () => {
+    const approach = buildMoyunApproach()
+    const lights = approach.filter(brick => brick.color === 'trans-orange')
+    expect(lights).toHaveLength(2)
+    expect(lights[0].pose.yStud).toBeGreaterThan(lights[1].pose.yStud)
+    expect(approach.length).toBeLessThanOrEqual(15)
+    // Unsupported mold colors silently fall back to the first available color.
+    // Red is intentional only in the two hearth coals, never in a stone course.
+    expect(approach.some(brick => brick.color === 'red')).toBe(false)
+    expect(chamber.filter(brick => brick.color === 'red').map(brick => brick.brickId))
+      .toEqual(['cone-1x1-stop', 'cone-1x1-stop'])
+  })
+
+  it('keeps the open spring beyond the audience trigger and reuses the scene moulds', () => {
+    const sharedMoulds = new Set(plan.bricks.filter(b => !b.id.startsWith('xy-cloud-path-spring-')).map(b => b.brickId))
+    expect(spring.length).toBeGreaterThan(0)
+    expect(spring.every(b => sharedMoulds.has(b.brickId) && !members.has(b.id))).toBe(true)
+    expect(spring.some(b => b.color === 'red')).toBe(false)
+    const classic = createJourneyWestScenario('zh-CN', 'classic')
+    expect(classic.plan.bricks.some(b => b.id.startsWith('xy-cloud-path-spring-'))).toBe(false)
+    const hero = world.entities.find(e => e.id === E.wukong)!
+    expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, {
+      ...world, entities: [{ ...hero, transform: { ...hero.transform, x: 9, y: 0.4, z: -13 } }],
+    })).toEqual([])
+  })
 
   it('keeps the original cast and trigger and lifts the smoke roof only at the threshold', () => {
     const classic = createJourneyWestScenario('zh-CN', 'classic')
@@ -70,8 +98,13 @@ describe('Moyun: bronze lantern walk, ox-mask gate and audience chamber', () => 
       }
     }
     const { visual } = worldEntityDefinitionById.get(king.definitionId)!
-    const doorway = [route[1], route[3], { id: 'bull-king', ...king.transform }]
-    for (const path of [route, [...route].reverse()]) walk(path, 2, 5.5)
+    const doorway = [route[1], route[2], route[3], { id: 'bull-king', ...king.transform }]
+    const springWalk = [
+      ...route.slice(0, -1),
+      { id: 'spring-turn', x: 9, y: 0.4, z: -17 },
+      { id: 'wine-terrace', x: 9, y: 0.4, z: -13 },
+    ]
+    for (const path of [route, [...route].reverse(), springWalk, [...springWalk].reverse()]) walk(path, 2, 5.5)
     for (const path of [doorway, [...doorway].reverse()]) walk(path, Math.ceil(visual.widthStuds), visual.heightStuds)
   })
 

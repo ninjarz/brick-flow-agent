@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest'
+import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { createBuildGraph } from '../lib/planUtils'
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
@@ -22,6 +23,28 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
   const deputy = world.entities.find(e => e.id === E.eurylochus)!
   const prow = route.at(-1)!
   const east = [prow, { ...prow, id: 'east', x: -44 }, { id: 'deputy', ...deputy.transform }]
+  const stores = [
+    route[3],
+    { id: 'west-store', x: -58, y: .4, z: -32 },
+    { id: 'awning', x: -58, y: .4, z: -28 },
+    { id: 'return', x: -52, y: .4, z: -28 },
+    route[5],
+  ]
+  const bondedHall = [
+    stores[1],
+    { id: 'entry', x: -58, y: .4, z: -33 },
+    { id: 'inward', x: -64, y: .4, z: -33 },
+    { id: 'north', x: -64, y: .4, z: -35 },
+    { id: 'west', x: -72, y: .4, z: -35 },
+    { id: 'awning-west', x: -72, y: .4, z: -29 },
+    { id: 'outward', x: -58, y: .4, z: -29 },
+    ...stores.slice(2),
+  ]
+  const court = [
+    route[2], // Enter through the arch, not through the back wall.
+    { id: 'court-entry', x: -52, y: .4, z: -41 },
+    { id: 'broken-colonnade', x: -48, y: .4, z: -41 },
+  ]
 
   beforeAll(async () => {
     const moulds = new Set(troy.map(b => b.brickId))
@@ -45,12 +68,12 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
     expect(validateSceneRoute(plan.bricks, [prow, { id: 'water', x: prow.x, z: -14 }]).valid).toBe(false)
   })
 
-  it('walks the arch, both gangways and the upper deck in either direction at 60 Hz', () => {
+  it('walks the courtyard, stores, both gangways and the upper deck in either direction at 60 Hz', () => {
     const collider = createThirdPersonCollider(plan.bricks)
-    for (const path of [route, [...route].reverse(), east, [...east].reverse()]) {
+    for (const path of [bondedHall, [...bondedHall].reverse(), route, [...route].reverse(), east, [...east].reverse(), court, [...court].reverse(), stores, [...stores].reverse()]) {
       const report = validateSceneRoute(plan.bricks, path)
       expect(report.failure).toBeUndefined()
-      expect(report.maxStepStuds).toBeCloseTo(.4)
+      expect(report.maxStepStuds).toBeLessThanOrEqual(.4)
       const { x, y, z } = report.checkpoints[0]
       let state = { x, y, z, vy: 0, grounded: true, moving: false, rotationRadians: 0 }
       for (const next of report.checkpoints.slice(1)) {
@@ -71,6 +94,44 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
         expect(state.y).toBeCloseTo(next.y)
       }
     }
+  })
+
+  it('opens both bays on foot, peeling only the store roof in overhead view', () => {
+    const roof = plan.structures!.find(s => s.id === 'struct-troy-shore')!.roofBrickIds!
+    expect(roof.length).toBeGreaterThan(0)
+    expect(roof.some(id => world.voyage!.brickIds.includes(id))).toBe(false)
+    const walk = validateSceneRoute(plan.bricks, stores)
+    expect(walk.valid).toBe(true)
+    expect(walk.minHeadroomStuds).toBeGreaterThanOrEqual(6)
+    const hero = world.entities.find(e => e.id === E.odysseus)!
+    for (const point of stores) {
+      const inside = { ...world, entities: [{ ...hero, transform: { ...hero.transform, ...point } }] }
+      const hidden = getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside)
+      expect(hidden).toEqual(point.x === -58 ? roof : [])
+      expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside, hero.id)).toEqual([])
+    }
+  })
+
+  it('keeps a wide gate and an open courtyard rather than creating another enclosed room', () => {
+    const threshold = validateSceneRoute(plan.bricks, court.slice(0, 2).map(point => ({ ...point, x: -51 })), { width: 4, height: 5.5 })
+    expect(threshold.failure).toBeUndefined()
+    expect(threshold.minHeadroomStuds).toBeGreaterThanOrEqual(6)
+    const open = validateSceneRoute(plan.bricks, court.slice(1))
+    expect(open.failure).toBeUndefined()
+    expect(open.minHeadroomStuds).toBeNull()
+    const bailOut = validateSceneRoute(plan.bricks, [
+      ...court, { id: 'outside-the-court', x: -48, z: -47 },
+    ])
+    expect(bailOut.valid).toBe(false)
+  })
+
+  it('keeps the supported stone colors distinct from the red pier marker', () => {
+    const at = (x: number, y: number, z: number) => troy.find(b =>
+      b.pose.xStud === x && b.pose.yStud === y && b.pose.zStud === z)?.color
+    expect(at(-56, 2.8, -39)).toBe('gray')
+    expect(at(-44, 5.2, -39)).toBe('lego-71')
+    expect([-55, -45].map(x => at(x, .8, -43))).toEqual(['lego-19', 'lego-19'])
+    expect([2, 3.2, 4.4].map(y => at(-57, y, -37))).toEqual(['red', 'red', 'red'])
   })
 
   it('lets Eurylochus navigate from his original mark to the prow and back through the crew', () => {

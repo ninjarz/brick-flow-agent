@@ -4,16 +4,19 @@ import { Vector3, type Group } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { buildSceneMeadow, isMeadowCloseView, type SceneMeadowProps } from '../../lib/sceneMeadow'
 
-export const SceneMeadow = memo(function SceneMeadow({ fade, bricks, detail, meadowShadows }: SceneMeadowProps) {
+export const SceneMeadow = memo(function SceneMeadow({ fade, bricks, detail, meadowShadows, openWater }: SceneMeadowProps) {
   const group = useRef<Group>(null)
   const focus = useRef<ReturnType<typeof buildSceneMeadow>['focus']>()
   const forward = useRef(new Vector3())
   const close = useRef(false)
   const invalidate = useThree(state => state.invalidate)
   const { centerX, centerZ, start, end } = fade
+  // Depend on the actual channel, never a freshly copied simulation frame.
+  const { minX, maxX, minZ, maxZ } = openWater ?? { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }
   useLayoutEffect(() => {
     if (!group.current) return
-    const meadow = buildSceneMeadow({ fade: { centerX, centerZ, start, end }, bricks, detail, meadowShadows })
+    const meadow = buildSceneMeadow({ fade: { centerX, centerZ, start, end }, bricks, detail, meadowShadows,
+      openWater: maxX > minX ? { minX, maxX, minZ, maxZ } : undefined })
     group.current.add(meadow.grass, meadow.flowers)
     focus.current = meadow.focus
     invalidate()
@@ -21,7 +24,7 @@ export const SceneMeadow = memo(function SceneMeadow({ fade, bricks, detail, mea
       focus.current = undefined
       meadow.dispose()
     }
-  }, [centerX, centerZ, start, end, bricks, detail, meadowShadows, invalidate])
+  }, [centerX, centerZ, start, end, bricks, detail, meadowShadows, invalidate, minX, maxX, minZ, maxZ])
   // Observe already scheduled draws only; never animate or invalidate here.
   useFrame(({ controls, camera }) => {
     if (!focus.current) return

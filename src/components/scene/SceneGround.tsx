@@ -1,6 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
-import { CanvasTexture, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, Vector2, type Group, type ShaderMaterial } from 'three'
+import { CanvasTexture, CustomBlending, DoubleSide, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, Vector2, Vector3, type Group, type ShaderMaterial } from 'three'
 import { getBrickBounds } from '../../lib/planUtils'
 import { colorOpacity } from '../../data/basicBricks'
 import { projectSunShadow } from '../../lib/sceneLighting'
@@ -26,6 +26,10 @@ const fragmentShader = `
   #ifdef SUNLIT
   uniform sampler2D uShade;
   uniform bool uProjected;
+  #ifdef VESSEL_SHADOW
+  uniform sampler2D uVesselShade;
+  uniform vec3 uVesselFrame, uVesselOffset;
+  #endif
   #endif
   float fieldHash(vec2 p) {
     vec3 k = fract(vec3(p.xyx) * .1031);
@@ -62,6 +66,12 @@ const fragmentShader = `
         + texture2D(uShade, uv+vec2(d.x,-d.y)).a + texture2D(uShade, uv+vec2(-d.x,d.y)).a) * .25;
       #endif
     }
+    #ifdef VESSEL_SHADOW
+    vec2 hullUV = (vWorldGridPosition - uVesselFrame.xy - uVesselOffset.xz) / (2. * uVesselFrame.z) + .5;
+    if (all(greaterThan(hullUV, vec2(0.))) && all(lessThan(hullUV, vec2(1.)))) {
+      shade = max(shade, textureLod(uVesselShade, hullUV, 1.3).a);
+    }
+    #endif
     #endif
     // Ground material is a choice. Lighting only overlays shadows; it no
     // longer replaces the edit grid or changes the selected material.
@@ -129,20 +139,44 @@ const fragmentShader = `
   }
 `
 
+function projectedShade(shadowBricks: PlacedBrick[], centerX: number, centerZ: number, radius: number, pixels: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = pixels
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  ctx.translate(pixels / 2, pixels / 2)
+  ctx.scale(pixels / (2 * radius), pixels / (2 * radius))
+  ctx.translate(-centerX, -centerZ)
+  for (const brick of shadowBricks) {
+    if (colorOpacity[brick.color] < 1) continue
+    const bounds = getBrickBounds(brick)
+    if (!bounds || bounds.maxY <= 0) continue
+    ctx.beginPath()
+    for (const [x, z] of projectSunShadow(bounds)) ctx.lineTo(x, z)
+    ctx.fill()
+  }
+  const texture = new CanvasTexture(canvas)
+  texture.flipY = false
+  return texture
+}
+
 /** Two triangles keep background picking available across the visible ground.
  * The world-aligned grid fades only beyond the padded scene bounds. */
-export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, mode = 'grid', shadowBricks, meadowBricks, meadowShadows, softModelShadows = false }: {
+export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBackgroundClick, sunlit, mode = 'grid', shadowBricks, vesselShadow, vesselOffset, meadowBricks, meadowShadows, softModelShadows = false }: {
   receiveShadow: boolean
   sunlit?: boolean
   mode?: SceneGroundMode
   softModelShadows?: boolean
   shadowBricks?: PlacedBrick[]
+  vesselShadow?: PlacedBrick[]
+  vesselOffset?: Vector3
   meadowBricks?: readonly PlacedBrick[]
   meadowShadows?: MeadowProjectedShade
   fade: { centerX: number; centerZ: number; start: number; end: number }
   onBackgroundClick: () => boolean
 }) {
-  const variant = softModelShadows ? 'model' : sunlit ? 'sun' : 'studio'
+  const hasVessel = Boolean(vesselShadow?.length && vesselOffset)
+  const variant = hasVessel ? 'voyage' : softModelShadows ? 'model' : sunlit ? 'sun' : 'studio'
   const invalidate = useThree(state => state.invalidate)
   const group = useRef<Group>(null)
   const material = useRef<ShaderMaterial>(null)
@@ -153,6 +187,9 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     uProjected: { value: false },
     uGroundMode: { value: 0 },
     uShade: { value: null as CanvasTexture | null },
+    uVesselShade: { value: null as CanvasTexture | null },
+    uVesselFrame: { value: new Vector3(0, 0, 1) },
+    uVesselOffset: { value: new Vector3() },
     uMeadowContact: { value: false },
     uContact: { value: null as CanvasTexture | null },
   }), [])
@@ -185,27 +222,37 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
       texture.dispose()
     }
   }, [meadowBricks, fade.centerX, fade.centerZ, fade.end, uniforms, invalidate])
+  // Keep the moving silhouette out of the stationary atlas. Bake a small
+  // local mask once; motion changes only the shared offset uniform.
+  useLayoutEffect(() => {
+    if (!vesselShadow?.length || !vesselOffset) return
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+    for (const brick of vesselShadow) {
+      const bounds = getBrickBounds(brick)
+      if (!bounds) continue
+      for (const [x, z] of projectSunShadow(bounds)) {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x)
+        minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z)
+      }
+    }
+    if (!Number.isFinite(minX)) return
+    const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2
+    const radius = Math.max(maxX - minX, maxZ - minZ) / 2 + 1
+    const texture = projectedShade(vesselShadow, cx, cz, radius, 256)
+    if (!texture) return
+    uniforms.uVesselShade.value = texture
+    uniforms.uVesselFrame.value.set(cx, cz, radius)
+    uniforms.uVesselOffset.value = vesselOffset
+    if (material.current) material.current.uniformsNeedUpdate = true
+    invalidate()
+    return () => { uniforms.uVesselShade.value = null; texture.dispose() }
+  }, [vesselShadow, vesselOffset, uniforms, invalidate])
   // One union mask, not thousands of translucent decals. Rebuilt when the
   // visible plan changes, never for camera motion, actor updates or hovering.
   useLayoutEffect(() => {
     if (!shadowBricks?.length) return
-    const canvas = document.createElement('canvas')
-    canvas.width = canvas.height = 1024
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.translate(512, 512)
-    ctx.scale(512 / fade.end, 512 / fade.end)
-    ctx.translate(-fade.centerX, -fade.centerZ)
-    for (const brick of shadowBricks) {
-      if (colorOpacity[brick.color] < 1) continue
-      const bounds = getBrickBounds(brick)
-      if (!bounds || bounds.maxY <= 0) continue
-      ctx.beginPath()
-      for (const [x, z] of projectSunShadow(bounds)) ctx.lineTo(x, z)
-      ctx.fill()
-    }
-    const texture = new CanvasTexture(canvas)
-    texture.flipY = false
+    const texture = projectedShade(shadowBricks, fade.centerX, fade.centerZ, fade.end, 1024)
+    if (!texture) return
     uniforms.uShade.value = texture
     uniforms.uProjected.value = true
     if (meadowShadows) {
@@ -256,7 +303,7 @@ export const SceneGround = memo(function SceneGround({ receiveShadow, fade, onBa
     <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.01,0]} renderOrder={-1000} onPointerUp={release}>
       <planeGeometry args={[1,1]} />
       <shaderMaterial key={variant} ref={material} uniforms={uniforms} vertexShader={vertexShader}
-        fragmentShader={(sunlit ? '#define SUNLIT\n' : '') + (softModelShadows ? '#define SOFT_MODEL_SHADOWS\n' : '') + fragmentShader}
+        fragmentShader={(hasVessel ? '#define VESSEL_SHADOW\n' : '') + (sunlit ? '#define SUNLIT\n' : '') + (softModelShadows ? '#define SOFT_MODEL_SHADOWS\n' : '') + fragmentShader}
         transparent={false} blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={OneFactor} blendDstAlpha={OneMinusSrcAlphaFactor} depthTest={false} depthWrite={false} side={DoubleSide} toneMapped={false} />
     </mesh>
   </group>

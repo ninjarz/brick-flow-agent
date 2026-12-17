@@ -131,7 +131,8 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     const blockingIssues = getBlockingBuildPlanIssues(validateBuildPlan(plan))
     expect(blockingIssues).toEqual([])
     expect(plan.bricks.length).toBeGreaterThanOrEqual(1100)
-    expect(plan.bricks.length).toBeLessThanOrEqual(4060)
+    // The reachable Troy quay, Eumaeus estate and Aeolia terrace add 161 pieces; the new bonded hall allows 102 more.
+    expect(plan.bricks.length).toBeLessThanOrEqual(4272)
   })
 
   it('is 100% deterministic and exports localized zh-CN / en-US structures and 25 scenario areas', () => {
@@ -145,7 +146,7 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     expect(buildOdysseyAreas('en-US')).toHaveLength(25)
   })
 
-  it('keeps every brick inside the expanded 150x118 map bounds and above ground', () => {
+  it('keeps every brick inside the expanded 166x118 map bounds and above ground', () => {
     for (const brick of plan.bricks) {
       const b = getBrickBounds(brick)
       expect(b, `missing bounds for ${brick.id} (${brick.brickId})`).toBeDefined()
@@ -223,7 +224,14 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     const { world } = createOdysseyScenario()
     const hero = world.entities.find(e => e.controller === 'player')!
     const king = world.entities.find(e => e.id === ODYSSEY_ENTITY_IDS.aeolus)!
-    expect(king.transform).toMatchObject({ x: 13, y: .4, z: -34 })
+    const staticMap = createOdysseyScenario('zh-CN', 'expanded', 'expanded', 'static')
+    const oldPost = staticMap.world.entities.find(e => e.id === king.id)!
+    expect(oldPost.transform).toMatchObject({ x: 13, y: .4, z: -34 })
+    // The playable map puts the host within reach of the landing, even
+    // when the six surviving sailors occupy every adjacent approach.
+    const landing = ODYSSEY_AEOLIA_ROUTE.find(p => p.id === 'landfall')!
+    expect(king.transform).toMatchObject({ x: landing.x, y: landing.y, z: landing.z + 1.6 })
+    expect(king.autonomy.holdPositionWhenIdle).toBe(true)
     const at = (mark: string) => {
       const point = ODYSSEY_AEOLIA_ROUTE.find(p => p.id === mark)!
       const player = { ...hero, transform: { ...hero.transform, ...point } }
@@ -388,8 +396,18 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     expect(getBlockingBuildPlanIssues(validateBuildPlan(classic.plan))).toEqual([])
     expect(canWalkWithinMap(classic.plan.bricks, ODYSSEY_WAYPOINTS.ithacaShore, ODYSSEY_WAYPOINTS.ithacaHall)).toBe(true)
     expect(validateSceneRoute(classic.plan.bricks, ODYSSEY_ITHACA_ROUTE).valid).toBe(false)
-    const expanded = createOdysseyScenario()
+    // Compare the editions using the static-architecture compiler's script;
+    // below we independently drive the actual playable voyage, not a timer.
+    const expanded = createOdysseyScenario('zh-CN', 'expanded', 'expanded', 'static')
     expect(expanded.plan).toEqual(plan)
+    expect(expanded.world.voyage).toBeUndefined()
+    expect(classic.world.voyage).toBeUndefined()
+    const playable = createOdysseyScenario()
+    const outsidePassage = (scenario: typeof playable) => scenario.scenario!.graph.nodes
+      .filter(n => !n.id.startsWith('od-m1-')).map(n => ({ ...n, position: undefined }))
+    expect(outsidePassage(playable)).toEqual(outsidePassage(expanded))
+    expect(playable.additionalScenarios).toEqual(expanded.additionalScenarios)
+    expect(playable.scenario!.graph.nodes.some(n => n.id === 'od-m1-tp' || n.id === 'od-m1-sail-d')).toBe(false)
     expect(expanded.world.entities.map(e => e.transform)).toEqual(classic.world.entities.map(e => e.transform))
     expect(expanded.world.hiddenTargets).toEqual(classic.world.hiddenTargets)
     const staging = [
@@ -399,6 +417,21 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     const cameraArrivals = (asset: typeof classic) => asset.scenario!.graph.nodes.flatMap(node =>
       node.kind === 'action' && node.action.type === 'teleport' && node.action.focusCamera ? [node.id] : [],
     )
+    // One authored transition per story beat, never one per passenger.
+    for (const [asset, total, crossings] of [[classic, 29, 11], [expanded, 34, 11], [playable, 33, 10]] as const) {
+      const moves = [asset.scenario!, ...asset.additionalScenarios!].flatMap(sc => sc.graph.nodes.flatMap(node =>
+        node.kind === 'action' && node.action.type === 'teleport' ? [node.action] : [],
+      ))
+      expect(moves).toHaveLength(total)
+      const effects = moves.filter(move => move.animation)
+      expect(effects.filter(move => move.entityId === E.odysseus)).toHaveLength(crossings)
+      expect(effects.filter(move => move.entityId !== E.odysseus).map(move => move.entityId).sort())
+        .toEqual([E.athena, E.sailor4, E.sailor4].sort())
+      for (const move of effects) {
+        expect(move.animation).toMatchObject({ path: 'instant', travelEffects: [] })
+        expect(move.animation!.durationSeconds).toBeGreaterThanOrEqual(1.6)
+      }
+    }
     expect(cameraArrivals(classic)).toEqual([])
     expect(cameraArrivals(expanded)).toEqual([
       'od-m1-tp', 'od-m2-tp-aeolia', 'od-m3-tp', 'od-m4-tp-aeaea', 'od-m5-tp-underworld', 'od-m6-tp-siren',
@@ -565,6 +598,20 @@ const advanceStory = (
     const synced = syncAreaEvents(beforeEntities, current, plan)
     current = synced.world
     if (synced.addedEvents > 0) continue
+    // A timeline skip cannot move a ship. Drive the actual simulation for
+    // this leg even in the event-based harness that checks all five endings.
+    if (current.voyage?.phase === 'boarding' || current.voyage?.phase === 'sailing' || current.voyage?.walking) {
+      const sailing = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false, suspendAutomaticControllers: true }
+      const paused = current.paused
+      current = { ...current, paused: false }
+      for (let tick = 0; tick < 350 && (current.voyage?.walking || current.voyage?.phase !== 'docked'); tick++) {
+        current = advanceWorldSimulationSteps(current, plan, 1, sailing)
+      }
+      expect(current.voyage?.phase).toBe('docked')
+      expect(current.voyage?.walking).toBeUndefined()
+      current = { ...current, paused }
+      continue
+    }
     const hasPendingDialogue = current.scenarios.some((sc) => sc.graphState?.tokens.some((tok) => tok.status === 'dialogue' || tok.status === 'queued'))
     if (hasPendingDialogue) {
       current = { ...current, elapsedSeconds: current.elapsedSeconds + 15 }
@@ -652,14 +699,17 @@ const sailToThrinacia = (
     expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.sailor3)).toBe(true)
   }
 
+  expect(w.teleportCue).toMatchObject({ entityId: E.odysseus, animation: { arrivalEffects: ['mist', 'fade'] } })
   // h1-woods -> swine transform -> h1 Hermes moly -> m5 Circe restores Polites & Sailor 4
   w = walkOdysseus(w, plan, 37, -27)
+  expect(w.teleportCue).toMatchObject({ entityId: E.sailor4, animation: { departureEffects: ['spark', 'fade'] } })
   expect(w.entities.find((e) => e.id === E.polites)?.definitionId).toBe('swine')
   w = advanceStory(w, plan, tickOf(w), ev(id('h1'), tickOf(w), 'interaction', E.odysseus, E.hermes))
   expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-moly')).toBe(true)
 
   w = walkOdysseus(w, plan, 50, -35)
   w = advanceStory(w, plan, tickOf(w), ev(id('m5'), tickOf(w), 'interaction', E.odysseus, E.circe))
+  expect(w.teleportCue).toMatchObject({ entityId: E.sailor4, animation: { arrivalEffects: ['spark', 'fade'] } })
   expect(w.entities.find((e) => e.id === E.polites)?.definitionId).toBe('pikeman')
   expect(w.entities.find((e) => e.id === E.sailor4)?.definitionId).toBe('knight')
 
@@ -805,7 +855,18 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     }
 
     interact('特洛伊')
-    until(() => actions().some(action => action.label.includes('献酒')), 30)
+    until(() => state.voyage?.phase === 'sailing', 12)
+    expect(state.voyage!.passengerIds).toHaveLength(9)
+    expect(opened()).toBe(false)
+    until(() => state.voyage?.phase === 'docked', 8)
+    expect(state.voyage?.walking).toBe('landing')
+    expect(opened()).toBe(true)
+    expect(actions().some(action => action.label.includes('献酒'))).toBe(false)
+    until(() => !state.voyage?.walking && !opened(), 18)
+    const crew = state.entities.filter(e => state.voyage!.passengerIds.includes(e.id))
+    expect(crew).toHaveLength(9)
+    expect(crew.every(e => e.areaIds?.includes('od-area-cyclops-cave'))).toBe(true)
+    until(() => actions().some(action => action.label.includes('献酒')), 20)
     tick(50) // A late click must not strand the giant behind the crew.
     expect(opened()).toBe(false)
     expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, state)).toEqual(island.roofBrickIds)
@@ -913,6 +974,7 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
       w = { ...w, entities: w.entities.map((e) => e.id === E.cattle1 ? { ...e, health: 0, behaviorState: 'dead' as const } : e) }
       w = advanceStory(w, plan, tickOf(w), ev(run.id('cow'), tickOf(w), 'defeated', E.eurylochus, E.cattle1))
       expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-hermes-decree')).toBe(true)
+      expect(w.teleportCue).toMatchObject({ entityId: E.odysseus, animation: { departureEffects: ['lightning', 'fade'] } })
       expect(w.hiddenTargets.some((t) => t.kind === 'structure' && t.id === 'struct-ogygia-raft')).toBe(false)
       return { world: w, id: run.id }
     }
@@ -1010,6 +1072,7 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
       w = advanceStory(w, plan, tickOf(w), ev('peace-m13', tickOf(w), 'health-threshold', E.antinous, E.odysseus, { threshold: 0.3 }))
       expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-athena-peace')
       expect(w.entities.find((e) => e.id === E.antinous)?.factionId).toBe('neutral')
+      expect(w.teleportCue).toMatchObject({ entityId: E.athena, animation: { arrivalEffects: ['spark', 'mist', 'fade'] } })
       expect(w.entities.find((e) => e.id === E.odysseus)?.health).toBe(140)
       w = advanceStory(w, plan, tickOf(w), ev('peace-m14', tickOf(w), 'interaction', E.odysseus, E.penelope))
       expect(w.scenarios.find((s) => s.id === 'od-main-nostos')?.outcomeId).toBe('od-ending-athena-peace')

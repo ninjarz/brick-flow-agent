@@ -1,7 +1,8 @@
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { PerspectiveCamera } from 'three'
+import { PerspectiveCamera, Vector3 } from 'three'
 import type { OrbitControls } from 'three-stdlib'
+import { createTeleportLens, type TeleportPlayback } from '../../lib/teleportPlayback'
 import type { WorldEntity } from '../../types/world'
 import {
   sampleStoryCamera, stepStoryCamera, storyManualGraceMs,
@@ -9,6 +10,7 @@ import {
 } from '../../lib/storyFollowCamera'
 
 type StoryFollowCameraProps = {
+  teleport?: TeleportPlayback
   enabled: boolean
   actors: readonly WorldEntity[]
   leadId?: string
@@ -22,11 +24,12 @@ type StoryFollowCameraProps = {
 }
 
 export const StoryFollowCamera = ({
-  enabled, actors, leadId, dialogue, dialogueLift, followLift, blocked, onShotChanged, clearSegment, dialogueLane,
+  enabled, actors, leadId, teleport, dialogue, dialogueLift, followLift, blocked, onShotChanged, clearSegment, dialogueLane,
 }: StoryFollowCameraProps) => {
   const { camera, controls, invalidate } = useThree()
   const aspect = useThree(state => state.size.width / Math.max(1, state.size.height))
   const orbit = controls as OrbitControls | undefined
+  const lens = useRef<ReturnType<typeof createTeleportLens>>()
   const rig = useRef<StoryRig>({})
   const status = useRef({ dirty: true, gesture: false, manualResume: false, blocked: false, resumeAt: 0 })
   const wake = useRef<{ at: number; timer: number }>()
@@ -51,6 +54,7 @@ export const StoryFollowCamera = ({
     if (!enabled || !orbit) return
     const state = status.current
     const start = () => {
+      lens.current = undefined
       state.gesture = true
       wakeAt()
       report()
@@ -72,6 +76,7 @@ export const StoryFollowCamera = ({
       window.removeEventListener('blur', end)
       wakeAt()
       report()
+      lens.current = undefined
       rig.current = {}
       state.gesture = state.manualResume = state.blocked = false
       state.resumeAt = 0
@@ -97,6 +102,26 @@ export const StoryFollowCamera = ({
     if (!enabled || blocked || state.gesture || !orbit?.enabled || !(camera instanceof PerspectiveCamera)) return
     const now = performance.now()
     if (now < state.resumeAt) { wakeAt(state.resumeAt); return }
+    if (teleport && teleport.entityId === leadId && !state.manualResume) {
+      // The normal follow spring can trail a cross-map flight by an entire
+      // district. Follow the actual lead, without hijacking an unrelated cue.
+      if (lens.current?.playback !== teleport) {
+        const offset = rig.current.followOffset ?? camera.position.clone().sub(orbit.target).setLength(22)
+        const target = new Vector3().copy(teleport.cue.to)
+        target.y += 1.6
+        lens.current = createTeleportLens(teleport, orbit.target, camera.position, target, target.clone().add(offset))
+        rig.current = { followOffset: offset }
+        wakeAt()
+        report('follow')
+      }
+      lens.current.sample()
+      orbit.target.copy(lens.current.target)
+      camera.position.copy(lens.current.position)
+      orbit.update()
+      state.dirty = true
+      return
+    }
+    lens.current = undefined
     if (state.dirty || now >= (rig.current.pending?.at ?? Infinity)) {
       rig.current = sampleStoryCamera(rig.current, {
         actors, leadId, dialogue, dialogueLift, followLift, clearSegment, dialogueLane, now, aspect, verticalFov: camera.getEffectiveFOV(),

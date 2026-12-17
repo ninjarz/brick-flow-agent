@@ -142,8 +142,8 @@ export function WorldNameplates({ children }: { children: ReactNode }) {
 }
 
 /** Local font sprites: no remote fallback font requests or DOM overlay. */
-export function SceneLabel({ text, color, position, size, name = 'scene-label', plate }: {
-  text: string; color: string; position: [number, number, number]; size: number; name?: string; plate?: Plate
+export function SceneLabel({ text, color, position, size, name = 'scene-label', plate, entityId, sprites }: {
+  text: string; color: string; position: [number, number, number]; size: number; name?: string; plate?: Plate; entityId?: string; sprites?: Map<string, Sprite>
 }) {
   const sprite = useRef<Sprite>(null)
   const plates = useContext(Nameplates)
@@ -172,6 +172,7 @@ export function SceneLabel({ text, color, position, size, name = 'scene-label', 
     const aspect = texture.image.width / pixelHeight
     const label = { sprite: object, focused: plate !== 'normal', aspect, x: 0, y: 0, bar: 0, width: 0, height: 0, dx: 0, lift: 0 }
     if (plate) plates?.labels.add(label)
+    if (entityId) sprites?.set(entityId, object)
     object.center.set(.5, 0)
     const height = size * pixelHeight / 32
     object.scale.set(height * aspect, height, 1)
@@ -183,10 +184,11 @@ export function SceneLabel({ text, color, position, size, name = 'scene-label', 
       object.visible = false
       object.material.map = null
       plates?.labels.delete(label)
+      if (entityId) sprites?.delete(entityId)
       entry.users--
       if (!cache) texture.dispose()
     }
-  }, [color, invalidate, plate, plates, size, text])
+  }, [color, invalidate, plate, plates, size, text, entityId, sprites])
   return <sprite ref={sprite} name={name} position={position} visible={false} raycast={() => null}
     renderOrder={plate === 'selected' ? 13 : plate ? 12 : 0}
     userData={{ ignoreFirstPersonRaycast: true }}>

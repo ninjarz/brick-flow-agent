@@ -17,13 +17,14 @@ const defaultJson = JSON.stringify(parseSemanticSpec({ intent: 'pavilion' }))
 
 // The recipes use grid-aligned parts. Draw the oriented footprints, rather than
 // loading a second WebGL context or LDraw meshes for an unconfirmed edit.
-const projectBuilding = (plan: BuildPlan) => {
+const projectBuilding = (plan: BuildPlan, comparison?: BuildPlan['bricks']) => {
   const roof = new Set(plan.structures?.flatMap(structure => structure.roofBrickIds ?? []))
-  const blocks = plan.bricks.map(brick => {
+  const bounds = (brick: BuildPlan['bricks'][number]) => {
     const definition = brickById.get(brick.brickId)
     if (!definition) throw new Error('Missing architecture part')
     return { ...getBrickFootprintWorldBounds(definition, brick.pose), brick }
-  }).sort((a, b) => a.minY - b.minY || a.minZ - b.minZ || a.minX - b.minX)
+  }
+  const blocks = plan.bricks.map(bounds).sort((a, b) => a.minY - b.minY || a.minZ - b.minZ || a.minX - b.minX)
 
   const width = Math.max(...blocks.map(b => b.maxX)) - Math.min(...blocks.map(b => b.minX))
   const depth = Math.max(...blocks.map(b => b.maxZ)) - Math.min(...blocks.map(b => b.minZ))
@@ -32,10 +33,13 @@ const projectBuilding = (plan: BuildPlan) => {
   const screenX = (x: number, z: number) => x - z * 0.6
   const screenY = (x: number, y: number, z: number) => x * 0.2 + z * 0.36 - y
   const point = (x: number, y: number, z: number) => `${screenX(x, z).toFixed(2)},${screenY(x, y, z).toFixed(2)}`
-  const left = Math.min(...blocks.map(b => screenX(b.minX, b.maxZ)))
-  const right = Math.max(...blocks.map(b => screenX(b.maxX, b.minZ)))
-  const top = Math.min(...blocks.map(b => screenY(b.minX, b.maxY, b.minZ)))
-  const bottom = Math.max(...blocks.map(b => screenY(b.maxX, b.minY, b.maxZ)))
+  // Use one world-space frame for both versions, including single-view
+  // switches. Only the selected landmark is drawn; there is no scene mutation.
+  const frame = comparison ? [...blocks, ...comparison.map(bounds)] : blocks
+  const left = Math.min(...frame.map(b => screenX(b.minX, b.maxZ)))
+  const right = Math.max(...frame.map(b => screenX(b.maxX, b.minZ)))
+  const top = Math.min(...frame.map(b => screenY(b.minX, b.maxY, b.minZ)))
+  const bottom = Math.max(...frame.map(b => screenY(b.maxX, b.minY, b.maxZ)))
   const viewBox = [left - 1, top - 1, right - left + 2, bottom - top + 2].join(' ')
 
   const shapes = blocks.map(({ minX, maxX, minY, maxY, minZ, maxZ, brick }) => {
@@ -51,13 +55,17 @@ const projectBuilding = (plan: BuildPlan) => {
   return { dimensions, viewBox, shapes, cutaway: roof.size ? shapes.filter((_, i) => !roof.has(blocks[i].brick.id)) : undefined }
 }
 
-export const LandmarkOutline = ({ plan, target, label }: { plan: BuildPlan; target: string; label: string }) => {
+export const LandmarkOutline = ({ plan, target, label, comparison }: {
+  plan: BuildPlan; target: string; label: string; comparison?: BuildPlan
+}) => {
   const projection = useMemo(() => {
     const structure = plan.structures?.find(item => item.id === target)
     if (!structure?.brickIds.length) return
     const ids = new Set(structure.brickIds)
-    return projectBuilding({ ...plan, structures: [structure], bricks: plan.bricks.filter(brick => ids.has(brick.id)) })
-  }, [plan, target])
+    const other = new Set(comparison?.structures?.find(item => item.id === target)?.brickIds)
+    return projectBuilding({ ...plan, structures: [structure], bricks: plan.bricks.filter(brick => ids.has(brick.id)) },
+      comparison?.bricks.filter(brick => other.has(brick.id)))
+  }, [plan, target, comparison])
   return projection && (
     <svg role="img" aria-label={label} viewBox={projection.viewBox}
       stroke="#0f172a" strokeOpacity=".3" strokeWidth=".045" strokeLinejoin="round">

@@ -24,6 +24,7 @@ import type {
   WorldTargetRef,
 } from '../types/world'
 import { getBrickBounds } from './planUtils'
+import { normalizeTeleportAnimation } from './teleportAnimation'
 import {
   createWorldEntityOccupancyIndex,
   findNearestAvailablePointInIndex,
@@ -184,7 +185,7 @@ const isTeleportSeparatedByWall = (
 // ---------------------------------------------------------------------------
 
 export const scenarioExtensionConditionTypes = [
-  'in-area', 'near-entity', 'relationship', 'stage-status', 'party-size', 'definition', 'stage-elapsed', 'alive-count', 'entity-downed',
+  'in-area', 'near-entity', 'relationship', 'stage-status', 'party-size', 'definition', 'stage-elapsed', 'alive-count', 'entity-downed', 'voyage-docked',
 ] as const
 
 export type ScenarioExtensionCondition = Extract<WorldScenarioCondition, { type: typeof scenarioExtensionConditionTypes[number] }>
@@ -195,7 +196,7 @@ export const isScenarioExtensionCondition = (condition: WorldScenarioCondition):
 
 export const scenarioExtensionActionTypes = [
   'teleport', 'adjust-relationship', 'set-outcome', 'set-definition', 'set-health', 'revoke-clue',
-  'set-controller', 'set-scenario-state', 'set-essential',
+  'set-controller', 'set-scenario-state', 'set-essential', 'start-voyage',
 ] as const
 
 export type ScenarioExtensionAction = Extract<WorldScenarioAction, { type: typeof scenarioExtensionActionTypes[number] }>
@@ -312,6 +313,9 @@ export const evaluateScenarioExtensionCondition = (
     }
     case 'definition':
       return world.entities.some((entity) => entity.id === condition.entityId && entity.definitionId === condition.definitionId)
+    case 'voyage-docked':
+      return world.voyage?.phase === 'docked' && !world.voyage.walking
+        && world.voyage.passengerIds.includes(condition.entityId)
     case 'stage-elapsed': {
       const activatedAt = context.activatedAtSeconds ?? 0
       return compare(now - activatedAt, condition.comparison, condition.seconds)
@@ -579,6 +583,24 @@ export const applyScenarioExtensionAction = (
   // S10: actions never touch a dead entity (and never revive it).
   if (entity.health <= 0) return appendScenarioLog(world, scenario.id, event, 'Scenario action skipped', `${action.type}: ${action.entityId} is dead`)
 
+  if (action.type === 'start-voyage') {
+    const voyage = world.voyage
+    if (!voyage || !voyage.passengerIds.includes(entity.id)) {
+      return appendScenarioLog(world, scenario.id, event, 'Scenario action skipped', `start-voyage: no route for ${entity.id}`)
+    }
+    if (action.landing) {
+      // Consume the shore route once. Re-evaluating a token after reload
+      // must never move a party already inland back to the gangway.
+      if (voyage.phase !== 'docked' || !voyage.landing?.length || voyage.walking) return world
+      return { ...world, voyage: { ...voyage, walking: 'landing', routes: voyage.landing, landing: undefined } }
+    }
+    if (voyage.phase !== 'idle') return world
+    return {
+      ...world,
+      voyage: { ...voyage, phase: 'boarding', walking: voyage.routes?.length ? 'boarding' : undefined },
+      cameraFocusRequest: { id: `${event.id}:${entity.id}:${now}`, entityId: entity.id, requestedAtSeconds: now },
+    }
+  }
   if (action.type === 'set-essential') {
     if (Boolean(entity.essential) === action.essential) return world
     return updateEntity(world, entity.id, (current) => ({ ...current, essential: action.essential }))
@@ -591,13 +613,19 @@ export const applyScenarioExtensionAction = (
         ? clamp(entity.health + Math.max(0, action.value), 1, maxHealth)
         : clamp(entity.health - Math.max(0, action.value), 1, maxHealth)
     if (nextHealth === entity.health) return world
+    const deferSeconds = action.mode === 'damage' && nextHealth < entity.health
+      ? clamp(action.deferSupportSeconds ?? 0, 0, 30) : 0
     return updateEntity(world, entity.id, (current) => ({
       ...current,
       health: nextHealth,
-      // E1: scenario healing above 1 ends a downed state early.
-      combat: nextHealth > 1 && current.combat.downedUntilSeconds !== undefined
-        ? { ...current.combat, downedUntilSeconds: undefined }
-        : current.combat,
+      combat: {
+        ...current.combat,
+        // E1: scenario healing above 1 ends a downed state early.
+        ...(nextHealth > 1 && current.combat.downedUntilSeconds !== undefined ? { downedUntilSeconds: undefined } : {}),
+        ...(deferSeconds > 0 ? {
+          deferSupportUntilSeconds: Math.max(current.combat.deferSupportUntilSeconds ?? 0, now + deferSeconds),
+        } : {}),
+      },
     }))
   }
   if (action.type === 'set-definition') {
@@ -735,14 +763,20 @@ export const applyScenarioExtensionAction = (
   })
 
   const { x, y, z } = entity.transform
-  const movedFarEnough = Math.hypot(x - primaryPoint.x, y - primaryPoint.y, z - primaryPoint.z) >= 1.5
+  const animation = normalizeTeleportAnimation(action.animation)
+  const distance = Math.hypot(x - primaryPoint.x, y - primaryPoint.y, z - primaryPoint.z)
+  // Only authored effects opt into short moves. The landing and graph are immediate.
+  const movedFarEnough = animation ? distance > 0 : distance >= 1.5
+  // Background staging must not replace the featured move in this tick’s single cue slot.
+  const keepAuthoredCue = !animation && world.teleportCue?.atSeconds === now && world.teleportCue.animation !== undefined
   return {
     ...world,
     entities: world.entities.map((candidate) => placedById.get(candidate.id) ?? candidate),
     // Only the lead actor seeds a burst; a whole party never multiplies the effects.
-    ...(movedFarEnough && !isEntityHidden(world, entity.id) ? { teleportCue: {
+    ...(movedFarEnough && !keepAuthoredCue && !isEntityHidden(world, entity.id) ? { teleportCue: {
       id: `${scenario.id}:${event.id}:${entity.id}:${now}:${primaryPoint.x},${primaryPoint.y},${primaryPoint.z}`,
       atSeconds: now, from: { x, y, z }, to: primaryPoint,
+      ...(animation ? { entityId: entity.id, animation } : {}),
     } } : {}),
     ...(action.focusCamera === true ? { cameraFocusRequest: {
       id: `${event.id}:${entity.id}:${now}:arrival`,
@@ -838,6 +872,10 @@ export const parseStoredScenarioExtensionCondition = (value: Record<string, unkn
       ...(value.includeHidden === true ? { includeHidden: true } : {}),
     }
   }
+  if (value.type === 'voyage-docked') {
+    const entityId = shortString(value.entityId)
+    return entityId ? { type: 'voyage-docked', entityId } : undefined
+  }
   if (value.type === 'entity-downed') {
     const entityId = shortString(value.entityId)
     return entityId && typeof value.downed === 'boolean' ? { type: 'entity-downed', entityId, downed: value.downed } : undefined
@@ -853,10 +891,12 @@ export const parseStoredScenarioExtensionAction = (value: Record<string, unknown
     const entityId = shortString(value.entityId)
     const target = parseTarget(value.target)
     if (!entityId || !target) return undefined
+    const animation = normalizeTeleportAnimation(value.animation)
     return {
       type: 'teleport',
       entityId,
       target,
+      ...(animation ? { animation } : {}),
       ...(isFiniteNumber(value.rotationRadians) ? { rotationRadians: value.rotationRadians } : {}),
       ...(value.includeParty === true ? { includeParty: true } : {}),
       ...(value.suppressAreaEvents === true ? { suppressAreaEvents: true } : {}),
@@ -919,6 +959,8 @@ export const parseStoredScenarioExtensionAction = (value: Record<string, unknown
       entityId,
       mode: value.mode,
       value: value.mode === 'set-ratio' ? clamp(value.value, 0, 1) : clamp(value.value, 0, 100_000),
+      ...(value.mode === 'damage' && isFiniteNumber(value.deferSupportSeconds)
+        ? { deferSupportSeconds: clamp(value.deferSupportSeconds, 0, 30) } : {}),
     }
   }
   if (value.type === 'revoke-clue') {
@@ -945,6 +987,10 @@ export const parseStoredScenarioExtensionAction = (value: Record<string, unknown
       state: value.state,
       ...(typeof value.reason === 'string' ? { reason: value.reason.slice(0, 180) } : {}),
     }
+  }
+  if (value.type === 'start-voyage') {
+    const entityId = shortString(value.entityId)
+    return entityId ? { type: 'start-voyage', entityId, ...(value.landing === true ? { landing: true } : {}) } : undefined
   }
   if (value.type === 'set-essential') {
     const entityId = shortString(value.entityId)
@@ -1024,6 +1070,7 @@ export const remapScenarioExtensionCondition = (
   switch (condition.type) {
     case 'in-area':
     case 'definition':
+    case 'voyage-docked':
     case 'entity-downed': {
       const entityId = refs.entity[condition.entityId]
       return entityId ? { ...condition, entityId } : undefined
@@ -1063,7 +1110,10 @@ export const remapScenarioExtensionAction = (
     case 'teleport': {
       const entityId = refs.entity[action.entityId]
       const target = remapImportTarget(action.target, refs)
-      return entityId && target ? { ...action, entityId, target } : undefined
+      if (!entityId || !target) return
+      const { animation: source, ...rest } = action
+      const animation = normalizeTeleportAnimation(source)
+      return { ...rest, entityId, target, ...(animation ? { animation } : {}) }
     }
     case 'adjust-relationship': {
       const fromId = refs.entity[action.fromId]

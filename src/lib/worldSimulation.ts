@@ -14,6 +14,9 @@ import { ingestWorldEvents } from './worldNarrative'
 import { getWorldProjectileArcHeight, getWorldProjectileFlightSeconds, sampleWorldProjectileArc, worldLightningDamageFactors, worldLightningJumpRangeStuds } from './worldProjectiles'
 import { createWorldObstacleIndex, forEachWorldObstacleBounds, getWorldBrickBodyBounds, getWorldGroundBounds, queryWorldObstacleBounds, someWorldObstacleBounds, someWorldObstacleBoundsAlongSegment, type WorldGroundBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
 export { getWorldGroundBounds, type WorldGroundBounds }
+import { getVoyageFrameParts, getWorldVoyageBricks } from './worldVoyage'
+import { advanceWorldVoyage } from './worldVoyageSimulation'
+import { stepVoyageWalk } from './worldVoyageWalk'
 import { createWorldVisibilityIndex } from './worldVisibility'
 import {
   createWorldEntityOccupancyIndex,
@@ -25,7 +28,11 @@ import {
   type WorldEntityOccupancyIndex,
 } from './worldEntityCollision'
 import { applyScenarioSimulationPass, recoverDownedWorldEntities } from './worldScenarioSimulation'
-import { activeGraphDialogueSpeakerIds, activeGraphWaitTriggers } from './worldScenarioGraph'
+import { activeGraphWaitTriggers } from './worldScenarioGraph'
+import {
+  getCommandLocks, getLockedActorState, getNextCommandSource, isDownedAt, sharesAutonomousStoryline, yieldsToFactionCombat,
+} from './worldCommandPolicy'
+import { canAutoRevive, chooseSupportIntent, hasUrgentHealingNeed, isSupportDeferred, type HealingAssignment } from './worldSupportPolicy'
 
 const decisionKey = (entity: WorldEntity) => entity.autonomy.decisionKey ?? entity.id
 const compareByDecisionKey = (left: WorldEntity, right: WorldEntity) =>
@@ -48,7 +55,9 @@ const maxWalkingStepStuds = worldWalkingStepStuds + 0.01
 const maximumStairSearchNodes = 1_600
 const maximumPlayerStairSearchNodes = 4_096
 const maximumStairSearchStuds = 40
-const priestEscortRangeStuds = 4.2
+// At half-stud resolution a breadth-first flood consumes 1,600 visits
+// within ~14 studs of open ground. Aim longer walks at the authored goal.
+const directedWalkThresholdStuds = 12
 const supportRepositionStallSeconds = 1.5
 const supportRepositionRetrySeconds = 3
 const guardDetectionRadiusStuds = 8
@@ -66,39 +75,44 @@ type BrickBounds = WorldObstacleBounds
 type WorldTargetLookup = {
   entityIndexById: Map<string, number>
   entityById: Map<string, WorldEntity>
-  brickById: Map<string, PlacedBrick>
+  brickById: Pick<Map<string, PlacedBrick>, 'get' | 'has'>
   structureById: Map<string, BrickStructure>
   structurePointById: Map<string, Point | undefined>
 }
 const obstacleIndexCache = new WeakMap<PlacedBrick[], WorldObstacleIndex>()
-const brickLookupCache = new WeakMap<PlacedBrick[], Map<string, PlacedBrick>>()
+const brickLookupCache = new WeakMap<PlacedBrick[], WorldTargetLookup['brickById']>()
 
-const isDownedAt = (entity: WorldEntity, nowSeconds: number) => (
-  Boolean(entity.essential)
-  && entity.health > 0
-  && (entity.combat.downedUntilSeconds ?? Number.NEGATIVE_INFINITY) > nowSeconds
-)
-
-const getCachedObstacleIndex = (bricks: PlacedBrick[]) => {
+const getCachedObstacleIndex = (bricks: PlacedBrick[]): WorldObstacleIndex => {
   const cached = obstacleIndexCache.get(bricks)
   if (cached) return cached
-  const index = createWorldObstacleIndex(bricks)
+  const parts = getVoyageFrameParts(bricks)
+  const index = parts ? {
+    ...getCachedObstacleIndex(parts.stationary),
+    moving: createWorldObstacleIndex(parts.moving),
+  } : createWorldObstacleIndex(bricks)
   obstacleIndexCache.set(bricks, index)
   return index
 }
 
 const distance2d = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
-const sharesAutonomousStoryline = (left: WorldEntity, right: WorldEntity) => (
-  left.storylineId === right.storylineId
-  && (Boolean(left.storylineId) || (!left.storylineId && !right.storylineId))
-)
 const gridKey = (node: GridNode) => `${node.x}:${node.z}`
 const toGrid = (value: number) => Math.round(value / navigationGridStuds)
 const fromGrid = (value: number) => value * navigationGridStuds
 
-const getCachedBrickLookup = (bricks: PlacedBrick[]) => {
+const getCachedBrickLookup = (bricks: PlacedBrick[]): WorldTargetLookup['brickById'] => {
   const cached = brickLookupCache.get(bricks)
   if (cached) return cached
+  const parts = getVoyageFrameParts(bricks)
+  if (parts) {
+    const base = getCachedBrickLookup(parts.stationary)
+    const ship = getCachedBrickLookup(parts.moving)
+    const combined = {
+      get: (id: string) => ship.get(id) ?? base.get(id),
+      has: (id: string) => ship.has(id) || base.has(id),
+    }
+    brickLookupCache.set(bricks, combined)
+    return combined
+  }
   const lookup = new Map(bricks.map((brick) => [brick.id, brick]))
   brickLookupCache.set(bricks, lookup)
   return lookup
@@ -538,6 +552,53 @@ const growDenseAStarHeap = (scratch: DenseAStarScratch) => {
   scratch.heapVersion = copyI32(scratch.heapVersion)
 }
 
+const createNavigationFrontier = <Node>() => {
+  type OpenNode = { key: string; node: Node; score: number; order: number }
+  const open = new Map<string, OpenNode>()
+  const heap: OpenNode[] = []
+  let nextOrder = 0
+  const precedes = (left: OpenNode, right: OpenNode) =>
+    left.score < right.score || (left.score === right.score && left.order < right.order)
+  const offer = (key: string, node: Node, score: number) => {
+    // Keep Map insertion order as the tie breaker, including decrease-key updates.
+    const entry = { key, node, score, order: open.get(key)?.order ?? nextOrder++ }
+    open.set(key, entry)
+    let index = heap.length
+    heap.push(entry)
+    while (index > 0) {
+      const parent = (index - 1) >>> 1
+      if (!precedes(entry, heap[parent])) break
+      heap[index] = heap[parent]
+      index = parent
+    }
+    heap[index] = entry
+  }
+  const takeNext = () => {
+    while (heap.length > 0) {
+      const entry = heap[0]
+      const tail = heap.pop()!
+      if (heap.length > 0) {
+        let index = 0
+        while (index * 2 + 1 < heap.length) {
+          let child = index * 2 + 1
+          if (child + 1 < heap.length && precedes(heap[child + 1], heap[child])) child += 1
+          if (!precedes(heap[child], tail)) break
+          heap[index] = heap[child]
+          index = child
+        }
+        heap[index] = tail
+      }
+      // Improved scores leave stale entries in the heap, without consuming a visit.
+      if (open.get(entry.key) === entry) {
+        open.delete(entry.key)
+        return entry
+      }
+    }
+    return undefined
+  }
+  return { open, offer, takeNext }
+}
+
 export const findWorldPath = (
   start: Point,
   goal: Point,
@@ -742,46 +803,7 @@ export const findWorldPath = (
 
   const startKey = gridKey(startNode)
   const goalKey = gridKey(goalNode)
-  type OpenNode = { key: string; node: GridNode; score: number; order: number }
-  const open = new Map<string, OpenNode>()
-  const heap: OpenNode[] = []
-  let nextOrder = 0
-  const precedes = (left: OpenNode, right: OpenNode) =>
-    left.score < right.score || (left.score === right.score && left.order < right.order)
-  const offer = (key: string, node: GridNode, score: number) => {
-    // Keep Map insertion order as the tie breaker, including decrease-key updates.
-    const entry = { key, node, score, order: open.get(key)?.order ?? nextOrder++ }
-    open.set(key, entry)
-    let index = heap.length
-    heap.push(entry)
-    while (index > 0) {
-      const parent = (index - 1) >>> 1
-      if (!precedes(entry, heap[parent])) break
-      heap[index] = heap[parent]
-      index = parent
-    }
-    heap[index] = entry
-  }
-  const takeNext = () => {
-    while (heap.length > 0) {
-      const entry = heap[0]
-      const tail = heap.pop()!
-      if (heap.length > 0) {
-        let index = 0
-        while (index * 2 + 1 < heap.length) {
-          let child = index * 2 + 1
-          if (child + 1 < heap.length && precedes(heap[child + 1], heap[child])) child += 1
-          if (!precedes(heap[child], tail)) break
-          heap[index] = heap[child]
-          index = child
-        }
-        heap[index] = tail
-      }
-      // Improved scores leave stale entries in the heap, without consuming a visit.
-      if (open.get(entry.key) === entry) return entry
-    }
-    return undefined
-  }
+  const { open, offer, takeNext } = createNavigationFrontier<GridNode>()
   offer(startKey, startNode, 0)
   const nodes = new Map<string, GridNode>([[startKey, startNode]])
   const cameFrom = new Map<string, string>()
@@ -796,7 +818,6 @@ export const findWorldPath = (
     if (!entry) break
     const currentKey = entry.key
     const current = entry.node
-    open.delete(currentKey)
     if (goalRange ? currentKey !== startKey && isRangeGoal(current.x, current.z) : currentKey === goalKey) {
       return reconstructPath(cameFrom, nodes, currentKey)
     }
@@ -1025,18 +1046,27 @@ const findWalkingStepPath = (
   entity: WorldEntity, bricks: PlacedBrick[], occupancy: WorldEntityOccupancyIndex,
   bounds: WorldGroundBounds, radius: number, accepts: (point: Point) => boolean,
   maxNodes = maximumStairSearchNodes,
+  destination?: Point,
 ) => {
   const from = entity.transform
   const start = getWalkingStep(entity, from, { x: fromGrid(toGrid(from.x)), z: fromGrid(toGrid(from.z)) }, bricks)
   if (!start) return []
-  const queue = [{ point: start, previous: -1 }]
+  // The visit budget still limits distance: avoid an impossible search for
+  // imported waypoints hundreds of steps beyond even a straight walk.
+  if (destination && Math.abs(start.x - destination.x) + Math.abs(start.z - destination.z)
+    > maxNodes * navigationGridStuds + 2 * arrivalDistanceStuds) return []
+  const queue = [{ point: start, previous: -1, distance: 0 }]
   const key = (point: Point) => `${point.x}:${Math.round(point.y * 100)}:${point.z}`
   const seen = new Set([key(start)])
+  const frontier = destination ? createNavigationFrontier<number>() : undefined
+  frontier?.offer(key(start), 0, 0)
   const traversable = (point: Point) => !isWorldEntityPositionOccupied(occupancy, {
     ...entity, transform: { ...entity.transform, y: point.y },
   }, point, { allowSeparatingFromCurrent: true })
-  for (let index = 0; index < Math.min(queue.length, maxNodes); index += 1) {
-    const { point } = queue[index]
+  for (let visit = 0; visit < Math.min(queue.length, maxNodes); visit += 1) {
+    const index = frontier ? frontier.takeNext()?.node : visit
+    if (index === undefined) break
+    const { point, distance } = queue[index]
     if (index > 0 && accepts(point)) {
       const path: Point[] = []
       for (let cursor = index; cursor >= 0; cursor = queue[cursor].previous) path.push(queue[cursor].point)
@@ -1049,7 +1079,14 @@ const findWalkingStepPath = (
       const step = getWalkingStep(entity, point, next, bricks)
       if (!step || seen.has(key(step)) || !traversable(step)) continue
       seen.add(key(step))
-      queue.push({ point: step, previous: index })
+      const travelled = distance + navigationGridStuds
+      queue.push({ point: step, previous: index, distance: travelled })
+      if (frontier && destination) {
+        // Prefer progress over filling the entire equal-cost rectangle on
+        // diagonals. No intermediate cell can complete a story command.
+        const remaining = Math.abs(step.x - destination.x) + Math.abs(step.z - destination.z)
+        frontier.offer(key(step), queue.length - 1, travelled + remaining * 1.05)
+      }
     }
   }
   return []
@@ -1374,8 +1411,6 @@ const findNearestReviveTarget = (
     candidate.id !== entity.id
     && (candidate.health <= 0 || isDownedAt(candidate, downedAtSeconds))
     && Math.abs(candidate.transform.y - entity.transform.y) <= reviveVerticalReach
-    && sharesAutonomousStoryline(entity, candidate)
-    && (entity.factionId === 'neutral' || candidate.factionId === 'neutral' || candidate.factionId === entity.factionId)
     && distance2d(entity.transform, candidate.transform) <= detectionRange
     && available(candidate)
   ))
@@ -1974,11 +2009,30 @@ const moveEntityToward = (
   let pathIndex = shouldReplan ? 0 : entity.navigation.pathIndex
   let nextPlannedTargetPoint = shouldReplan ? undefined : plannedTargetPoint
   if (usesSteps && (path.length === 0 || pathIndex >= path.length)) {
+    const walkDistance = distance2d(entity.transform, boundedTargetPoint)
+    const directed = target.kind === 'waypoint' && entity.activeCommand?.type === 'move'
+      && !entity.activeCommand.engage && !entity.activeCommand.autonomous
+      && walkDistance > directedWalkThresholdStuds
+    // An accepted grid endpoint may be slightly offset from its waypoint.
+    // Finish there instead of searching for it again from the same cell.
+    if (target.kind === 'waypoint' && path.length && walkDistance <= arrivalDistanceStuds
+      && Math.abs(entity.transform.y - targetPoint.y) < 0.05) {
+      return {
+        entity: {
+          ...entity,
+          behaviorState: 'idle' as const,
+          navigation: { status: 'idle' as const, target, path: [], pathIndex: 0 },
+        },
+        arrived: true,
+      }
+    }
     path = findWalkingStepPath(
-      entity, bricks, entityOccupancy, groundBounds, maximumStairSearchStuds,
+      entity, bricks, entityOccupancy, groundBounds,
+      directed ? Math.max(maximumStairSearchStuds, walkDistance + navigationMarginStuds) : maximumStairSearchStuds,
       point => Math.abs(point.y - targetPoint.y) < 0.05
         && distance2d(point, boundedTargetPoint) <= arrivalDistanceStuds + (playerGoalRadius ?? 0),
       playerGoalRadius === undefined ? maximumStairSearchNodes : maximumPlayerStairSearchNodes,
+      directed ? boundedTargetPoint : undefined,
     )
     pathIndex = 0
     nextPlannedTargetPoint = { x: boundedTargetPoint.x, z: boundedTargetPoint.z }
@@ -2230,9 +2284,22 @@ const stepWorldSimulationCore = (
   options: { suspendAutomaticControllers?: boolean } = {},
 ): WorldState => {
   if (world.entities.length === 0 || deltaSeconds <= 0) return world
-  const visibility = createWorldVisibilityIndex(world, allBricks, allStructures)
+  // A passenger is owned by one mover per tick: scripted walk, rigid ride,
+  // or normal world simulation. Never let crowd separation move a rider
+  // through a rail during the transition from one owner to the next.
+  const voyage = world.voyage
+  const passengers = voyage && (voyage.walking || voyage.phase === 'boarding' || voyage.phase === 'sailing')
+    ? new Set(voyage.passengerIds) : undefined
+  let visibility = createWorldVisibilityIndex(world, allBricks, allStructures)
+  if (passengers && !world.paused) {
+    const previous = world
+    const travelBricks = getWorldVoyageBricks(visibility.visibleBricks, voyage)
+    if (voyage?.walking) world = stepVoyageWalk(world, travelBricks, deltaSeconds)
+    world = advanceWorldVoyage(world, travelBricks, deltaSeconds)
+    if (previous !== world) visibility = createWorldVisibilityIndex(world, allBricks, allStructures)
+  }
   const { hiddenEntityIds, hiddenStructureIds, hiddenBrickIds } = visibility
-  const bricks = visibility.visibleBricks
+  const bricks = getWorldVoyageBricks(visibility.visibleBricks, world.voyage)
   const structures = visibility.visibleStructures
   const groundBounds = getWorldGroundBounds(bricks)
   let correctedBoundary = false
@@ -2259,7 +2326,7 @@ const stepWorldSimulationCore = (
         && Boolean(worldEntityDefinitionById.get(entity.definitionId)?.combat.projectileKind)
         && hasLevelFooting(entity, entity.transform, bricks)
         && (!hasLevelFooting(entity, midpoint, bricks) || !hasLevelFooting(entity, point, bricks)))
-  }, downedAtSeconds).map((entity): WorldEntity => ({
+  }, downedAtSeconds, passengers).map((entity): WorldEntity => ({
     ...entity,
     transform: { ...entity.transform, ...clampEntityPointToGround(entity, entity.transform, groundBounds) },
     speech: entity.speech && entity.speech.expiresAtSeconds > timeSeconds ? entity.speech : undefined,
@@ -2268,13 +2335,8 @@ const stepWorldSimulationCore = (
       cooldownRemainingSeconds: Math.max(0, entity.combat.cooldownRemainingSeconds - deltaSeconds),
     },
   }))
-  const narrativeLockedEntityIds = new Set(world.scenarios.flatMap((scenario) => {
-    const speakers = activeGraphDialogueSpeakerIds(scenario)
-    return speakers.length ? [...(scenario.castEntityIds ?? []), ...speakers] : []
-  }))
-  const reservePartyMemberIds = new Set(world.parties.flatMap((party) => (
-    party.members.flatMap((member) => member.status === 'reserve' ? [member.entityId] : [])
-  )))
+  const commandLocks = getCommandLocks(world)
+  const { narrativeLockedEntityIds, reservePartyMemberIds } = commandLocks
   const targetLookup: WorldTargetLookup = {
     entityIndexById: new Map(entities.map((entity, index) => [entity.id, index])),
     entityById: new Map(entities.map((entity) => [entity.id, entity])),
@@ -2448,6 +2510,7 @@ const stepWorldSimulationCore = (
     const healer = entities[healerIndex]
     const ally = entities[allyIndex]
     if (!healer || !ally || ally.health <= 0 || ally.health >= ally.maxHealth || amount <= 0) return 0
+    if (isSupportDeferred(ally, timeSeconds)) return 0
     const nextHealth = Math.min(ally.maxHealth, ally.health + amount)
     const healedAmount = Math.max(0, nextHealth - ally.health)
     if (healedAmount <= 0) return 0
@@ -2489,6 +2552,7 @@ const stepWorldSimulationCore = (
       if (pulse.excludeSelf && allyIndex === actorIndex) continue
       const ally = entities[allyIndex]
       if (ally.health <= 0 || ally.health >= ally.maxHealth || ally.factionId !== actor.factionId || hiddenEntityIds.has(ally.id)) continue
+      if (isSupportDeferred(ally, timeSeconds)) continue
       if (distance2d(ally.transform, actor.transform) <= pulse.radiusStuds) {
         const ratio = ally.health / Math.max(1, ally.maxHealth)
         if (ratio < lowestRatio) {
@@ -2768,7 +2832,7 @@ const stepWorldSimulationCore = (
   const stepReplanDistance = entities.length > 24 ? 2.2 : navigationGridStuds
   const activeCombatFactions = new Set<string>()
   const meleeAttackersByTargetId = new Map<string, number>()
-  const healingAssignments = new Map<string, 'approaching' | 'treated'>()
+  const healingAssignments = new Map<string, HealingAssignment>()
   const reviveAssignments = new Map<string, { id: string; explicit: boolean; distance: number }>()
   for (let i = 0; i < entities.length; i += 1) {
     const e = entities[i]
@@ -2785,8 +2849,9 @@ const stepWorldSimulationCore = (
       && !narrativeLockedEntityIds.has(e.id) && !reservePartyMemberIds.has(e.id)) {
       const target = targetLookup.entityById.get(e.activeCommand.target.id)
       const assigned = reviveAssignments.get(e.activeCommand.target.id)
-      if (target && (target.health <= 0 || isDownedAt(target, downedAtSeconds))) {
-        const explicit = !e.activeCommand.autonomous
+      const explicit = !e.activeCommand.autonomous
+      if (target && (target.health <= 0 || isDownedAt(target, downedAtSeconds))
+        && (explicit || canAutoRevive(e, target, timeSeconds))) {
         const distance = distance2d(e.transform, target.transform)
         if (!assigned || (explicit && !assigned.explicit) || (explicit === assigned.explicit && distance < assigned.distance)) {
           reviveAssignments.set(target.id, { id: e.id, explicit, distance })
@@ -2803,6 +2868,7 @@ const stepWorldSimulationCore = (
   }
   for (let index = 0; index < entities.length; index += 1) {
     let entity = entities[index]
+    if (passengers?.has(entity.id) && entity.health > 0 && !isDownedAt(entity, downedAtSeconds)) continue
     const combatJump = entity.physics?.combatJump
     if (combatJump && entity.controller === 'player') entity = { ...entity, physics: undefined }
     if (combatJump && entity.controller !== 'player' && entity.health > 0 && !isDownedAt(entity, downedAtSeconds)) {
@@ -2905,49 +2971,9 @@ const stepWorldSimulationCore = (
         entities[index] = entity
       }
     }
-    if (entity.health <= 0) {
-      entities[index] = {
-        ...entity,
-        activeCommand: undefined,
-        commandQueue: [],
-        speech: undefined,
-        behaviorState: 'dead',
-        navigation: { status: 'idle', path: [], pathIndex: 0 },
-      }
-      continue
-    }
-    if (isDownedAt(entity, downedAtSeconds)) {
-      entities[index] = {
-        ...entity,
-        activeCommand: undefined,
-        commandQueue: [],
-        speech: undefined,
-        behaviorState: 'idle',
-        navigation: { status: 'idle', path: [], pathIndex: 0 },
-        combat: { ...entity.combat, attackTargetId: undefined, isBlocking: false },
-      }
-      continue
-    }
-    if (narrativeLockedEntityIds.has(entity.id)) {
-      entities[index] = {
-        ...entity,
-        activeCommand: undefined,
-        commandQueue: [],
-        behaviorState: 'idle',
-        navigation: { status: 'idle', path: [], pathIndex: 0 },
-        combat: { ...entity.combat, attackTargetId: undefined },
-      }
-      continue
-    }
-    if (reservePartyMemberIds.has(entity.id)) {
-      entities[index] = {
-        ...entity,
-        activeCommand: undefined,
-        commandQueue: [],
-        behaviorState: 'idle',
-        navigation: { status: 'idle', path: [], pathIndex: 0 },
-        combat: { ...entity.combat, attackTargetId: undefined },
-      }
+    const locked = getLockedActorState(entity, downedAtSeconds, commandLocks)
+    if (locked) {
+      entities[index] = locked
       continue
     }
     let activeCommand = entity.activeCommand
@@ -2960,7 +2986,8 @@ const stepWorldSimulationCore = (
     let castHeal = false
     const canChooseReviveTarget = (candidate: WorldEntity) => {
       const assigned = reviveAssignments.get(candidate.id)
-      return !hiddenEntityIds.has(candidate.id)
+      return canAutoRevive(entity, candidate, timeSeconds)
+        && !hiddenEntityIds.has(candidate.id)
         && !narrativeLockedEntityIds.has(candidate.id)
         && (!assigned || assigned.id === entity.id)
         && (entity.autonomy.reviveRetryAfter?.[candidate.id] ?? 0) <= timeSeconds
@@ -2972,6 +2999,7 @@ const stepWorldSimulationCore = (
         if (reviveAssignments.get(activeCommand.target.id)?.id === entity.id) {
           reviveAssignments.delete(activeCommand.target.id)
         }
+        if (entity.speech?.message === 'revive') entity = { ...entity, speech: undefined }
         activeCommand = undefined
       }
     }
@@ -3012,7 +3040,7 @@ const stepWorldSimulationCore = (
       }
     }
     if (entity.controller === 'rule' && !options.suspendAutomaticControllers && activeCombatFactions.has(entity.factionId)
-      && (activeCommand?.type === 'wander' || (activeCommand?.type === 'interact' && !activeCommand.speechText))) {
+      && yieldsToFactionCombat(activeCommand)) {
       activeCommand = undefined
     }
     const ruleMelee = entity.controller === 'rule' && !options.suspendAutomaticControllers
@@ -3056,26 +3084,24 @@ const stepWorldSimulationCore = (
       && entity.controller !== 'player'
       && entity.factionId !== 'neutral'
     ) {
-      const interruptRatio = supportHeal.interruptAttackRatio ?? 0.75
       const needsRevive = Boolean(findNearestReviveTarget(entity, entities, canChooseReviveTarget, downedAtSeconds))
-      const needsHeal = entities.some((ally) => (
-        ally.id !== entity.id
-        && ally.health > 0
-        && ally.factionId === entity.factionId
-        && !hiddenEntityIds.has(ally.id)
-        && ally.health < ally.maxHealth * interruptRatio
-        && distance2d(entity.transform, ally.transform) <= 16
-      ))
+      const needsHeal = hasUrgentHealingNeed(entity, entities, hiddenEntityIds, supportHeal, timeSeconds)
       if (needsRevive || needsHeal) {
         activeCommand = undefined
       }
     }
-    if (!activeCommand && commandQueue.length > 0) {
+    const commandSource = getNextCommandSource(entity, activeCommand, options.suspendAutomaticControllers)
+    if (commandSource === 'queued') {
       activeCommand = commandQueue[0]
       commandQueue = commandQueue.slice(1)
+      // Restored queues can contain a stale autonomous cast. Reject it before
+      // creating a speech bubble, starting the windup or applying any effect.
+      if (activeCommand.type === 'revive' && activeCommand.autonomous) {
+        const target = targetLookup.entityById.get(activeCommand.target.id)
+        if (!target || !canChooseReviveTarget(target)) activeCommand = undefined
+      }
       commandStarted = true
-    }
-    if (!activeCommand && entity.controller !== 'player' && !options.suspendAutomaticControllers) {
+    } else if (commandSource === 'automatic') {
       const definition = unitDefinition
       const behavior = definition?.combat.behavior
       if (behavior?.nonCombatant) {
@@ -3211,66 +3237,30 @@ const stepWorldSimulationCore = (
         activeCommand = { type: 'revive', target: { kind: 'entity', id: reviveTarget.id }, autonomous: true }
         commandStarted = true
       } else if (supportHeal && entity.factionId !== 'neutral') {
-        // Healer priority: (1) heal injured ally -> (2) hold safe position behind frontline melee -> (3) self-defense
-        const healRange = supportHeal.rangeStuds
-        const healAmount = supportHeal.amount
-        const triggerRatio = supportHeal.triggerHealthRatio ?? 0.92
-        const escortFrontline = supportHeal.escortFrontline !== false
-        let injuredAllyIndex = -1
-        let lowestRatio = triggerRatio
-        let injuredAllyInRange = false
-        let nearestFrontlineAlly: WorldEntity | undefined
-        let nearestFrontlineDist = Infinity
-        let knightSumX = 0
-        let knightSumZ = 0
-        let knightCount = 0
-        const detectRange = Math.max(22, definition?.perception.detectionRangeStuds ?? 14)
-        for (let allyIdx = 0; allyIdx < entities.length; allyIdx += 1) {
-          if (allyIdx === index) continue
-          const ally = entities[allyIdx]
-          if (ally.health <= 0 || ally.factionId !== entity.factionId || hiddenEntityIds.has(ally.id)) continue
-          if (!sharesAutonomousStoryline(entity, ally)) continue
-          const allyDef = worldEntityDefinitionById.get(ally.definitionId)
-          const d = distance2d(entity.transform, ally.transform)
-          if (escortFrontline && allyDef?.role === 'melee' && ally.transform.y < 1.5 && d <= 28) {
-            knightSumX += ally.transform.x
-            knightSumZ += ally.transform.z
-            knightCount += 1
+        const intent = chooseSupportIntent(supportHeal, {
+          entity, index, entities, parties: world.parties, locks: commandLocks, hiddenEntityIds,
+          healingAssignments, previousEscortId: previousSupportFollow?.target.id, enemy,
+          detectionRangeStuds: definition?.perception.detectionRangeStuds ?? 14,
+          attackRangeStuds: definition?.combat.attackRangeStuds ?? 6.5,
+          timeSeconds, downedAtSeconds,
+        })
+        if (intent?.kind === 'treat') {
+          const ally = entities[intent.allyIndex]
+          const healRotation = turnEntityToward(
+            entity,
+            ally.transform,
+            definition?.movement.turningRadiansPerSecond ?? Math.PI * 1.7,
+            deltaSeconds,
+          )
+          entity = {
+            ...entity,
+            transform: { ...entity.transform, rotationRadians: healRotation },
           }
-          if (escortFrontline && ally.kind === 'actor' && allyDef?.role !== 'utility' && d < nearestFrontlineDist) {
-            nearestFrontlineDist = d
-            nearestFrontlineAlly = ally
-          }
-          if (d > detectRange || Math.abs(ally.transform.y - entity.transform.y) >= 3.2) continue
-          const ratio = ally.health / Math.max(1, ally.maxHealth)
-          const inRange = d <= healRange
-          const assignment = healingAssignments.get(ally.id)
-          if (assignment === 'treated' || (assignment === 'approaching' && !inRange)) continue
-          if (ratio < triggerRatio && ((inRange && !injuredAllyInRange) || (inRange === injuredAllyInRange && ratio < lowestRatio))) {
-            lowestRatio = ratio
-            injuredAllyIndex = allyIdx
-            injuredAllyInRange = inRange
-          }
-        }
-        if (injuredAllyIndex >= 0) {
-          const ally = entities[injuredAllyIndex]
-          if (injuredAllyInRange) {
-            const healRotation = turnEntityToward(
-              entity,
-              ally.transform,
-              definition?.movement.turningRadiansPerSecond ?? Math.PI * 1.7,
-              deltaSeconds,
-            )
-            entity = {
-              ...entity,
-              transform: { ...entity.transform, rotationRadians: healRotation },
-            }
-          }
-          if (injuredAllyInRange && entity.combat.cooldownRemainingSeconds <= 0) {
+          if (entity.combat.cooldownRemainingSeconds <= 0) {
             healingAssignments.set(ally.id, 'treated')
             castHeal = true
             entities[index] = entity
-            healAllyEntity(index, injuredAllyIndex, healAmount)
+            healAllyEntity(index, intent.allyIndex, supportHeal.amount)
             entity = {
               ...entities[index],
               combat: {
@@ -3278,21 +3268,19 @@ const stepWorldSimulationCore = (
                 cooldownRemainingSeconds: definition?.combat.cooldownSeconds ?? 1.55,
               },
             }
-          } else if (!injuredAllyInRange) {
-            healingAssignments.set(ally.id, 'approaching')
-            activeCommand = { type: 'follow', target: { kind: 'entity', id: ally.id }, autonomous: true }
-            supportFollowRange = healRange
-            commandStarted = previousSupportFollow?.target.id !== ally.id
           } else if (enemy && distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5)) {
             activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
             commandStarted = true
           } else {
             castHeal = true
           }
-        } else if (escortFrontline && knightCount > 0 && enemy && (entity.autonomy.supportRepositionRetryAtSeconds ?? 0) <= timeSeconds) {
-          // Hold a safe trailing position 3.8 studs behind the frontline melee cluster, away from the enemy
-          const cx = knightSumX / knightCount
-          const cz = knightSumZ / knightCount
+        } else if (intent?.kind === 'follow') {
+          if (intent.forHealing) healingAssignments.set(intent.allyId, 'approaching')
+          activeCommand = { type: 'follow', target: { kind: 'entity', id: intent.allyId }, autonomous: true }
+          supportFollowRange = intent.range
+          commandStarted = previousSupportFollow?.target.id !== intent.allyId
+        } else if (intent?.kind === 'formation') {
+          const { centerX: cx, centerZ: cz, enemy } = intent
           const awayX = cx - enemy.transform.x
           const awayZ = cz - enemy.transform.z
           const awayLen = Math.hypot(awayX, awayZ)
@@ -3309,12 +3297,8 @@ const stepWorldSimulationCore = (
             activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
             commandStarted = true
           }
-        } else if (escortFrontline && nearestFrontlineAlly && nearestFrontlineDist > priestEscortRangeStuds) {
-          activeCommand = { type: 'follow', target: { kind: 'entity', id: nearestFrontlineAlly.id }, autonomous: true }
-          supportFollowRange = priestEscortRangeStuds
-          commandStarted = previousSupportFollow?.target.id !== nearestFrontlineAlly.id
-        } else if (enemy && (!nearestFrontlineAlly || distance2d(entity.transform, enemy.transform) <= (definition?.combat.attackRangeStuds ?? 6.5))) {
-          activeCommand = { type: 'attack', target: { kind: 'entity', id: enemy.id }, autonomous: true }
+        } else if (intent?.kind === 'defend') {
+          activeCommand = { type: 'attack', target: { kind: 'entity', id: intent.enemy.id }, autonomous: true }
           commandStarted = true
         }
       } else if (enemy) {
@@ -3324,6 +3308,8 @@ const stepWorldSimulationCore = (
         // Elevated wall defenders hold their battlement post instead of wandering off the wall
         entity = { ...entity, behaviorState: 'guarding' }
       } else if (!entity.autonomy.holdPositionWhenIdle && !activeCombatFactions.has(entity.factionId)
+        && !(voyage?.phase === 'docked' && voyage.holdAreaId && entity.areaIds?.includes(voyage.holdAreaId)
+          && voyage.passengerIds.includes(entity.id))
         && timeSeconds >= entity.autonomy.nextDecisionAtSeconds) {
         const socialTarget = findNearestSocialTarget(entity, entities, downedAtSeconds)
         const decisionSeed = Math.floor(timeSeconds * 10)
@@ -4044,9 +4030,18 @@ const stepWorldSimulationCore = (
       }
     }
     const supportRange = supportFollowRange === undefined ? undefined : { min: 0, max: supportFollowRange - 0.25 }
+    // Crowd throttling is for automatic orders. A single explicit player
+    // walk/talk must still cross a full district, even with 37 cast members.
+    const playerGoal = entity.autonomy.longPlayerRoutes && entity.controller === 'player' && entity.kind === 'actor' && !isAttack
+      && ((activeCommand.type === 'move' && !activeCommand.autonomous && !activeCommand.engage && target.kind === 'waypoint')
+        || (activeCommand.type === 'interact' && target.kind === 'entity'))
     if (activeCommand.type === 'move' && !activeCommand.engage && target.kind === 'waypoint'
-      && steeringContext?.allowWallSlide && entity.controller === 'rule' && entity.navigation.status === 'blocked'
-      && entity.navigation.target?.id === target.id && Math.abs(targetPoint.y - entity.transform.y) <= 0.05) {
+      && entity.navigation.status === 'blocked' && entity.navigation.target?.kind === 'waypoint'
+      && entity.navigation.target.id === target.id && (
+        (steeringContext?.allowWallSlide && entity.controller === 'rule' && Math.abs(targetPoint.y - entity.transform.y) <= 0.05)
+        || (!playerGoal && !activeCommand.autonomous && entity.kind === 'actor' && Math.abs(targetPoint.y - entity.transform.y) > 0.05
+          && centerDistance > directedWalkThresholdStuds)
+      )) {
       // Stagger larger detour searches so a crowd at the same doorway
       // does not request every path on the same simulation update.
       const stagger = stableEntityNumber(decisionKey(entity)) / 0xffffffff * 0.5
@@ -4055,11 +4050,6 @@ const stepWorldSimulationCore = (
         continue
       }
     }
-    // Crowd throttling is for automatic orders. A single explicit player
-    // walk/talk must still cross a full district, even with 37 cast members.
-    const playerGoal = entity.autonomy.longPlayerRoutes && entity.controller === 'player' && entity.kind === 'actor' && !isAttack
-      && ((activeCommand.type === 'move' && !activeCommand.autonomous && !activeCommand.engage && target.kind === 'waypoint')
-        || (activeCommand.type === 'interact' && target.kind === 'entity'))
     if (playerGoal && entity.navigation.status === 'blocked' && entity.navigation.target?.kind === target.kind
       && entity.navigation.target.id === target.id && Math.floor(timeSeconds * 2) === Math.floor((timeSeconds - deltaSeconds) * 2)) {
       entities[index] = entity
@@ -4308,10 +4298,10 @@ const stepWorldSimulationCore = (
 
   const entityNameById = new Map(entities.map((entity) => [entity.id, entity.name]))
   const structureNameById = new Map(structures.map((structure) => [structure.id, structure.name]))
-  const brickNameById = new Map(bricks.map((brick) => [
-    brick.id,
-    brickById.get(brick.brickId)?.name ?? brick.brickId,
-  ]))
+  const brickName = (id: string) => {
+    const brick = targetLookup.brickById.get(id)
+    return brick && (brickById.get(brick.brickId)?.name ?? brick.brickId)
+  }
   const reconciledEntities = entities.map((entity) => reconcileWorldEntityGoals(
     entity,
     timeSeconds,
@@ -4320,7 +4310,7 @@ const stepWorldSimulationCore = (
       : target.kind === 'structure'
         ? structureNameById.get(target.id)
         : target.kind === 'brick'
-          ? brickNameById.get(target.id)
+          ? brickName(target.id)
           : target.id,
   ))
   const enrichedEvents = events.map((event) => ({

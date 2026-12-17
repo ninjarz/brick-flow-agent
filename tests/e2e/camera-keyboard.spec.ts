@@ -8,7 +8,8 @@ const view = (page: Page) => page.evaluate(async () => {
   const { camera, controls } = _roots.get(canvas).store.getState()
   const rect = canvas.getBoundingClientRect()
   camera.updateMatrixWorld()
-  const table = camera.position.clone().set(10.5, 2, 2).project(camera)
+  // Stable hitching post (8.5, 2, 0); importing the gallery shifts X and Z by 10 and 3.
+  const table = camera.position.clone().set(18.5, 2, 3).project(camera)
   return {
     x: controls.target.x, z: controls.target.z,
     tableX: rect.left + rect.width * (table.x + 1) / 2,
@@ -56,10 +57,11 @@ test('WASD pans with an inspected character in Edit and Play, but nudges an edit
   const table = await view(page)
   await page.mouse.click(table.tableX, table.tableY)
   await expect(page.locator('.solidified-structure-card input')).toHaveValue('Tavern Stable and Yard')
-  const x = page.locator('.brick-editor-window .field-grid input[type=number]').first()
-  const before = Number(await x.inputValue())
-  await expectPan(page, 'a', false)
-  await expect.poll(async () => Number(await x.inputValue())).toBeCloseTo(before - .2, 3)
+  // Move parallel to the shared tavern wall, not west into its brickwork.
+  const z = page.locator('.brick-editor-window .field-grid input[type=number]').nth(2)
+  const before = Number(await z.inputValue())
+  await expectPan(page, 'w', false)
+  await expect.poll(async () => Number(await z.inputValue())).toBeCloseTo(before - .2, 3)
 
   await page.getByRole('button', { name: 'Play', exact: true }).click()
   await inspect()

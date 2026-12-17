@@ -3,7 +3,7 @@ import { BoxGeometry, Color, DoubleSide, FrontSide, Matrix3, Matrix4, Mesh, Mesh
 import { brickById } from '../data/basicBricks'
 import { getBrickWorldFrame } from './brickUnits'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
-import { buildLDrawSceneBatches, clearPreparedLDrawScenes, prepareLDrawSceneBatches, createLDrawBatchMesh, updateLDrawBatchMesh, getBrickOrientedBoundsMatrix, getLDrawSceneMatrix, getPositiveLDrawGeometry } from './ldrawSceneBatches'
+import { buildLDrawSceneBatches, partitionLDrawSpatialBodies, clearPreparedLDrawScenes, prepareLDrawSceneBatches, createLDrawBatchMesh, updateLDrawBatchMesh, getBrickOrientedBoundsMatrix, getLDrawSceneMatrix, getPositiveLDrawGeometry } from './ldrawSceneBatches'
 import { createLDrawPrintBatchMesh, mergeLDrawPrintBatches, prepareLDrawPrintBatches } from './ldrawPrintBatches'
 import { makeBrick } from './planUtils'
 
@@ -419,4 +419,58 @@ it('builds tightly fitted oriented bounding boxes for angled bricks instead of w
   expect(colZ.length()).toBeCloseTo(1, 1)
   // And the X axis is rotated by -33.7 deg around Y (not aligned with world X)
   expect(Math.abs(colX.clone().normalize().z)).toBeGreaterThan(0.5)
+})
+
+it('keeps the prepared scene in sync when switching spatial batching on the same plan', async () => {
+  await loadLDrawGeneratedVisual(['3001'])
+  const bricks = Array.from({ length: 1024 }, (_, i) => makeBrick('brick-2x4', 'red', (i % 32) * 4, 0, Math.floor(i / 32) * 2))
+  const options = { excludedIds: new Set<string>(), highlightedIds: new Set<string>(), supportedByBrickId: new Map<string, boolean>(), showEdges: false }
+  const spatial = { ...options, spatialBodies: true }
+  try {
+    const global = await prepareLDrawSceneBatches(bricks, undefined, options)
+    expect(global?.meshBatches).toHaveLength(1)
+    const regional = await prepareLDrawSceneBatches(bricks, undefined, spatial)
+    expect(regional!.meshBatches.length).toBeGreaterThan(1)
+    expect(regional!.meshBatches.length).toBeLessThanOrEqual(8)
+    expect(buildLDrawSceneBatches(bricks, spatial)).toBe(regional)
+    const ids = regional!.meshBatches.flatMap(batch => batch.instances.map(instance => instance.brick.id))
+    expect(ids.sort()).toEqual(bricks.map(brick => brick.id).sort())
+    const restored = await prepareLDrawSceneBatches(bricks, undefined, options)
+    expect(restored?.meshBatches).toHaveLength(1)
+    expect(buildLDrawSceneBatches(bricks, options)).toBe(restored)
+
+    // The same cost in a compact tower should not add overview or shadow calls.
+    const tower = bricks.map((_, i) => makeBrick('brick-2x4', 'red', (i % 8) * 4, Math.floor(i / 64) * 2, (Math.floor(i / 8) % 8) * 2))
+    expect(buildLDrawSceneBatches(tower, spatial).meshBatches).toHaveLength(1)
+  } finally {
+    clearPreparedLDrawScenes()
+  }
+}, 15_000)
+
+it('applies the wide-map split only with room in a bounded overview draw budget', () => {
+  const mould = new BoxGeometry(1, 1, 1, 8, 8, 8)
+  const brick = makeBrick('brick-1x1', 'gray', 0, 0, 0)
+  const heavy = {
+    key: 'dense-road', geometry: mould, print: false, doubleSide: false,
+    instances: Array.from({ length: 6400 }, (_, i) => ({
+      brick: { ...brick, id: 'road:' + i }, matrix: new Matrix4().makeTranslation(Math.floor(i / 400) * 96 + (i % 400) / 400, 0, 0), color: '#555555',
+    })),
+  }
+  const ordinary = partitionLDrawSpatialBodies([heavy], 29_999)
+  // Six split levels would double the directional-light and skyline draws
+  // if only this high-cost mould existed. Keep its eight original batches.
+  expect(ordinary).toHaveLength(8)
+  expect(partitionLDrawSpatialBodies([heavy], 30_000)).toHaveLength(ordinary.length)
+  const singletonGroups = Array.from({ length: 32 }, (_, i) => ({
+    ...heavy, key: 'singleton:' + i, instances: [{ ...heavy.instances[0], brick: { ...brick, id: 'single:' + i } }],
+  }))
+  const groups = [heavy, ...singletonGroups]
+  const usual = partitionLDrawSpatialBodies(groups, 29_999)
+  const wide = partitionLDrawSpatialBodies(groups, 30_000)
+  expect(usual).toHaveLength(40)
+  expect(wide).toHaveLength(48)
+  const ids = (batches: typeof wide) => batches.flatMap(batch => batch.instances.map(instance => instance.brick.id)).sort()
+  expect(ids(wide)).toEqual(ids(usual))
+  expect(wide.every(batch => batch.geometry === mould && batch.cullTail)).toBe(true)
+  mould.dispose()
 })

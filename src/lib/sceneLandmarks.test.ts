@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createOdysseyScenario } from '../data/worldScenarioOdyssey'
 import { createJourneyWestScenario } from '../data/worldScenarioJourneyWest'
+import { createDefaultWorldScenario } from '../data/worldScenarios'
 import { startWorldScenario } from './worldScenarioImport'
 import { frameSceneLandmark, frameStoryTravel, getSceneLandmarks } from './sceneLandmarks'
 
@@ -17,6 +18,55 @@ describe('story landmark camera guides', () => {
       expect(frameSceneLandmark(world.plan, item.id, new Set())).toEqual(expect.objectContaining({ radius: expect.any(Number) }))
     }
     expect(JSON.stringify(world)).toBe(snapshot)
+  })
+  it.each([
+    [createJourneyWestScenario, ['struct-huaguo-mountain', 'struct-xumi-mountain']],
+    [createOdysseyScenario, ['struct-ithaca-shore']],
+  ] as const)('exposes the new expansion locations without requiring story progress', (make, ids) => {
+    const asset = make('en-US', 'expanded')
+    let serial = 0
+    const { plan } = startWorldScenario(asset, tag => `${tag}-${++serial}`)!
+    const guide = getSceneLandmarks(asset.id, plan.structures, asset.plan.structures, new Set())
+    for (const id of ids) {
+      const entry = guide.find(item => item.canonicalId === id)!
+      expect(entry).toMatchObject({ azimuthDegrees: expect.any(Number) })
+      const shot = frameSceneLandmark(plan, entry.id, new Set(), id)!
+      expect(shot.radius).toBeGreaterThan(4)
+    }
+  })
+  it.each([
+    ['scenario-border-tavern', ['scenario-border-tavern-structure', 'scenario-border-tavern-ledger-gallery', 'scenario-border-tavern-courtyard']],
+    ['scenario-harry-potter-philosophers-stone', ['struct-great-hall', 'struct-hagrid-hut', 'struct-quidditch-pitch']],
+  ] as const)('guides public landmarks without spoiling hidden structures in %s', (scene, ids) => {
+    const asset = createDefaultWorldScenario('en-US', scene)!
+    let serial = 0
+    const { plan } = startWorldScenario(asset, tag => `${tag}-${++serial}`)!
+    const guide = getSceneLandmarks(asset.id, plan.structures, asset.plan.structures, new Set())
+    expect(guide.map(item => item.canonicalId)).toEqual(ids)
+    for (const item of guide) {
+      expect(frameSceneLandmark(plan, item.id, new Set(), item.canonicalId)).toMatchObject({
+        radius: expect.any(Number),
+      })
+    }
+  })
+  it('guides Long Road visitors to the actual remapped districts without modifying the save', () => {
+    const asset = createDefaultWorldScenario('en-US', 'scenario-journey-west-long-road')!
+    const { plan, world } = startWorldScenario(asset)!
+    const snapshot = JSON.stringify({ plan, world })
+    const guide = getSceneLandmarks(asset.id, plan.structures, asset.plan.structures, new Set())
+    for (const canonical of [
+      'struct-xy-atlas-market-bell', 'struct-xy-atlas-canal-bridge',
+      'struct-xy-atlas-script-library', 'struct-xy-refuge-source',
+      'struct-xy-stone-river', 'struct-xy-pass-beacon', 'struct-xy-courier-guesthouse', 'struct-xy-atlas-wetland-marker',
+      'struct-xy-atlas-sunset-stars', 'struct-xy-atlas-lantern-bridge', 'struct-xy-reed-north-bridge', 'struct-xy-cloud-gatehouse',
+      'struct-xy-atlas-terminus-rain', 'struct-xy-atlas-terminus-overlook',
+    ]) {
+      const item = guide.find(entry => entry.canonicalId === canonical)!
+      expect(item, canonical).toBeDefined()
+      expect(item.id).not.toBe(canonical)
+      expect(frameSceneLandmark(plan, item.id, new Set(), canonical)?.radius).toBeGreaterThan(2)
+    }
+    expect(JSON.stringify({ plan, world })).toBe(snapshot)
   })
   it('omits hidden or ambiguous remapped targets, and ignores hidden members', () => {
     const source = makeFixture()

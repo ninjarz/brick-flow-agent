@@ -31,6 +31,42 @@ const clamp = (value: number, minimum: number, maximum: number) => Math.max(mini
 
 export type SpeechExclusion = WorldSpeechLayoutItem['rect'] & { dock?: boolean }
 
+// A first-person speaker can be the camera itself, behind it, or too close
+// for a readable head anchor. Cache a fixed, tailless HUD slot when panels
+// change rather than measuring DOM or searching the viewport every frame.
+export function layoutFirstPersonSpeech(viewport: Viewport, hud: readonly SpeechExclusion[]) {
+  const gap = 6
+  const height = 44
+  const maxWidth = Math.min(280, viewport.width - 32)
+  const bottom = viewport.height - height - gap
+  if (maxWidth <= 0 || bottom < gap) return
+  const preferred = clamp(viewport.height * .23, gap, bottom)
+  const rows = [preferred, gap, bottom, ...hud.flatMap(rect => [rect.bottom + gap, rect.top - gap - height])]
+  let best
+  let bestScore = Infinity
+  for (const top of rows) {
+    if (top < gap || top > bottom) continue
+    const row = hud.filter(rect => rect.top < top + height + gap && rect.bottom > top - gap)
+      .sort((a, b) => a.left - b.left)
+    let start = viewportMargin
+    for (let i = 0; i <= row.length; i++) {
+      const end = i === row.length ? viewport.width - viewportMargin : Math.min(viewport.width - viewportMargin, row[i].left - gap)
+      const width = Math.min(maxWidth, end - start)
+      if (width >= Math.min(100, maxWidth)) {
+        const left = clamp((viewport.width - width) / 2, start, end - width)
+        const score = Math.abs(top - preferred) + Math.abs(left + width / 2 - viewport.width / 2) * .35
+          + (maxWidth - width) * 2
+        if (score < bestScore) {
+          best = { top, left, width, tail: 'none', pointer: 0 }
+          bestScore = score
+        }
+      }
+      if (i < row.length) start = Math.max(start, row[i].right + gap)
+    }
+  }
+  return best
+}
+
 // The dock has the full line. Reserve at most two lines over the actor; when
 // the camera crops the space above a nameplate, point in from the nearer side
 // instead of flipping a full-size card down over the speaker's face.
