@@ -1023,14 +1023,23 @@ describe('player-facing story actions', () => {
       { assetId: 'scenario-harry-potter-philosophers-stone', storylineIndex: 0, outcomeId: 'hp-ending-solo-victory', zhTitle: '结局 · 正面夺石', enTitle: 'Ending · Solo Victory' },
     ]
 
-    const zhScenarios = createDefaultWorldScenarios('zh-CN')
-    const enScenarios = createDefaultWorldScenarios('en-US')
+    const installed = new Map<string, ReturnType<typeof startWorldScenario>>()
+    const install = (locale: 'zh-CN' | 'en-US', id: string) => {
+      const key = locale + ':' + id
+      let started = installed.get(key)
+      if (!started) {
+        const asset = createDefaultWorldScenario(locale, id)
+        expect(asset).toBeDefined()
+        started = startWorldScenario(asset!)
+        expect(started).toBeDefined()
+        installed.set(key, started)
+      }
+      return started!
+    }
 
     for (const entry of expectedOutcomes) {
-      const zhAsset = zhScenarios.find(item => item.id === entry.assetId)!
-      const enAsset = enScenarios.find(item => item.id === entry.assetId)!
-      const zhStarted = startWorldScenario(zhAsset)!
-      const enStarted = startWorldScenario(enAsset)!
+      const zhStarted = install('zh-CN', entry.assetId)
+      const enStarted = install('en-US', entry.assetId)
 
       const zhLine = { ...zhStarted.world.scenarios[entry.storylineIndex], outcomeId: entry.outcomeId }
       const enLine = { ...enStarted.world.scenarios[entry.storylineIndex], outcomeId: entry.outcomeId }

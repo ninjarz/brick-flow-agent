@@ -5201,7 +5201,8 @@ function App() {
           <WorldTavern
             playMode={isPlayMode}
             world={world}
-            onRestartStory={hasDefaultWorldScenario(world.scenarios[0]?.assetId)
+            onRestartStory={!world.scenarioSource && world.scenarioAssetId === world.scenarios[0]?.assetId
+              && hasDefaultWorldScenario(world.scenarioAssetId)
               ? () => restartWorldStory(world.scenarios[0].assetId)
               : undefined}
             llmConfigured={llmConfigComplete}

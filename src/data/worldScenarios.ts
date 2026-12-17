@@ -64,6 +64,7 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
   const courtyardStructureId = 'scenario-border-tavern-courtyard'
   const quarryEntranceStructureId = 'scenario-border-tavern-quarry-entrance'
   const blackrockOutpostStructureId = 'scenario-border-tavern-blackrock-outpost'
+  const raidApproachAreaId = 'scenario-border-tavern-raid-approach'
   const defendStageId = 'scenario-border-tavern-defend'
   const path = [
     makeBrick('tile-1x2', 'tan', 14, 0, 2),
@@ -320,7 +321,7 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
     // Checked in order: the two moves first, then the attack (as the old branches were).
     const standOff = g.wait('scenario-border-tavern-stand-off', {
       'fall-back': { label: zh ? '退到庭院' : 'Fall back to the yard', value: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: courtyardStructureId } },
-      raid: { label: zh ? '奇袭黑岩前哨' : 'Rush the Blackrock outpost', value: { eventType: 'command-complete', commandType: 'move', actorId: knight.id, targetId: blackrockOutpostStructureId } },
+      raid: { label: zh ? '奇袭黑岩前哨' : 'Rush the Blackrock outpost', value: { eventType: 'area-enter', actorId: knight.id, targetId: raidApproachAreaId } },
       fight: { label: zh ? '原地迎战' : 'Fight here', value: { eventType: 'command-issued', commandType: 'attack', actorId: knight.id, targetId: stranger.id } },
     }, {
       title: zh ? '原地迎战' : 'Fight here',
@@ -740,6 +741,13 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
       mutexGroup: 'gray-raven-story',
       authoringVersion: 9,
       graph: grayRavenMainGraph(),
+      // Target the open approach, not the midpoint of the tower's bricks:
+      // the latter can send a recruited party onto an obstructed supply deck.
+      areas: [{
+        id: raidApproachAreaId,
+        name: zh ? '黑岩前哨入口' : 'Blackrock outpost approach',
+        shape: { kind: 'box', minX: 5.5, maxX: 6.5, minZ: 8.5, maxZ: 9.5 },
+      }],
     },
     additionalScenarios: [{
       id: 'scenario-border-tavern-eileen-companion-runtime',

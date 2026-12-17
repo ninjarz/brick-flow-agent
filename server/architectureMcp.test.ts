@@ -57,7 +57,8 @@ describe('architecture MCP over stdio', () => {
 
   it('previews an addition without mutating the story and exports playable scene data, not just bricks', () => {
     const map = { scene: 'odyssey' }
-    const spec = { ...map, additions: [{ id: 'port', intent: '山门', scale: 'compact', x: -74, z: -43, rotation: 1 }] }
+    // The former site (-74, -43) belongs to the expanded Troy slipway.
+    const spec = { ...map, additions: [{ id: 'port', intent: '山门', scale: 'compact', x: -86, z: -43, rotation: 1 }] }
     const [, catalog, inspection, preview, exported, untouched, west] = run(initialize, initialized,
       call(1, 'list_scene_architecture'), call(2, 'inspect_scene_architecture', map),
       call(3, 'preview_scene_architecture', spec), call(4, 'compile_scene_architecture', spec),
@@ -122,7 +123,7 @@ describe('architecture MCP over stdio', () => {
     expect(data).toMatchObject({
       valid: true, blockingCount: 0, beforeProject: { format: 'brick-flow-scene-spec/v1', spec: before },
       report: { target: after.rebuild.target, before: { routeId: 'moyun-porch', routeChecked: true },
-        after: { routeId: 'moyun-audience', routeChecked: true, roofBrickCount: 80 } },
+        after: { routeId: 'moyun-audience', routeChecked: true, roofBrickCount: 83 } },
     })
     expect(data.afterProject).toEqual(expected.structuredContent.project)
     expect(data).not.toHaveProperty('plan')

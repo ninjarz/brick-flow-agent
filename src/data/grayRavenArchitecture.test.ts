@@ -131,7 +131,8 @@ describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
       until(label, () => !!button(label))
       const { actorId, command } = button(label)!
       const issued = issueWorldEntityCommand(state, actorId, command, target =>
-        state.entities.some(e => e.id === target.id) || loaded.plan.structures!.some(s => s.id === target.id), 'replace')
+        target.kind === 'waypoint' || state.entities.some(e => e.id === target.id)
+        || loaded.plan.structures!.some(s => s.id === target.id), 'replace')
       expect(issued.ok, label).toBe(true)
       state = advanceWorldScenarios(issued.world, opts)
     }
