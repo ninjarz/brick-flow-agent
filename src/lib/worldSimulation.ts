@@ -176,6 +176,15 @@ const getCachedBrickBlockedGrid = (bricks: PlacedBrick[], baseY: number, radius:
   return grid
 }
 
+// Keep ordinary half-stud coordinates in the small-integer range. The
+// 2^19 stride still separates rows across the full ±100,000 stud world.
+const obstacleCellKey = (gx: number, gz: number) => gx * 524288 + gz
+
+type ObstacleTest = {
+  (x: number, z: number): boolean
+  denseCell?: (gx: number, gz: number) => boolean
+}
+
 const createObstacleTest = (
   bricks: PlacedBrick[],
   entity: WorldEntity,
@@ -200,20 +209,10 @@ const createObstacleTest = (
   const maxBrickY = baseY + bodyHeight - 0.01
   const minBrickY = baseY + 0.05
 
-  return (x: number, z: number) => {
-    const gx2 = x * 2
-    const gz2 = z * 2
-    const gx = Math.round(gx2)
-    const gz = Math.round(gz2)
-    const onHalfGrid = Math.abs(gx2 - gx) < 1e-6 && Math.abs(gz2 - gz) < 1e-6
-    const key = onHalfGrid ? (gx + 262144) * 524288 + (gz + 262144) : -1
-    if (onHalfGrid) {
-      const cached = resultCache.get(key)
-      if (cached !== undefined) return cached
-    }
+  const check = (x: number, z: number, key: number | undefined) => {
     let blockedByBrick = x < minGroundX || x > maxGroundX || z < minGroundZ || z > maxGroundZ
     if (!blockedByBrick) {
-      const brickCached = onHalfGrid ? brickGrid.get(key) : undefined
+      const brickCached = key !== undefined ? brickGrid.get(key) : undefined
       if (brickCached !== undefined) {
         blockedByBrick = brickCached
       } else {
@@ -230,7 +229,7 @@ const createObstacleTest = (
           && z > item.minZ - radius
           && z < item.maxZ + radius
         ))
-        if (onHalfGrid) brickGrid.set(key, blockedByBrick)
+        if (key !== undefined) brickGrid.set(key, blockedByBrick)
       }
     }
     let blocked = blockedByBrick
@@ -244,9 +243,27 @@ const createObstacleTest = (
         { allowSeparatingFromCurrent: true },
       )
     }
-    if (onHalfGrid) resultCache.set(key, blocked)
     return blocked
   }
+  const test: ObstacleTest = (x: number, z: number) => {
+    const gx2 = x * 2
+    const gz2 = z * 2
+    const gx = Math.round(gx2)
+    const gz = Math.round(gz2)
+    const onHalfGrid = Math.abs(gx2 - gx) < 1e-6 && Math.abs(gz2 - gz) < 1e-6
+    const key = onHalfGrid ? obstacleCellKey(gx, gz) : undefined
+    if (key !== undefined) {
+      const cached = resultCache.get(key)
+      if (cached !== undefined) return cached
+    }
+    const blocked = check(x, z, key)
+    if (key !== undefined) resultCache.set(key, blocked)
+    return blocked
+  }
+  // Dense A* already memoizes every tested cell in blockedStamp / blockedVal.
+  // Avoid a second Map per search entry; keep the terrain cache across ticks.
+  test.denseCell = (gx, gz) => check(fromGrid(gx), fromGrid(gz), obstacleCellKey(gx, gz))
+  return test
 }
 
 const segmentHitFraction = (start: Point, end: Point, bounds: BrickBounds, margin = 0) => {
@@ -602,7 +619,7 @@ const createNavigationFrontier = <Node>() => {
 export const findWorldPath = (
   start: Point,
   goal: Point,
-  isBlocked: (x: number, z: number) => boolean,
+  isBlocked: ObstacleTest,
   maxNodes = maxNavigationNodes,
   goalRange?: NavigationRange,
 ) => {
@@ -646,9 +663,10 @@ export const findWorldPath = (
     const scratch = acquireDenseAStarScratch(totalCells)
     const gen = scratch.generation
     const { stamp, blockedStamp, blockedVal, cost, cameFrom, openOrder, openVersion, closed } = scratch
+    const denseCell = isBlocked.denseCell
     const isCellBlocked = (x: number, z: number, idx: number) => {
       if (blockedStamp[idx] === gen) return blockedVal[idx] === 1
-      const blocked = isBlocked(fromGrid(x), fromGrid(z))
+      const blocked = denseCell ? denseCell(x, z) : isBlocked(fromGrid(x), fromGrid(z))
       blockedStamp[idx] = gen
       blockedVal[idx] = blocked ? 1 : -1
       return blocked

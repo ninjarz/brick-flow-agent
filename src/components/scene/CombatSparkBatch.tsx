@@ -4,6 +4,7 @@ import {
   Color, DynamicDrawUsage, Euler, InstancedBufferAttribute, InstancedMesh,
   Object3D, OctahedronGeometry, ShaderMaterial, Vector3, type Group,
 } from 'three'
+import { uploadVfxInstances, uploadVfxPrefix } from './vfxUpload'
 import { meleeStyles } from '../../lib/worldMeleePresentation'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 
@@ -178,9 +179,8 @@ export const CombatSparkBatch = ({ effects = emptyEffects, effectsRef }: {
         index += 1
       }
     }
-    mesh.instanceMatrix.needsUpdate = true
-    mesh.instanceColor!.needsUpdate = true
-    opacity.needsUpdate = true
+    uploadVfxInstances(mesh)
+    uploadVfxPrefix(opacity, count)
   }, [])
 
   useLayoutEffect(() => {

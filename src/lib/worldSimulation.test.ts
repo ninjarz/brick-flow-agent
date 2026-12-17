@@ -831,6 +831,30 @@ describe('WorldEntity simulation', () => {
     expect(path.at(-1)).toMatchObject({ x: 4, z: 0 })
   })
 
+  it('samples each dense half-grid cell once per search without reusing moving blockers', () => {
+    const start = { x: -4.5, y: 0, z: -0.5 }
+    const goal = { x: 3, y: 0, z: -0.5 }
+    let occupied = true
+    const obstacle = (x: number, z: number) => occupied && x === -0.5 && Math.abs(z) <= 1
+    const sampled = new Set<string>()
+    let queries = 0
+    const fast = Object.assign((x: number, z: number) => obstacle(x, z), {
+      denseCell(gx: number, gz: number) {
+        sampled.add(`${gx}:${gz}`)
+        queries++
+        return obstacle(gx / 2, gz / 2)
+      },
+    })
+    const detour = findWorldPath(start, goal, fast)
+    expect(detour).toEqual(findWorldPath(start, goal, obstacle))
+    expect(queries).toBeGreaterThan(0)
+    expect(sampled.size).toBe(queries)
+    occupied = false
+    const direct = findWorldPath(start, goal, fast)
+    expect(direct).toEqual(findWorldPath(start, goal, obstacle))
+    expect(direct).not.toEqual(detour)
+  })
+
   it('approaches the near edge of a large occupied target area', () => {
     const path = findWorldPath(
       { x: -20, y: 0, z: 0 },

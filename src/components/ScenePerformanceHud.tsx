@@ -35,10 +35,12 @@ export const ScenePerformanceHud = ({ meter }: { meter: SceneFrameMeter }) => {
   return (
     <div className="scene-performance-hud" role="group" aria-label={zh ? '渲染性能' : 'Rendering performance'}
       title={zh
-        ? '主画面实际渲染帧率与平均帧间隔（非 GPU 耗时）。静止时按需渲染，保留最近一帧的绘制调用数和三角形数。'
-        : 'Main view FPS and mean frame interval (not GPU time). On demand: last frame draw calls and triangles stay visible while idle.'}>
+        ? '主画面渲染帧率、平均帧间隔、P95 和最长帧间隔（非 GPU 耗时）。P95 表示 95% 的帧间隔不超过该值；数值越低越稳。静止时按需渲染。'
+        : 'Main view FPS, mean, 95th percentile and longest frame interval (not GPU time). Lower is smoother. Rendering is on demand while idle.'}>
       <strong>{sample?.fps?.toFixed(1) ?? '—'} FPS</strong>
       <span>{sample?.idle ? (zh ? '按需待机' : 'Idle') : sample?.interval ? `${sample.interval.toFixed(1)} ms` : '— ms'}</span>
+      <span>P95 {sample?.p95?.toFixed(1) ?? '—'} ms</span>
+      <span>{zh ? '最慢' : 'Max'} {sample?.max?.toFixed(1) ?? '—'} ms</span>
       <span>{compact(sample?.calls)} {zh ? '绘制' : 'calls'}</span>
       <span>{compact(sample?.triangles)} {zh ? '三角面' : 'tris'}</span>
     </div>

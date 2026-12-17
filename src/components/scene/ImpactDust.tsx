@@ -1,6 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, PlaneGeometry, ShaderMaterial, type Group } from 'three'
+import { uploadVfxPrefix } from './vfxUpload'
 import { meleeStyles } from '../../lib/worldMeleePresentation'
 import { worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
@@ -13,6 +14,7 @@ const dustLayers = {
   'collapse-dust': { name: 'siege-collapse-dust', duration: 1.45, heat: 0, masonry: 0 },
 }
 type DustKind = keyof typeof dustLayers
+const dustKinds = Object.keys(dustLayers) as DustKind[]
 const isDustKind = (kind: SkillVfxEvent['kind']): kind is DustKind => Object.hasOwn(dustLayers, kind)
 
 const vertexShader = /* glsl */ `
@@ -89,6 +91,9 @@ const fragmentShader = /* glsl */ `
 const createDustLayers = () => Object.entries(dustLayers).map(([kind, profile]) => ({
   kind: kind as DustKind,
   ...profile,
+  puffs: [] as { index: number; depth: number }[],
+  sortedPuffs: [] as { index: number; depth: number }[],
+  count: 0,
   mesh: undefined as InstancedMesh | undefined,
   material: new ShaderMaterial({
     vertexShader, fragmentShader, transparent: true, depthWrite: false,
@@ -104,12 +109,12 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
 }) {
   const root = useRef<Group>(null)
   const camera = useThree(state => state.camera)
-  const resources = useRef<ReturnType<typeof createDustLayers>>()
+  const resources = useRef<Record<DustKind, ReturnType<typeof createDustLayers>[number]>>()
   const wasEmptyRef = useRef(true)
 
   useLayoutEffect(() => {
     const layers = createDustLayers()
-    resources.current = layers
+    resources.current = Object.fromEntries(layers.map(layer => [layer.kind, layer])) as Record<DustKind, typeof layers[number]>
     return () => {
       for (const { mesh, material } of layers) {
         mesh?.removeFromParent()
@@ -125,21 +130,32 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
     if (!root.current || !resources.current) return
     if (list.length === 0 && wasEmptyRef.current) return
     wasEmptyRef.current = list.length === 0
-    const clouds: Record<DustKind, SkillVfxEvent[]> = {
-      blast: [], 'fire-blast': [], 'quake-slam': [], 'masonry-dust': [], 'collapse-dust': [],
-    }
-    for (const fx of list) {
-      if (fx.melee?.style === 'rake' && fx.melee.groundY !== undefined && fx.age >= 0 && fx.age < meleeStyles.rake.durationSeconds) {
-        // Reuse the cool dust pass; no new material, layer or per-hit mesh.
-        clouds['collapse-dust'].push(fx)
-      } else if (isDustKind(fx.kind) && fx.age >= 0 && fx.age < dustLayers[fx.kind].duration) clouds[fx.kind].push(fx)
-    }
+    const layers = resources.current
     const view = camera.matrixWorldInverse.elements
-    const depth = (fx: SkillVfxEvent) => fx.x * view[2] + fx.y * view[6] + fx.z * view[10]
+    for (const kind of dustKinds) {
+      layers[kind].sortedPuffs.length = 0
+      layers[kind].count = 0
+    }
+    for (const [index, fx] of list.entries()) {
+      const rake = fx.melee?.style === 'rake' && fx.melee.groundY !== undefined &&
+        fx.age >= 0 && fx.age < meleeStyles.rake.durationSeconds
+      const kind = rake ? 'collapse-dust'
+        : isDustKind(fx.kind) && fx.age >= 0 && fx.age < dustLayers[fx.kind].duration ? fx.kind : undefined
+      if (!kind) continue
+      const layer = layers[kind]
+      const slot = layer.sortedPuffs.length
+      // Sample exactly the same depth once, not on every comparison.
+      const depth = fx.x * view[2] + fx.y * view[6] + fx.z * view[10]
+      const puff = layer.puffs[slot] ??= { index, depth }
+      puff.index = index
+      puff.depth = depth
+      layer.sortedPuffs.push(puff)
+      layer.count += fx.masonryShape ? 2 : 1
+    }
 
-    for (const layer of resources.current) {
-      const items = clouds[layer.kind]
-      const count = items.reduce((total, item) => total + (item.masonryShape ? 2 : 1), 0)
+    for (const kind of dustKinds) {
+      const layer = layers[kind]
+      const { sortedPuffs: items, count } = layer
       if (count && (!layer.mesh || layer.mesh.instanceMatrix.count < count)) {
         layer.mesh?.removeFromParent()
         layer.mesh?.geometry.dispose()
@@ -162,9 +178,10 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
       mesh.visible = count > 0
       if (!count) continue
       // Transparent puffs of the same type still blend from back to front.
-      items.sort((left, right) => depth(left) - depth(right))
+      items.sort((left, right) => left.depth - right.depth)
       const center = mesh.position.set(0, 0, 0)
-      for (const fx of items) {
+      for (const { index: itemIndex } of items) {
+        const fx = list[itemIndex]
         center.x += fx.x
         center.y += fx.y
         center.z += fx.z
@@ -174,7 +191,8 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
       const animation = mesh.geometry.getAttribute('puffAgeSeed')
       const profile = mesh.geometry.getAttribute('puffMasonryProfile')
       let index = 0
-      for (const fx of items) {
+      for (const { index: itemIndex } of items) {
+        const fx = list[itemIndex]
         const shape = fx.masonryShape
         const baseY = fx.melee?.groundY ?? shape?.baseY ?? fx.y
         const dx = fx.melee ? Math.sin(fx.yaw) * .82 : 0
@@ -187,9 +205,9 @@ export function ImpactDustBatch({ effects = emptyDustEffects, effectsRef }: {
         animation.setXY(index, fx.age / layer.duration, (fx.id + 37) % 67)
         profile.setXYZW(index++, shape.spreadX, shape.spreadZ, shape.rise, 1)
       }
-      positions.needsUpdate = true
-      animation.needsUpdate = true
-      profile.needsUpdate = true
+      uploadVfxPrefix(positions, count)
+      uploadVfxPrefix(animation, count)
+      uploadVfxPrefix(profile, count)
     }
   }, [camera])
 

@@ -18,6 +18,8 @@ import { CameraKeyboardNavigation } from './scene/CameraKeyboardNavigation'
 import { CameraPeekUpdater } from './scene/CameraPeekUpdater'
 import { LocalOrbitTarget } from './scene/LocalOrbitTarget'
 import { AdaptiveCameraControls } from './scene/AdaptiveCameraControls'
+import type { ManualCameraInput } from '../lib/cameraNavigation'
+import { getCameraWheelLimit } from '../lib/cameraDepthNavigation'
 import { getWatchLookTarget } from '../lib/firstPersonWatch'
 import { ThirdPersonCharacterController, type FirstPersonCombatHit } from './scene/ThirdPersonCharacterController'
 import { FirstPersonWeaponViewmodel } from './scene/FirstPersonWeaponViewmodel'
@@ -2854,6 +2856,7 @@ export const BrickScene = ({
   // reframing operations such as loading/importing a plan or changing a
   // manual step.
   const cameraFrameRequestKey = resolvedCameraFrameKey
+  const manualCameraInput = useRef<ManualCameraInput>({ keyboardActive: false }).current
   const firstFrameKey = useRef(cameraFrameRequestKey)
   const openingShot = firstFrameKey.current === cameraFrameRequestKey ? initialCameraShot : undefined
   const orbitTargetRef = useRef<[number, number, number]>([0, 1, 0])
@@ -3269,7 +3272,7 @@ export const BrickScene = ({
           onDeleteSelected={sceneCallbacks.onDeleteSelected}
         />
       )}
-      {sceneKeyboardEnabled && <CameraKeyboardNavigation enabled={!editingBricks} />}
+      {sceneKeyboardEnabled && <CameraKeyboardNavigation enabled={!editingBricks} bounds={localOrbitBounds} manualInput={manualCameraInput} />}
       <ThirdPersonCharacterController
         teleport={teleport}
         voyage={voyage}
@@ -3330,7 +3333,7 @@ export const BrickScene = ({
       {/* Keep the character pivot even as an orbit gesture suspends the live shot. */}
       <LocalOrbitTarget bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId
         && !(stageView && (storyFollowEnabled || selectedWorldEntityId || focusedWorldEntityId))} />
-      <AdaptiveCameraControls bounds={localOrbitBounds} enabled={!placementActive && !controlledWorldEntityId} />
+      <AdaptiveCameraControls manualInput={manualCameraInput} bounds={localOrbitBounds} maxDistance={getCameraWheelLimit(gridFrame.cameraSize)} enabled={!placementActive && !controlledWorldEntityId} />
       <CameraPeekUpdater enabled={cameraPeekEnabled && !controlledWorldEntityId} exemptBounds={selectionExemptBounds}
         actor={peekActor} storyActors={storyPeekActors} storyOcclusionTest={storyOcclusionTest}
         drawRim={!showBrickEdges || refiningPreview} />

@@ -37,34 +37,47 @@ export function packIndexedInk(group: LDrawLineGroup, splitMicroInk = false) {
   const points = new Float32Array(group.length)
   const ids = count <= 256 ? new Uint8Array(group.length / 6) : new Uint16Array(group.length / 6)
   const data = new Float32Array(columns * rows * 8)
-  const point = new Vector3()
+  const bounds = new Box3()
+  const boundsPoint = new Vector3()
   let write = 0, tail = points.length
   for (let id = 0; id < count; id++) {
     const source = group.items[id]
     if (!source.points.length) continue
     const fine = splitMicroInk && /^(?:plate|brick)-\d+x\d+$/.test(source.brick.brickId)
       && source.matrix.getMaxScaleOnAxis() <= 1.00001 ? microInk(source.points) : undefined
-    let offset = 0
+    const e = source.matrix.elements
+    const affine = e[3] === 0 && e[7] === 0 && e[11] === 0 && e[15] === 1
     let x0 = Infinity, y0 = Infinity, z0 = Infinity
     let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
-    for (let i = 0; i < source.points.length; i += 3) {
-      if (i % 6 === 0) {
-        if (fine?.[i / 6]) { tail -= 6; offset = tail }
-        else { offset = write; write += 6 }
-        ids[offset / 6] = id
+    for (let i = 0; i < source.points.length; i += 6) {
+      let offset: number
+      if (fine?.[i / 6]) { tail -= 6; offset = tail }
+      else { offset = write; write += 6 }
+      ids[offset / 6] = id
+      for (let j = i; j < i + 6; j += 3) {
+        // Same operation order as Vector3.applyMatrix4, without computing
+        // the homogeneous divisor for ordinary affine brick transforms.
+        const x = source.points[j], y = source.points[j + 1], z = source.points[j + 2]
+        const w = affine ? 1 : 1 / (e[3] * x + e[7] * y + e[11] * z + e[15])
+        const px = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w
+        const py = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w
+        const pz = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w
+        points[offset++] = px
+        points[offset++] = py
+        points[offset++] = pz
+        x0 = Math.min(x0, px); y0 = Math.min(y0, py); z0 = Math.min(z0, pz)
+        x1 = Math.max(x1, px); y1 = Math.max(y1, py); z1 = Math.max(z1, pz)
       }
-      point.fromArray(source.points, i).applyMatrix4(source.matrix)
-      points[offset++] = point.x
-      points[offset++] = point.y
-      points[offset++] = point.z
-      x0 = Math.min(x0, point.x); y0 = Math.min(y0, point.y); z0 = Math.min(z0, point.z)
-      x1 = Math.max(x1, point.x); y1 = Math.max(y1, point.y); z1 = Math.max(z1, point.z)
     }
     const k = id * 8
     data[k] = x0; data[k + 1] = y0; data[k + 2] = z0
     data[k + 4] = x1; data[k + 5] = y1; data[k + 6] = z1
+    // Float32 rounding is monotone: the rounded extrema in the peek
+    // table are also the extrema of the packed endpoints.
+    bounds.min.min(boundsPoint.fromArray(data, k))
+    bounds.max.max(boundsPoint.fromArray(data, k + 4))
   }
-  const geometry = new LDrawLineGeometry().setPositions(points)
+  const geometry = new LDrawLineGeometry().setPackedPositions(points, bounds)
   geometry.setAttribute('aPeekBrickIndex', new InstancedBufferAttribute(ids, 1))
   const texture = new DataTexture(data, columns * 2, rows, RGBAFormat, FloatType)
   texture.needsUpdate = true

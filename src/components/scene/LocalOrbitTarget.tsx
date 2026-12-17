@@ -14,8 +14,9 @@ export const LocalOrbitTarget = ({ bounds, enabled }: { bounds: readonly Box3[];
     const canvas = gl.domElement
     let press: { id: number; x: number; y: number } | undefined
     const down = (event: PointerEvent) => {
-      // Match the existing plain-left orbit gesture. Modified left drags pan.
-      if (event.pointerType === 'touch' || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || !orbit.enabled) return
+      // Ordinary rotations keep the current pivot; Alt-drag explicitly
+      // requests local depth. Ctrl/Meta/Shift remain reserved for panning.
+      if (event.pointerType === 'touch' || event.button !== 0 || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !orbit.enabled) return
       press = { id: event.pointerId, x: event.clientX, y: event.clientY }
     }
     const move = (event: PointerEvent) => {

@@ -1,4 +1,4 @@
-import { FloatType, Matrix4, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three'
+import { Box3, FloatType, Matrix4, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three'
 import { expect, it, vi } from 'vitest'
 import { makeBrick } from './planUtils'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
@@ -44,6 +44,29 @@ const makeCell = (n: number) => {
   }))
   return describeLDrawLineCell('body:0:-1', { items, color: '#111111', length: points.length * n })
 }
+
+it('matches Three endpoint transforms and exact Float32 bounds, including empty and non-affine sources', () => {
+  const { group } = makeCell(3)
+  group.items[0].matrix.makeRotationY(.74).setPosition(1234.5678, .1, -15)
+  group.items[1].matrix.elements[3] = .017
+  group.length -= group.items[2].points.length
+  group.items[2].points = []
+  const expected = new Float32Array(group.length)
+  const point = new Vector3()
+  let write = 0
+  for (const { points, matrix } of group.items) for (let i = 0; i < points.length; i += 3) {
+    point.fromArray(points, i).applyMatrix4(matrix).toArray(expected, write)
+    write += 3
+  }
+  const { geometry, texture } = packIndexedInk(group)
+  try {
+    expect(geometry.getAttribute('instanceStart').array).toEqual(expected)
+    expect(geometry.boundingBox).toEqual(new Box3().setFromArray(expected))
+    const changed = new Float32Array([9, 10, 11, 12, 13, 14])
+    geometry.setPositions(changed)
+    expect(geometry.boundingBox).toEqual(new Box3().setFromArray(changed))
+  } finally { geometry.dispose(); texture.dispose() }
+})
 
 it.each([255, 256, 257, 513])('packs indices across texture rows for %d sources', n => {
   const { geometry, texture } = packIndexedInk(makeCell(n).group)

@@ -15,7 +15,7 @@ export const SceneRenderProbe = ({ meter }: { meter: SceneFrameMeter }) => {
       drawing.current = false
       if (document.hidden) return
       const { calls, triangles } = gl.info.render
-      meter.record(calls, triangles)
+      meter.record(calls, triangles, performance.now())
     })
     return () => {
       unsubscribe()

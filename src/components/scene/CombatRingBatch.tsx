@@ -4,6 +4,7 @@ import {
   Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Euler, IcosahedronGeometry,
   InstancedBufferAttribute, InstancedMesh, Object3D, RingGeometry, ShaderMaterial, type BufferGeometry, type Group,
 } from 'three'
+import { uploadVfxInstances, uploadVfxPrefix } from './vfxUpload'
 import { meleeStyles } from '../../lib/worldMeleePresentation'
 import { createMeleeRibbon, sampleMeleeRibbon } from './meleeTrail'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
@@ -68,9 +69,8 @@ const ensureCapacity = (root: Group, layer: RingLayer, count: number, name: stri
 
 const commitLayer = (mesh: InstancedMesh | undefined, count: number) => {
   if (!mesh || count === 0) return
-  mesh.instanceMatrix.needsUpdate = true
-  mesh.instanceColor!.needsUpdate = true
-  mesh.geometry.getAttribute('instanceOpacity').needsUpdate = true
+  uploadVfxInstances(mesh)
+  uploadVfxPrefix(mesh.geometry.getAttribute('instanceOpacity'), mesh.count)
 }
 
 const COLORS = {

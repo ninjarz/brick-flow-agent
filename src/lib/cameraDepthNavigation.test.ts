@@ -3,6 +3,7 @@ import { Box3, PerspectiveCamera, Vector2, Vector3 } from 'three'
 import {
   computeDepthZoomStep,
   computeScreenSpacePanDelta,
+  getCameraWheelLimit,
   MIN_CAMERA_ORBIT_DISTANCE,
   MAX_CAMERA_ORBIT_DISTANCE,
   sampleViewportFocusDepth,
@@ -32,7 +33,7 @@ describe('cameraDepthNavigation', () => {
     const target = new Vector3(0, 0, 0)
     const camera = makeCamera(0, 2, 4.5, target)
 
-    const stepped = computeDepthZoomStep(camera, target, new Vector2(0, 0), -240, [])
+    const stepped = computeDepthZoomStep(camera, target, new Vector2(0, 0), -240)
     const newDist = stepped.position.distanceTo(stepped.target)
 
     // Camera moved forward AND target pushed forward to maintain MIN_CAMERA_ORBIT_DISTANCE
@@ -47,8 +48,8 @@ describe('cameraDepthNavigation', () => {
     const farTarget = new Vector3(0, 0, 0)
     const farCam = makeCamera(0, 20, 40, farTarget)
 
-    const nearStep = computeDepthZoomStep(nearCam, nearTarget, new Vector2(0, 0), -120, [])
-    const farStep = computeDepthZoomStep(farCam, farTarget, new Vector2(0, 0), -120, [])
+    const nearStep = computeDepthZoomStep(nearCam, nearTarget, new Vector2(0, 0), -120)
+    const farStep = computeDepthZoomStep(farCam, farTarget, new Vector2(0, 0), -120)
 
     const nearTravel = nearCam.position.distanceTo(nearStep.position)
     const farTravel = farCam.position.distanceTo(farStep.position)
@@ -59,8 +60,8 @@ describe('cameraDepthNavigation', () => {
     const target = new Vector3()
     const camera = makeCamera(0, 0, MAX_CAMERA_ORBIT_DISTANCE - 1, target)
     const pointer = new Vector2(.8, -.45)
-    const clamped = computeDepthZoomStep(camera, target, pointer, 360, [])
-    const unconstrained = computeDepthZoomStep(camera, target, pointer, .9, [])
+    const clamped = computeDepthZoomStep(camera, target, pointer, 360)
+    const unconstrained = computeDepthZoomStep(camera, target, pointer, .9)
     expect(clamped.position.distanceTo(clamped.target)).toBeCloseTo(MAX_CAMERA_ORBIT_DISTANCE, 6)
     // Axial and lateral motion are limited by the same ratio.
     expect(clamped.target.length()).toBeLessThan(2)
@@ -68,18 +69,68 @@ describe('cameraDepthNavigation', () => {
 
     const settled = makeCamera(clamped.position.x, clamped.position.y, clamped.position.z, clamped.target)
     for (const cursor of [pointer, new Vector2(-.9, .9), new Vector2()]) {
-      const extra = computeDepthZoomStep(settled, clamped.target, cursor, 360, [])
+      const extra = computeDepthZoomStep(settled, clamped.target, cursor, 360)
       expect(extra.position.toArray()).toEqual(settled.position.toArray())
       expect(extra.target.toArray()).toEqual(clamped.target.toArray())
     }
-    const inward = computeDepthZoomStep(settled, clamped.target, pointer, -120, [])
+    const inward = computeDepthZoomStep(settled, clamped.target, pointer, -120)
     expect(inward.position.distanceTo(inward.target)).toBeLessThan(MAX_CAMERA_ORBIT_DISTANCE)
+  })
+
+  it('lets a large world zoom past the compact limit without drifting at the new edge', () => {
+    const target = new Vector3()
+    const camera = makeCamera(0, 0, 200, target)
+    const pointer = new Vector2(.7, -.5)
+    expect(getCameraWheelLimit(30)).toBe(180)
+    const maxDistance = getCameraWheelLimit(240)
+    const old = computeDepthZoomStep(camera, target, pointer, 120)
+    expect(old.position.equals(camera.position)).toBe(true)
+    const candidate = computeDepthZoomStep(camera, target, pointer, 120, undefined, maxDistance)
+    expect(candidate.position.distanceTo(candidate.target)).toBeGreaterThan(215)
+    const nearLimit = makeCamera(0, 0, maxDistance - 1, target)
+    const atLimit = computeDepthZoomStep(nearLimit, target, pointer, 120, undefined, maxDistance)
+    expect(atLimit.position.distanceTo(atLimit.target)).toBeCloseTo(maxDistance, 7)
+    const settled = makeCamera(...atLimit.position.toArray(), atLimit.target)
+    const extra = computeDepthZoomStep(settled, atLimit.target, pointer, 120, undefined, maxDistance)
+    expect(extra).toEqual(atLimit)
+    expect(computeDepthZoomStep(settled, atLimit.target, pointer, -120, undefined, maxDistance)
+      .position.distanceTo(extra.target)).toBeLessThan(maxDistance)
+  })
+
+  it.each([[8, 0], [90, .7], [185, -.73], [650, .75]])(
+    'does not ratchet after rapid equal out/in ticks at radius %d and NDC %f',
+    (radius, cursorX) => {
+      const pointer = new Vector2(cursorX, -.4)
+      const origin = new Vector3(7, 3, -8)
+      const camera = makeCamera(...origin.clone().add(new Vector3(0, radius * .6, radius * .8)).toArray(), origin)
+      const firstPosition = camera.position.clone()
+      let target = origin.clone()
+      const move = (step: number) => {
+        const next = computeDepthZoomStep(camera, target, pointer, step, undefined, 1500)
+        camera.position.copy(next.position)
+        target = next.target
+        camera.lookAt(target)
+      }
+      for (let i = 0; i < 120; i++) {
+        // Vary event grouping to represent differently coalesced input.
+        for (const step of i % 2 ? [240, -120, -80, -40] : [-240, 80, 120, 40]) move(step)
+      }
+      expect(camera.position.distanceTo(firstPosition)).toBeLessThan(1e-7)
+      expect(target.distanceTo(origin)).toBeLessThan(1e-7)
+    },
+  )
+
+  it('moves back in from a far overview proportionally to its radius', () => {
+    const target = new Vector3()
+    const camera = makeCamera(0, 0, 1000, target)
+    const inward = computeDepthZoomStep(camera, target, new Vector2(), -120, undefined, 1500)
+    expect(camera.position.z - inward.position.z).toBeCloseTo(1000 * (1 - Math.exp(-.11)), 8)
   })
 
   it('does not move an overview deliberately framed beyond the wheel maximum', () => {
     const target = new Vector3(0, 5, 2)
     const camera = makeCamera(15, 60, 280, target)
-    const extra = computeDepthZoomStep(camera, target, new Vector2(.99, .7), 120, [])
+    const extra = computeDepthZoomStep(camera, target, new Vector2(.99, .7), 120)
     expect(extra.position).toEqual(camera.position)
     expect(extra.target).toEqual(target)
   })

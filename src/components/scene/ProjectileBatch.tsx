@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { Color, ConeGeometry, CylinderGeometry, DodecahedronGeometry, DynamicDrawUsage, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, Quaternion, SphereGeometry, Vector3, type Camera, type Group } from 'three'
 import { getWorldProjectileProfile, type WorldProjectileMeshStyle } from '../../data/worldProjectileProfiles'
 import type { ActiveBoulder } from '../../lib/catapultBallistics'
+import { uploadVfxPrefix } from './vfxUpload'
 import { RangedStrokes } from './rangedStrokes'
 import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 
@@ -101,7 +102,10 @@ export const ProjectileBatch = ({ projectiles = emptyProjectiles, projectilesRef
           layer.mesh?.removeFromParent()
           layer.mesh?.dispose()
           const mesh = new InstancedMesh(layer.geometry, layer.material, 2 ** Math.ceil(Math.log2(Math.max(8, items.length))))
-          mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+          // A style's layers always grow and dispose together, use the same
+          // instance order and differ only by geometry, material and tint.
+          if (index === 0) mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+          else mesh.instanceMatrix = layers[0].mesh!.instanceMatrix
           mesh.frustumCulled = false
           mesh.raycast = ignoreRaycast
           mesh.castShadow = style === 'boulder' && index === 0
@@ -131,9 +135,9 @@ export const ProjectileBatch = ({ projectiles = emptyProjectiles, projectilesRef
           transform.rotation.set(age * 7, age * 5, age * 3)
         }
         transform.updateMatrix()
+        layers[0].mesh!.setMatrixAt(index, transform.matrix)
         for (let layer = 0; layer < layers.length; layer += 1) {
           const mesh = layers[layer].mesh!
-          mesh.setMatrixAt(index, transform.matrix)
           const layerHex = style === 'arrow'
             ? (layer === 0 ? profile.color : layer === 1 ? (profile.coreColor ?? '#e2e8f0') : profile.trailColor)
             : style === 'orb'
@@ -146,9 +150,9 @@ export const ProjectileBatch = ({ projectiles = emptyProjectiles, projectilesRef
 
         cache.strokes.wake(projectile, profile, cachedColor(profile.trailColor))
       }
+      uploadVfxPrefix(layers[0].mesh!.instanceMatrix, items.length)
       for (const layer of layers) {
-        layer.mesh!.instanceMatrix.needsUpdate = true
-        if (layer.mesh!.instanceColor) layer.mesh!.instanceColor.needsUpdate = true
+        uploadVfxPrefix(layer.mesh!.instanceColor!, items.length)
       }
     }
     for (const fx of cues) {
