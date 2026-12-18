@@ -33,7 +33,7 @@ test('World Scenes stays left of Architecture on desktop and narrow screens with
   for (const [width, height] of [[1366, 864], [390, 844]]) {
     await page.setViewportSize({ width, height })
     await page.getByRole('button', { name: '作品与素材', exact: true }).click()
-    await expect(tabs).toHaveText(['当前作品', '模型', '世界场景', '建筑工坊'])
+    await expect(tabs).toHaveText(['当前作品', '模型', '场景', '建筑工坊'])
     await expect(tabs.first()).toHaveAttribute('aria-pressed', 'true')
     await expect(dialog.locator('.project-work-grid')).toBeVisible()
     const [, , world, workshop] = await tabs.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()))

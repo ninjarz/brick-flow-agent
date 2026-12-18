@@ -36,7 +36,7 @@ test('opens a shared siege in a disposable tab and returns to the saved work aft
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('brick-flow-agent:workspace-draft:v1')!).plan.title))
     .toBe('My saved build')
   await page.getByRole('button', { name: 'Work & Library', exact: true }).click()
-  await page.getByRole('button', { name: 'World Scenes', exact: true }).click()
+  await page.getByRole('button', { name: 'Scenes', exact: true }).click()
   const castle = page.getByRole('article').filter({ hasText: 'Grand Castle Siege (200 Units)' })
   const previewLink = castle.getByRole('link', { name: 'Try in New Tab', exact: true })
   const [preview] = await Promise.all([

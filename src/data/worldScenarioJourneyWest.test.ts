@@ -29,6 +29,30 @@ import {
   createJourneyWestScenario,
 } from './worldScenarioJourneyWest'
 
+it.each([
+  ['zh-CN', 'classic', '大圣何以至此？莫非是被翠云山罗刹女的芭蕉扇扇过来的？', 4.5],
+  ['zh-CN', 'expanded', '大圣，来山脚石坪歇歇。是罗刹女一扇把你吹来的？', 4.5],
+  ['en-US', 'classic', 'Great Sage, what wind brings you here? Princess Iron Fan’s Banana Fan, no doubt?', 10],
+  ['en-US', 'expanded', 'Catch your breath on the lower terrace, Great Sage. Did Princess Iron Fan blow you here?', 10],
+] as const)('preserves Meru greeting timing and clarifies the meeting place in %s %s', (locale, edition, text, durationSeconds) => {
+  const asset = createJourneyWestScenario(locale, edition)
+  const meru = asset.additionalScenarios!.find(story => story.id === 'xy-side-xumi')!
+  const greeting = meru.graph.nodes.find(node => node.id === 'xy-s4-1-say')
+  expect(greeting).toMatchObject({ kind: 'dialogue', lines: [{ text, durationSeconds, speakerId: JOURNEY_WEST_ENTITY_IDS.lingji }] })
+  if (greeting?.kind !== 'dialogue') throw new Error('Missing Lingji greeting')
+  expect(greeting.lines[0].listenerId).toBe(edition === 'expanded' ? JOURNEY_WEST_ENTITY_IDS.wukong : undefined)
+  const waypoint = meru.graph.nodes.find(node => node.id === 'xy-s4-2')
+  const landmark = asset.plan.structures!.find(group => group.id === 'struct-xumi-mountain')
+  if (edition === 'expanded') {
+    const terrace = locale === 'zh-CN' ? '山脚石坪' : 'lower stone terrace'
+    expect(waypoint?.description).toContain(terrace)
+    expect(landmark?.description).toContain(terrace)
+    expect(landmark?.description).toContain(locale === 'zh-CN' ? '天风亭' : 'Skywind Pavilion')
+  } else {
+    expect(waypoint?.description).toBe(locale === 'zh-CN' ? '与灵吉菩萨交谈领取定风丹，随后返回芭蕉洞再借扇。' : 'Talk to Lingji Bodhisattva to receive the Wind-Fixing Pearl and return to Banana-Leaf Cave.')
+  }
+})
+
 const EPS = 1e-3
 
 type Box2D = { minX: number; maxX: number; minZ: number; maxZ: number }
@@ -175,7 +199,13 @@ describe('Journey to the West deterministic LEGO map builder', () => {
         expect(waypointY).toBeUndefined()
         continue
       }
-      expect(shape).toEqual(classic.find(a => a.id === id)?.shape)
+      const classicShape = classic.find(a => a.id === id)?.shape
+      if (id === 'xy-area-peach-grove') {
+        expect(classicShape).toEqual({ kind: 'circle', x: 44, z: -14, radius: 3 })
+        expect(shape).toEqual({ kind: 'circle', x: 98, z: 1, radius: 3 })
+      } else {
+        expect(shape).toEqual(classicShape)
+      }
       const x = shape.kind === 'box' ? (shape.minX + shape.maxX) / 2 : shape.x
       const z = shape.kind === 'box' ? (shape.minZ + shape.maxZ) / 2 : shape.z
       const deck = floors.find(b => b.minX <= x && b.maxX >= x && b.minZ <= z && b.maxZ >= z && b.minY === 0)
@@ -471,6 +501,32 @@ const withPartyAtRidge = (world: WorldState): WorldState => ({
     } }
   }),
 })
+// Jump only the three authored travel beats in these event-driven whole-story
+// routes. The imported campaign separately exercises them one live tick at a time.
+const finishPeachTrip = (world: WorldState, plan: ReturnType<typeof buildJourneyWestMapPlan>) => {
+  let next = world
+  for (const nodeId of ['xy-m2-outbound', 'xy-m2-pick', 'xy-m2-inbound']) {
+    const token = next.scenarios[0].graphState!.tokens.find(t => t.nodeId === nodeId)
+    expect(token).toMatchObject({ status: 'delay', nodeId })
+    next = advanceStory(next, plan, token!.readyAtSeconds! + .01)
+  }
+  return next
+}
+const finishMeruMotion = (
+  world: WorldState, plan: ReturnType<typeof buildJourneyWestMapPlan>, scenarioId: string, nodeId: string, seconds: number,
+) => {
+  const active = (state: WorldState) => state.scenarios.find(s => s.id === scenarioId)?.graphState?.tokens.find(t => t.nodeId === nodeId)
+  const token = active(world)
+  expect(token).toMatchObject({ status: 'delay' })
+  expect(token!.readyAtSeconds! - world.elapsedSeconds).toBeCloseTo(seconds)
+  const beforeLanding = advanceStory(world, plan, token!.readyAtSeconds! - .01)
+  expect(active(beforeLanding)).toMatchObject({ status: 'delay' })
+  const arrived = advanceStory(beforeLanding, plan, token!.readyAtSeconds! + .01)
+  expect(active(arrived)).toBeUndefined()
+  // A delay hands the dialogue back to its scenario lane on the next
+  // evaluation. Drain that lane before sending the next golden input.
+  return advanceStory(arrived, plan, arrived.elapsedSeconds + .1)
+}
 const ev = (id: string, timeSeconds: number, type: WorldEvent['type'], actorId: string, targetId?: string, extra: Partial<WorldEvent> = {}): WorldEvent => ({
   id, timeSeconds, type, actorId, ...(targetId ? { targetId } : {}), ...extra,
 })
@@ -576,6 +632,39 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     }
   })
 
+  it.each(['downed', 'interrupted'] as const)('does not stage an absent maiden at the handoff (%s)', kind => {
+    const { asset, world } = makePlayableWorld()
+    let w = advanceStory(world, asset.plan, 0)
+    w = advanceStory(w, asset.plan, 1, ev('leave-temple', 1, 'interaction', E.wukong, E.tang))
+    w = advanceStory(withPartyAtRidge(w), asset.plan, w.elapsedSeconds + 1,
+      ev('reach-ridge', w.elapsedSeconds + 1, 'area-enter', E.tang, 'xy-area-baihu-ridge'))
+    expect(w.scenarios[0].graphState?.tokens[0].nodeId).toBe('xy-m2-outbound')
+    const injured = kind === 'downed'
+    w = { ...w, entities: w.entities.map(e => e.id !== E.maiden ? e : {
+      ...e, transform: { ...e.transform, x: 74, z: 5 }, ...(injured ? { health: 0 } : {}),
+    }) }
+    if (injured) w = advanceStory(w, asset.plan, w.elapsedSeconds + .1,
+      ev('other-strike', w.elapsedSeconds + .1, 'defeated', E.bajie, E.maiden))
+    w = finishPeachTrip(w, asset.plan)
+    const counts = w.scenarios[0].graphState!.nodeRunCounts
+    expect(counts['xy-m3-arrival']).toBeUndefined()
+    if (injured) {
+      expect(counts['xy-m3-strike-say']).toBe(1)
+      expect(w.narrative.cluesByEntityId[E.tang].find(c => c.id === 'xy-clue-struck-maiden')?.text).toBe('白虎岭上，送斋的村姑遇害；唐僧怪悟空没能护住她。')
+      w = advanceStory(w, asset.plan, w.elapsedSeconds + 1.1) // existing hide-before-next-disguise delay
+      expect(w.scenarios[0].graphState!.tokens.some(t => t.nodeId === 'xy-m4')).toBe(true)
+    } else {
+      expect(counts['xy-m2-late-visitor']).toBe(1)
+      expect(w.scenarios[0].graphState!.tokens.some(t => t.nodeId === 'xy-m3')).toBe(true)
+      // The player actually goes to meet her. Tang, who is still on the
+      // ridge, must not deliver a response from outside conversation range.
+      w = { ...w, entities: w.entities.map(e => e.id !== E.wukong ? e : { ...e, transform: { ...e.transform, x: 73, z: 5 } }) }
+      w = advanceStory(w, asset.plan, w.elapsedSeconds + 1, ev('meet-on-trail', w.elapsedSeconds + 1, 'interaction', E.wukong, E.maiden))
+      expect(w.scenarios[0].graphState!.nodeRunCounts['xy-m3-reveal-on-trail']).toBe(1)
+      expect(w.scenarios[0].graphState!.nodeRunCounts['xy-m3-reveal-say']).toBeUndefined()
+    }
+  })
+
   it('plays the full golden route to xy-ending-root-extinguished and halts unfinished campaign lines', () => {
     const { asset, world: initial } = makePlayableWorld()
     const plan = asset.plan
@@ -588,8 +677,9 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
 
     // m2: Tang enters Baihu Ridge
     w = advanceStory(withPartyAtRidge(w), plan, tick(), ev('e-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
-    expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'arc', durationSeconds: 3.6 } })
+    expect(w.teleportCue).toMatchObject({ entityId: E.wukong, to: JOURNEY_WEST_WAYPOINTS.peachGrove, animation: { path: 'arc' } })
     expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.maiden)).toBe(false)
+    w = finishPeachTrip(w, plan)
 
     // m3 & m4: expose maiden & old woman (trust intact!)
     w = advanceStory(w, plan, tick(), ev('e-m3', tick(), 'interaction', E.wukong, E.maiden))
@@ -626,12 +716,15 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     expect(getWorldStoryDelay(w.scenarios[0], w.elapsedSeconds)).toEqual({ label: '罗刹女正展开芭蕉扇', remainingSeconds: 5 })
     w = advanceStory(w, plan, tick(5))
     expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'arc', easing: 'ease-out', travelEffects: ['mist'] } })
-    // s4-1 should have fired automatically on landing at Xumi, advancing to s4-2
+    // The real teleport triggers the summit wait, but speech follows the visual landing.
+    w = finishMeruMotion(w, plan, 'xy-side-xumi', 'xy-s4-1-touch-down', 5)
     expect(w.scenarios.find((s) => s.id === 'xy-side-xumi')?.graphState?.tokens.some((tok) => tok.nodeId === 'xy-s4-2')).toBe(true)
 
     // s4-2: Wukong talks to Lingji -> receives wind-pearl -> 2s later teleports to (12,13) -> auto-triggers m9 (S1)!
     w = advanceStory(w, plan, tick(), ev('e-s42', tick(), 'interaction', E.wukong, E.lingji))
     w = advanceStory(w, plan, tick(3))
+    expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-false-fan')).toBeFalsy()
+    w = finishMeruMotion(w, plan, 'xy-main-journey', 'xy-m9-clear-mist', 2.2)
     expect(w.narrative.cluesByEntityId[E.tang]?.some((c) => c.id === 'xy-clue-false-fan')).toBe(true)
     expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'instant', travelEffects: [] } })
     // The return from Mount Meru is the only teleport; the fan exchange takes place at the gate.
@@ -693,6 +786,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     // m1 -> m2 -> m3 strike (Bajie kill-steal still triggers!) -> m4 reveal -> m5 -> m6 banish
     w = advanceStory(w, plan, tick(), ev('s-m1', tick(), 'interaction', E.wukong, E.tang))
     w = advanceStory(withPartyAtRidge(w), plan, tick(), ev('s-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
+    w = finishPeachTrip(w, plan)
     w = advanceStory(w, plan, tick(), ev('s-m3', tick(), 'defeated', E.bajie, E.maiden))
     w = advanceStory(w, plan, tick(5))
     w = advanceStory(w, plan, tick(), ev('s-m4', tick(), 'interaction', E.wukong, E.oldwoman))
@@ -745,6 +839,7 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     // Classic novel path: strike both maiden and oldwoman -> banished
     w = advanceStory(w, plan, tick(), ev('u-m1', tick(), 'interaction', E.wukong, E.tang))
     w = advanceStory(withPartyAtRidge(w), plan, tick(), ev('u-m2', tick(), 'area-enter', E.tang, 'xy-area-baihu-ridge'))
+    w = finishPeachTrip(w, plan)
     w = advanceStory(w, plan, tick(), ev('u-m3', tick(), 'defeated', E.wukong, E.maiden))
     w = advanceStory(w, plan, tick(5))
     w = advanceStory(w, plan, tick(), ev('u-m4', tick(), 'defeated', E.wukong, E.oldwoman))
@@ -765,7 +860,18 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = advanceStory(w, plan, tick(), ev('u-horse-2', tick(), 'interaction', E.bajie, E.whiteHorse))
     expect(w.teleportCue).toMatchObject({ entityId: E.bajie, animation: { path: 'arc', durationSeconds: 4 } })
     expect(w.scenarios.find((s) => s.id === 'xy-side-monkey-return')?.graphState?.tokens.some((tok) => tok.nodeId === 'xy-s3-2')).toBe(true)
+    const arrivedAtHuaguo = w
     w = advanceStory(w, plan, tick(), ev('u-s32', tick(), 'interaction', E.bajie, E.wukong))
+    const report = (state: WorldState) => state.scenarios.find(s => s.id === 'xy-side-monkey-return')!.graphState!.nodeRunCounts
+    expect(report(w)['xy-s3-2-report-captive']).toBe(1)
+    expect(report(w)['xy-s3-2-report-safe']).toBeUndefined()
+    const tangAlreadySafe = {
+      ...arrivedAtHuaguo,
+      entities: arrivedAtHuaguo.entities.map(entity => entity.id === E.tang ? { ...entity, factionId: 'blue' as const } : entity),
+    }
+    const safeBranch = advanceStory(tangAlreadySafe, plan, tick(), ev('u-s32-safe', tick(), 'interaction', E.bajie, E.wukong))
+    expect(report(safeBranch)['xy-s3-2-report-safe']).toBe(1)
+    expect(report(safeBranch)['xy-s3-2-report-captive']).toBeUndefined()
     expect(w.teleportCue).toMatchObject({ entityId: E.wukong, animation: { path: 'arc', durationSeconds: 5 } })
     expect(w.entities.find((e) => e.id === E.wukong)?.controller).toBe('player')
     expect(w.cameraFocusRequest?.entityId).toBe(E.wukong)
@@ -788,8 +894,10 @@ describe('Journey to the West Stage 3: cast, validation, registration & end-to-e
     w = advanceStory(w, plan, tick(), ev('u-m8', tick(), 'area-enter', E.wukong, 'xy-area-banana-gate-front'))
     w = advanceStory(w, plan, tick(7))
     w = advanceStory(w, plan, tick(21))
+    w = finishMeruMotion(w, plan, 'xy-side-xumi', 'xy-s4-1-touch-down', 5)
     w = advanceStory(w, plan, tick(), ev('u-s42', tick(), 'interaction', E.wukong, E.lingji))
     w = advanceStory(w, plan, tick(3))
+    w = finishMeruMotion(w, plan, 'xy-main-journey', 'xy-m9-clear-mist', 2.2)
     w = advanceStory(w, plan, tick(), ev('u-m10', tick(), 'area-enter', E.wukong, 'xy-area-fire-front'))
 
     // s5-1 -> s5-2 anger (20s stage-timer, NO red-boy-peace) -> s5-3 -> m11 -> s5-4 (alt talk Tang) -> s5-5 heavenly troops

@@ -1640,3 +1640,19 @@
   height: 8px;
   accent-color: #356989;
 }
+
+.world-character-edit-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+.world-character-edit-actions button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; margin: 0;
+}
+.world-entity-roster-list li:has(.world-roster-character-settings) {
+  display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 4px;
+}
+.world-entity-roster-list button.world-roster-character-settings {
+  display: grid; place-content: center; padding: 0; width: 32px;
+}

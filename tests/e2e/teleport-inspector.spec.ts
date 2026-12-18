@@ -9,7 +9,7 @@ test('author a layered teleport in Scene Script, reload the work and revert to t
   const saved = page.locator('main[data-workspace-storage="saved"]')
   await expect(saved).toBeVisible({ timeout: 25_000 })
   await page.getByLabel('作品与素材', { exact: true }).click()
-  await page.getByRole('button', { name: '世界场景', exact: true }).click()
+  await page.getByRole('button', { name: '场景', exact: true }).click()
   await page.locator('.scenario-card').filter({ hasText: '灰鸦边境酒馆' }).getByRole('button', { name: '开始场景' }).click()
 
   const inspector = page.locator('.scenario-graph-inspector')

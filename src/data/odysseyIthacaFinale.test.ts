@@ -4,14 +4,17 @@ import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import { getWorldStoryActions, getWorldStoryEnding } from '../lib/worldStoryActions'
+import type { WorldEntityCommand } from '../types/world'
 import { ODYSSEY_ENTITY_IDS as E, createOdysseyScenario } from './worldScenarioOdyssey'
 
-// Late-story fixture, NOT a Troy-to-Ithaca replay. Only the initial edge
-// changes: the normal raft delay and authored landing still fire. No arrival,
-// interaction, damage, timer or victory events are injected.
+// Late-story fixture, NOT a Troy-to-Ithaca replay. Start the authored
+// shipwreck countdown and divine-decree wait, then use the raft like a player.
+// No arrival, interaction, damage, timer or victory events are injected.
 function startRaft() {
   const asset = createOdysseyScenario()
-  asset.scenario!.graph.edges.find(edge => edge.from.nodeId === 'od-main-start')!.to = 'od-m10-raft-d'
+  asset.scenario!.graph.edges.find(edge => edge.from.nodeId === 'od-main-start')!.to = 'od-m9-starve-story'
+  const gods = asset.additionalScenarios!.find(scenario => scenario.id === 'od-side-gods')!
+  gods.graph.edges.find(edge => edge.from.nodeId === 'od-gods-start')!.to = 'od-h2'
   let seq = 1
   const { plan, world } = startWorldScenario(asset, prefix => `${prefix}-${seq++}`)!
   const imported = parseStoredWorldState(JSON.parse(JSON.stringify(world)), plan.id)!
@@ -46,16 +49,19 @@ function startRaft() {
     }
     expect(ready(), `Waiting for ${label}: ${state.elapsedSeconds}s, ${hero().navigation.status}`).toBe(true)
   }
+  const issue = (entityId: string, command: WorldEntityCommand) => {
+    const issued = issueWorldEntityCommand(state, entityId, command,
+      t => t.kind === 'waypoint' ? t.id.startsWith('point:') : t.kind === 'entity' && state.entities.some(e => e.id === t.id && e.health > 0),
+      'replace')
+    expect(issued.ok, command.type).toBe(true)
+    state = advanceWorldScenarios(issued.world, { enableAi: false, plan })
+  }
   const click = (label: string, kind: 'move' | 'interact' | 'attack') => {
     until(label, () => actions().some(a => a.label === label && !a.running && a.command.type === kind))
     tick(5)
     const a = actions().find(action => action.label === label)!
     expect(a.command.type).toBe(kind)
-    const issued = issueWorldEntityCommand(state, a.actorId, a.command,
-      t => t.kind === 'waypoint' ? t.id.startsWith('point:') : t.kind === 'entity' && state.entities.some(e => e.id === t.id && e.health > 0),
-      'replace')
-    expect(issued.ok, label).toBe(true)
-    state = advanceWorldScenarios(issued.world, { enableAi: false, plan })
+    issue(a.actorId, a.command)
   }
   const line = (id: string) => until(id, () =>
     speaking()?.graphState?.tokens.some(t => t.status === 'dialogue' && t.nodeId === id) === true)
@@ -69,6 +75,14 @@ it('walks all of Ithaca from the raft through Athena’s truce and the olive-tre
   const closeTo = (id: string, x: number, z: number) => {
     expect(Math.hypot(actor(id).transform.x - dx - x, actor(id).transform.z - dz - z), id).toBeLessThan(0.5)
   }
+  // The authored action can walk from landfall all the way onto the deck.
+  until('Ogygia landfall', () => hero().areaIds?.includes('od-area-ogygia-shore') === true)
+  closeTo(E.odysseus, -22, 20)
+  expect(hero().areaIds).not.toContain('od-area-ogygia-raft')
+  click('走上木筏中央启程归乡', 'move')
+  until('Odysseus on the raft deck', () => hero().areaIds?.includes('od-area-ogygia-raft') === true)
+  expect(hero().transform.y).toBeCloseTo(0.4)
+  expect(game.state.scenarios[0].graphState?.nodeRunCounts['od-m10-tp-ithaca']).toBeUndefined()
   line('od-m11-say')
   closeTo(E.odysseus, 5, 17)
   expect(hero().transform.y).toBeCloseTo(0.4)

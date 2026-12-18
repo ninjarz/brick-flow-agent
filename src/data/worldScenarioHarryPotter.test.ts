@@ -126,15 +126,15 @@ describe('Harry Potter Hogwarts deterministic LEGO map builder (8 complexes + sh
     expect(plan.bricks.length).toBeLessThanOrEqual(3600)
   })
 
-  it('is 100% deterministic and exports localized zh-CN / en-US structures and 7 scenario areas', () => {
+  it('is 100% deterministic and exports localized zh-CN / en-US structures and 8 scenario areas', () => {
     expect(buildHarryPotterMapPlan('zh-CN')).toEqual(plan)
 
     const enPlan = buildHarryPotterMapPlan('en-US')
     expect(enPlan.structures).toHaveLength(12)
     expect(enPlan.structures![0].name).not.toBe(plan.structures![0].name)
 
-    expect(buildHarryPotterAreas('zh-CN')).toHaveLength(7)
-    expect(buildHarryPotterAreas('en-US')).toHaveLength(7)
+    expect(buildHarryPotterAreas('zh-CN')).toHaveLength(8)
+    expect(buildHarryPotterAreas('en-US')).toHaveLength(8)
   })
 
   it('keeps every brick inside the 100x76 map bounds and above ground', () => {
@@ -615,16 +615,17 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.chessKnight1)).toBe(true)
       expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.chessArcher)).toBe(true)
 
-      // m7 brute force: takes 30 flame burn, opens Flame Barrier, teleports Quirrell (still neutral & essential!)
+      // Approaching opens the flame barrier; the burn is paid only on crossing.
       const hpBeforeFire = w.entities.find((e) => e.id === E.harry)!.health
       w = walkHarry(w, plan, 32, 2)
-      expect(w.entities.find((e) => e.id === E.harry)!.health).toBe(hpBeforeFire - 30)
+      expect(w.entities.find((e) => e.id === E.harry)!.health).toBe(hpBeforeFire)
       expect(w.hiddenTargets.some((t) => t.kind === 'structure' && t.id === 'struct-flame-barrier')).toBe(true)
       expect(w.entities.find((e) => e.id === E.quirrell)!.factionId).toBe('neutral')
       expect(w.entities.find((e) => e.id === E.quirrell)!.essential).toBe(true)
 
       // Enter Mirror Chamber & trigger m8 -> Quirrell turns red & essential: false!
       w = walkHarry(w, plan, 46, 2)
+      expect(w.entities.find((e) => e.id === E.harry)!.health).toBe(hpBeforeFire - 30)
       w = advanceStory(w, plan, tickOf(w), ev('s-m8', tickOf(w), 'interaction', E.harry, E.quirrell))
       expect(w.entities.find((e) => e.id === E.quirrell)!.factionId).toBe('red')
       expect(w.entities.find((e) => e.id === E.quirrell)!.essential).toBe(false)
@@ -693,6 +694,10 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       w = walkHarry(w, plan, 2, 24)
       w = advanceStory(w, plan, tickOf(w), ev('c-s41', tickOf(w), 'interaction', E.harry, E.malfoy))
       w = advanceStory(w, plan, tickOf(w), ev('c-s42', tickOf(w), 'interaction', E.harry, E.malfoy))
+      const hasHex = (world: WorldState) => world.narrative.cluesByEntityId[E.harry]?.some(clue => clue.id === 'hp-clue-quidditch-hex') ?? false
+      expect(hasHex(w)).toBe(false)
+      w = walkHarry(w, plan, HP_WAYPOINTS.quidditchStands.x, HP_WAYPOINTS.quidditchStands.z)
+      expect(hasHex(w)).toBe(true)
       w = walkHarry(w, plan, -25, 22) // s5-1 shows Norbert
       expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.norbert)).toBe(false)
       w = advanceStory(w, plan, tickOf(w), ev('c-s52', tickOf(w), 'interaction', E.harry, E.norbert))
@@ -703,6 +708,9 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       w = advanceStory(w, plan, tickOf(w), ev('c-m4', tickOf(w), 'interaction', E.harry, E.snape))
       expect(w.narrative.cluesByEntityId[E.harry]?.some((c) => c.id === 'hp-clue-snape-trusted')).toBe(true)
       w = walkHarry(w, plan, 14, -22)
+      expect(w.entities.find((e) => e.id === E.fluffy)!.factionId).toBe('red') // Entering is not performing.
+      w = walkHarry(w, plan, 23, -22)
+      w = advanceStory(w, plan, tickOf(w), ev('c-m5-music', tickOf(w), 'interaction', E.harry, E.fluffy))
       expect(w.entities.find((e) => e.id === E.fluffy)!.factionId).toBe('neutral')
       w = walkHarry(w, plan, 24, -6)
       expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.chessQueen)).toBe(true)
@@ -758,7 +766,8 @@ describe('Harry Potter Stage 3: 21 characters, validation, registration, side fa
       // Trigger Forest patrol -> Harry <= 30% -> retreat to (-25,20) with suppressAreaEvents -> Norbert remains hidden!
       w = advanceStory(w, plan, tickOf(w), ev('f-s61', tickOf(w), 'interaction', E.harry, E.hagrid))
       w = walkHarry(w, plan, -36, 30)
-      w = advanceStory(w, plan, tickOf(w), ev('f-s62', tickOf(w), 'health-threshold', E.forestShadow, E.harry, { threshold: 0.3 }))
+      w = { ...w, entities: w.entities.map(e => e.id === E.harry ? { ...e, health: Math.floor(e.maxHealth * 0.3) } : e) }
+      w = advanceStory(w, plan, tickOf(w), ev('f-s62', tickOf(w), 'damage', E.forestShadow, E.harry, { amount: 16 }))
       expect(w.teleportCue).toMatchObject({ entityId: E.harry, animation: { path: 'instant', travelEffects: [] } })
       expect(w.scenarios.find((s) => s.id === 'hp-side-forest')?.outcomeId).toBe('hp-forest-retreat')
       expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.norbert)).toBe(true)

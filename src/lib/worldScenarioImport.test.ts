@@ -198,7 +198,13 @@ describe('world scenario import', () => {
       events: [...world.events, { id: 'defended', timeSeconds: 9, type: 'defeated', actorId: rolandId, targetId: envoyId }],
     })
     expect(waitingAt(world)).toEqual(['scenario-border-tavern-rescue'])
-    expect(world.hiddenTargets).toEqual([{ kind: 'entity', id: sentryId }])
+    const hatchTargets = world.scenarios[0].graph.nodes.flatMap(node =>
+      node.kind === 'action' && node.id.startsWith('defend-open-quarry-')
+        && node.action.type === 'set-visibility' && node.action.target.kind === 'brick'
+        ? [node.action.target] : [])
+    expect(hatchTargets).toHaveLength(11)
+    expect(hatchTargets.every(target => quarry.brickIds.includes(target.id))).toBe(true)
+    expect(world.hiddenTargets).toEqual([...hatchTargets, { kind: 'entity', id: sentryId }])
     expect(world.narrative.stories.at(-1)?.title).toContain('黎明')
 
     world = advanceWorldScenarios({

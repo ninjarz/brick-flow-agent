@@ -3,7 +3,7 @@ import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { createBuildGraph } from '../lib/planUtils'
 import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
 import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
-import { issueWorldEntityCommand } from '../lib/worldEntity'
+import { issueWorldEntityCommand, parseStoredWorldState } from '../lib/worldEntity'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
@@ -79,7 +79,7 @@ describe('Aeaea: oak grove, potion room and upper sea terrace', () => {
     expect(validateSceneRoute(bricks, [route[0], { id: 'sea', x: 28, z: -38 }]).valid).toBe(false)
   })
 
-  it('plays from Troy to saving Elpenor using real commands, never injected interactions', () => {
+  it('walks real expanded chapter landings, from Troy to the ritual pit and both heroic or failed oaths', () => {
     let seq = 1
     const loaded = startWorldScenario(asset, prefix => `${prefix}-${seq++}`)!
     const opts = { enableAi: false, plan: loaded.plan }
@@ -102,11 +102,15 @@ describe('Aeaea: oak grove, potion room and upper sea terrace', () => {
       const button = () => getWorldStoryActions(state, loaded.plan.structures)
         .find(a => a.label.includes(label) && a.command.type === type)
       until(label, () => !!button())
-      const { actorId, command } = button()!
-      const issued = issueWorldEntityCommand(state, actorId, command, target =>
-        target.kind === 'waypoint' || state.entities.some(e => e.id === target.id), 'replace')
-      expect(issued.ok, label).toBe(true)
-      state = advanceWorldScenarios(issued.world, opts)
+      const action = button()!
+      const commands = [{ entityId: action.actorId, command: action.command }, ...(action.companionCommands ?? [])]
+      for (const { entityId, command } of commands) {
+        const issued = issueWorldEntityCommand(state, entityId, command, target =>
+          target.kind === 'waypoint' || state.entities.some(e => e.id === target.id), 'replace')
+        expect(issued.ok, label).toBe(true)
+        state = issued.world
+      }
+      state = advanceWorldScenarios(state, opts)
     }
     for (const label of ['特洛伊整军出航', '献酒', '拜见风神', '安排轮班', '守住风袋顺风']) click(label)
     click('踏入喀耳刻橡树林', 'move')
@@ -123,5 +127,95 @@ describe('Aeaea: oak grove, potion room and upper sea terrace', () => {
     expect(state.elapsedSeconds).toBeLessThan(deadline)
     expect(clues()).toEqual(expect.arrayContaining(['od-clue-moly', 'od-clue-beeswax']))
     expect([actor(E.polites), actor(E.sailor4)].map(e => e.definitionId)).toEqual(['pikeman', 'knight'])
+
+    const waiting = (id: string) => state.scenarios.some(s => s.graphState?.tokens.some(node =>
+      node.nodeId === id && node.status === 'waiting'))
+    const inArea = (id: string) => actor(E.odysseus).areaIds?.includes(id) ?? false
+    const reload = () => { state = parseStoredWorldState(JSON.parse(JSON.stringify(state)), loaded.plan.id)! }
+    const departure = JSON.stringify(state)
+    const [hidden, defeated, downed, reserve] = [E.sailor4, E.perimedes, E.polites, E.sailor3].map(key => actor(key).id)
+    // The stock chapter cut can keep its own formation policy, but the
+    // new authored posts must not move anybody who is unavailable to play.
+    state = {
+      ...state,
+      hiddenTargets: [...state.hiddenTargets, { kind: 'entity', id: hidden }],
+      entities: state.entities.map(entity => entity.id === defeated ? { ...entity, health: 0 }
+        : entity.id === downed ? { ...entity, combat: { ...entity.combat, downedUntilSeconds: state.elapsedSeconds + 90 } }
+          : entity),
+      parties: state.parties.map(party => ({ ...party, members: party.members.map(member =>
+        member.entityId === reserve ? { ...member, status: 'reserve' as const } : member) })),
+      narrative: { ...state.narrative, cluesByEntityId: {
+        ...state.narrative.cluesByEntityId,
+        [heroId]: state.narrative.cluesByEntityId[heroId].filter(clue => clue.id !== 'od-clue-elpenor-safe'),
+      } },
+    }
+    until('guarded Underworld landing', () => waiting('od-m6'))
+    const runs = state.scenarios.find(s => s.graph.nodes.some(node => node.id === 'od-m6'))?.graphState?.nodeRunCounts
+    expect(runs?.['od-m5-underworld-line-1']).toBe(1)
+    for (let post = 2; post <= 6; post++) expect(runs?.[`od-m5-underworld-line-${post}`]).toBeUndefined()
+    state = parseStoredWorldState(JSON.parse(departure), loaded.plan.id)!
+    until('Underworld landing', () => waiting('od-m6'))
+    expect(actor(E.odysseus).transform).toMatchObject({ x: dx - 22, z: dz - 6 })
+    expect(inArea('od-area-underworld-pit')).toBe(false)
+    expect(clues()).not.toContain('od-clue-tiresias')
+    reload()
+    click('冥府祭坑问卜', 'move')
+    until('prophecy', () => clues().includes('od-clue-tiresias'))
+    expect(inArea('od-area-underworld-pit')).toBe(true)
+
+    until('Siren dock', () => waiting('od-m7'))
+    const atQuay = JSON.stringify(state)
+    expect(inArea('od-area-siren-song')).toBe(false)
+    reload()
+    click('令船员将自己绑上桅杆')
+    until('rope ready', () => clues().includes('od-clue-bound-mast'))
+    expect(clues()).not.toContain('od-clue-siren-lore')
+    expect(inArea('od-area-siren-song')).toBe(false)
+    click('绑缚桅杆聆听塞壬', 'move')
+    until('walks to the mast before tying the rope', () => inArea('od-area-siren-song'))
+    expect(Math.abs(actor(E.odysseus).transform.y - .4)).toBeLessThan(.05)
+    until('hears the Sirens', () => clues().includes('od-clue-siren-lore'))
+    expect(actor(E.odysseus).controller).toBe('rule')
+    until('the hero is untied at sea before the cut', () => actor(E.odysseus).controller === 'player')
+    expect(waiting('od-m8')).toBe(false)
+    until('west entrance', () => waiting('od-m8'))
+    expect(actor(E.odysseus).transform).toMatchObject({ x: dx + 36, z: dz - 3 })
+    const atStrait = JSON.stringify(state)
+    for (const [route, area, clear] of [
+      ['北航道', 'od-area-strait-scylla', true], ['南航道', 'od-area-strait-charybdis', false],
+    ] as const) {
+      state = parseStoredWorldState(JSON.parse(atStrait), loaded.plan.id)!
+      click(route, 'move')
+      until('takes the named channel', () => inArea(area))
+      until('Thrinacia landfall', () => waiting('od-m9'))
+      // The cut deliberately suppresses the dock arrival event; docking on
+      // the physical plate must not count as returning after the oath.
+      expect(actor(E.odysseus).transform).toMatchObject({ x: dx - 54, y: .4, z: dz + 18 })
+      expect(inArea('od-area-thrinacia-pasture')).toBe(false)
+      expect(clues()).not.toContain('od-clue-cattle-oath')
+      reload()
+      click('劝服船员', 'move')
+      until('walks to the pasture', () => inArea('od-area-thrinacia-pasture'))
+      click('劝服船员')
+      if (clear) {
+        until('gives the oath', () => clues().includes('od-clue-cattle-oath'))
+        expect(inArea('od-area-thrinacia-pasture')).toBe(true)
+        click('守誓回船', 'move')
+        until('walks back to the dock', () => inArea('od-area-thrinacia-dock'))
+        until('lands at Ithaca', () => waiting('od-m11'))
+      } else {
+        until('refuses the oath after the southern loss', () => state.scenarios.some(s =>
+          (s.graphState?.nodeRunCounts['od-c4-fail-say'] ?? 0) > 0))
+        expect(clues()).not.toContain('od-clue-cattle-oath')
+      }
+    }
+    // Wax alone uses the very same planks without taking control away from
+    // Odysseus or receiving the reward for listening while bound.
+    state = parseStoredWorldState(JSON.parse(atQuay), loaded.plan.id)!
+    click('全员塞蜡驶过塞壬礁', 'move')
+    until('waxed crew reaches the mast passage', () => inArea('od-area-siren-song'))
+    until('waxed crew reaches the Strait', () => waiting('od-m8'))
+    expect(actor(E.odysseus).controller).toBe('player')
+    expect(clues()).not.toContain('od-clue-siren-lore')
   }, 30_000)
 })

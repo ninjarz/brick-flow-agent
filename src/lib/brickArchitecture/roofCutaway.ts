@@ -4,23 +4,60 @@ import { getBrickBounds } from '../planUtils'
 
 type FootprintBox = { minX: number; maxX: number; minZ: number; maxZ: number }
 
-const computeFootprint = (
-  brickIds: readonly string[],
-  brickByIdMap: Map<string, PlacedBrick>,
-): FootprintBox | undefined => {
+type PlacementGroup = FootprintBox & { origin: PlacedBrick }
+
+const createFootprintIndex = (bricks: readonly PlacedBrick[]) => {
+  const byId = new Map<string, PlacedBrick>()
+  for (const brick of bricks) byId.set(brick.id, brick)
+  const origins = new Map<string, PlacedBrick>()
+  const groupsByMembers = new WeakMap<readonly string[], PlacementGroup[]>()
+
+  // getBrickWorldBounds translates the mould's oriented bounds as its final
+  // step. Group equal mould/rotation placements, caching only their authored
+  // positions. Never retain bounds derived from fallback geometry across calls:
+  // streamed triangles and seeded collision hulls can arrive independently.
+  const groupsFor = (ids: readonly string[]) => {
+    const previous = groupsByMembers.get(ids)
+    if (previous) return previous
+    const groups = new Map<string, PlacementGroup>()
+    for (const id of ids) {
+      const brick = byId.get(id)
+      if (!brick) continue
+      const { xStud: x, zStud: z, rotationQuarterTurns, verticalQuarterTurns, rollQuarterTurns, orientationMatrix } = brick.pose
+      const key = JSON.stringify([brick.brickId, rotationQuarterTurns, verticalQuarterTurns ?? 0, rollQuarterTurns ?? 0, orientationMatrix])
+      const group = groups.get(key)
+      if (group) {
+        group.minX = Math.min(group.minX, x); group.maxX = Math.max(group.maxX, x)
+        group.minZ = Math.min(group.minZ, z); group.maxZ = Math.max(group.maxZ, z)
+      } else {
+        let origin = origins.get(key)
+        if (!origin) {
+          origin = { ...brick, pose: { ...brick.pose, xStud: 0, yStud: 0, zStud: 0 } }
+          origins.set(key, origin)
+        }
+        groups.set(key, { minX: x, maxX: x, minZ: z, maxZ: z, origin })
+      }
+    }
+    const compiled = [...groups.values()]
+    groupsByMembers.set(ids, compiled)
+    return compiled
+  }
+  return { byId, groupsFor }
+}
+
+const computeFootprint = (groups: readonly PlacementGroup[], boundsByOrigin: Map<PlacedBrick, ReturnType<typeof getBrickBounds>>) => {
   let minX = Infinity
   let maxX = -Infinity
   let minZ = Infinity
   let maxZ = -Infinity
-  for (const id of brickIds) {
-    const brick = brickByIdMap.get(id)
-    if (!brick) continue
-    const bounds = getBrickBounds(brick)
+  for (const group of groups) {
+    if (!boundsByOrigin.has(group.origin)) boundsByOrigin.set(group.origin, getBrickBounds(group.origin))
+    const bounds = boundsByOrigin.get(group.origin)
     if (!bounds) continue
-    if (bounds.minX < minX) minX = bounds.minX
-    if (bounds.maxX > maxX) maxX = bounds.maxX
-    if (bounds.minZ < minZ) minZ = bounds.minZ
-    if (bounds.maxZ > maxZ) maxZ = bounds.maxZ
+    minX = Math.min(minX, group.minX + bounds.minX)
+    maxX = Math.max(maxX, group.maxX + bounds.maxX)
+    minZ = Math.min(minZ, group.minZ + bounds.minZ)
+    maxZ = Math.max(maxZ, group.maxZ + bounds.maxZ)
   }
   return Number.isFinite(minX) ? { minX, maxX, minZ, maxZ } : undefined
 }
@@ -40,7 +77,7 @@ export type AutoRoofCutawayOptions = {
  * In third-person mode (`activeThirdPersonEntityId` is non-empty), returns `[]`
  * so the player experiences the full vaulted ceiling, beams, and hanging lanterns.
  */
-export const getAutoHiddenRoofBrickIds = (
+const makeRoofCutawayQuery = (getFootprintIndex: typeof createFootprintIndex) => (
   structures: readonly BrickStructure[] | undefined,
   bricks: readonly PlacedBrick[],
   world: Pick<WorldState, 'entities' | 'hiddenTargets'>,
@@ -67,7 +104,9 @@ export const getAutoHiddenRoofBrickIds = (
 
   if (!selectedEntity && playerEntities.length === 0) return []
 
-  const brickByIdMap = new Map(bricks.map((brick) => [brick.id, brick]))
+  const index = getFootprintIndex(bricks)
+  const liveBounds = new Map<PlacedBrick, ReturnType<typeof getBrickBounds>>()
+  const footprint = (ids: readonly string[]) => computeFootprint(index.groupsFor(ids), liveBounds)
   const hiddenBrickIds = new Set<string>()
   const padding = 0.75
 
@@ -83,9 +122,9 @@ export const getAutoHiddenRoofBrickIds = (
     // roof footprint should trigger automatic cutaway while walking outside.
     // Explicit actor selection in the editor still offers the wider cutaway.
     const roofBox = (selectedEntity || playerEntities.length) && structure.roofBrickIds?.length
-      ? computeFootprint(structure.roofBrickIds, brickByIdMap) : undefined
+      ? footprint(structure.roofBrickIds) : undefined
     const selectionBox = selectedEntity && cutawaySelectedBuilding
-      ? computeFootprint(structure.brickIds, brickByIdMap) : roofBox
+      ? footprint(structure.brickIds) : roofBox
     const selectedInside = Boolean(selectedEntity && selectionBox && isInside(selectedEntity, selectionBox))
     const playerInside = Boolean(roofBox && playerEntities.some(entity => isInside(entity, roofBox)))
 
@@ -100,7 +139,7 @@ export const getAutoHiddenRoofBrickIds = (
       const cutY = selectedEntity.transform.y + 4.4
       for (const id of structure.brickIds) {
         if (hiddenBrickIds.has(id)) continue
-        const brick = brickByIdMap.get(id)
+        const brick = index.byId.get(id)
         if (!brick) continue
         const bounds = getBrickBounds(brick)
         if (bounds && bounds.minY >= cutY) hiddenBrickIds.add(id)
@@ -109,4 +148,22 @@ export const getAutoHiddenRoofBrickIds = (
   }
 
   return [...hiddenBrickIds]
+}
+
+// Standalone callers may be constructing/editing a mutable plan in place.
+export const getAutoHiddenRoofBrickIds = makeRoofCutawayQuery(createFootprintIndex)
+
+/** The editor replaces its published brick array on edits (including undo) and
+ * replaces group member arrays on membership changes. Hold only its current
+ * immutable snapshot; actor, camera, visibility and mould bounds stay live. */
+export const createAutoRoofCutawayQuery = () => {
+  let last = new WeakMap<readonly PlacedBrick[], ReturnType<typeof createFootprintIndex>>()
+  return makeRoofCutawayQuery(bricks => {
+    let index = last.get(bricks)
+    if (!index) {
+      index = createFootprintIndex(bricks)
+      last = new WeakMap([[bricks, index]])
+    }
+    return index
+  })
 }

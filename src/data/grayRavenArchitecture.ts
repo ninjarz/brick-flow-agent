@@ -198,8 +198,8 @@ export const buildGrayRavenYard = () => {
   return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
 }
 
-/** One hidden assembly, including its lamp and stone cap. The north opening
- * meets the old path; the west opening faces Gareth at (15, 7). */
+/** One hidden assembly, including its lamp and stone cap. The north and west
+ * entrances meet the old paths; the inner hatch holds Gareth behind the hall. */
 export const buildOldQuarryDoor = () => {
   const b = new ArchitectureBuilder('gr-quarry')
   // Separate footings leave both approach lanes at ground level. A solid
@@ -214,11 +214,13 @@ export const buildOldQuarryDoor = () => {
     for (const x of [18, 21]) b.place('brick-1x2', i === 0 ? 'dark-gray' : 'brown', x, y, 8, 1)
     b.place('brick-1x4', i % 2 ? 'gray' : 'dark-gray', 22, y, 6, 1)
   }
-  // Recessed timber door, two dark straps and a warm lamp set in the rock.
+  // Only the timber leaf and its braces open; the threshold, lintel,
+  // arches, and rock cap remain tied into the structure.
+  const hatch = { tag: 'decor' } as const
   for (const x of [19, 20]) {
-    for (const y of [.4, 1.6, 3.2, 4.8]) b.place('brick-1x1', x === 19 ? 'brown' : 'black', x, y, 9)
+    for (const y of [.4, 1.6, 3.2, 4.8]) b.place('brick-1x1', x === 19 ? 'brown' : 'black', x, y, 9, 0, hatch)
   }
-  for (const y of [2.8, 4.4, 6]) b.place('plate-1x2', 'dark-gray', 19, y, 9)
+  for (const y of [2.8, 4.4, 6]) b.place('plate-1x2', 'dark-gray', 19, y, 9, 0, hatch)
   for (const y of [.4, 1.6, 2.8]) b.place('brick-1x2', 'gray', 17, y, 8, 1)
   for (const y of [4, 5.2]) b.place('brick-1x1', 'dark-gray', 17, y, 9)
   b.place('round-1x1-plate', 'black', 17, 4, 8)
@@ -249,7 +251,7 @@ export const buildOldQuarryDoor = () => {
   b.place('plate-1x4', 'dark-gray', 19, 9.2, 9, 0, roof)
   b.place('slope-cheese-1x1', 'gray', 20, 9.6, 9, slopeFacingRotation['-x'], roof)
   b.place('plate-1x2', 'green', 21, 9.6, 9, 0, roof)
-  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
+  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds(), hatchBrickIds: b.getBrickIdsByTag('decor') }
 }
 
 export const buildBlackrockOutpost = () => {
@@ -287,7 +289,8 @@ export const buildBlackrockOutpost = () => {
   }
   b.place('plate-round-2x2-axle', 'black', 2, 8.8, 9)
   b.place('brick-round-2x2-axle-grille', 'black', 2, 9.2, 9)
-  b.place('brick-2x2', 'trans-red', 2, 10.4, 9)
+  // A capped chimney, not a permanently burning signal ten studs overhead.
+  b.place('brick-2x2', 'dark-gray', 2, 10.4, 9)
   b.place('plate-round-2x2-axle', 'black', 2, 11.6, 9)
   b.place('cone-2x2', 'dark-gray', 2, 12, 9)
 
@@ -302,11 +305,18 @@ export const buildBlackrockOutpost = () => {
   for (const x of [5, 7]) {
     b.place(x === 5 ? 'brick-1x2' : 'brick-1x1', 'brown', x, 0.4, 10)
     b.place('plate-1x2', 'black', x, 1.6, 10)
-    b.place('tile-1x2', 'tan', x, 2, 10)
+    b.place(x === 5 ? 'tile-1x2' : 'plate-1x2', 'tan', x, 2, 10)
   }
   b.place('brick-1x1', 'gray', 8, 0.4, 8)
   b.place('brick-1x2', 'gray', 8, 0.4, 9, 1)
   b.place('brick-1x1', 'brown', 8, 1.6, 8)
   b.place('slope-cheese-1x1', 'dark-gray', 8, 2.8, 8, slopeFacingRotation['+x'])
-  return b.bricks
+  // Place the signal only after the original pieces, preserving their IDs.
+  // Its fire basket is reachable from the open bay at (6,9). Only flame
+  // pieces disappear; the rim and fuel bed remain supported and recognizable.
+  b.place('plate-1x2', 'black', 7, 2.4, 10)
+  b.place('brick-round-1x1', 'trans-red', 7, 2.8, 10, 0, { tag: 'decor' })
+  b.place('cone-1x1-stop', 'trans-orange', 7, 4, 10, 0, { tag: 'decor' })
+  b.place('slope-cheese-1x1', 'trans-red', 8, 2.8, 10, 0, { tag: 'decor' })
+  return { bricks: b.bricks, flameBrickIds: b.getBrickIdsByTag('decor') }
 }

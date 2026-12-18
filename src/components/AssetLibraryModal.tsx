@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { PersonalList, PersonalSave, type PersonalControls } from './PersonalScenes'
+import '../styles/personal-scenes.css'
 import { BookOpen, Box, Boxes, Landmark, Link, Play, Plus, Trash2, X } from 'lucide-react'
 import { useI18n } from '../lib/i18n'
 import type { BuildPlan, FinishedAsset } from '../types/bricks'
@@ -21,6 +24,7 @@ export type LocalizedFinishedAsset = {
 
 type Props = {
   plan: BuildPlan
+  personal: PersonalControls
   renovation?: RenovationControls
   assetLibraryKind: AssetLibraryKind
   assetRecoveryFailed: boolean
@@ -61,6 +65,7 @@ type Props = {
 export const AssetLibraryModal = ({
   plan,
   renovation,
+  personal,
   assetLibraryKind,
   assetRecoveryFailed,
   assetTitle,
@@ -98,6 +103,7 @@ export const AssetLibraryModal = ({
 }: Props) => {
   const { locale, t } = useI18n()
 
+  const [mine, setMine] = useState(false)
   return (
     <div className="modal-backdrop" role="presentation" onMouseDown={onClose}>
       <section
@@ -111,7 +117,7 @@ export const AssetLibraryModal = ({
           <div>
             <h2 id="asset-library-title">{t('asset.title')}</h2>
             {assetLibraryKind === 'models' && <p>{t('asset.count', { visible: visibleFinishedAssets.length, total: finishedAssetsCount })}</p>}
-            {assetLibraryKind === 'scenarios' && <p>{t('asset.scenarioCount', { visible: visibleWorldScenarios.length, total: worldScenariosCount })}</p>}
+            {assetLibraryKind === 'scenarios' && <p>{t('asset.scenarioCount', { visible: mine ? personal.entries.filter(e => e.name.toLowerCase().includes(scenarioQuery.trim().toLowerCase())).length : visibleWorldScenarios.length, total: mine ? personal.entries.length : worldScenariosCount })}</p>}
           </div>
           <button className="icon-button" type="button" aria-label={t('common.close')} title={t('common.close')} onClick={onClose}>
             <X size={18} />
@@ -194,6 +200,7 @@ export const AssetLibraryModal = ({
                 {t('asset.saveCurrent')}
               </button>
             </section>
+            <PersonalSave key={personal.active?.id ?? plan.id} controls={personal} title={plan.title} />
           </div>
         )}
 
@@ -267,6 +274,7 @@ export const AssetLibraryModal = ({
         ) : assetLibraryKind === 'scenarios' && (
           <>
             <section className="asset-tools">
+              <div className="personal-scene-switch">{([false,true] as const).map(value => <button key={String(value)} type="button" aria-pressed={mine===value} onClick={()=>{setMine(value);onScenarioQueryChange('')}}>{t(value?'asset.sceneMine':'asset.sceneBuiltIn')}</button>)}</div>
               <input
                 value={scenarioQuery}
                 onChange={(event) => onScenarioQueryChange(event.target.value)}
@@ -274,12 +282,12 @@ export const AssetLibraryModal = ({
               />
             </section>
 
-            <div className="asset-list scenario-list">
+            {mine ? <PersonalList controls={personal} query={scenarioQuery}/> : <div className="asset-list scenario-list">
               {visibleWorldScenarios.map((scenario) => (
                 <article key={scenario.id} className="asset-card scenario-card">
                   <div>
                     <span>{scenario.category}</span>
-                    <span className="asset-status scenario">{t('asset.scenarioBadge')}</span>
+                    <span className="asset-status scenario">{t(['scenario-siege-team-battle','scenario-castle-siege'].includes(scenario.id) ? 'asset.sceneBattleBadge' : 'asset.sceneStoryBadge')}</span>
                     <h3>{scenario.title}</h3>
                     <p>{scenario.description}</p>
                     <small>
@@ -303,7 +311,7 @@ export const AssetLibraryModal = ({
                 </article>
               ))}
               {visibleWorldScenarios.length === 0 && <p className="muted">{t('asset.noScenarioMatches')}</p>}
-            </div>
+            </div>}
           </>
         )}
       </section>

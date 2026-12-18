@@ -280,6 +280,57 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
   return result
 }
 
+// A pickup hides exactly the selection. Keep the settled scene's existing
+// regions rather than reclassifying the entire map and splitting unaffected
+// moulds around new midpoints before the first ghost can paint.
+export function getPickupLDrawSceneBatches(bricks: PlacedBrick[], options: Options, settled?: LDrawSceneBatches) {
+  const previous = settled && snapshots.get(settled)
+  if (!settled || !previous || previous.version !== visualVersion || previous.bricks.length < 800
+    || bricks.length >= previous.bricks.length || !options.selectedId || !options.keepSelectionInBaseBatches
+    || !options.showEdges || !options.streamInk || !options.spatialBodies) return
+  const original = previous.options
+  if (original.selectedId !== options.selectedId || !original.keepSelectionInBaseBatches || !original.showEdges
+    || !original.streamInk || !original.spatialBodies || original.supportedByBrickId !== options.supportedByBrickId
+    || original.displayColorByBrickId !== options.displayColorByBrickId || !sameSet(original.excludedIds, options.excludedIds)
+    || !sameSet(original.highlightedIds, options.highlightedIds)
+    || !sameSet(original.hiddenPrintIds ?? emptyPrintIds, options.hiddenPrintIds ?? emptyPrintIds)) return
+  const lifted = (brick: PlacedBrick) => brick.id === options.selectedId || options.highlightedIds.has(brick.id)
+  // Exact identity and order: an unrelated edit, a paste or another landmark
+  // always falls back. Hidden selection members need not occur in this layer.
+  let index = 0
+  for (const brick of previous.bricks) {
+    if (!lifted(brick) && bricks[index++] !== brick) return
+  }
+  if (index !== bricks.length) return
+
+  // Mixed warning/highlight batches have their own rigid-chunk and peek rules.
+  // Delegate those uncommon cases to the general builder.
+  const lineBatches: LDrawLineBatch[] = []
+  for (const line of settled.lineBatches) {
+    if (!line.sources.some(item => lifted(item.brick))) lineBatches.push(line)
+    else if (!line.sources.every(item => lifted(item.brick))) return
+  }
+  const stationary = (batches: LDrawMeshBatch[]) => batches.flatMap(batch => {
+    if (!batch.instances.some(item => lifted(item.brick))) return [batch]
+    const instances = batch.instances.filter(item => !lifted(item.brick))
+    return instances.length ? [{ ...batch, instances }] : []
+  })
+  const hasLiftedPrints = settled.printSources.some(batch => batch.instances.some(item => lifted(item.brick)))
+  const printSources = hasLiftedPrints ? stationary(settled.printSources) : settled.printSources
+  const lineCells = settled.lineCells?.flatMap(cell => {
+    if (!cell.group.items.some(item => lifted(item.brick))) return [cell]
+    const items = cell.group.items.filter(item => !lifted(item.brick))
+    if (!items.length) return []
+    const length = items.reduce((sum, item) => sum + item.points.length, 0)
+    return [describeLDrawLineCell(cell.key, { ...cell.group, items, length })]
+  })
+  return {
+    meshBatches: stationary(settled.meshBatches), printSources, lineBatches, lineCells,
+    printBatches: hasLiftedPrints ? mergeLDrawPrintBatches(printSources, settled.printBatches) : settled.printBatches,
+    individualBricks: settled.individualBricks.filter(brick => !lifted(brick)),
+  }
+}
+
 export const buildLDrawSceneBatches = (bricks: PlacedBrick[], options: Options, previous?: LDrawSceneBatches,
   mergePrints = mergeLDrawPrintBatches, mergeLines = mergeLDrawLineBatches): LDrawSceneBatches => {
   const builder = generateLDrawSceneBatches(bricks, options, previous, mergePrints, mergeLines)
@@ -289,11 +340,20 @@ export const buildLDrawSceneBatches = (bricks: PlacedBrick[], options: Options, 
   }
 }
 
-type BatchMeshState = { batch: LDrawMeshBatch; bounds: Box3[]; localMatrices: Matrix4[]; query: ReturnType<typeof createInstanceBoundsQuery> }
+const geometryPosition = (geometry: BufferGeometry) => geometry.getAttribute('position')
+const positionVersion = (attribute: ReturnType<typeof geometryPosition>) => 'data' in attribute ? attribute.data.version : attribute.version
+type BatchMeshState = {
+  batch: LDrawMeshBatch
+  bounds: Box3[]
+  localMatrices: Matrix4[]
+  query: ReturnType<typeof createInstanceBoundsQuery>
+  position: ReturnType<typeof geometryPosition>
+  positionVersion: number
+}
 const batchMeshStates = new WeakMap<InstancedMesh, BatchMeshState>()
 
 /** Reuse allocated GPU storage while preserving the instance IDs used by picking. */
-export const updateLDrawBatchMesh = (mesh: InstancedMesh, batch: LDrawMeshBatch) => {
+const writeLDrawBatchMesh = (mesh: InstancedMesh, batch: LDrawMeshBatch, pickup?: { bounds: Box3[]; query: BatchMeshState['query'] }) => {
   const previous = batchMeshStates.get(mesh)
   if (mesh.geometry !== batch.geometry || mesh.instanceMatrix.count < batch.instances.length) throw new Error('LDRAW_BATCH_CAPACITY')
   const color = new Color()
@@ -330,20 +390,49 @@ export const updateLDrawBatchMesh = (mesh: InstancedMesh, batch: LDrawMeshBatch)
   if (mesh.instanceColor) { mesh.instanceColor.setUsage(DynamicDrawUsage); mark(mesh.instanceColor, firstColor, lastColor, 3) }
   mesh.count = batch.instances.length
   if (firstMatrix === Infinity && previous?.localMatrices.length === localMatrices.length) {
-    batchMeshStates.set(mesh, { batch, localMatrices, bounds: previous.bounds, query: previous.query })
+    batchMeshStates.set(mesh, { ...previous, batch, localMatrices })
     return
   }
   if (!batch.geometry.boundingBox) batch.geometry.computeBoundingBox()
-  const bounds = localMatrices.map(matrix => batch.geometry.boundingBox!.clone().applyMatrix4(matrix))
+  const bounds = pickup?.bounds ?? localMatrices.map(matrix => batch.geometry.boundingBox!.clone().applyMatrix4(matrix))
   const envelope = new Box3()
   for (const box of bounds) envelope.union(box)
   mesh.boundingBox = envelope
   mesh.boundingSphere = envelope.getBoundingSphere(new Sphere())
-  batchMeshStates.set(mesh, { batch, localMatrices, bounds, query: createInstanceBoundsQuery(bounds) })
+  const position = geometryPosition(batch.geometry)
+  batchMeshStates.set(mesh, {
+    batch, localMatrices, bounds, query: pickup?.query ?? createInstanceBoundsQuery(bounds),
+    position, positionVersion: positionVersion(position),
+  })
+}
+
+export const updateLDrawBatchMesh = (mesh: InstancedMesh, batch: LDrawMeshBatch) => {
+  writeLDrawBatchMesh(mesh, batch)
+}
+
+// Ordered instances in a pickup are a filtered view of the settled region.
+// A pose edit just below the update threshold may have retained a different
+// local matrix: require the exact matrix used to compute the old bounds.
+const pickupBounds = (batch: LDrawMeshBatch, mesh?: InstancedMesh) => {
+  const source = mesh && batchMeshStates.get(mesh)
+  if (!source || !batch.cullTail || batch.instances.length < 16 || batch.transform || source.batch.transform
+    || source.batch.geometry !== batch.geometry || batch.instances.length >= source.batch.instances.length) return
+  const position = geometryPosition(batch.geometry)
+  if (source.position !== position || source.positionVersion !== positionVersion(position)) return
+  const bounds: Box3[] = []
+  const sourceRows = new Int32Array(source.batch.instances.length).fill(-1)
+  let cursor = 0
+  for (const instance of batch.instances) {
+    while (cursor < source.batch.instances.length && source.batch.instances[cursor] !== instance) cursor += 1
+    if (cursor === source.batch.instances.length || source.localMatrices[cursor] !== instance.matrix) return
+    sourceRows[cursor] = bounds.length
+    bounds.push(source.bounds[cursor++])
+  }
+  return { bounds, query: source.query.subset(bounds, sourceRows) }
 }
 
 /** Local BVH per shared mould, without changing Mesh.prototype or other scenes. */
-export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => {
+const createLDrawBodyMesh = (batch: LDrawMeshBatch, pickupSource?: InstancedMesh) => {
   const geometry = batch.geometry
   const opacity = batch.opacity ?? 1
   if (!geometry.boundsTree) geometry.boundsTree = new MeshBVH(geometry)
@@ -355,7 +444,7 @@ export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => {
   const mesh = new InstancedMesh(geometry, material, batch.instances.length)
   mesh.instanceMatrix.setUsage(DynamicDrawUsage)
   mesh.castShadow = !batch.print; mesh.receiveShadow = !batch.print; mesh.renderOrder = batch.print ? 1 : 0
-  updateLDrawBatchMesh(mesh, batch)
+  writeLDrawBatchMesh(mesh, batch, pickupBounds(batch, pickupSource))
   limitLDrawBodyDrawRange(mesh, () => {
     const state = batchMeshStates.get(mesh)
     return state?.batch.cullTail ? state.bounds : undefined
@@ -380,6 +469,11 @@ export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => {
   }
   return mesh
 }
+
+export const createLDrawBatchMesh = (batch: LDrawMeshBatch) => createLDrawBodyMesh(batch)
+
+export const createPickupLDrawBatchMesh = (batch: LDrawMeshBatch, settled?: InstancedMesh) =>
+  createLDrawBodyMesh(batch, settled)
 
 /** Prepare immutable large scenes cooperatively before enabling detailed view. */
 export const prepareLDrawSceneBatches = async (bricks: PlacedBrick[], onProgress?: (fraction: number) => void, options?: Options, canceled: () => boolean = () => false) => {

@@ -1,3 +1,4 @@
+import { graphHistoryKey, useScenarioSplit, type GraphHistory } from './ScenarioStudioControls'
 import { PanelRightClose, Settings2, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { WorldEntity, WorldScenarioRuntime } from '../types/world'
@@ -13,12 +14,13 @@ import {
   moveGraphNodes,
   replaceGraphNode,
 } from '../lib/worldScenarioGraphAuthoring'
-import { SWIMLANE_ACCENTS } from '../lib/worldScenarioCanvasLayout'
+import { SWIMLANE_ACCENTS, crossAnchorsForLine, extractCrossScenarioLinks } from '../lib/worldScenarioCanvasLayout'
 import { scenarioCampaignLabels } from '../lib/worldScenarioAuthoringOptions'
 import type { GraphTextContext } from '../lib/worldScenarioGraphText'
 import { ScenarioAreasEditor, type ScenarioAuthoringContext } from './WorldScenarioAuthoringControls'
 
 type Props = {
+  history?: GraphHistory
   playMode?: boolean
   passengerIds?: string[]
   scenarios: WorldScenarioRuntime[]
@@ -48,6 +50,7 @@ type Props = {
  * inside one shared node-graph canvas, with cross-storyline dependency visualization.
  */
 export const WorldScenarioEditor = ({
+  history,
   playMode,
   passengerIds,
   scenarios,
@@ -123,8 +126,9 @@ export const WorldScenarioEditor = ({
     patchScenarioById(scenario.id, patch)
   }
   const resetAllLanesLayout = () => {
+    const links = extractCrossScenarioLinks(scenarios, false)
     for (const item of scenarios) {
-      const laidOut = moveGraphNodes(item.graph, layoutScenarioGraph(item.graph))
+      const laidOut = moveGraphNodes(item.graph, layoutScenarioGraph(item.graph, crossAnchorsForLine(links, item.id)))
       onUpdateScenario({
         ...item,
         graph: laidOut,
@@ -174,10 +178,15 @@ export const WorldScenarioEditor = ({
   const validationIssues = scenario ? (issuesByScenarioId[scenario.id] ?? []) : []
   const validationErrorCount = validationIssues.filter((issue) => issue.severity === 'error').length
 
+  const studioRef = useRef<HTMLDivElement>(null)
+  const split = useScenarioSplit(studioRef)
   return (
-    <div className={`scenario-editor scenario-editor-studio${inspectorOpen && scenario ? '' : ' inspector-collapsed'}`}>
+    <div ref={studioRef} tabIndex={-1} onKeyDown={e => graphHistoryKey(e, playMode ? undefined : history)}
+      style={scenario && inspectorOpen && split.width !== null ? {gridTemplateColumns: `minmax(400px, 1fr) 12px ${split.width}px`} : undefined}
+      className={`scenario-editor scenario-editor-studio${inspectorOpen && scenario ? (split.width === null ? ' scenario-split-compact' : '') : ' inspector-collapsed'}`}>
       <div className="scenario-studio-canvas">
         <WorldScenarioGraphEditor
+          history={history}
           playMode={playMode}
           scenarios={scenarios}
           selectedScenarioId={scenario?.id ?? ''}
@@ -233,6 +242,7 @@ export const WorldScenarioEditor = ({
           onPlaytestNode={onPlaytestStage}
         />
       </div>
+      {scenario && inspectorOpen && split.render(zh)}
       {scenario && inspectorOpen && (
       <aside className="scenario-studio-inspector" aria-label={zh ? '节点与剧情线检查器' : 'Node and storyline inspector'}>
         <header className="scenario-inspector-header">
@@ -297,7 +307,7 @@ export const WorldScenarioEditor = ({
                   )}
                 </section>
                 <div className="scenario-editor-section scenario-revealables">
-                  <header><strong>{zh ? '登场对象' : 'Revealable objects'}</strong><small>{zh ? '隐藏对象在游玩时不显示、不碰撞、也不会执行 AI；可用场景上方的“显影”按钮查看和编辑幽灵。' : 'Hidden objects do not render, collide, or run AI during play. Use Reveal above the scene to edit their ghosts.'}</small></header>
+                  <header><strong>{zh ? '场景对象显隐' : 'Scene object visibility'}</strong><small>{zh ? '所有剧情线共享此设置。隐藏对象在游玩时不显示、不碰撞、也不会执行 AI；可用场景上方的“显影”按钮查看和编辑幽灵。' : 'Shared across all storylines. Hidden objects do not render, collide, or run AI during play. Use Reveal above the scene to edit their ghosts.'}</small></header>
                   <div>
                     {entities.map((entity) => {
                       const hidden = hiddenTargetKeys.has(`entity:${entity.id}`)

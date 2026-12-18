@@ -53,15 +53,28 @@ export function getStoryCameraCue(world: WorldState, previousLeadId?: string): S
       if (token.status !== 'dialogue' || !token.dialogue) continue
       const node = scenario.graph.nodes.find(candidate => candidate.id === token.nodeId)
       if (node?.kind !== 'dialogue') continue
-      const speakers = new Set(dialogueLines(node, token).map(line => line.speakerId))
-      const actors = new Map(world.entities.filter(e => speakers.has(e.id) && live(e)).map(e => [e.id, e]))
-      if (actors.size === 0) continue
-      cue.dialogueActorIds = [...speakers].filter(id => actors.has(id))
-      // A one-person line is not a continuation of an earlier two-shot.
+      const lines = dialogueLines(node, token)
+      const speakers = new Set(lines.map(line => line.speakerId))
+      const actorIds = new Set(speakers)
+      for (const line of lines) if (line.listenerId) actorIds.add(line.listenerId)
+      const actors = new Map(world.entities.filter(e => actorIds.has(e.id) && live(e)).map(e => [e.id, e]))
+      const liveSpeakers = [...speakers].filter(id => actors.has(id))
+      if (liveSpeakers.length === 0) continue
+      cue.dialogueActorIds = liveSpeakers
+      // Keep the shot stable for the whole exchange. A silent addressee can
+      // share the shot, but only if they are present next to their speaker.
+      const participants = new Set(liveSpeakers)
+      for (const line of lines) {
+        if (!line.listenerId || participants.has(line.listenerId)) continue
+        const speaker = actors.get(line.speakerId)
+        const listener = actors.get(line.listenerId)
+        if (speaker && listener && withinDialogueSpan(speaker, listener)) participants.add(listener.id)
+      }
+      // A single participant is not a continuation of an earlier two-shot.
       delete cue.dialogueLane
       const group: WorldEntity[] = []
-      if (lead && actors.has(lead.id)) group.push(lead)
-      for (const id of speakers) {
+      if (lead && participants.has(lead.id)) group.push(lead)
+      for (const id of participants) {
         const actor = actors.get(id)
         if (actor && actor !== lead && group.every(other => withinDialogueSpan(actor, other))) group.push(actor)
       }

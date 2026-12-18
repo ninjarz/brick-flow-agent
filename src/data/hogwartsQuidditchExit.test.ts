@@ -2,7 +2,13 @@ import { expect, it } from 'vitest'
 import { validateBuildPlanBasics } from '../lib/planUtils'
 import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
 import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
-import { createHarryPotterScenario } from './worldScenarioHarryPotter'
+import { createHarryPotterScenario, HP_ENTITY_IDS } from './worldScenarioHarryPotter'
+import { issueWorldEntityCommand } from '../lib/worldEntity'
+import { startWorldScenario } from '../lib/worldScenarioImport'
+import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
+import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
+import { getWorldStoryActions } from '../lib/worldStoryActions'
+import type { WorldEntityCommand, WorldState } from '../types/world'
 
 it('offers six clear southern studs without moving house flags, stands or story waypoints', () => {
   const { plan, world } = createHarryPotterScenario('zh-CN')
@@ -38,3 +44,54 @@ it('offers six clear southern studs without moving house flags, stands or story 
     expect(body, 'x=' + x).toMatchObject({ x, z: to.z, y: to.y, grounded: true })
   }
 })
+
+it('walks the imported Quidditch story button to the blue stand before granting the clue', () => {
+  const asset = createHarryPotterScenario('zh-CN')
+  let next = 1
+  const { plan, world } = startWorldScenario(asset, prefix => `${prefix}-${next++}`)!
+  const story = world.scenarios.find(s => s.graph.nodes.some(n => n.id === 'hp-quid-start'))!
+  const harry = world.entities.find(e => e.autonomy.decisionKey === HP_ENTITY_IDS.harry)!
+  const malfoy = world.entities.find(e => e.autonomy.decisionKey === HP_ENTITY_IDS.malfoy)!
+  const onPitch = { ...harry, transform: { ...harry.transform, x: malfoy.transform.x, y: malfoy.transform.y, z: malfoy.transform.z + 1.8 } }
+  // Isolate this storyline while preserving the authored pitch, both actors,
+  // actual pathfinding and the same button commands as play mode.
+  let state: WorldState = advanceWorldScenarios({
+    ...world, paused: false, scenarios: [{ ...story, areas: world.scenarios.flatMap(s => s.areas ?? []) }], entities: [onPitch, malfoy],
+  }, { plan })
+  const actor = () => state.entities.find(e => e.id === harry.id)!
+  const hasHex = () => state.narrative.cluesByEntityId[harry.id]?.some(clue => clue.id === 'hp-clue-quidditch-hex') ?? false
+  const engine = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false, suspendAutomaticControllers: true }
+  const tick = () => {
+    state = advanceWorldSimulationSteps(state, plan, 1, engine)
+    if (state.scenarios[0].graphState?.tokens.some(t => t.status === 'dialogue')) {
+      state = advanceWorldScenarioDialogue(state, story.id, { enableAi: false, plan })
+    }
+  }
+  const until = (ready: () => boolean) => {
+    for (let i = 0; i < 1800 && !ready(); i += 1) tick()
+    expect(ready(), JSON.stringify({ actor: actor().transform, elapsed: state.elapsedSeconds,
+      command: actor().activeCommand, navigation: actor().navigation, tokens: state.scenarios[0].graphState?.tokens,
+    })).toBe(true)
+  }
+  const action = (label: string) => getWorldStoryActions(state, plan.structures).find(item => item.label === label)
+  const issue = (command: WorldEntityCommand) => {
+    const ordered = issueWorldEntityCommand(state, harry.id, command,
+      ref => ref.kind === 'entity' ? ref.id === malfoy.id : ref.kind === 'waypoint' && ref.id.startsWith('point:'), 'replace')
+    expect(ordered.ok).toBe(true)
+    state = ordered.world
+  }
+  const confront = action('在魁地奇球场对峙马尔福')!
+  expect(confront.command.type).toBe('interact')
+  issue(confront.command)
+  const label = '追查魁地奇看台黑咒'
+  until(() => !!action(label))
+  expect(hasHex()).toBe(false)
+  const from = actor().transform
+  const inspect = action(label)!
+  expect(inspect.command).toMatchObject({ type: 'move', target: { kind: 'waypoint' } })
+  issue(inspect.command)
+  expect(hasHex()).toBe(false)
+  until(hasHex)
+  expect(actor().areaIds).toContain('hp-area-quidditch-stands')
+  expect(Math.hypot(from.x - actor().transform.x, from.z - actor().transform.z)).toBeGreaterThan(4)
+}, 15_000)

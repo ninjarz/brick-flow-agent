@@ -21,9 +21,9 @@ const landmarks = [
   {
     scene: 'odyssey', target: 'struct-troy-shore', shared: 'step-od-sea',
     classic: { brickCount: 161, roofBrickCount: 0, exteriorBrickCount: 2, routeId: 'troy-muster' },
-    expanded: { brickCount: 413, roofBrickCount: 60, exteriorBrickCount: 2, routeId: 'troy-slipway' },
+    expanded: { brickCount: 503, roofBrickCount: 74, exteriorBrickCount: 2, routeId: 'troy-slipway' },
     addition: { id: 'port-1', intent: 'gate', scale: 'compact', palette: 'jade', x: -78, z: -18, rotation: 1 },
-    added: 413, removed: 161, moved: 2,
+    added: 503, removed: 161, moved: 2,
   },
   {
     scene: 'journey-west', target: 'struct-moyun-cave', shared: 'step-xy-roads',

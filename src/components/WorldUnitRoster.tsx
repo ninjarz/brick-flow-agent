@@ -1,16 +1,17 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useI18n } from '../lib/i18n'
 import { battleFactions, countBattleFactions } from '../lib/worldBattleResult'
-import { RotateCcw } from 'lucide-react'
+import { RotateCcw, Settings } from 'lucide-react'
 import type { WorldCombatTotals, WorldEntity, WorldParty } from '../types/world'
 
 const factions = ['all', 'neutral', 'blue', 'red'] as const
 const metrics = ['damage', 'healing', 'defeats'] as const
 
-export function WorldUnitRoster({ entities, parties, selectedId, onSelect, children, showBattleResult = true, resultLabel, onReplay }: {
+export function WorldUnitRoster({ entities, parties, selectedId, onSelect, onOpenAdvanced, children, showBattleResult = true, resultLabel, onReplay }: {
   entities: readonly WorldEntity[]
   parties: readonly WorldParty[]
   selectedId?: string
+  onOpenAdvanced?: (id: string) => void
   onSelect: (id: string) => void
   children: ReactNode
   showBattleResult?: boolean
@@ -103,6 +104,7 @@ export function WorldUnitRoster({ entities, parties, selectedId, onSelect, child
                     {format.format(value)}
                   </strong>
                 </button>
+                {onOpenAdvanced && <button type="button" className="world-roster-character-settings" aria-label={locale === 'zh-CN' ? '高级设置' : 'Advanced settings'} title={locale === 'zh-CN' ? `${entity.name}：高级设置` : `Advanced settings: ${entity.name}`} onClick={() => onOpenAdvanced(entity.id)}><Settings size={15}/></button>}
               </li>
             )
           })}

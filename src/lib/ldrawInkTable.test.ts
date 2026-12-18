@@ -5,7 +5,7 @@ import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
 import { buildLDrawSceneBatches } from './ldrawSceneBatches'
 import { describeLDrawLineCell, LDrawInkBudget, LDrawResidentInk } from './ldrawLineCells'
 import { mergeLDrawLineBatches } from './ldrawLineBatches'
-import { packIndexedInk } from './ldrawInkTable'
+import { LDrawInkLinearCache, packIndexedInk } from './ldrawInkTable'
 
 const compatible = { isWebGL2: true, maxVertexTextures: 16, maxTextureSize: 2048, precision: 'highp' }
 
@@ -294,4 +294,58 @@ it('only trims ordinary distant ink, restores full close draws and leaves upload
     expect(draw(1)).toBe(1)
     expect(geo.drawRange).toEqual({ start: 0, count: 3 })
   } finally { ink.dispose() }
+})
+
+it('reuses only the exact linear source transform, retaining float bytes, IDs, cutaway boxes and order', () => {
+  const { group } = makeCell(8)
+  const p = group.items[0].points
+  p[0] = -0; p[3] = 0; p[9] = -0
+  const cache = new LDrawInkLinearCache(4096)
+  const check = (g: typeof group, split: boolean) => {
+    const ordinary = packIndexedInk(g, split), linear = packIndexedInk(g, split, cache)
+    try {
+      const arrays = (value: typeof linear) => [value.geometry.getAttribute('instanceStart').array,
+        value.geometry.getAttribute('aPeekBrickIndex').array,value.texture.image.data!]
+      expect(linear.structuralSegments).toBe(ordinary.structuralSegments)
+      expect(linear.geometry.boundingBox).toEqual(ordinary.geometry.boundingBox)
+      arrays(linear).forEach((a, i) => {
+        const b = arrays(ordinary)[i]
+        expect(new Uint8Array(a.buffer,a.byteOffset,a.byteLength)).toEqual(new Uint8Array(b.buffer,b.byteOffset,b.byteLength))
+      })
+    } finally { ordinary.geometry.dispose();ordinary.texture.dispose();linear.geometry.dispose();linear.texture.dispose() }
+  }
+  // Same array/opposite yaw/remapped offsets, rotated mirror, scale, shear,
+  // and a nonaffine transform must all stay byte-for-byte correct.
+  group.items[0].matrix.makeTranslation(0,-0,2400)
+  group.items[1].matrix.makeRotationY(Math.PI / 2)
+  group.items[2].matrix.copy(group.items[1].matrix).setPosition(-20,30,-1200)
+  group.items[3].matrix.makeRotationY(Math.PI)
+  group.items[4].matrix.makeScale(-1,1,1).setPosition(2.25,-.3,7)
+  group.items[5].matrix.makeScale(2,1,1)
+  group.items[6].matrix.elements[3] = .006
+  group.items[7].matrix.elements[4] = .01
+  check(group,true); check(group,false)
+  const cached = cache.storedBytes
+  expect(cached).toBeGreaterThan(0)
+  group.items[2].matrix.setPosition(-231,-82,3.4)
+  check(group,true)
+  expect(cache.storedBytes).toBe(cached)
+  // A new mould array (even reused with the same matrix) invalidates by identity.
+  group.items[2].points=Array.from(p)
+  group.items[2].points[0] = 4.75
+  check(group,true)
+  expect(cache.storedBytes).toBeGreaterThan(cached)
+})
+
+it('keeps existing cache entries and uses exact uncached fallback at its byte and orientation limits', () => {
+  const { group } = makeCell(2)
+  const matrix = new Matrix4(), p=group.items[0].points
+  const cache = new LDrawInkLinearCache(p.length * 8, 1)
+  expect(cache.resolve(p, matrix)).toBeDefined()
+  expect(cache.resolve(p, matrix.makeRotationY(Math.PI / 2))).toBeUndefined()
+  expect(cache.resolve(p, matrix.makeRotationY(.1))).toBeUndefined()
+  matrix.identity();matrix.elements[8] = 1e-16 // same coarse bucket, different exact coefficient
+  expect(cache.resolve(p, matrix)).toBeUndefined()
+  expect(cache.resolve(p, matrix.identity().setPosition(25,16,-44))).toBeDefined()
+  expect(cache.storedBytes).toBe(p.length * 8)
 })

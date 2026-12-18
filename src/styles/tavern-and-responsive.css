@@ -3777,3 +3777,14 @@
   font-size: 10px;
   font-weight: 700;
 }
+
+.scenario-graph-history { display: inline-flex; align-items: center; gap: 3px; }
+.scenario-graph-history button { display: grid; place-items: center; min-width: 26px; height: 26px; padding: 3px; }
+.scenario-inspector-divider { cursor: col-resize; touch-action: none; user-select: none; position: relative; background: #fffaf0; }
+.scenario-inspector-divider::after { content: ''; position: absolute; inset: 0 5px; background: #e1d3ba; }
+.scenario-inspector-divider:hover::after, .scenario-inspector-divider:focus-visible::after { background: #997446; }
+.scenario-studio-inspector :is(.scenario-graph-case-tools,.scenario-graph-inspector-actions) { display:flex; flex-wrap:wrap; gap:6px; }
+.scenario-studio-inspector :is(select,textarea,input:not([type=checkbox])) { max-width:100%; min-width:0; box-sizing:border-box; }
+.scenario-studio-inspector select { text-overflow:ellipsis; }
+.scenario-editor.scenario-editor-studio.scenario-split-compact { position:relative; grid-template-columns:minmax(0,1fr); }
+.scenario-split-compact > .scenario-studio-inspector { position:absolute; z-index:15; inset-block:0; inset-inline-end:0; width:min(100%,400px); box-shadow:-10px 0 24px #4d3c202b; }

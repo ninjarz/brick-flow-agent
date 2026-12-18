@@ -9,10 +9,13 @@ const journeyTour = [
   'struct-banana-cave', 'struct-moyun-cave', 'struct-xumi-mountain', 'struct-flaming-mountain-north',
 ] as const
 
+const arthurSceneId = 'scenario-arthur-holy-grail'
+
 /** Canonical IDs; a linked scene remaps them when installed in the workspace. */
 const featured = new Map<string, readonly string[]>([
+  [arthurSceneId, ['struct-camelot', 'struct-sword-square', 'struct-lady-lake']],
   ['scenario-border-tavern', ['scenario-border-tavern-structure', 'scenario-border-tavern-ledger-gallery', 'scenario-border-tavern-courtyard']],
-  ['scenario-harry-potter-philosophers-stone', ['struct-great-hall', 'struct-hagrid-hut', 'struct-quidditch-pitch']],
+  ['scenario-harry-potter-philosophers-stone', ['struct-great-hall', 'struct-library-tower', 'struct-potions-dungeon', 'struct-hagrid-hut', 'struct-quidditch-pitch']],
   ['scenario-journey-west-flaming-mountain', journeyTour],
   ['scenario-journey-west-long-road', [
     'struct-xy-atlas-market-bell', 'struct-xy-atlas-market-hostel', 'struct-xy-atlas-canal-bridge', 'struct-xy-atlas-script-library', 'struct-xy-courier-guesthouse', 'struct-xy-atlas-wetland-marker', ...journeyTour,
@@ -22,18 +25,23 @@ const featured = new Map<string, readonly string[]>([
     'struct-xy-cloud-gatehouse', 'struct-xy-atlas-terminus-rain', 'struct-xy-atlas-terminus-overlook',
   ]],
   ['scenario-odyssey-nostos', [
-    'struct-troy-shore', 'struct-cyclops-island', 'struct-aeolia', 'struct-aeaea',
+    'struct-troy-shore', 'struct-cyclops-island', 'struct-aeolia', 'struct-aeaea', 'struct-siren-reef',
     'struct-ithaca-shore', 'struct-ithaca-agora', 'struct-ithaca-court', 'struct-ithaca-palace', 'struct-ithaca-stoa', 'struct-ithaca-port',
   ]],
 ])
 
+export const getFeaturedLandmarkIds = (assetId: string) => featured.get(assetId)
+
 // Stand on the approach side, not behind the stage set. Angles follow the
 // renderer's orbit convention: 0 is south, -90 west, +90 east.
 const approachAzimuth = new Map<string, number>([
+  ['struct-lady-lake', 77],
   ['scenario-border-tavern-structure', 23],
   ['scenario-border-tavern-ledger-gallery', -142],
   ['scenario-border-tavern-courtyard', 37],
   ['struct-hagrid-hut', 47],
+  ['struct-library-tower', 44],
+  ['struct-potions-dungeon', 38],
   ['struct-xy-atlas-canal-bridge', 42],
   ['struct-xy-atlas-script-library', 18],
   ['struct-xy-stone-river', 35],
@@ -46,13 +54,14 @@ const approachAzimuth = new Map<string, number>([
   ['struct-cyclops-island', -66],
   ['struct-aeolia', -31],
   ['struct-aeaea', -56],
+  ['struct-siren-reef', -39],
   ['struct-ancient-temple', 52],
   ['struct-xy-temple-hall', 20],
   ['struct-xy-temple-gallery', 24],
   ['struct-xy-temple-tea', -30],
   ['struct-baihu-ridge', -43],
   ['struct-bowl-cave', 166],
-  ['struct-xy-moonwell', 167],
+  ['struct-xy-moonwell', 135],
   ['struct-huaguo-mountain', 24],
   ['struct-moyun-cave', 16],
   ['struct-xy-jade-vault', -38],
@@ -63,12 +72,12 @@ const approachAzimuth = new Map<string, number>([
   ['struct-ithaca-palace', -27],
   ['struct-ithaca-agora', -32],
 ])
-export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'> & { canonicalId: string; azimuthDegrees?: number }
+export type SceneLandmark = Pick<BrickStructure, 'id' | 'name'> & { canonicalId: string; azimuthDegrees?: number; manualOnly?: true }
 
 export function getSceneLandmarks(
   assetId: string | undefined,
   installed: readonly BrickStructure[] | undefined,
-  canonical: readonly BrickStructure[] | undefined,
+  canonical: readonly Pick<BrickStructure, 'id' | 'name'>[] | undefined,
   hidden: ReadonlySet<string>,
 ): SceneLandmark[] {
   const order = assetId && featured.get(assetId)
@@ -83,7 +92,8 @@ export function getSceneLandmarks(
       if (matches.length === 1) match = matches[0]
     }
     return match?.brickIds.length && !hidden.has(match.id)
-      ? [{ id: match.id, name: match.name, canonicalId: id, azimuthDegrees: approachAzimuth.get(id) }] : []
+      ? [{ id: match.id, name: match.name, canonicalId: id, azimuthDegrees: approachAzimuth.get(id),
+        ...(assetId === arthurSceneId ? { manualOnly: true as const } : {}) }] : []
   })
 }
 
@@ -109,6 +119,10 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
       overviewHalfExtents: { x, y, z },
     }
   }
+  if (landmarkId === 'struct-lady-lake') return {
+    x: (x0 + x1) / 2, y: y0 + 3.5, z: (z0 + z1) / 2,
+    radius: Math.max(15, .64 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 52,
+  }
   // A low angle keeps the gate, eaves and altar visible below the high ridge.
   if (landmarkId === 'struct-xy-temple-hall') return {
     x: (x0 + x1) / 2 - 2, y: y0 + 12, z: (z0 + z1) / 2, radius: 24, elevationDegrees: 23,
@@ -120,6 +134,12 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
   // shot from this always-visible ridge works before and after the fire falls,
   // even when scene import moves the canonical geometry to new coordinates.
   if (landmarkId === 'struct-flaming-mountain-north') return { x: (x0 + x1) / 2, y: y0 + 6, z: z1 + 6, radius: 17, elevationDegrees: 47 }
+  // Look above the eastern approach so the moon and the pool lip share
+  // the view instead of hiding the clue behind the Moon-Wave Cave wall.
+  if (landmarkId === 'struct-xy-moonwell') return {
+    x: (x0 + x1) / 2, y: y0 + 6.4, z: (z0 + z1) / 2 + 1,
+    radius: 14, elevationDegrees: 58,
+  }
   // Keep the tall entrance and its approach framed even when Play peels the roof.
   if (landmarkId === 'struct-moyun-cave') return {
     x: (x0 + x1) / 2 - 1, y: y0 + 5.6, z: (z0 + z1) / 2, radius: 12, elevationDegrees: 37,
@@ -130,11 +150,27 @@ const frame = (bricks: readonly PlacedBrick[], hiddenBricks: ReadonlySet<string>
     x: (x0 + x1) / 2, y: y0 + 4.6, z: (z0 + z1) / 2 - 3,
     radius: Math.max(15, .46 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 37,
   }
+  // See into the reading room above the walls, not just the tower silhouette.
+  if (landmarkId === 'struct-library-tower') return {
+    x: (x0 + x1) / 2 + 1, y: y0 + 5.6, z: (z0 + z1) / 2,
+    radius: 14, elevationDegrees: 58,
+  }
+  // Look from above the south-east approach: both doors and the new,
+  // lower preparation roof stay visible without the Great Hall in front.
+  if (landmarkId === 'struct-potions-dungeon') return {
+    x: (x0 + x1) / 2, y: y0 + 5.6, z: (z0 + z1) / 2 + 1,
+    radius: 14, elevationDegrees: 45,
+  }
   // Frame the gate route from the south-west, with the higher roofline and
   // lookout sharing the same composition. Remapped models use the same bounds.
   if (landmarkId === 'struct-aeolia') return {
     x: (x0 + x1) / 2, y: y0 + 5, z: (z0 + z1) / 2 + 2,
     radius: Math.max(12, .52 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 33,
+  }
+  // Look down over the outer gunwale to show the deck and singers together.
+  if (landmarkId === 'struct-siren-reef') return {
+    x: (x0 + x1) / 2, y: y0 + 3.5, z: (z0 + z1) / 2 + 1,
+    radius: Math.max(17, .64 * Math.hypot(x1 - x0, z1 - z0)), elevationDegrees: 44,
   }
   if (landmarkId === 'struct-troy-shore') return {
     x: (x0 + x1) / 2, y: y0 + 7, z: (z0 + z1) / 2, radius: 20, elevationDegrees: 36,
@@ -163,11 +199,11 @@ export function frameStoryTravel(
   landmarks: readonly SceneLandmark[],
   hiddenBricks: ReadonlySet<string>,
 ): BattleFocusShot | undefined {
-  if (command.type !== 'move') return undefined
+  if (command.type !== 'move' || (landmarks.length > 0 && landmarks.every(item => item.manualOnly))) return undefined
   const { kind, id } = command.target
   let shot: BattleFocusShot | undefined
   if (kind === 'structure') {
-    const landmark = landmarks.find(item => item.id === id)
+    const landmark = landmarks.find(item => item.id === id && !item.manualOnly)
     if (!landmark) return undefined
     const frame = frameSceneLandmark(plan, id, hiddenBricks, landmark.canonicalId)
     if (frame) shot = { ...frame, azimuthDegrees: landmark.azimuthDegrees }

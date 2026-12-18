@@ -8,7 +8,7 @@ import type { BrickSceneViewMode } from './BrickScene'
 const viewModes: BrickSceneViewMode[] = ['border', 'borderless', 'xray', 'voxel']
 const viewIcons = { border: Box, borderless: Eye, xray: ScanLine, voxel: Boxes }
 const lightingIcons = { off: SunDim, standard: Sun, building: Building2 }
-const triggerClasses = { view: 'scene-view-mode', lighting: 'scene-lighting-toggle', ground: 'scene-ground-toggle' }
+const triggerClasses = { view: 'scene-view-mode', lighting: 'scene-lighting-toggle', ground: 'scene-ground-toggle', reveal: 'world-authoring-reveal' }
 type Picker = keyof typeof triggerClasses
 
 type PickerProps<T extends string> = {
@@ -19,7 +19,7 @@ type PickerProps<T extends string> = {
   title: string
   disabled?: boolean
   active?: boolean
-  value: T
+  value?: T
   choices: readonly T[]
   text: (value: T) => string
   icon: (value: T) => ReactNode
@@ -37,7 +37,7 @@ function ScenePicker<T extends string>({
 
   useLayoutEffect(() => {
     if (!open) return
-    root.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true })
+    (root.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? root.current?.querySelector<HTMLButtonElement>('[role="menuitem"]'))?.focus({ preventScroll: true })
     const closeOutside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpenPicker()
     }
@@ -62,7 +62,7 @@ function ScenePicker<T extends string>({
     event.stopPropagation()
     if (event.key === 'Tab') { close(); return }
     if (event.key === 'Escape') { event.preventDefault(); close(); return }
-    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'))
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"],[role="menuitem"]'))
     const index = items.indexOf(document.activeElement as HTMLButtonElement)
     const next = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1
       : event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : undefined
@@ -85,7 +85,7 @@ function ScenePicker<T extends string>({
       {open && (
         <div className={`scene-picker-menu scene-${kind}-menu`} role="menu" aria-label={label} id={id}>
           {choices.map(choice => (
-            <button type="button" role="menuitemradio" key={choice} tabIndex={-1} aria-checked={value === choice}
+            <button type="button" role={value === undefined ? 'menuitem' : 'menuitemradio'} key={choice} tabIndex={-1} aria-checked={value === undefined ? undefined : value === choice}
               onClick={() => { onChange(choice); close() }}>
               {icon(choice)}
               {text(choice)}
@@ -144,3 +144,18 @@ export const SceneDisplayToolbar = memo(function SceneDisplayToolbar({
     </ScenePicker>
   </div>
 })
+
+export function SceneRevealPicker({ options, disabled, onSelect }: {
+  options: readonly { key: string; label: string }[]
+  disabled: boolean
+  onSelect: (key: string) => void
+}) {
+  const zh = useI18n().locale === 'zh-CN'
+  const [openPicker, setOpenPicker] = useState<Picker>()
+  const label = zh ? '定位编辑显影对象' : 'Locate a revealed object'
+  return <div className="scene-reveal-picker"><ScenePicker kind="reveal" openPicker={openPicker} setOpenPicker={setOpenPicker}
+    label={label} title={label} disabled={disabled} choices={options.map(option => option.key)}
+    text={key => options.find(option => option.key === key)?.label ?? key} icon={() => null} onChange={onSelect}>
+    <ScanLine size={14} /><span>{zh ? '定位编辑' : 'Locate & edit'}</span>
+  </ScenePicker></div>
+}

@@ -1,3 +1,4 @@
+import { type GraphHistory } from './ScenarioStudioControls'
 import { Activity, Beer, BookOpen, RotateCcw, Settings, Trash2, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useI18n } from '../lib/i18n'
@@ -8,10 +9,14 @@ import { duplicateWorldScenarioFlow, resetWorldScenarioFlow } from '../lib/world
 import { createWorldScenarioGraphFlow } from '../lib/worldScenarioGraphAuthoring'
 import type { WorldScenarioRuntime, WorldSettings, WorldState } from '../types/world'
 import { getDefaultWorldSettings } from '../lib/worldSettings'
+import { WorldCharacterAdvancedEditor } from './WorldCharacterAdvancedEditor'
 import { WorldScenarioEditor } from './WorldScenarioEditor'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 
 type WorldTavernProps = {
+  history?: GraphHistory
+  initialCharacterId?: string
+  onUpdateCharacter?: (entity: WorldState['entities'][number]) => void
   playMode?: boolean
   world: WorldState
   llmConfigured: boolean
@@ -88,7 +93,10 @@ const getInitialWindowRect = (): WindowRect => {
 const RESIZE_HANDLES: readonly ResizeDirection[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
 
 export const WorldTavern = ({
+  history,
   playMode,
+  initialCharacterId,
+  onUpdateCharacter,
   world,
   llmConfigured,
   worldSettings,
@@ -114,11 +122,11 @@ export const WorldTavern = ({
   const recoveredActor = trigger?.eventType === 'defeated'
     ? world.entities.find(entity => entity.id === trigger.targetId && entity.health > 0)
     : undefined
-  const [tab, setTab] = useState<TavernTab>('story')
-  const [selectedEntityId, setSelectedEntityId] = useState(world.entities[0]?.id ?? '')
+  const [tab, setTab] = useState<TavernTab>(initialCharacterId ? 'character' : 'story')
+  const [selectedEntityId, setSelectedEntityId] = useState(initialCharacterId ?? world.entities[0]?.id ?? '')
   const [characterQuery, setCharacterQuery] = useState('')
   const [factionFilter, setFactionFilter] = useState<FactionFilter>('all')
-  const [characterPane, setCharacterPane] = useState<'profile' | 'events'>('profile')
+  const [characterPane, setCharacterPane] = useState<'profile' | 'events' | 'advanced'>(initialCharacterId && onUpdateCharacter ? 'advanced' : 'profile')
   const [chronicleScope, setChronicleScope] = useState<'world' | 'character'>('world')
   const [confirmClear, setConfirmClear] = useState(false)
   const [windowRect, setWindowRect] = useState<WindowRect>(getInitialWindowRect)
@@ -394,6 +402,7 @@ export const WorldTavern = ({
             </section>}
             {tab === 'story' && (
               <WorldScenarioEditor
+          history={history}
                 playMode={playMode}
                 passengerIds={world.voyage?.passengerIds}
                 scenarios={world.scenarios}
@@ -468,9 +477,10 @@ export const WorldTavern = ({
                   >
                     <BookOpen size={14} />{zh ? '近期动态' : 'Recent Events'}
                   </button>
+                  {onUpdateCharacter && <button type="button" className={characterPane === 'advanced' ? 'active' : ''} onClick={() => setCharacterPane('advanced')}><Settings size={14}/>{zh ? '高级设置' : 'Advanced settings'}</button>}
                 </div>
 
-                {characterPane === 'profile' ? (
+                {characterPane === 'advanced' && onUpdateCharacter ? selectedEntity && <section className="tavern-memory-panel"><h3>{selectedEntity.name}</h3><WorldCharacterAdvancedEditor key={selectedEntity.id} entity={selectedEntity} onUpdate={onUpdateCharacter}/></section> : characterPane === 'profile' ? (
                   <section className="tavern-memory-panel">
                     <h3>{selectedEntity ? selectedEntity.name : t('tavern.memories')}</h3>
                     {selectedEntity && (

@@ -24,11 +24,17 @@ export const getWorldGroundBounds = (bricks: PlacedBrick[]): WorldGroundBounds =
     groundBoundsCache.set(bricks, bounds)
     return bounds
   }
-  const brickBounds = bricks.map(getBrickBounds).filter((bounds): bounds is NonNullable<typeof bounds> => Boolean(bounds))
-  const modelMinX = Math.min(0, ...brickBounds.map((bounds) => bounds.minX))
-  const modelMaxX = Math.max(0, ...brickBounds.map((bounds) => bounds.maxX))
-  const modelMinZ = Math.min(0, ...brickBounds.map((bounds) => bounds.minZ))
-  const modelMaxZ = Math.max(0, ...brickBounds.map((bounds) => bounds.maxZ))
+  // An expanded scene can exceed JS's argument limit when bounds are
+  // spread into Math.min/max. Preserve zero-inclusive bounds in one pass.
+  let modelMinX = 0, modelMaxX = 0, modelMinZ = 0, modelMaxZ = 0
+  bricks.forEach(brick => {
+    const bounds = getBrickBounds(brick)
+    if (!bounds) return
+    modelMinX = Math.min(modelMinX, bounds.minX)
+    modelMaxX = Math.max(modelMaxX, bounds.maxX)
+    modelMinZ = Math.min(modelMinZ, bounds.minZ)
+    modelMaxZ = Math.max(modelMaxZ, bounds.maxZ)
+  })
   const rawMinX = Math.min(-defaultWorldGridExtentStuds, modelMinX - worldNavigationPaddingStuds)
   const rawMaxX = Math.max(defaultWorldGridExtentStuds, modelMaxX + worldNavigationPaddingStuds)
   const rawMinZ = Math.min(-defaultWorldGridExtentStuds, modelMinZ - worldNavigationPaddingStuds)

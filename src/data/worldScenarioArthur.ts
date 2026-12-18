@@ -111,9 +111,9 @@ export const ARTHUR_STRUCTURE_SPECS: readonly ArthurStructureSpec[] = [
     id: 'struct-lady-lake',
     nameZh: '湖中仙女之湖',
     nameEn: 'Lake of the Lady',
-    descriptionZh: '透蓝碧水环抱的神秘湖泊，东岸铺设木栈道，湖心泛起清冷灵光。',
-    descriptionEn: 'A shimmering translucent-blue lake bordered by green banks and an eastern timber jetty.',
-    bounds: { minX: -46, maxX: -26, minZ: 10, maxZ: 28 },
+    descriptionZh: '湖心泛着清冷灵光。东岸木栈道接着一块候渡平台，贴岸设有矮座。',
+    descriptionEn: 'A shimmering blue lake with a timber jetty and a low bench in the shore-side waiting bay.',
+    bounds: { minX: -46, maxX: -22, minZ: 10, maxZ: 28 },
   },
   {
     id: 'struct-green-chapel',
@@ -136,8 +136,8 @@ export const ARTHUR_STRUCTURE_SPECS: readonly ArthurStructureSpec[] = [
     id: 'struct-fisher-castle',
     nameZh: '渔夫王城堡',
     nameEn: 'Fisher King’s Castle',
-    descriptionZh: '矗立在荒原北缘的破败古堡，南门面朝荒原，东门正对通往圣杯礼拜堂的剑桥。',
-    descriptionEn: 'The weathered stronghold overlooking the Wasteland, opening south to the moors and east onto the Grail Bridge.',
+    descriptionZh: '矗立在荒原北缘的破败古堡。南门朝向荒原，东门连着圣杯剑桥，北侧双拱小门通往危险礼拜堂。',
+    descriptionEn: 'A weathered stronghold with a south gate to the Wasteland, an east gate to the Grail Bridge, and a northern postern on the trail to Chapel Perilous.',
     bounds: { minX: 12, maxX: 30, minZ: 10, maxZ: 28 },
   },
   {
@@ -232,15 +232,19 @@ export const buildArthurAreas = (locale: Locale = 'zh-CN'): WorldScenarioArea[] 
       id: 'ar-area-throne', name: zh ? '卡美洛王座台' : 'Camelot Throne Dais',
       shape: { kind: 'box', minX: -4, maxX: 4, minZ: -16, maxZ: -12 }, waypointY: PLATE_H, waypointOffset: { x: 0, z: 1 },
     },
-    { id: 'ar-area-round-table', name: zh ? '圆桌' : 'The Round Table', shape: { kind: 'circle', x: 0, z: -6, radius: 4 } },
-    { id: 'ar-area-lake-shore', name: zh ? '湖东岸栈道' : 'Eastern Lake Jetty', shape: { kind: 'box', minX: -30, maxX: -26, minZ: 12, maxZ: 26 } },
-    { id: 'ar-area-green-altar', name: zh ? '绿礼拜堂内' : 'Inside the Green Chapel', shape: { kind: 'circle', x: -38, z: -26, radius: 3 } },
-    { id: 'ar-area-morgan-thorns', name: zh ? '荆棘结界外' : 'Before the Thorn Barrier', shape: { kind: 'box', minX: 22, maxX: 26, minZ: -29, maxZ: -23 } },
-    { id: 'ar-area-morgan-hall', name: zh ? '摩根大厅' : 'Morgan’s Hall', shape: { kind: 'box', minX: 34, maxX: 44, minZ: -32, maxZ: -20 } },
+    // Plot shortcuts target the standing surface of these plated interiors.
+    { id: 'ar-area-round-table', name: zh ? '圆桌' : 'The Round Table', shape: { kind: 'circle', x: 0, z: -6, radius: 4 }, waypointY: PLATE_H },
+    // The one-click route must land on the jetty deck, not under its plates.
+    { id: 'ar-area-lake-shore', name: zh ? '湖东岸栈道' : 'Eastern Lake Jetty', shape: { kind: 'box', minX: -30, maxX: -26, minZ: 12, maxZ: 26 }, waypointY: PLATE_H },
+    { id: 'ar-area-green-altar', name: zh ? '绿礼拜堂内' : 'Inside the Green Chapel', shape: { kind: 'circle', x: -38, z: -26, radius: 3 }, waypointY: PLATE_H },
+    // Move orders land on the causeway floor, not inside its collision slab.
+    { id: 'ar-area-morgan-thorns', name: zh ? '荆棘结界外' : 'Before the Thorn Barrier', shape: { kind: 'box', minX: 22, maxX: 26, minZ: -29, maxZ: -23 }, waypointY: PLATE_H },
+    // Stop just inside the hall entrance, short of Morgan and the furniture.
+    { id: 'ar-area-morgan-hall', name: zh ? '摩根大厅' : 'Morgan’s Hall', shape: { kind: 'box', minX: 34, maxX: 44, minZ: -32, maxZ: -20 }, waypointY: PLATE_H, waypointOffset: { x: -3, z: 0 } },
     { id: 'ar-area-wasteland', name: zh ? '荒原' : 'The Wasteland', shape: { kind: 'box', minX: 3, maxX: 32, minZ: 29, maxZ: 37 } },
     { id: 'ar-area-fisher-hall', name: zh ? '渔夫王主厅' : 'Fisher King’s Hall', shape: { kind: 'box', minX: 16, maxX: 28, minZ: 14, maxZ: 24 } },
-    { id: 'ar-area-perilous-nave', name: zh ? '危险礼拜堂中殿' : 'Chapel Perilous Nave', shape: { kind: 'box', minX: 35, maxX: 45, minZ: -5, maxZ: 5 } },
-    { id: 'ar-area-grail-altar', name: zh ? '圣杯礼拜堂祭坛' : 'Corbenic Grail Altar', shape: { kind: 'box', minX: 38, maxX: 47, minZ: 14, maxZ: 24 } },
+    { id: 'ar-area-perilous-nave', name: zh ? '危险礼拜堂中殿' : 'Chapel Perilous Nave', shape: { kind: 'box', minX: 35, maxX: 45, minZ: -5, maxZ: 5 }, waypointY: PLATE_H },
+    { id: 'ar-area-grail-altar', name: zh ? '圣杯礼拜堂祭坛' : 'Corbenic Grail Altar', shape: { kind: 'box', minX: 38, maxX: 47, minZ: 14, maxZ: 24 }, waypointY: PLATE_H },
     { id: 'ar-area-camlann', name: zh ? '卡姆兰战场' : 'Field of Camlann', shape: { kind: 'box', minX: -20, maxX: 0, minZ: 27, maxZ: 35 } },
   ]
 }
@@ -609,7 +613,7 @@ const buildStoneSwordBlade = () => {
   return s.bricks
 }
 
-/** ③ 湖中仙女之湖: X[-46,-26] Z[10,28] (20x18), trans-blue lake, full lakeside forest trees & studded east jetty. */
+/** ③ 湖中仙女之湖: X[-46,-22] Z[10,28] (24x18), including the shore-side waiting bay. */
 const buildLadyLake = () => {
   const s = createBrickSink('lake')
   // North & South green lake banks (X[-46,-26] Z[10,12] & Z[26,28])
@@ -666,7 +670,19 @@ const buildLadyLake = () => {
     s.place('round-1x1-plate', 'white', x, 0.8, z)
   }
 
-  return s.bricks
+  // A shore-side waiting bay, not a new dock or a boat. It can be entered
+  // from the north road or from the east jetty without stepping into water.
+  // Leave the old jetty posts, landing marks and every existing brick ID alone.
+  const bay = createBrickSink('lake-waiting')
+  bay.place('plate-2x4', 'tan', -26, 0, 16)
+  bay.place('plate-2x4', 'brown', -26, 0, 18)
+  bay.place('plate-2x4', 'tan', -26, 0, 20)
+  // A low backed-by-the-bank seat makes this a stopping place. Its east
+  // edge is out of the walking lane and much lower than the old lanterns.
+  bay.place('brick-1x1', 'lego-72', -23, PLATE_H, 17)
+  bay.place('brick-1x1', 'lego-72', -23, PLATE_H, 20)
+  bay.place('plate-1x4', 'brown', -23, 1.6, 17, 1)
+  return [...s.bricks, ...bay.bricks]
 }
 
 /** ④ 绿礼拜堂: X[-46,-30] Z[-32,-16] (16x16), 14.4H mossy rocky mound with bridged 4-stud east entrance Z[-26,-22]. */
@@ -773,7 +789,7 @@ const buildMorganCastle = () => {
   return [...s.bricks, ...lantern.bricks].sort((a, b) => a.pose.yStud - b.pose.yStud)
 }
 
-/** ⑥ 渔夫王城堡: X[12,30] Z[10,28] (18x18), 12.4H weathered stronghold with bridged south & east gatehouses. */
+/** ⑥ 渔夫王城堡: X[12,30] Z[10,28] (18x18), 12.4H weathered stronghold with south and east gatehouses and a north postern. */
 const buildFisherCastle = () => {
   const s = createBrickSink('fisher')
   // Full studded interior stone hall floor X[14,28] Z[12,26] (14x14)
@@ -784,7 +800,14 @@ const buildFisherCastle = () => {
   s.plateStripX(14, 28, 24, 26, 0, 'gray')
 
   // Weathered 2-stud perimeter walls (6 courses = 7.2 studs)
-  s.wallX2(12, 30, 10, 0, 6, stone2('gray', 'tan'))
+  // Keep the battered north wall, with a four-stud pilgrims’ postern
+  // aligned to the northern path. The two independent seals stay intact.
+  s.wallX2(12, 16, 10, 0, 6, stone2('gray', 'tan'))
+  s.wallX2(20, 30, 10, 0, 6, stone2('gray', 'tan'))
+  s.place('hogwarts-ldraw-92950', 'lego-19', 15, 7.2, 10)
+  s.place('hogwarts-ldraw-92950', 'lego-19', 15, 7.2, 11)
+  s.place('brick-1x2', 'gray', 21, 7.2, 10, 1)
+  s.place('plate-2x4', 'gray', 16, 0, 10)
   s.wallZ2(12, 12, 28, 0, 6, stone2('gray', 'tan'))
   // South wall flanks leaving 4-stud main gate at X[19,23] Z[26,28]
   s.wallX1(14, 19, 26, 0, 6, stone1('gray', 'lego-72'))
@@ -816,7 +839,6 @@ const buildFisherCastle = () => {
     s.place('brick-2x2', 'tan', x, 8.4, z, 0)
     s.place('slope-2x2', 'gray', x, 9.6, z, 0)
   }
-  s.place('hogwarts-ldraw-2456', 'lego-71', 16, 7.2, 10, 0)
   s.place('hogwarts-ldraw-2456', 'lego-71', 22, 7.2, 10, 0)
 
   // Fisher King's north sickbed dais on integer studs (leaving (22,22) open)
@@ -830,7 +852,7 @@ const buildFisherCastle = () => {
   s.place('plate-2x4', 'gray', 28, 0, 17, 1)
 
   // An intact bay over the sickbed dissolves into stumps on the east.
-  // All damage is above the curtain wall; the lower hall stays sealed.
+  // The new postern is the only opening along this northern wall.
   for (const [x, layers] of [[16, 3], [21, 3], [22, 2], [26, 1]]) {
     s.wallZ1(x, 10, 12, 8.4, layers, stone1('gray', 'tan'))
     if (x > 21) s.place('slope-cheese-1x1', 'lego-72', x, 8.4 + layers * BRICK_H, 11, 1)
@@ -1080,6 +1102,11 @@ const buildArthurRoadsAndWasteland = () => {
   // 6. South-east highway -> Wasteland -> Fisher South Gate
   s.plateStripZ(8, 12, 4, 32, 0, 'tan')
   s.plateStripX(12, 24, 28, 32, 0, 'tan')
+  // Pale weathered stones mark the pilgrims’ northbound way, without
+  // joining or concealing either of the actual seal structures.
+  s.plateStripZ(16, 20, 6, 10, 0, 'tan')
+  s.plateStripX(16, 26, 4, 6, 0, 'tan')
+  s.plateStripZ(24, 28, 2, 4, 0, 'tan')
   // 7. Studded walkable Grail Bridge stone deck (y = 0..0.4) directly underneath struct-grail-bridge seal
   s.place('plate-2x6', 'tan', 30, 0, 17, 0)
   s.place('plate-2x6', 'tan', 30, 0, 19, 0)
@@ -1604,6 +1631,8 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     path: 'arc', durationSeconds: 3.6, easing: 'ease-in-out', arcRadiusStuds: 7, arcAngleDegrees: -20,
     departureEffects: ['mist'], travelEffects: ['mist'], arrivalEffects: ['mist', 'spark'],
   }
+  const rescueMist = lakeMist()
+  const tragedyRetreat = lakeMist()
   const teleportPoint = (
     entityId: string,
     x: number,
@@ -1619,7 +1648,7 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     type: 'teleport',
     entityId: E.ladyLake,
     target: { kind: 'entity', id: E.arthur },
-    animation: lakeMist(),
+    animation: rescueMist,
   })
   const haltMordredPlot: WorldScenarioAction = {
     type: 'set-scenario-state',
@@ -2095,16 +2124,22 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         hide({ kind: 'entity', id: E.rebel1 }),
         hide({ kind: 'entity', id: E.rebel2 }),
         summonLady(),
-        healthRatio(E.arthur, 0.4),
-        story(
-          zh ? '结局 · 卡姆兰·提前离场' : 'Ending · Camlann · Borne to Avalon',
-          zh ? '卡姆兰血战中亚瑟王重伤垂危，湖中仙女驾雾而来，将王护送回湖畔驶向阿瓦隆。' : 'Grievously wounded at Camlann, King Arthur is lifted from the fray by the Lady of the Lake and borne toward Avalon.',
-        ),
       ]),
+      // Relocation sets the simulation position immediately, but the player
+      // still sees the full cue. Do not speak or log the ending mid-flight.
+      g.delay('ar-m11-avalon-lady-arrives', rescueMist.durationSeconds),
       g.say('ar-m11-avalon-say', [
-        [E.ladyLake, zh ? '尘世之战已尽，陛下随我回湖畔登舟，前往阿瓦隆疗伤吧。' : 'Your mortal battle ends here, Majesty. Come to the shore—the barge to Avalon awaits.'],
+        [E.ladyLake, zh ? '别再挥剑了，陛下。顺着这道湖雾去，前面就是栈道。' : 'Lay down your sword, Majesty. Follow the mist; the jetty is just ahead.', { listenerId: E.arthur }],
       ]),
       g.act('ar-m11-avalon-tp', teleportPoint(E.arthur, -28, 18, { suppressAreaEvents: true, animation: avalonCrossing, focusCamera: true })),
+      g.delay('ar-m11-avalon-king-arrives', avalonCrossing.durationSeconds),
+      // Set the rescue health once Arthur is out of the fight, not where
+      // stray hits can undo it during the Lady's arrival.
+      g.act('ar-m11-avalon-act-4', healthRatio(E.arthur, 0.4)),
+      g.act('ar-m11-avalon-act-5', story(
+        zh ? '结局 · 卡姆兰·提前离场' : 'Ending · Camlann · Borne to Avalon',
+        zh ? '亚瑟重伤离开卡姆兰。湖中仙女唤出的雾将他送到了栈道，战场留在了身后。阿瓦隆在湖雾之外。' : 'Wounded at Camlann, Arthur reaches the jetty on a current of mist called up by the Lady of the Lake. Behind him lies the battlefield; beyond the fog lies Avalon.',
+      )),
       g.outcome('ar-m11-avalon-end', 'ar-ending-camlann-avalon', {
         title: zh ? '结局 · 卡姆兰·提前离场' : 'Ending · Camlann · Borne to Avalon',
         lock: true,
@@ -2137,15 +2172,23 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         hide({ kind: 'entity', id: E.rebel2 }),
         { type: 'set-health', entityId: E.arthur, mode: 'damage', value: 999 },
         summonLady(),
-        story(
-          zh ? '结局 · 卡姆兰悲剧' : 'Ending · Tragedy of Camlann',
-          zh ? '莫德雷德倒下，但失去剑鞘护体的亚瑟亦身负致命重伤。湖中仙女乘黑舟现身，将永恒之王载向阿瓦隆。' : 'Mordred is slain, yet Arthur suffers a mortal wound without the scabbard and is carried away on the dark barge to Avalon.',
-        ),
       ]),
       g.say('ar-m11-tragedy-say', [
         [E.arthur, zh ? '叛贼已除……请把王者之剑还回湖中，我的时代落幕了。' : 'The traitor falls… Return Excalibur to the lake; my reign closes.'],
-        [E.ladyLake, zh ? '雾中扁舟已备，陛下安息，阿瓦隆会守护您的归来。' : 'The barge waits in the mist. Rest now—Avalon shall keep you until Britain’s need.'],
+        [E.ladyLake, zh ? '扶住我，陛下。我先带您到湖岸，阿瓦隆就在那片雾之后。' : 'Hold on to me, Majesty. I will take you to the shore. Avalon lies beyond the mist.'],
       ]),
+      g.acts('ar-m11-tragedy-retreat', [
+        // No flight over battlefield obstacles, and no boarding beat: the
+        // scene ends on the existing jetty before the journey to Avalon.
+        teleportPoint(E.arthur, -28, 18, { suppressAreaEvents: true, animation: tragedyRetreat, focusCamera: true }),
+        // Background staging does not override the authored Arthur cue.
+        teleportPoint(E.ladyLake, -28, 20, { suppressAreaEvents: true }),
+      ]),
+      g.delay('ar-m11-tragedy-mist', tragedyRetreat.durationSeconds),
+      g.act('ar-m11-tragedy-record', story(
+        zh ? '结局 · 卡姆兰悲剧' : 'Ending · Tragedy of Camlann',
+        zh ? '莫德雷德倒下，但失去剑鞘护体的亚瑟已身负致命重伤。湖中仙女扶他离开战场，来到雾里的栈道。阿瓦隆在湖雾之外。' : 'Mordred falls, but without his scabbard Arthur suffers a mortal wound. The Lady of the Lake leads him from the battlefield to the mistbound jetty. Avalon lies beyond the fog.',
+      )),
       g.outcome('ar-m11-tragedy-end', 'ar-ending-camlann', {
         title: zh ? '结局 · 卡姆兰悲剧' : 'Ending · Tragedy of Camlann',
         lock: true,
@@ -2474,20 +2517,34 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       },
     }, { title: zh ? '卡美洛的旗帜' : 'Banner Over Camelot', description: zh ? '须在 360 秒内自摩根城取得密信回卡美洛放逐莫德雷德，否则他将在卡姆兰举旗叛乱。' : 'Obtain Mordred’s letter from Morgan’s Castle within 360s to exile him, or face rebellion at Camlann.' })
 
-    // Attach v1.2 alternatives onto s42's default case trigger cleanly
+    // Judge proximity before sending the regent back to his throne. The oath
+    // can fire at a meeting or on a march; neither is a conversation at range.
+    const farewell = g.check('ar-s4-1-within-earshot', {
+      nearby: [{ type: 'near-entity', entityId: E.arthur, targetId: E.mordred, maxDistanceStuds: 6 }],
+    }, { title: zh ? '莫德雷德在身旁？' : 'Is Mordred within earshot?' })
+    const takeSeat = g.act('ar-s4-1-act-2', teleportPoint(E.mordred, 0, -13, { animation: sceneCut() }))
     g.chain(g.start('ar-mordred-start'), s41)
     g.chain(
       g.port(s41, 'default'),
-      g.acts('ar-s4-1-act', [
-        { type: 'leave-party', entityId: E.mordred },
-        teleportPoint(E.mordred, 0, -13, { animation: sceneCut() }),
-        { type: 'adjust-relationship', fromId: E.mordred, toId: E.arthur, hostilityDelta: 30, reason: zh ? '独掌卡美洛摄政权' : 'Left alone as regent of Camelot' },
-      ]),
-      g.say('ar-s4-1-say', [
-        [E.mordred, zh ? '陛下安心去寻圣杯吧，卡美洛的王座……就由我替您好好看着。' : 'Seek your Grail in peace, Majesty—I shall watch Camelot’s throne closely.'],
-      ]),
-      s42,
+      g.act('ar-s4-1-act-1', { type: 'leave-party', entityId: E.mordred }),
+      g.act('ar-s4-1-act-3', { type: 'adjust-relationship', fromId: E.mordred, toId: E.arthur, hostilityDelta: 30, reason: zh ? '独掌卡美洛摄政权' : 'Left alone as regent of Camelot' }),
+      farewell,
     )
+    g.chain(
+      g.port(farewell, 'nearby'),
+      g.say('ar-s4-1-say', [
+        [E.mordred, zh ? '陛下安心去寻圣杯吧，卡美洛的王座……就由我替您好好看着。' : 'Seek your Grail in peace, Majesty—I shall watch Camelot’s throne closely.', { listenerId: E.arthur }],
+      ]),
+      takeSeat,
+    )
+    g.chain(
+      g.port(farewell, 'else'),
+      g.say('ar-s4-1-march-say', [
+        [E.arthur, zh ? '卡美洛由莫德雷德镇守。先把王城的事放一放，咱们得找到圣杯的下落。' : 'Mordred will hold Camelot in my stead. For now, we must follow the trail of the Grail.', zh ? 4.5 : 10],
+      ]),
+      takeSeat,
+    )
+    g.chain(takeSeat, s42)
     g.chain(
       g.port(s42, 'exiled'),
       g.say('ar-s4-2-exile-say', [
@@ -2622,29 +2679,34 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       s55,
     )
 
-    const s55Rewards = (prefix: string) => g.acts(prefix, [
+    const s55Clues = (prefix: string) => g.acts(prefix, [
       revokeClue(E.morgan, 'ar-clue-scabbard'),
       grantClue(E.arthur, 'ar-clue-scabbard', '从摩根勒菲手中夺回王者剑鞘。', 'Recovered Excalibur’s scabbard from Morgan le Fay.', ['剑鞘']),
       grantClue(E.arthur, 'ar-clue-mordred-plot', '在摩根大厅搜出莫德雷德意图谋反的密信。', 'Found Mordred’s treasonous letter inside Morgan’s Hall.', ['密信', '莫德雷德']),
+    ])
+    const s55DispelMirrors = (prefix: string) => g.acts(prefix, [
       hide({ kind: 'entity', id: E.illusion1 }),
       hide({ kind: 'entity', id: E.illusion2 }),
     ])
     g.chain(
       g.port(s55, 'fled'),
-      s55Rewards('ar-s5-5-fled-rew'),
       g.acts('ar-s5-5-fled-act', [
-        setFaction(E.morgan, 'neutral'),
+        { type: 'set-faction', entityId: E.morgan, factionId: 'neutral', ceasefire: true },
         { type: 'issue-command', entityId: E.morgan, command: { type: 'stop' } },
-        teleportPoint(E.morgan, -28, 18, { animation: shadowEscape() }),
+        { type: 'issue-command', entityId: E.arthur, command: { type: 'stop' } },
       ]),
+      s55DispelMirrors('ar-s5-5-fled-dispel'),
       g.say('ar-s5-5-fled-say', [
-        [E.morgan, zh ? '罢了……剑鞘还你，我们终将在湖畔再见。' : 'Enough… take your scabbard. We shall meet again by the lake.'],
+        [E.morgan, zh ? '够了，王兄。剑鞘就在这儿，你拿回去吧。湖畔再见。' : 'Enough, brother. Your scabbard is here; take it. We will meet again by the lake.', { listenerId: E.arthur }],
       ]),
+      s55Clues('ar-s5-5-fled-rew'),
+      g.act('ar-s5-5-fled-escape', teleportPoint(E.morgan, -28, 18, { animation: shadowEscape() })),
       g.outcome('ar-s5-5-fled-end', 'ar-morgan-fled', { lock: true }),
     )
     g.chain(
       g.port(s55, 'default'),
-      s55Rewards('ar-s5-5-def-rew'),
+      s55Clues('ar-s5-5-def-rew'),
+      s55DispelMirrors('ar-s5-5-def-dispel'),
       g.outcome('ar-s5-5-def-end', 'ar-morgan-defeated', { lock: true }),
     )
 
@@ -2686,8 +2748,9 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     g.chain(
       g.port(s61, 'rescue'),
       g.act('ar-s6-1-in', summonLady()),
+      g.delay('ar-s6-1-lady-arrives', rescueMist.durationSeconds),
       g.say('ar-s6-1-say', [
-        [E.ladyLake, zh ? '湖水托起了陛下，且随我退回湖岸歇息片刻。' : 'The lake waters lift you, Majesty—return to the shore to recover.'],
+        [E.ladyLake, zh ? '别硬撑了，陛下。随湖雾回岸上歇一歇吧。' : 'Easy, Majesty. Let the mist take you back to the shore to rest.', { listenerId: E.arthur }],
       ]),
       g.act('ar-s6-1-heal', healthRatio(E.arthur, 0.6)),
       g.delay('ar-s6-1-delay', 2),
@@ -2695,10 +2758,11 @@ const buildArthurStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         // Rescue can start anywhere, even indoors. Keep the party together and
         // leave the Lady’s subsequent reset unanimated so Arthur owns this cue.
         teleportPoint(E.arthur, -28, 18, {
-          includeParty: true, suppressAreaEvents: true, animation: lakeMist(), focusCamera: true,
+          includeParty: true, suppressAreaEvents: true, animation: rescueMist, focusCamera: true,
         }),
         teleportPoint(E.ladyLake, -36, 18),
       ]),
+      g.delay('ar-s6-1-king-arrives', rescueMist.durationSeconds),
       countCheck,
     )
     g.chain(

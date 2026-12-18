@@ -153,4 +153,82 @@ describe('wheel-to-keyboard camera handoff', () => {
     drag(101)
     expect(orbit.target.z).toBeCloseTo(35)
   })
+  it('clears held movement on blur and accepts a fresh press even if key-up was lost', () => {
+    wheel(-120)
+    frame(16)
+    key('keydown')
+    frame(40)
+    expect(manualInput.keyboardActive).toBe(true)
+    const position = camera.position.clone(), target = orbit.target.clone()
+    dispatch(windowEvents, 'blur', {})
+    expect(manualInput.keyboardActive).toBe(false)
+    for (let i = 0; i < 60; i++) frame(16)
+    expect(camera.position).toEqual(position)
+    expect(orbit.target).toEqual(target)
+    key('keydown')
+    frame(50)
+    key('keyup')
+    expect(camera.position.x).toBeGreaterThan(position.x)
+    expect(manualInput.keyboardActive).toBe(false)
+  })
+
+  it('drops held movement when a text field takes focus without a key-up', () => {
+    key('keydown')
+    Object.assign(document, { activeElement: { tagName: 'INPUT' } })
+    const position = camera.position.clone()
+    frame(40)
+    expect(camera.position).toEqual(position)
+    expect(manualInput.keyboardActive).toBe(false)
+    key('keydown') // Typing must never revive the camera.
+    frame(40)
+    expect(camera.position).toEqual(position)
+    Object.assign(document, { activeElement: null })
+    key('keydown')
+    frame(40)
+    key('keyup')
+    expect(camera.position.x).toBeGreaterThan(position.x)
+  })
+
+  it.each(['pointerup', 'pointercancel'])('does not lose the left pivot when %s ends another pointer', release => {
+    LocalOrbitTarget({ enabled: true, bounds, maxDistance: 500 })
+    bounds.push(new Box3(new Vector3(-1, -1, 10), new Vector3(1, 1, 15)))
+    const left = { pointerId: 1, button: 0, pointerType: 'mouse', clientX: 100, clientY: 250, buttons: 1 }
+    const right = { pointerId: 2, button: 2, pointerType: 'mouse', clientX: 400, clientY: 250, buttons: 2 }
+    dispatch(canvas, 'pointerdown', left)
+    dispatch(canvas, 'pointerdown', right)
+    dispatch(windowEvents, 'pointermove', { ...right, clientX: 404 })
+    const translated = camera.position.x
+    expect(translated).toBeLessThan(0)
+    dispatch(windowEvents, release, right)
+    dispatch(windowEvents, 'pointermove', { ...right, clientX: 550 })
+    expect(camera.position.x).toBe(translated)
+    dispatch(windowEvents, 'pointermove', { ...left, clientX: 110 })
+    expect(orbit.target.z).toBeCloseTo(15)
+  })
+
+  it('does not retarget on movement from a left press that lost capture', () => {
+    LocalOrbitTarget({ enabled: true, bounds, maxDistance: 500 })
+    bounds.push(new Box3(new Vector3(-1, -1, 10), new Vector3(1, 1, 15)))
+    const left = { pointerId: 1, button: 0, pointerType: 'mouse', clientX: 100, clientY: 250, buttons: 1 }
+    dispatch(canvas, 'pointerdown', left)
+    dispatch(canvas, 'lostpointercapture', { pointerId: 1 })
+    dispatch(windowEvents, 'pointermove', { ...left, clientX: 110 })
+    expect(orbit.target.z).toBe(0)
+    dispatch(canvas, 'pointerdown', left)
+    dispatch(windowEvents, 'pointermove', { ...left, clientX: 110 })
+    expect(orbit.target.z).toBeCloseTo(15)
+  })
+
+  it('ends a wheel gesture exactly once when the native orbit is disabled before effect cleanup', () => {
+    wheel(-120)
+    frame(16)
+    const position = camera.position.clone(), target = orbit.target.clone()
+    orbit.enabled = false
+    frame(16)
+    harness.cleanup.splice(0).forEach((fn) => fn())
+    expect(orbit.dispatchEvent.mock.calls.map(([event])=>event.type).filter(type=>type==='start'||type==='end')).toEqual(['start','end'])
+    expect(camera.position).toEqual(position)
+    expect(orbit.target).toEqual(target)
+  })
+
 })

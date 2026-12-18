@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import type { BufferGeometry, InstancedMesh, Mesh } from 'three'
 import { LDrawLineGeometry } from '../../lib/ldrawLineGeometry'
 import type { LineSegmentsGeometry } from 'three-stdlib'
-import { createLDrawBatchMesh, updateLDrawBatchMesh, type LDrawMeshBatch, type LDrawSceneBatches } from '../../lib/ldrawSceneBatches'
+import { createLDrawBatchMesh, createPickupLDrawBatchMesh, updateLDrawBatchMesh, type LDrawMeshBatch, type LDrawSceneBatches } from '../../lib/ldrawSceneBatches'
 import { createLDrawPrintBatchMesh, updateLDrawPrintBatchTransform, type LDrawPrintBatch } from '../../lib/ldrawPrintBatches'
 
 /** The batching cache owns geometry, rather than each temporary mounted mesh.
@@ -52,20 +52,29 @@ export const useLDrawBatchResources = (
       cells.current.set(cell, prepared?.cells.get(cell) ?? new LDrawResidentInk(cell))
       prepared?.cells.delete(cell)
     }
+    // The settled resources are still alive for an immediate cancel. The
+    // pickup builder only borrows immutable bounds, never the live buffers.
+    const settledBodies = current === placement && settled
+      ? new Map(settled.meshBatches.map(batch => [batch.key, batch]))
+      : undefined
     for (const batch of current.meshBatches) if (!bodies.current.has(batch)) {
       const mesh = freeBodies.current.get(batch.key)
       if (mesh && mesh.geometry === batch.geometry && mesh.instanceMatrix.count >= batch.instances.length) {
         freeBodies.current.delete(batch.key)
         updateLDrawBatchMesh(mesh, batch)
         bodies.current.set(batch, mesh)
-      } else bodies.current.set(batch, createLDrawBatchMesh(batch))
+      } else {
+        const previous = settledBodies?.get(batch.key)
+        const settledMesh = previous && bodies.current.get(previous)
+        bodies.current.set(batch, settledMesh ? createPickupLDrawBatchMesh(batch, settledMesh) : createLDrawBatchMesh(batch))
+      }
     }
     for (const batch of current.printBatches) if (!artworks.current.has(batch)) artworks.current.set(batch, createLDrawPrintBatchMesh(batch))
     for (const batch of current.lineBatches) {
       if (!lines.current.has(batch.points)) lines.current.set(batch.points, new LDrawLineGeometry().setPositions(batch.points).setBrickBounds(batch.boxMins, batch.boxMaxs))
     }
     return lines.current
-  }, [current, prepared])
+  }, [current, prepared, placement, settled])
   useEffect(() => {
     const retained = [current, settled, placement].filter((batch): batch is LDrawSceneBatches => Boolean(batch))
     const liveBodies = new Set(retained.flatMap(batch => batch.meshBatches))

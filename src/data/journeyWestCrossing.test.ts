@@ -1,12 +1,17 @@
 import { expect, it } from 'vitest'
+import { PerspectiveCamera, Vector3 } from 'three'
+import { createTeleportLens, createTeleportPlayback } from '../lib/teleportPlayback'
+import { getStoryCameraCue } from '../lib/storyCameraCue'
 import { createHash } from 'node:crypto'
 import { createWorldVisibilityIndex } from '../lib/worldVisibility'
-import { createEmptyWorldState, issueWorldEntityCommand, parseStoredWorldState } from '../lib/worldEntity'
+import { createEmptyWorldState, issueWorldEntityCommand, issueWorldPartyOrder, parseStoredWorldState } from '../lib/worldEntity'
 import { getScenarioStructureBounds } from '../lib/worldScenarioExtensions'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { stepWorldSimulation } from '../lib/worldSimulation'
+import { canPlayerSquadCommandEntity, resolveWorldSettings } from '../lib/worldSettings'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
+import { getScenarioObjectives } from '../lib/worldScenarioObjectives'
 import { getWorldStoryActions, getWorldStoryEnding, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
 import type { WorldEntity } from '../types/world'
 import type { SceneCheckpoint } from '../lib/sceneArchitectureRoutes'
@@ -16,6 +21,7 @@ import { buildHighPass } from './journeyWestHighPass'
 import { buildSunsetGorge } from './journeyWestSunsetGorge'
 import { buildCloudPost } from './journeyWestCloudPost'
 import { LONG_ROAD_EXTENSION_APPROACHES, placeLongRoadDistrict } from './journeyWestLongRoad'
+import { LONG_ROAD_BLACK_PINE_PATH } from './journeyWestBlackPine'
 import { createDefaultWorldScenario } from './worldScenarios'
 import { createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS as E } from './worldScenarioJourneyWest'
 
@@ -91,30 +97,54 @@ function startJourney(speechTicks: number, clickTicks: number, longRoad = false)
     expect(restored).toBeDefined()
     state = restored!
   }
-  const walk = (p: SceneCheckpoint) => {
+  const walk = (p: SceneCheckpoint, unit: string = E.wukong, interrupt?: () => boolean) => {
     const { x, z, y = .4 } = p
-    const hero = actor(E.wukong)
-    const order = issueWorldEntityCommand(state, hero.id, {
+    const leader = state.entities.find(entity => entity.controller === 'player')!
+    const walker = actor(unit)
+    if (walker.id !== leader.id) {
+      // First-person tactical move is allowed for a nearby active party
+      // member even when direct control remains with Wukong.
+      expect(canPlayerSquadCommandEntity(leader, walker, state, resolveWorldSettings(state))).toBe(true)
+      expect(Math.hypot(walker.transform.x - leader.transform.x, walker.transform.z - leader.transform.z)).toBeLessThanOrEqual(34)
+    }
+    const order = issueWorldEntityCommand(state, walker.id, {
       type: 'move', target: { kind: 'waypoint', id: `point:${dx + x},${y},${dz + z}` },
     }, target => target.kind === 'waypoint' && target.id.startsWith('point:'), 'replace')
     expect(order.ok, p.id).toBe(true)
     state = order.world
     const remaining = () => {
-      const q = actor(E.wukong).transform
+      const q = actor(unit).transform
       return Math.hypot(q.x - dx - x, q.z - dz - z)
     }
-    until(p.id, () => !actor(E.wukong).activeCommand && actor(E.wukong).commandQueue.length === 0 && remaining() < .36)
-    const actual = actor(E.wukong)
+    until(p.id, () => interrupt?.() === true || (!actor(unit).activeCommand && actor(unit).commandQueue.length === 0 && remaining() < .36))
+    if (interrupt?.()) return
+    const actual = actor(unit)
     expect(actual.navigation.status, p.id).toBe('idle')
     expect(actual.transform.y, p.id).toBeCloseTo(y)
     expect(Math.hypot(actual.transform.x - dx - x, actual.transform.z - dz - z), p.id).toBeLessThan(.36)
   }
-  return { asset, plan, dx, dz, actor, tick, until, ready, click, actions, reload, walk, reportNative, get state() { return state } }
+  const rally = () => {
+    const leader = state.entities.find(entity => entity.controller === 'player')!
+    state = issueWorldPartyOrder(state, leader.partyId!, 'follow-leader')
+  }
+  const focusFire = (key: string, targetKey: string) => {
+    const leader = state.entities.find(entity => entity.controller === 'player')!
+    const unit = actor(key)
+    const target = actor(targetKey)
+    expect(canPlayerSquadCommandEntity(leader, unit, state, resolveWorldSettings(state))).toBe(true)
+    expect(Math.hypot(unit.transform.x - leader.transform.x, unit.transform.z - leader.transform.z)).toBeLessThanOrEqual(34)
+    const order = issueWorldEntityCommand(state, unit.id, { type: 'attack', target: { kind: 'entity', id: target.id } },
+      ref => ref.kind === 'entity' && ref.id === target.id, 'replace')
+    expect(order.ok).toBe(true)
+    state = order.world
+  }
+  return { asset, plan, dx, dz, actor, tick, until, ready, click, actions, reload, walk, rally, focusFire, reportNative, get state() { return state } }
 }
 
 function crossWhiteBoneRidge(game: ReturnType<typeof startJourney>, route: 'evidence' | 'force') {
   const { plan, dx, dz, actor, actions, ready, click } = game
   const force = route === 'force'
+  const stagedRidge = game.asset.id === 'scenario-journey-west-long-road'
   const disguises = [E.maiden, E.oldwoman, E.boneDemon, E.baihuSpirit]
   const visible = () => disguises.filter(key =>
     !game.state.hiddenTargets.some(t => t.kind === 'entity' && t.id === actor(key).id))
@@ -154,7 +184,9 @@ function crossWhiteBoneRidge(game: ReturnType<typeof startJourney>, route: 'evid
   ready('击杀白骨夫人')
   expect(visible()).toEqual([E.boneDemon, E.baihuSpirit])
   expect(actor(E.boneDemon)).toMatchObject({ definitionId: 'bone-demon', factionId: 'red' })
-  expect(trust()).toBe(before + (force ? 0 : 10))
+  const witnessed = game.state.scenarios[0].graphState?.nodeRunCounts['xy-m5-tang-saw-cord'] === 1
+  if (force) expect(witnessed).toBe(false)
+  expect(trust()).toBe(before + ((stagedRidge ? witnessed : !force) ? 10 : 0))
   click('击杀白骨夫人')
 
   ready('抵达土地庙')
@@ -165,10 +197,107 @@ function crossWhiteBoneRidge(game: ReturnType<typeof startJourney>, route: 'evid
   expect(clues.includes('xy-clue-banishment-letter')).toBe(force)
   expect(actor(force ? E.bajie : E.wukong).controller).toBe('player')
   expect(game.state.scenarios[0].graphState?.nodeRunCounts).toMatchObject({
-    'xy-m3-arrival': 1, 'xy-m4-arrival': 1, 'xy-m5-arrival': 1, 'xy-m5-say': 1,
+    'xy-m3-arrival': 1, 'xy-m5-say': 1,
     [force ? 'xy-m6-banish-say' : 'xy-m6-trust-say']: 1,
   })
+  for (const greeting of ['xy-m4-arrival', 'xy-m5-arrival']) {
+    expect(game.state.scenarios[0].graphState?.nodeRunCounts[greeting]).toBe(stagedRidge && force ? undefined : 1)
+  }
 }
+
+it('speaks to each disguise only on actual approach (Long Road)', () => {
+  const game = startJourney(8, 0, true)
+  const opening = (id: string) => game.state.scenarios[0].graphState?.tokens.some(
+    token => token.nodeId === id && token.status === 'dialogue',
+  ) === true
+  const distance = (first: string, second: string) => {
+    const a = game.actor(first).transform, b = game.actor(second).transform
+    return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+  }
+  for (const action of ['古寺启程', '步入白虎岭', '火眼揭穿村姑']) game.click(action)
+  game.ready('火眼揭穿老妇')
+  expect(distance(E.oldwoman, E.wukong)).toBeGreaterThan(8)
+  expect(opening('xy-m4-arrival')).toBe(false)
+  game.click('火眼揭穿老妇')
+  game.until('elder woman speaks directly to Wukong', () => opening('xy-m4-arrival'))
+  expect(game.actor(E.oldwoman).speech?.text).toContain('可曾见我女儿')
+  expect(distance(E.oldwoman, E.wukong)).toBeLessThanOrEqual(5)
+  game.ready('盘问老翁的红绳')
+  expect(opening('xy-m5-arrival')).toBe(false)
+  game.click('盘问老翁的红绳')
+  game.until('old man speaks directly to Wukong', () => opening('xy-m5-arrival'))
+  expect(game.actor(E.boneDemon).speech?.text).toContain('你可见一位提饭篮的姑娘')
+  expect(distance(E.boneDemon, E.wukong)).toBeLessThanOrEqual(5)
+  game.ready('击杀白骨夫人')
+}, 60_000)
+
+it('flies to the built orchard and back to the waiting master before the stranger speaks (Long Road)', () => {
+  const game = startJourney(8, 0, true)
+  game.click('古寺启程')
+  game.click('步入白虎岭')
+  const at = (id: string) => game.state.scenarios[0].graphState?.tokens.some(token => token.nodeId === id) === true
+  game.until('take-off', () => at('xy-m2-outbound'))
+  const outbound = game.state.teleportCue!
+  expect(outbound).toMatchObject({ entityId: game.actor(E.wukong).id,
+    animation: { path: 'arc', travelEffects: expect.arrayContaining(['mist']) } })
+  const distance = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z)
+  const ridge = { ...game.actor(E.tang).transform }
+  expect(distance(outbound.from, ridge)).toBeLessThan(9)
+  expect(distance(outbound.to, outbound.from)).toBeGreaterThan(45)
+  expect(outbound.to).toMatchObject({ x: 98 + game.dx, z: 1 + game.dz, y: .4 })
+  // The expanded scene has physical fruit at this destination, not just a
+  // waypoint on a road carrying a suggestive name.
+  const orchard = game.asset.plan.structures!.find(s => s.id === 'struct-xy-peach-trail')!
+  const pieces = new Set(orchard.brickIds)
+  expect(game.asset.plan.bricks.some(b => pieces.has(b.id) && b.brickId === 'round-1x1-plate' &&
+    (b.color === 'pink' || b.color === 'orange') && distance({ x: b.pose.xStud, z: b.pose.zStud },
+      { x: outbound.to.x - game.dx, z: outbound.to.z - game.dz }) < 5)).toBe(true)
+  game.until('picking', () => at('xy-m2-pick'))
+  expect(game.actor(E.wukong).areaIds).toContain('xy-area-peach-grove')
+  expect(distance(game.actor(E.tang).transform, ridge)).toBeLessThan(.1)
+  expect(game.actions().some(a => a.label === '火眼揭穿村姑')).toBe(false)
+  game.reload()
+  expect(game.state.teleportCue).toBeUndefined()
+  game.until('return flight', () => at('xy-m2-inbound'))
+  const home = game.state.teleportCue!
+  expect(home).toMatchObject({ entityId: game.actor(E.wukong).id, from: outbound.to, animation: { path: 'arc' } })
+  expect(distance(home.to, ridge)).toBeLessThan(5)
+  // Sample the exact imported paths through the production follow lens, not a
+  // wall-clock WebGL run: this checks composition, not achieved frame rate.
+  expect(getStoryCameraCue(game.state).leadId).toBe(home.entityId)
+  for (const cue of [outbound, home]) {
+    const frame = createTeleportPlayback(cue)!
+    const first = new Vector3().copy(cue.from).add(new Vector3(0, 1.6, 0))
+    const last = new Vector3().copy(cue.to).add(new Vector3(0, 1.6, 0))
+    const offset = new Vector3(6, 12, 22)
+    const lens = createTeleportLens(frame, first, first.clone().add(offset), last, last.clone().add(offset))
+    for (const t of [.3, .5, .7]) {
+      frame.sample(t)
+      lens.sample()
+      expect(frame.opacity).toBe(1)
+      expect(frame.position.y).toBeGreaterThan(8)
+      expect(distance(frame.position, cue.from)).toBeGreaterThan(6)
+      expect(distance(frame.position, cue.to)).toBeGreaterThan(6)
+      for (const aspect of [16 / 9, 9 / 16]) {
+        const camera = new PerspectiveCamera(45, aspect, .1, 500)
+        camera.position.copy(lens.position)
+        camera.lookAt(lens.target)
+        camera.updateMatrixWorld()
+        const ndc = frame.position.clone().project(camera)
+        expect(Math.max(Math.abs(ndc.x), Math.abs(ndc.y), Math.abs(ndc.z))).toBeLessThan(1)
+      }
+    }
+  }
+  expect(home.atSeconds - outbound.atSeconds).toBeGreaterThanOrEqual(outbound.animation!.durationSeconds + 1)
+  expect(game.state.scenarios[0].graphState?.nodeRunCounts['xy-m3-arrival'] ?? 0).toBe(0)
+  game.until('exchange peaches', () => at('xy-m3-arrival'))
+  expect(game.state.elapsedSeconds - home.atSeconds).toBeGreaterThanOrEqual(home.animation!.durationSeconds - .01)
+  expect(distance(game.actor(E.tang).transform, game.actor(E.maiden).transform)).toBeLessThan(8)
+  expect(game.actor(E.wukong).speech?.text).toContain('这两个桃子最红')
+  expect(game.state.parties.flatMap(p => p.members).find(m => m.entityId === game.actor(E.tang).id)?.status).toBe('active')
+  game.ready('火眼揭穿村姑')
+  expect(game.actions().map(a => a.label)).toEqual(['火眼揭穿村姑', '一棒打死村姑'])
+}, 60_000)
 
 it('faces the silent maiden on the reveal line, then turns to Tang on his reply after reload', () => {
   const game = startJourney(8, 0)
@@ -217,6 +346,119 @@ function beforeExileFix(game: ReturnType<typeof startJourney>) {
   return { saved, hero }
 }
 
+const BLACK_PINE_AREA = 'xy-area-black-pine'
+const BLACK_PINE_LINE = 'xy-s2-1'
+
+function walkBajieIntoBlackPine(game: ReturnType<typeof startJourney>, needsRally = false) {
+  expect(game.actor(E.bajie).controller).toBe('player')
+  const checkFollower = () => expect(game.actor(E.tang).activeCommand ?? game.actor(E.tang).commandQueue[0]).toMatchObject({
+    type: 'follow', target: { kind: 'entity', id: game.actor(E.bajie).id },
+  })
+  if (!needsRally) checkFollower()
+  const metDemon = () => game.state.scenarios.some(s => s.graphState?.tokens.some(t =>
+    t.nodeId === 'xy-s2-1-say' && t.status === 'dialogue'))
+  if (game.asset.id === 'scenario-journey-west-long-road') {
+    game.walk(LONG_ROAD_BLACK_PINE_PATH[0], E.bajie)
+    if (needsRally) {
+      // A pre-fix save already past the handoff has no authored follow order.
+      // The ordinary follow command at the crossroads works on those saves.
+      game.rally()
+      checkFollower()
+    }
+    game.walk(LONG_ROAD_BLACK_PINE_PATH[1], E.bajie)
+    expect(game.actor(E.tang).areaIds).not.toContain(BLACK_PINE_AREA)
+    game.walk({ id: 'far side of the glade', x: 22, y: .4, z: 14 }, E.bajie, metDemon)
+  } else {
+    game.walk({ id: 'through the forest crossroads', x: 22.5, y: .4, z: 0 }, E.bajie, metDemon)
+  }
+}
+
+it('lets the party cross the deeper Black Pine glade without an ambush if Tang has not banished Wukong', () => {
+  const game = startJourney(8, 0, true)
+  crossWhiteBoneRidge(game, 'evidence')
+  const tang = () => game.actor(E.tang)
+  expect(game.state.narrative.cluesByEntityId[tang().id].some(c => c.id === 'xy-clue-banishment-letter')).toBe(false)
+  const start = game.state.elapsedSeconds
+  // A direct move to the ordinary road is not entering the woods. The
+  // subsequent move orders trace the glade without a story button.
+  expect(game.actor(E.wukong).controller).toBe('player')
+  game.walk({ id: 'beside the crossroads', x: 20, y: .4, z: 0 })
+  game.walk(LONG_ROAD_BLACK_PINE_PATH[0], E.tang)
+  expect(tang().areaIds).not.toContain(BLACK_PINE_AREA)
+  for (const stop of LONG_ROAD_BLACK_PINE_PATH.slice(1, 3)) game.walk(stop, E.tang)
+  expect(tang().areaIds).toContain(BLACK_PINE_AREA)
+  expect(game.state.events.find(e => e.timeSeconds >= start && e.type === 'area-enter'
+    && e.actorId === tang().id && e.targetId === BLACK_PINE_AREA)).toBeDefined()
+  game.tick(30)
+  expect(game.state.scenarios.find(s => s.graph.nodes.some(n => n.id === BLACK_PINE_LINE))
+    ?.graphState?.nodeRunCounts[BLACK_PINE_LINE] ?? 0).toBe(0)
+  expect(game.state.hiddenTargets).toContainEqual({ kind: 'entity', id: game.actor(E.yellowRobe).id })
+  expect(tang().factionId).toBe('blue')
+}, 30_000)
+
+it('stages the Long Road ambush inside the glade but preserves the shrine branch, cell, and Wukong rescue', () => {
+  const game = startJourney(13, 0, true)
+  crossWhiteBoneRidge(game, 'force')
+  const tang = () => game.actor(E.tang)
+  const bajie = () => game.actor(E.bajie)
+  const side = () => game.state.scenarios.find(s => s.graph.nodes.some(n => n.id === BLACK_PINE_LINE))!
+  const savedBeforeChoice = game.state
+  const activeCase = side().graph.nodes.find(n => n.id === BLACK_PINE_LINE)
+  expect(activeCase?.title).toBe('黑松林遇妖') // Authoring title stays unchanged.
+  expect(getScenarioObjectives(side()).some(o => o.id === BLACK_PINE_LINE)).toBe(false)
+  // A loaded v80 save may have the old player label and spoiler description.
+  const legacy = { ...side(), graph: { ...side().graph, nodes: side().graph.nodes.map(n => n.id === BLACK_PINE_LINE && n.kind === 'wait'
+    ? { ...n, description: '悟空被逐后，唐僧踏入黑松林恐遭波月洞黄袍怪截擒。', cases: n.cases.map(c => ({ ...c, label: '黑松林遇妖' })) }
+    : n) } }
+  expect(getScenarioObjectives(legacy).some(o => o.id === BLACK_PINE_LINE)).toBe(false)
+  const legacySave = {
+    ...savedBeforeChoice,
+    scenarios: savedBeforeChoice.scenarios.map(s => s.id === legacy.id ? legacy : s),
+    entities: savedBeforeChoice.entities.map(unit => unit.id === tang().id
+      ? { ...unit, activeCommand: undefined, commandQueue: [] }
+      : unit),
+  }
+  game.reload(legacySave)
+  expect(game.actions().map(a => a.label)).toEqual(['抵达土地庙'])
+  game.click('抵达土地庙')
+  game.until('the original shrine ending', () => getWorldStoryEnding(game.state)?.outcomeId === 'xy-ending-scattered')
+  expect(tang().areaIds).toContain('xy-area-earth-god-temple')
+  expect(game.state.events.some(e => e.actorId === tang().id && e.type === 'area-enter' && e.targetId === BLACK_PINE_AREA)).toBe(false)
+  expect(side().graphState?.nodeRunCounts[BLACK_PINE_LINE] ?? 0).toBe(0)
+
+  game.reload(legacySave)
+  walkBajieIntoBlackPine(game, true)
+  game.until('Yellow Robe speaks inside the forest', () => side().graphState?.tokens.some(t =>
+    t.nodeId === 'xy-s2-1-say' && t.status === 'dialogue') === true)
+  expect(tang().areaIds).toContain(BLACK_PINE_AREA)
+  expect(tang().transform.z - game.dz).toBeGreaterThanOrEqual(10)
+  expect(side().graphState?.nodeRunCounts[BLACK_PINE_LINE]).toBe(1)
+  expect(game.state.events.some(e => e.actorId === tang().id
+    && e.type === 'area-enter' && e.targetId === BLACK_PINE_AREA)).toBe(true)
+  const speaker = game.actor(E.yellowRobe)
+  expect(speaker.speech?.text).toMatch(/既已被逐/)
+  expect(Math.hypot(speaker.transform.x - tang().transform.x, speaker.transform.z - tang().transform.z)).toBeLessThan(6)
+  game.ready('绕到后洞照月井')
+  expect(tang().areaIds).toContain('xy-area-bowl-cell')
+  expect(tang().transform).toMatchObject({ x: game.dx + 43, z: game.dz + 29 })
+  game.reload()
+  expect(tang().areaIds).toContain('xy-area-bowl-cell')
+
+  game.click('八戒败阵·小白龙劝请大圣')
+  game.click('腾云赴花果山')
+  game.click('义激美猴王')
+  game.until('Wukong arrives back at the old crossroads', () => game.actor(E.wukong).controller === 'player')
+  expect(game.actor(E.wukong).transform).toMatchObject({ x: game.dx + 22, z: game.dz })
+  expect(Math.hypot(bajie().transform.x - game.dx - 23, bajie().transform.z - game.dz - 1)).toBeLessThanOrEqual(.6)
+  game.click('重创黄袍怪救出师父')
+  game.ready('师徒和好')
+  expect(game.state.events.some(e => e.actorId === game.actor(E.wukong).id &&
+    e.targetId === game.actor(E.yellowRobe).id && e.type === 'damage')).toBe(true)
+  expect(side().outcomeId).toBe('xy-bowl-with-monkey')
+  game.click('师徒和好')
+  game.until('original reconciliation', () => game.state.scenarios.some(s => s.outcomeId === 'xy-return-reconciled'))
+}, 45_000)
+
 it('waits at Huaguo through the ambush, then fights again only after Bajie brings Wukong back', () => {
   const game = startJourney(13, 0)
   crossWhiteBoneRidge(game, 'force')
@@ -228,7 +470,7 @@ it('waits at Huaguo through the ambush, then fights again only after Bajie bring
     expect(game.state.events.filter(e => e.actorId === wukong().id && e.type === 'brick-hit')).toEqual([])
   }
   atHome()
-  game.click('黑松林遇妖')
+  walkBajieIntoBlackPine(game)
   game.ready('绕到后洞照月井')
   expect(game.actor(E.yellowRobe).factionId).toBe('red')
   atHome()
@@ -270,11 +512,15 @@ it('escorts Tang out of Moon-Wave Cave and into the shrine when Yellow Robe yiel
   // change which side of the wall the two autonomous combatants meet on.
   const game = startJourney(8, 0)
   crossWhiteBoneRidge(game, 'force')
-  expect(game.actions().map(a => a.label)).toEqual(['抵达土地庙', '黑松林遇妖'])
-  game.click('黑松林遇妖')
+  expect(game.actions().map(a => a.label)).toEqual(['抵达土地庙'])
+  walkBajieIntoBlackPine(game)
   game.ready('绕到后洞照月井')
   expect(game.actions().map(a => a.label)).toEqual(['力克黄袍怪直救师父', '八戒败阵·小白龙劝请大圣', '绕到后洞照月井'])
   game.click('八戒败阵·小白龙劝请大圣')
+  game.ready('腾云赴花果山')
+  // Give the ordinary squad attack order before leaving, rather than relying
+  // on an incidental range check at the old story shortcut's arrival frame.
+  game.focusFire(E.wujing, E.yellowRobe)
   game.click('腾云赴花果山')
   // Wujing can win while Bajie is away. Let the actual fight finish before
   // asking Wukong back, and head west before choosing reconciliation.
@@ -303,6 +549,64 @@ it('escorts Tang out of Moon-Wave Cave and into the shrine when Yellow Robe yiel
   game.click('师徒和好')
   game.until('reconciliation', () => game.state.scenarios.some(s => s.outcomeId === 'xy-return-reconciled'))
 }, 60_000)
+
+it('lands both Meru transfers before the next speaker opens the encounter (Long Road)', () => {
+  const game = startJourney(8, 0, true)
+  const { actor, click, until } = game
+  const dialogue = (id: string) => game.state.scenarios.some(s =>
+    s.graphState?.tokens.some(t => t.nodeId === id && t.status === 'dialogue'))
+  const afterMotion = (id: string, cue: { atSeconds: number; animation?: { durationSeconds: number } }) => {
+    const duration = cue.animation!.durationSeconds
+    until(id, () => {
+      if (game.state.elapsedSeconds < cue.atSeconds + duration - .000001) {
+        expect(dialogue(id)).toBe(false)
+        return false
+      }
+      return dialogue(id)
+    })
+    // Area-event dispatch, graph delay and line start each use native 0.1s ticks.
+    expect(game.state.elapsedSeconds - cue.atSeconds).toBeLessThanOrEqual(duration + .35)
+  }
+  const wukong = (): WorldEntity => actor(E.wukong)
+  const face = (speaker: WorldEntity, listener: WorldEntity) => {
+    const a = speaker.transform, b = listener.transform
+    const difference = Math.atan2(b.x - a.x, b.z - a.z) - a.rotationRadians
+    expect(Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)))).toBeLessThan(.03)
+  }
+
+  crossWhiteBoneRidge(game, 'evidence')
+  click('抵达土地庙')
+  click('一借芭蕉扇')
+  until('wind throws Wukong to Meru', () => {
+    const cue = game.state.teleportCue
+    return cue?.entityId === wukong().id && cue.animation?.path === 'arc' && cue.animation.durationSeconds === 5
+  })
+  const wind = game.state.teleportCue!
+  expect(wind.to).toMatchObject({ x: game.dx - 34, y: .4, z: game.dz - 29 })
+  expect(Math.hypot(wind.to.x - wind.from.x, wind.to.z - wind.from.z)).toBeGreaterThan(55)
+  expect(getStoryCameraCue(game.state).leadId).toBe(wukong().id)
+  afterMotion('xy-s4-1-say', wind)
+  face(actor(E.lingji), wukong())
+  face(wukong(), actor(E.lingji))
+  click('求取定风丹')
+  until('Lingji sends Wukong back', () => {
+    const cue = game.state.teleportCue
+    return cue?.entityId === wukong().id && cue.animation?.path === 'instant' && cue.animation.durationSeconds === 2.2
+  })
+  const mist = game.state.teleportCue!
+  expect(mist.to).toMatchObject({ x: game.dx + 12, y: .4, z: game.dz + 13 })
+  const gate = game.plan.structures!.find(s => s.name === '芭蕉洞门')!
+  const clues = () => game.state.narrative.cluesByEntityId[actor(E.tang).id]?.map(item => item.id) ?? []
+  expect(clues()).toContain('xy-clue-wind-pearl')
+  expect(clues()).not.toContain('xy-clue-false-fan')
+  afterMotion('xy-m9-say', mist)
+  expect(game.state.scenarios[0].graph.nodes.find(n => n.id === 'xy-m9')?.title).toBe('二借·重叩洞门')
+  until('the fan is passed through the gate', () => clues().includes('xy-clue-false-fan'))
+  expect(clues()).not.toContain('xy-clue-true-fan')
+  expect(game.state.hiddenTargets).not.toContainEqual({ kind: 'structure', id: gate.id })
+  expect(wukong().areaIds).toContain('xy-area-banana-gate-front')
+  expect(wukong().areaIds).not.toContain('xy-area-banana-inner')
+}, 30_000)
 
 it.each([
   { choice: '转告红孩儿近况', outcome: 'xy-ending-root-extinguished', speechTicks: 8, clickTicks: 0 },

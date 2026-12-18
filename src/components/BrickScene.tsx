@@ -51,7 +51,7 @@ import type { SceneFrameMeter } from '../lib/sceneFrameMeter'
 import { PreparedSceneUpload } from './scene/PreparedSceneUpload'
 import { createSceneUploadRequest, type SceneUploadRequest } from './scene/sceneUploadRequest'
 import { prepareLDrawResources, releasePreparedLDrawResources, type PreparedLDrawResources } from '../lib/prepareLDrawResources'
-import { buildLDrawSceneBatches, clearPreparedLDrawScenes, prepareLDrawSceneBatches, type LDrawSceneBatches } from '../lib/ldrawSceneBatches'
+import { buildLDrawSceneBatches, getPickupLDrawSceneBatches, clearPreparedLDrawScenes, prepareLDrawSceneBatches, type LDrawSceneBatches } from '../lib/ldrawSceneBatches'
 import { Edges, Html, Line, OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
@@ -2268,14 +2268,18 @@ const VoxelOptimizedScene = memo(function VoxelOptimizedSceneLayer({
 
   const batchExcludedIds = useMemo(() => new Set([...hiddenBrickIdSet, ...(transformIdsKey ? transformIdsKey.split('|') : [])]), [hiddenBrickIdSet, transformIdsKey])
   const ldrawBatches = useMemo(() => {
-    const result = buildLDrawSceneBatches(preferDetailedGeometry ? bricks : [], {
+    const options = {
       selectedId, highlightedIds: highlightedIdSet, supportedByBrickId, displayColorByBrickId, showEdges,
       excludedIds: batchExcludedIds, hiddenPrintIds: hiddenPrintIdSet, keepSelectionInBaseBatches, spatialBodies, streamInk: spatialBodies,
-    }, transientBatches ? placementBatchCache.current ?? ldrawBatchCache.current : ldrawBatchCache.current ?? preparedResources?.scene)
+    }
+    const pickup = placementActive && preferDetailedGeometry
+      ? getPickupLDrawSceneBatches(bricks, options, ldrawBatchCache.current) : undefined
+    const result = pickup ?? buildLDrawSceneBatches(preferDetailedGeometry ? bricks : [], options,
+      transientBatches ? placementBatchCache.current ?? ldrawBatchCache.current : ldrawBatchCache.current ?? preparedResources?.scene)
     if (transientBatches) placementBatchCache.current = result
     else { ldrawBatchCache.current = result; placementBatchCache.current = undefined }
     return result
-  }, [bricks, preferDetailedGeometry, selectedId, highlightedIdSet, supportedByBrickId, displayColorByBrickId, showEdges, batchExcludedIds, hiddenPrintIdSet, keepSelectionInBaseBatches, spatialBodies, transientBatches, preparedResources])
+  }, [bricks, preferDetailedGeometry, selectedId, highlightedIdSet, supportedByBrickId, displayColorByBrickId, showEdges, batchExcludedIds, hiddenPrintIdSet, keepSelectionInBaseBatches, spatialBodies, transientBatches, placementActive, preparedResources])
   const batchedPrintIds = useMemo(() => new Set(ldrawBatches.printSources.flatMap(batch => batch.instances.map(instance => instance.brick.id))), [ldrawBatches])
   const batchResources = useLDrawBatchResources(ldrawBatches, ldrawBatchCache.current, placementBatchCache.current, preparedResources)
   const remainingBricks = preferDetailedGeometry ? ldrawBatches.individualBricks : bricks.filter(brick => brickById.get(brick.brickId)?.pack !== 'lego')

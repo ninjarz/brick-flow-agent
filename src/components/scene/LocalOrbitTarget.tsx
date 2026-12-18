@@ -33,19 +33,24 @@ export const LocalOrbitTarget = ({ bounds, enabled, maxDistance }: { maxDistance
       const target = getLocalOrbitTarget(camera, pointer, boundsRef.current)
       if (target) orbit.target.copy(target)
     }
-    const release = () => { press = undefined }
+    const cancel = () => { press = undefined }
+    const release = (event: PointerEvent) => {
+      if (press?.id === event.pointerId) cancel()
+    }
     // Capture before OrbitControls consumes movement. One bounds query per drag.
     canvas.addEventListener('pointerdown', down, true)
     window.addEventListener('pointermove', move, true)
-    window.addEventListener('pointerup', release)
-    window.addEventListener('pointercancel', release)
-    window.addEventListener('blur', release)
+    canvas.addEventListener('lostpointercapture', release)
+    window.addEventListener('pointerup', release, true)
+    window.addEventListener('pointercancel', release, true)
+    window.addEventListener('blur', cancel)
     return () => {
       canvas.removeEventListener('pointerdown', down, true)
       window.removeEventListener('pointermove', move, true)
-      window.removeEventListener('pointerup', release)
-      window.removeEventListener('pointercancel', release)
-      window.removeEventListener('blur', release)
+      canvas.removeEventListener('lostpointercapture', release)
+      window.removeEventListener('pointerup', release, true)
+      window.removeEventListener('pointercancel', release, true)
+      window.removeEventListener('blur', cancel)
     }
   }, [camera, enabled, gl, orbit, maxDistance])
   return null

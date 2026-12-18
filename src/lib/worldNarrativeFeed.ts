@@ -1,3 +1,4 @@
+import { journeyWestBanishmentNarration } from '../data/journeyWestBanishmentStory'
 import { graphActiveDialogue } from './worldScenarioGraph'
 import { makeScenarioDialogueStoryId } from './worldScenarioDialogueId'
 import type {
@@ -48,6 +49,21 @@ export const upsertWorldDirectorEntry = (
   return entries.map((candidate, index) => index === existingIndex ? entry : candidate)
 }
 
+// Historical snapshots may contain the old authored teaser. Match the
+// exact built-in story, keeping unrelated or custom narration intact.
+const banishmentFeedText = (story: WorldStory): string => {
+  if (story.source !== 'local' || !story.id.startsWith('story-scenario-')) return story.body
+  if (story.title === '贬书逐徒'
+    && story.body === '悟空捧着贬书回了花果山。八戒接过缰绳：径往土地庙，少了猴哥恐怕过不了山；若穿黑松林，遇险还能问问白龙马。') {
+    return journeyWestBanishmentNarration.zh
+  }
+  if (story.title === 'The Letter of Banishment'
+    && story.body === 'Wukong carries his banishment letter home. Bajie takes the reins. Without Monkey the shrine may be a dead end. If trouble finds you in Black Pine Forest, consult the White Horse.') {
+    return journeyWestBanishmentNarration.en
+  }
+  return story.body
+}
+
 const storyBlocks = (story: WorldStory): WorldNarrativeFeedBlock[] => {
   if (story.blocks !== undefined) {
     return story.blocks.map((block, index) => ({
@@ -56,7 +72,7 @@ const storyBlocks = (story: WorldStory): WorldNarrativeFeedBlock[] => {
     }))
   }
 
-  return story.body
+  return banishmentFeedText(story)
     .split(/\r?\n+/)
     .map((text) => text.trim())
     .filter(Boolean)

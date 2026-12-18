@@ -82,3 +82,49 @@ describe('packed world indicators', () => {
     expect(rings.instanceMatrix.array[12]).toBeCloseTo(center.x)
   })
 })
+
+describe('indicator attributes whose packed values did not change', () => {
+  it('leaves settled buffers untouched and updates camera-facing bars without re-uploading rings or unchanged colors', () => {
+    const actors = [actor('first', 0), actor('second', 3, 'red')]
+    const bg = mesh(), fill = mesh(), ring = mesh()
+    const write = createWorldIndicatorWriter()
+    const rotation = new Quaternion()
+    const render = () => write(actors, undefined, rotation, 1 / 60, bg, fill, ring)
+    const versions = () => [bg.instanceMatrix, fill.instanceMatrix, fill.instanceColor!, ring.instanceMatrix, ring.instanceColor!].map(a => a.version)
+    render()
+    const initial = versions()
+    render()
+    expect(versions()).toEqual(initial)
+    rotation.setFromEuler(new Euler(-.13, .24, .02))
+    render()
+    const turned = initial.map((v, i) => v + (i < 2 ? 1 : 0))
+    expect(versions()).toEqual(turned)
+    actors[0].health = 1
+    render()
+    expect(versions()).toEqual(turned.map((v, i) => v + (i === 1 || i === 2 ? 1 : 0)))
+  })
+
+  it('refreshes the full live prefix when previously skipped tail updates become visible again', () => {
+    const actors = [actor('first', 0), actor('second', 3, 'red')]
+    const bg = mesh(), fill = mesh(), ring = mesh()
+    const write = createWorldIndicatorWriter()
+    const send = (units: typeof actors) => write(units, undefined, new Quaternion(), 1 / 60, bg, fill, ring)
+    send(actors)
+    const attrs = [bg.instanceMatrix, fill.instanceMatrix, fill.instanceColor!, ring.instanceMatrix, ring.instanceColor!]
+    attrs.forEach(a => a.clearUpdateRanges())
+    actors[1].health = 1
+    actors[1].factionId = 'blue'
+    send(actors) // No draw; tail row only known to CPU.
+    actors[0].health = 1
+    actors[0].factionId = 'red'
+    send(actors.slice(0, 1)) // Can replace the pending colored uploads with a shorter live prefix.
+    const versions = attrs.map(a => a.version)
+    send(actors)
+    attrs.forEach((a, i) => {
+      expect(a.version).toBe(versions[i] + 1)
+      expect(a.updateRanges).toEqual([{ start: 0, count: 2 * a.itemSize }])
+    })
+    expect(colorAt(fill, 1)).toBe('ff3b30')
+    expect(colorAt(ring, 1)).toBe('2563eb')
+  })
+})

@@ -668,3 +668,11 @@ button.status-pill:hover {
     margin-top: 40px;
   }
 }
+.scene-reveal-picker { position: relative; }
+.scene-reveal-picker .scene-reveal-menu {
+  z-index: 8;
+  right: 0;
+  width: max-content;
+  max-width: min(20rem, 78vw);
+  max-height: min(18rem, 55vh);
+}

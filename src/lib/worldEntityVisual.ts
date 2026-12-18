@@ -1,3 +1,4 @@
+import { minifigureMouldPartNumbers as parts } from '../data/minifigureMouldParts'
 import { BufferAttribute, BufferGeometry, CircleGeometry, Color, ConeGeometry, BoxGeometry, CylinderGeometry, Group, Matrix3, Mesh, MeshStandardMaterial, OctahedronGeometry, Quaternion, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { addMinifigureCostume, getMinifigureCostume } from './minifigureCostumes'
@@ -482,7 +483,6 @@ const mouldPoint = (part: string, x: number, y: number, z: number) => {
 }
 let loading: Promise<void> | undefined
 const templates = new Map<string, Group>()
-const parts = ['3626c', '973', '3815b', '3816c', '3817c', '3818', '3819', '3820', '21269', '64807', '95225', '50231c01']
 export const catapultLoadedArmAngle = 0.42
 
 export const loadMinifigureMoulds = () => {

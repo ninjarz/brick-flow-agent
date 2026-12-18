@@ -1,3 +1,5 @@
+import { compactActionChains, layoutScenarioGraph, moveGraphNodes } from '../lib/worldScenarioGraphAuthoring'
+import { crossAnchorsForLine, extractCrossScenarioLinks } from '../lib/worldScenarioCanvasLayout'
 import { LEGACY_JOURNEY_WEST_ID } from './worldScenarioIds'
 import { extendMoyunVault } from './journeyWestMoyunVault'
 import { installTemplePrecinct } from './journeyWestTemplePrecinct'
@@ -12,6 +14,7 @@ import { createArthurScenario } from './worldScenarioArthur'
 import { createHarryPotterScenario } from './worldScenarioHarryPotter'
 import { createJourneyWestLongRoadScenario, LONG_ROAD_EXTENSION_APPROACHES, LONG_ROAD_ID, placeLongRoadDistrict } from './journeyWestLongRoad'
 import { mountMeruAscent } from './journeyWestMeruAscent'
+import { mountBlackPineGlade } from './journeyWestBlackPine'
 import { buildJourneyWestCanalStory } from './journeyWestCanalStory'
 import { buildCanalDistrict } from './journeyWestCanalDistrict'
 import { buildScriptorium } from './journeyWestScriptorium'
@@ -38,7 +41,7 @@ import { buildJourneyWestRefugeStory } from './journeyWestRefugeStory'
 import { buildPilgrimMarket } from './journeyWestPilgrimMarket'
 import { buildJourneyWestRefuge } from './journeyWestRefuge'
 import { createOdysseyScenario } from './worldScenarioOdyssey'
-import { scenarioGraph, talkTo } from '../lib/worldScenarioGraphBuilder'
+import { afterSeconds, enters, scenarioGraph, talkTo } from '../lib/worldScenarioGraphBuilder'
 
 const relationship = (targetEntityId: string, affinity: number): WorldRelationship => ({
   targetEntityId,
@@ -65,13 +68,14 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
   const quarryEntranceStructureId = 'scenario-border-tavern-quarry-entrance'
   const blackrockOutpostStructureId = 'scenario-border-tavern-blackrock-outpost'
   const raidApproachAreaId = 'scenario-border-tavern-raid-approach'
+  const guestbookAreaId = 'scenario-border-tavern-guestbook-desk'
   const defendStageId = 'scenario-border-tavern-defend'
   const path = [
     makeBrick('tile-1x2', 'tan', 14, 0, 2),
     makeBrick('tile-1x2', 'tan', 15, 0, 3),
     makeBrick('tile-1x2', 'gray', 16, 0, 4),
   ]
-  const bricks = [...tavern.bricks, ...courtyard.bricks, ...path, ...quarryEntrance.bricks, ...blackrockOutpost, ...gallery.bricks]
+  const bricks = [...tavern.bricks, ...courtyard.bricks, ...path, ...quarryEntrance.bricks, ...blackrockOutpost.bricks, ...gallery.bricks]
   const plan = {
     source: 'template-local' as const,
     id: 'scenario-border-tavern-plan',
@@ -105,7 +109,7 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
         id: blackrockOutpostStructureId,
         name: zh ? '黑岩废弃前哨' : 'Abandoned Blackrock Outpost',
         description: zh ? '藏在酒馆后方林线、实际仍存放补给和军用箭矢的隐蔽前哨，在使者暴露身份后出现。' : 'A concealed outpost behind the tavern tree line, still holding supplies and military arrows until the envoy is exposed.',
-        brickIds: blackrockOutpost.map((brick) => brick.id),
+        brickIds: blackrockOutpost.bricks.map((brick) => brick.id),
       },
       {
         id: 'scenario-border-tavern-ledger-gallery',
@@ -158,8 +162,9 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
     name: zh ? '加雷斯' : 'Gareth',
     description: zh ? '被扣在旧采石场密门后的商队护卫，掌握着黑岩补给线的去向。' : 'A caravan guard held behind the old quarry door who knows where Blackrock moved the cargo.',
     factionId: 'neutral',
-    transform: { x: 15, z: 7, rotationRadians: -Math.PI / 2 },
+    transform: { x: 20, z: 11, rotationRadians: Math.PI },
   })
+  survivor.autonomy.holdPositionWhenIdle = true
   const startFight: WorldScenarioAction[] = [
     { type: 'set-faction', entityId: stranger.id, factionId: 'red' },
     { type: 'issue-command', entityId: stranger.id, command: { type: 'attack', target: { kind: 'entity', id: knight.id } } },
@@ -376,8 +381,8 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
           type: 'add-story',
           title: zh ? '第 2 章 · 断箭上的新伤' : 'Chapter 2 · Fresh Marks on the Broken Arrow',
           body: zh
-            ? '艾琳摊开断箭：黑岩纹章旁还有新鲜的灰白石粉，只可能来自酒馆东侧的旧采石场。循着石粉，众人在乱石间找到了伪装的密门。'
-            : 'Eileen lays out the broken arrow. Fresh pale dust clings beside the Blackrock crest. Following it, the group finds a disguised door among the quarry rubble.',
+            ? '艾琳把箭杆往手心一磕，一撮灰白石粉落在黑岩纹章旁。“酒馆东边只那座旧采石场有这种石头。”她指出乱石间藏门的位置。商队到底来没来过，还得罗兰亲自去看。'
+            : 'Eileen taps the broken arrow against her palm. Pale dust falls from the Blackrock crest. Only the old quarry east of the inn cuts that stone. She points out where the door lies under the rubble; Roland still has to see whether the caravan passed that way.',
           characterIds: [knight.id, archer.id, stranger.id],
         },
         { type: 'set-visibility', target: { kind: 'structure', id: quarryEntranceStructureId }, visible: true },
@@ -420,7 +425,7 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
         },
         {
           id: 'confront-envoy-threat', speakerId: stranger.id, durationSeconds: 5,
-          text: zh ? '既然你们已经知道，那就都别想活着离开。' : 'Since you already know, none of you will leave here alive.',
+          text: zh ? '不错，商队只是诱饵。等北境巡逻队进了采石场，没有一个能出去。你也一样。' : 'The caravan was bait. Once the northern patrol walks into the quarry, not one of them walks out. Neither do you.',
         },
       ], { title: zh ? '对质黑岩使者' : 'Confront the Blackrock Envoy' }),
       g.acts('confront-act', [
@@ -428,8 +433,8 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
           type: 'add-story',
           title: zh ? '第 3 章 · 酒杯落地' : 'Chapter 3 · The Fallen Cup',
           body: zh
-            ? '黑岩使者摔碎酒杯，拔剑承认商队被扣作诱饵。林线里的黑岩前哨亮起暗红信号，一名黑岩哨兵持枪现身。玛拉指向庭院，而艾琳低声提醒：也可以抢先奇袭前哨。'
-            : 'The envoy shatters his cup, draws steel, and admits the caravan was taken as bait. A red signal flares at the outpost and a Blackrock sentry steps out. Mara points to the open yard, while Eileen whispers they could rush the outpost first.',
+            ? '黑岩使者摔碎酒杯，拔剑承认商队被扣作诱饵。黑岩前哨的补给箱上亮起一盆红火，一名黑岩哨兵持枪现身。玛拉指向庭院，而艾琳低声提醒：也可以抢先奇袭前哨。'
+            : 'The envoy shatters his cup, draws steel, and admits the caravan was taken as bait. A red signal fire flares on the outpost supply crates and a Blackrock sentry steps out. Mara points to the open yard, while Eileen whispers they could rush the outpost first.',
           characterIds: [innkeeper.id, knight.id, archer.id, stranger.id, sentry.id],
         },
         { type: 'set-visibility', target: { kind: 'structure', id: blackrockOutpostStructureId }, visible: true },
@@ -449,28 +454,32 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
       ]), defend)
     g.chain(
       g.port(standOff, 'raid'),
+      g.acts('raid-snuff-signal', blackrockOutpost.flameBrickIds.map(id => ({
+        type: 'set-visibility', target: { kind: 'brick', id }, visible: false,
+      }))),
       g.say('raid-say', [
         {
           id: 'raid-outpost-roland',
           speakerId: knight.id,
           durationSeconds: 3.6,
-          text: zh ? '信号灯灭了！你的增援不会再过来了。' : 'The signal lamp is out—your reinforcements are done.',
+          text: zh ? '信号火灭了！你的增援不会再过来了。' : 'The signal fire is out. No reinforcements for you.',
         },
         {
           id: 'raid-outpost-sentry',
           speakerId: sentry.id,
           durationSeconds: 3.4,
-          text: zh ? '前哨暴露了……先撤回北坡报信！' : 'The outpost is compromised—fall back to the ridge!',
+          text: zh ? '火灭了！我绕到塔后去报信！' : 'The fire is out! I’ll take the track behind the tower!',
         },
       ], { title: zh ? '奇袭黑岩前哨' : 'Rush the Blackrock outpost' }),
       g.acts('raid-act', [
         { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
-        { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
-        { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: false, delaySeconds: 1.2 },
+        // Exit along the track behind the tower, rather than wandering and
+        // blinking out on a fixed timer. The envoy fight proceeds independently.
+        { type: 'issue-command', entityId: sentry.id, command: { type: 'guard', target: { kind: 'waypoint', id: 'point:5,0,19' } } },
         {
           type: 'add-story',
           title: zh ? '林线 · 切断增援' : 'Tree line · Cutting off support',
-          body: zh ? '罗兰抢在哨兵列阵前扑灭了前哨的信号灯。黑岩哨兵仓促撤入林中，只剩黑岩使者孤身提剑迎战。' : 'Roland snuffs the outpost signal lamp before the sentry can form up. The sentry retreats into the pines, leaving the envoy to fight alone.',
+          body: zh ? '罗兰抢进补给间，扑灭了箱上的信号火。哨兵转身奔向瞭望塔后的小路，留下使者独自拔剑。' : 'Roland smothers the signal fire on the supply crates. The sentry breaks for the track behind the watchtower, leaving the envoy to draw steel alone.',
           characterIds: [knight.id, stranger.id, sentry.id],
         },
         ...startEnvoyOnlyFight,
@@ -508,7 +517,12 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
       ]),
       g.outcome('gray-raven-retreat', 'gray-raven-retreat', { title: zh ? '停战撤退' : 'Truce & Retreat', lock: false }),
     )
-    g.chain(g.port(defend, 'win'), g.acts('defend-act', [
+    g.chain(
+      g.port(defend, 'win'),
+      g.acts('defend-open-quarry', quarryEntrance.hatchBrickIds.map(id => ({
+        type: 'set-visibility', target: { kind: 'brick', id }, visible: false,
+      }))),
+      g.acts('defend-act', [
         { type: 'set-faction', entityId: sentry.id, factionId: 'neutral' },
         { type: 'issue-command', entityId: sentry.id, command: { type: 'wander' } },
         { type: 'set-visibility', target: { kind: 'entity', id: sentry.id }, visible: false },
@@ -517,11 +531,17 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
           type: 'add-story',
           title: zh ? '第 4 章 · 黎明前的灰鸦' : 'Chapter 4 · The Gray Raven Before Dawn',
           body: zh
-            ? '黑岩使者倒下后，残余哨兵四散而逃。此时旧采石场密门缓缓推开，一名浑身石粉的商队护卫扶着门框走了出来。'
-            : 'As the envoy falls, the remaining sentry flees into the pines. Moments later the hidden quarry door scrapes open, and a dust-covered caravan guard stumbles into the yard.',
+            ? '使者倒下后，采石场终于安静下来。一声门栓响，一个浑身石粉的商队护卫正试着走出牢门。'
+            : 'The envoy falls, and the quarry goes quiet. A bolt clatters: a dust-covered caravan guard is making his way out of the cell.',
           characterIds: [innkeeper.id, knight.id, archer.id, stranger.id, survivor.id],
         },
-      ]), rescue)
+        {
+          type: 'issue-command', entityId: survivor.id,
+          command: { type: 'move', target: { kind: 'waypoint', id: 'point:20,0,7' } },
+        },
+      ]),
+      rescue,
+    )
     g.chain(
       g.port(rescue, 'talk'),
       g.say('rescue-say', [
@@ -672,6 +692,20 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
         ? '获得断箭线索后与玛拉交谈，听听她这几天在柜台后的观察。'
         : 'Talk with Mara after getting the broken-arrow clue to hear what she noticed from behind the bar.',
     })
+    const desk = g.wait('scenario-border-tavern-read-guestbook', {
+      read: {
+        label: zh ? '去西廊读账本' : 'Read the guestbook in the west gallery',
+        value: enters(knight.id, guestbookAreaId, {
+          alternatives: [{ ...afterSeconds(0), conditions: { mode: 'all', conditions: [
+            { type: 'in-area', entityId: knight.id, areaId: guestbookAreaId },
+          ] } }],
+        }),
+      },
+    }, {
+      title: zh ? '去西廊读账本' : 'Read the west gallery guestbook',
+      description: zh ? '穿过酒馆侧门，到西廊靠窗的木桌前查最近一页。也可以直接继续调查采石场。'
+        : 'Go to the table by the west gallery window and read the last page, or continue investigating the quarry.',
+    })
     g.chain(g.start(), ask)
     g.chain(
       g.port(ask, 'talk'),
@@ -686,7 +720,7 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
           id: 'mara-ledger-reply',
           speakerId: innkeeper.id,
           durationSeconds: 5.2,
-          text: zh ? '他付房钱用的是刚铸好的黑岩银币，而且傍晚总往屋后林线张望，像是在等那边藏着的人接应。' : 'He paid in freshly minted Blackrock silver and kept glancing toward the pines behind the inn, as if waiting for someone hidden there.',
+          text: zh ? '去西廊靠窗的木桌，翻账本的最后一页。那人傍晚总往屋后的松林看。我只看到这些，剩下的你自己判断。' : 'Look at the last page of the guestbook on the table by the west gallery window. He always looked toward the pines at dusk. That is all I saw.',
         },
         {
           id: 'mara-ledger-heal',
@@ -695,13 +729,17 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
           text: zh ? '如果真打起来，别硬扛。我把伤药备在手边，随时替你们兜底。' : 'If steel is drawn, don’t be reckless. I have bandages ready and will keep you standing.',
         },
       ], { title: zh ? '向玛拉打听使者来历' : 'Ask Mara About the Envoy' }),
+      desk,
+    )
+    g.chain(
+      g.port(desk, 'read'),
       g.acts('ask-mara-act', [
         {
           type: 'grant-clue',
           entityId: knight.id,
           clue: {
             id: 'gray-raven-mara-ledger',
-            text: zh ? '玛拉的宿客记录证实，使者用黑岩新铸银币结账，并多次望向酒馆后方林线的隐藏前哨。' : 'Mara’s guestbook confirms the envoy paid in freshly minted Blackrock silver and watched the concealed outpost behind the inn.',
+            text: zh ? '宿客记录记着使者用黑岩新铸银币结账。玛拉还看见他几次望向酒馆后方的松林。' : 'The guestbook records freshly minted Blackrock silver. Mara also saw the envoy looking toward the pines behind the inn.',
             kind: 'rumor',
             confidence: 0.9,
             tags: zh ? ['宿客记录', '黑岩银币', '后方林线', '玛拉'] : ['guestbook', 'Blackrock silver', 'pine line', 'Mara'],
@@ -711,8 +749,8 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
           type: 'add-story',
           title: zh ? '支线 · 玛拉的宿客名录' : 'Side Story · Mara’s Guestbook',
           body: zh
-            ? '玛拉翻开柜台下的旧账本：陌生使者付的是黑岩新铸银币，还数次望向屋后林线。这条提醒让罗兰提前防备了林线里的暗哨。'
-            : 'Mara opens the guestbook behind the counter: the stranger paid in fresh Blackrock silver and kept watching the rear tree line, warning Roland of an ambush in the pines.',
+            ? '罗兰在西廊木桌前翻到最后一页：陌生使者付的是黑岩新铸银币。再想想玛拉提到的松林，他把这两件事记在心上。'
+            : 'At the west gallery table, Roland turns to the last page. The stranger paid in newly minted Blackrock silver. He remembers what Mara said about the pines.',
           characterIds: [innkeeper.id, knight.id],
         },
       ]),
@@ -776,6 +814,12 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
       mutexGroup: 'gray-raven-story',
       authoringVersion: 2,
       graph: maraLedgerGraph(),
+      areas: [{
+        id: guestbookAreaId,
+        name: zh ? '西廊账桌' : 'West gallery guestbook',
+        waypointY: .4,
+        shape: { kind: 'box', minX: -9, maxX: -7, minZ: 1.5, maxZ: 2.5, minY: .35, maxY: .46 },
+      }],
     }],
   }
 }
@@ -1630,6 +1674,11 @@ const buildLongRoad = (locale: Locale): WorldScenarioAsset => {
   })
   installTemplePrecinct(asset.plan, locale === 'zh-CN')
   mountMeruAscent(asset.plan, locale === 'zh-CN')
+  mountBlackPineGlade(asset.plan, locale === 'zh-CN')
+  // The crossroads also leads to the shrine. Only the southern glade is
+  // the Long Road ambush, so walking west does not pick the rescue branch.
+  const ambushArea = asset.scenario?.areas?.find(area => area.id === 'xy-area-black-pine')
+  if (ambushArea) ambushArea.shape = { kind: 'box', minX: 20, maxX: 25, minZ: 10, maxZ: 15 }
   // The high-street story waypoints
   // must be in authoring space so import can remap them with the cast.
   const story = buildJourneyWestMarketStory(locale, placeLongRoadDistrict('market', market).anchors)
@@ -1674,8 +1723,23 @@ const defaultScenarioId = (id: string) => id === LEGACY_JOURNEY_WEST_ID ? LONG_R
 export const hasDefaultWorldScenario = (id?: string | null) =>
   Boolean(id && scenarioFactories.has(defaultScenarioId(id)))
 
-export const createDefaultWorldScenario = (locale: Locale, id?: string | null) =>
-  id ? scenarioFactories.get(defaultScenarioId(id))?.(locale) : undefined
+/** Only factory-owned templates are arranged here, never deserialized user projects. */
+function arrangeBuiltIn(asset: WorldScenarioAsset) {
+  const lines = [...(asset.scenario ? [asset.scenario] : []), ...(asset.additionalScenarios ?? [])]
+  const links = extractCrossScenarioLinks(lines, false)
+  const arrange = (line: typeof lines[number]) => {
+    const anchors = crossAnchorsForLine(links, line.id)
+    if (line.groups?.length || !compactActionChains(line.graph, anchors).length) return line
+    return { ...line, graph: moveGraphNodes(line.graph, layoutScenarioGraph(line.graph, anchors)) }
+  }
+  return { ...asset, ...(asset.scenario && { scenario: arrange(asset.scenario) }),
+    ...(asset.additionalScenarios && { additionalScenarios: asset.additionalScenarios.map(arrange) }) }
+}
+
+export const createDefaultWorldScenario = (locale: Locale, id?: string | null) => {
+  const asset = id ? scenarioFactories.get(defaultScenarioId(id))?.(locale) : undefined
+  return asset && arrangeBuiltIn(asset)
+}
 
 export const createDefaultWorldScenarios = (locale: Locale): WorldScenarioAsset[] =>
-  Array.from(scenarioFactories.values(), create => create(locale))
+  Array.from(scenarioFactories.values(), create => arrangeBuiltIn(create(locale)))

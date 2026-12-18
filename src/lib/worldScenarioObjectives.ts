@@ -40,13 +40,24 @@ export const getScenarioObjectives = (scenario: WorldScenarioRuntime): WorldScen
     const node = graph.nodes.find((candidate) => candidate.id === nodeId)
     if (node?.kind !== 'wait') return []
     seen.add(node.id)
-    const title = node.title ?? scenario.title
+    // The ambush is discovered on foot: neither a suggested action nor a
+    // pending objective should reveal it. Match authored IDs rather than text
+    // so older saved graphs keep the natural trigger and lose the button too.
+    if (scenario.campaignId?.split('~', 1)[0] === 'xy-journey-west' && node.id === 'xy-s2-1'
+      && node.cases.some(item => item.id === 'ambush' && item.trigger.eventType === 'area-enter'
+        && item.trigger.targetId === 'xy-area-black-pine')) return []
+    const title = node.title || scenario.title
     return [{
       scenario,
       id: node.id,
       title,
       description: node.description ?? '',
-      choices: node.cases.map((item) => ({ id: `${node.id}:${item.id}`, label: item.label ?? title, trigger: item.trigger, primary: true })),
+      choices: node.cases.map((item) => ({
+        id: `${node.id}:${item.id}`,
+        label: item.label ?? title,
+        trigger: item.trigger,
+        primary: true,
+      })),
     }]
   })
 }

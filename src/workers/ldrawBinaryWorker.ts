@@ -1,18 +1,49 @@
 /// <reference lib="webworker" />
 import { expandLDrawBinary } from '../lib/ldrawBinaryFormat'
+import { maxLDrawPackedVisualBytes } from '../lib/ldrawBinaryLimits'
 
 const transientStatus = new Set([408, 425, 429, 500, 502, 503, 504])
+const idleTimeoutMs = 30_000
+const transferBudgetMs = 120_000
 
-// Retry just the failed transfer once, inside the original loader's queue
-// slot. Other parts sharing the chunk still await the same worker request.
-const download = async (url: string, retrying = false): Promise<ArrayBuffer> => {
+const readBounded = (
+  body: ReadableStream<Uint8Array>, signal?: AbortSignal, onProgress?: () => void,
+) => {
+  let bytes = 0
+  const bounded = body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, stream) {
+      bytes += chunk.byteLength
+      if (bytes > maxLDrawPackedVisualBytes) throw new Error('LDRAW_BINARY_SIZE_LIMIT')
+      if (chunk.byteLength) onProgress?.()
+      stream.enqueue(chunk)
+    },
+  }), { signal })
+  return new Response(bounded).arrayBuffer()
+}
+
+// Allow a slow but advancing response. A stalled response still has 30s
+// before its one retry; the hard budget covers both attempts and backoff.
+const download = async (
+  url: string, retrying = false, deadline = performance.now() + transferBudgetMs,
+): Promise<ArrayBuffer> => {
+  const remaining = deadline - performance.now()
+  if (remaining <= 0) throw new Error('LDRAW_BINARY_DOWNLOAD_LIMIT')
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 30_000)
+  let hitBudget = false
+  const budget = setTimeout(() => { hitBudget = true; controller.abort() }, remaining)
+  let inactivity: ReturnType<typeof setTimeout> | undefined
+  const markProgress = () => {
+    clearTimeout(inactivity)
+    inactivity = setTimeout(() => controller.abort(), idleTimeoutMs)
+  }
+  markProgress()
   let delay = 250
   try {
     const response = await fetch(url, { signal: controller.signal, cache: retrying ? 'reload' : 'default' })
-    // Keep the timeout active until the entire payload has arrived.
-    if (response.ok) return await response.arrayBuffer()
+    if (response.ok) {
+      markProgress() // Headers arrived; now start measuring body inactivity.
+      return await (response.body ? readBounded(response.body, controller.signal, markProgress) : response.arrayBuffer())
+    }
     void response.body?.cancel().catch(() => {})
     const after = response.headers.get('Retry-After')
     if (after) {
@@ -24,14 +55,17 @@ const download = async (url: string, retrying = false): Promise<ArrayBuffer> => 
       throw new Error(`LDRAW_BINARY_HTTP_${response.status}`)
     }
   } catch (error) {
+    if (hitBudget) throw new Error('LDRAW_BINARY_DOWNLOAD_LIMIT')
     const transportFailure = controller.signal.aborted || error instanceof TypeError
       || (error instanceof DOMException && ['NetworkError', 'AbortError', 'TimeoutError'].includes(error.name))
     if (retrying || !transportFailure) throw error
   } finally {
-    clearTimeout(timeout)
+    clearTimeout(inactivity)
+    clearTimeout(budget)
   }
+  if (delay >= deadline - performance.now()) throw new Error('LDRAW_BINARY_DOWNLOAD_LIMIT')
   await new Promise(resolve => setTimeout(resolve, delay))
-  return download(url, true)
+  return download(url, true, deadline)
 }
 
 const scope = self as unknown as DedicatedWorkerGlobalScope
@@ -43,7 +77,7 @@ scope.onmessage = async ({ data }: MessageEvent<{ requestId: number; url: string
     const signature = new Uint8Array(buffer, 0, Math.min(2, buffer.byteLength))
     if (signature[0] === 0x1f && signature[1] === 0x8b) {
       const stream = new Blob([buffer]).stream().pipeThrough(new DecompressionStream('gzip'))
-      buffer = await new Response(stream).arrayBuffer()
+      buffer = await readBounded(stream)
     }
     buffer = expandLDrawBinary(buffer)
     scope.postMessage({ requestId: data.requestId, buffer }, [buffer])

@@ -6,7 +6,7 @@ import {
 import { prepareAnalysisGeometry } from '../lib/prepareAnalysisGeometry'
 import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
 import { createThirdPersonCollider, stepThirdPersonPhysics, THIRD_PERSON_WALK_SPEED } from '../lib/thirdPersonPhysics'
-import { issueWorldEntityCommand } from '../lib/worldEntity'
+import { issueWorldEntityCommand, parseStoredWorldState } from '../lib/worldEntity'
 import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
@@ -140,25 +140,189 @@ describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
     click('询问北路斥候')
     until('quarry clue', () => !!button('前往采石场查证'))
     expectHidden(outpost)
+    // The clue is a lead, not an offscreen trip to the quarry. The physical
+    // visit and its recovered cargo seal must still belong to the next beat.
+    const hero = () => state.entities.find(e => e.controller === 'player')!
+    expect(Math.hypot(hero().transform.x - dx - 20, hero().transform.z - dz - 7.5)).toBeGreaterThan(5)
+    expect(state.narrative.stories.some(ch => ch.title === '证据 · 商队货封')).toBe(false)
     if (recruit) {
       click('邀请艾琳同行')
       until('Eileen joined', () => state.parties.some(p => p.members.length >= 2) && !!button('前往采石场查证'))
+      const guestbook = () => state.narrative.cluesByEntityId[hero().id]?.filter(clue => clue.id === 'gray-raven-mara-ledger') ?? []
+      click('向玛拉打听使者来历')
+      until('Mara points to the ledger table', () => Boolean(button('去西廊读账本')))
+      expect(guestbook()).toHaveLength(0)
+      expectHidden(outpost)
+      expect(button('去西廊读账本')?.command).toEqual({
+        type: 'move', target: { kind: 'waypoint', id: ['point:', dx - 8, ',0.4,', dz + 2].join('') },
+      })
+      click('去西廊读账本')
+      until('walks through the inn on the way to the gallery', () => hero().transform.x < dx + 1 && hero().transform.z > dz)
+      expect(guestbook()).toHaveLength(0)
+      state = parseStoredWorldState(JSON.parse(JSON.stringify(state)), state.planId)!
+      until('reaches the table and reads once', () => guestbook().length === 1 && !hero().activeCommand)
+      near(-8, 2)
+      expect(hero().transform.y).toBeCloseTo(.4)
+      expectHidden(outpost)
+
+      // Round trip through the west doorway; returning does not re-award.
+      for (const [y, z] of [[0, -3], [.4, 2]]) {
+        const cmd = issueWorldEntityCommand(state, hero().id, {
+          type: 'move', target: { kind: 'waypoint', id: ['point:', dx - 8, ',', y, ',', dz + z].join('') },
+        }, target => target.kind === 'waypoint', 'replace')
+        expect(cmd.ok).toBe(true)
+        state = cmd.world
+        until('walks through the original west doorway', () => {
+          const { x, y: foot, z: depth } = hero().transform
+          return Math.hypot(x - dx + 8, depth - dz - z) < .36 && Math.abs(foot - y) < .05
+        })
+        expect(guestbook()).toHaveLength(1)
+      }
+      expect(state.narrative.stories.filter(story => story.title === '支线 · 玛拉的宿客名录')).toHaveLength(1)
+      expect(button('前往采石场查证')).toBeDefined()
     }
     click('前往采石场查证')
     until('cargo seal', () => !!button('对质黑岩使者'))
     near(20, 7.5)
+    expect(state.narrative.stories.some(ch => ch.title === '证据 · 商队货封')).toBe(true)
     expectHidden(outpost)
     click('对质黑岩使者')
     until('standoff', () => !!button('退到庭院'))
     expectHidden()
+    const sourceFlames = asset.scenario!.graph.nodes.flatMap(node =>
+      node.kind === 'action' && node.id.startsWith('raid-snuff-signal-')
+        && node.action.type === 'set-visibility' && node.action.target.kind === 'brick'
+        ? [node.action.target.id] : [])
+    const flameIds = loaded.plan.bricks.filter((_, i) => sourceFlames.includes(plan.bricks[i].id)).map(brick => brick.id)
+    const sentry = () => state.entities.find(actor => actor.name === '黑岩哨兵')!
+    const visible = () => createWorldVisibilityIndex(state, loaded.plan.bricks, loaded.plan.structures!)
+    const lit = () => flameIds.filter(id => !visible().hiddenBrickIds.has(id))
+    expect(flameIds.length).toBeGreaterThanOrEqual(2)
+    expect(lit()).toEqual(flameIds)
     const fork = state
     for (const [label, outcome] of [['退到庭院', 'gray-raven-fall-back'], ['奇袭黑岩前哨', 'gray-raven-raid-outpost']]) {
       state = fork
       click(label)
+      if (label === '奇袭黑岩前哨') {
+        until('Roland says the lamp is out', () => state.scenarios[0].graphState?.tokens
+          .some(t => t.nodeId === 'raid-say' && t.status === 'dialogue') ?? false)
+        // The visible flame is out before Roland announces it. The fire bed
+        // and supply crates are still in place; nothing else is hidden.
+        expect(lit()).toEqual([])
+        expect(visible().hiddenBrickIds).toEqual(new Set(flameIds))
+        near(6, 9)
+        for (const id of flameIds) {
+          const pose = loaded.plan.bricks.find(b => b.id === id)!.pose
+          expect(pose.yStud).toBeLessThanOrEqual(5.5)
+          expect(Math.hypot(pose.xStud - dx - 6, pose.zStud - dz - 9)).toBeLessThan(3)
+        }
+      }
       until(outcome, () => state.scenarios.some(s => s.outcomeId === outcome))
-      if (label === '退到庭院') near(11, 2.5)
-      else near(6, 9)
       expect(button('守住灰鸦酒馆')).toBeDefined()
+      if (label === '退到庭院') {
+        near(11, 2.5)
+        expect(lit()).toEqual(flameIds)
+        expect(sentry().factionId).toBe('red')
+      } else {
+        const start = { ...sentry().transform }
+        let witnessedSteps = 0
+        until('sentry reaches the rear track', () => {
+          const { x, z } = sentry().transform
+          expect(visible().hiddenEntityIds.has(sentry().id)).toBe(false)
+          if (Math.hypot(x - start.x, z - start.z) > 1 && z < dz + 17) witnessedSteps++
+          return Math.hypot(x - dx - 5, z - dz - 19) < 1
+        })
+        expect(witnessedSteps).toBeGreaterThan(1)
+        expect(sentry().factionId).toBe('neutral')
+        expect(lit()).toEqual([])
+      }
     }
   }, 30_000)
+
+  it.each([
+    { tactic: '奇袭黑岩前哨', win: true }, { tactic: '退到庭院', win: true }, { tactic: '原地迎战', win: false },
+  ])('gates quarry rescue on the real $tactic result (victory: $win)', ({ tactic, win }) => {
+    let seq = 0
+    const { plan: imported, world: loaded } = startWorldScenario(asset, prefix => `${prefix}-rescue-${++seq}`)!
+    const dx = imported.bricks[0].pose.xStud - plan.bricks[0].pose.xStud
+    const dz = imported.bricks[0].pose.zStud - plan.bricks[0].pose.zStud
+    const opts = { enableAi: false, plan: imported }
+    const engine = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false }
+    let state = advanceWorldScenarios({ ...loaded, paused: false }, opts)
+    const gareth = () => state.entities.find(e => e.name === '加雷斯')!
+    const visible = () => createWorldVisibilityIndex(state, imported.bricks, imported.structures!)
+    const action = (label: string) => getWorldStoryActions(state, imported.structures).find(a => a.label === label)
+    const until = (ready: () => boolean, label: string) => {
+      const deadline = state.elapsedSeconds + 45
+      while (!ready() && state.elapsedSeconds < deadline) {
+        const dialogue = state.scenarios.find(s => s.graphState?.tokens.some(t => t.status === 'dialogue'))
+        if (dialogue) state = advanceWorldScenarioDialogue(state, dialogue.id, opts)
+        state = advanceWorldSimulationSteps({ ...state, paused: false }, imported, 1, engine)
+      }
+      expect(ready(), label).toBe(true)
+    }
+    const click = (label: string) => {
+      until(() => Boolean(action(label)), label)
+      const selected = action(label)!
+      const issued = issueWorldEntityCommand(state, selected.actorId, selected.command,
+        target => target.kind === 'waypoint' || state.entities.some(e => e.id === target.id)
+          || Boolean(imported.structures?.some(s => s.id === target.id)), 'replace')
+      expect(issued.ok).toBe(true)
+      state = issued.world
+    }
+
+    expect(visible().hiddenEntityIds.has(gareth().id)).toBe(true)
+    click('询问北路斥候')
+    if (win) click('邀请艾琳同行')
+    click('前往采石场查证')
+    const doorPath = [8, 11].map(z => ({ id: `door-${z}`, x: 20 + dx, z: z + dz }))
+    expect(validateSceneRoute(visible().visibleBricks, doorPath).failure).toBeDefined()
+    click('对质黑岩使者')
+    click(tactic)
+    if (!win) {
+      // Issue the real attack order to draw out the envoy, then stop
+      // Roland in the open rather than completing the fight with support.
+      until(() => Boolean(action('守住灰鸦酒馆')), 'fight starts')
+      const roland = state.entities.find(actor => actor.name === '罗兰')!
+      const stopped = issueWorldEntityCommand(state, roland.id, { type: 'stop' }, () => true, 'replace')
+      expect(stopped.ok).toBe(true)
+      state = stopped.world
+      until(() => state.scenarios[0].outcomeId === 'gray-raven-retreat', 'fight lost')
+      expect(visible().hiddenEntityIds.has(gareth().id)).toBe(true)
+      expect(validateSceneRoute(visible().visibleBricks, doorPath).failure).toBeDefined()
+      expect(action('解救采石场幸存者')).toBeUndefined()
+      return
+    }
+    click('守住灰鸦酒馆')
+
+    until(() => !visible().hiddenEntityIds.has(gareth().id), 'the victorious rescue begins')
+    const route = validateSceneRoute(visible().visibleBricks, doorPath)
+    expect(route).toMatchObject({ valid: true, maxStepStuds: 0.4, minHeadroomStuds: 6 })
+    const sourceDoor = plan.structures![2]
+    const liveDoor = imported.structures![2]
+    const originalPaneIds = asset.scenario!.graph.nodes.flatMap(node =>
+      node.kind === 'action' && node.id.startsWith('defend-open-quarry-')
+        && node.action.type === 'set-visibility' && node.action.target.kind === 'brick' ? [node.action.target.id] : [])
+    const opened = liveDoor.brickIds.filter(id => visible().hiddenBrickIds.has(id))
+    expect(opened).toEqual(liveDoor.brickIds.filter((_, index) => originalPaneIds.includes(sourceDoor.brickIds[index])))
+    expect(opened).toHaveLength(11)
+    const frameIds = new Set(liveDoor.brickIds)
+    const openFrame = visible().visibleBricks.filter(brick => frameIds.has(brick.id))
+    const connectivity = createBuildGraph(openFrame)
+    expect(connectivity.components).toHaveLength(1)
+    expect(connectivity.groundedIds.size).toBe(openFrame.length)
+    const beforeWalk = { ...gareth().transform }
+    expect(beforeWalk.z - dz).toBeGreaterThan(9.75)
+    state = parseStoredWorldState(JSON.parse(JSON.stringify(state)), state.planId)!
+    expect(gareth().transform).toEqual(beforeWalk)
+    expect(liveDoor.brickIds.filter(id => visible().hiddenBrickIds.has(id))).toEqual(opened)
+    until(() => gareth().transform.z - dz < 10.6, 'Gareth takes his first steps behind the threshold')
+    expect(gareth().transform.z - dz).toBeGreaterThan(9)
+    until(() => gareth().transform.z - dz < 9, 'Gareth walks out through the released gate')
+    click('解救采石场幸存者')
+    until(() => state.scenarios[0].outcomeId === 'completed', 'the unchanged successful ending')
+    const roland = state.entities.find(e => e.controller === 'player')!
+    expect(state.narrative.cluesByEntityId[roland.id]?.some(c => c.id === 'gray-raven-blackrock-ledger')).toBe(true)
+  }, 30_000)
+
 })

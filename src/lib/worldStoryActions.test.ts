@@ -427,7 +427,7 @@ describe('player-facing story actions', () => {
     expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.graphState?.ended).toBe(true)
   })
 
-  it('plays Journey to the West non-golden banishment, Bowl Cave rescue, reconciliation, and scattered routes via one-click actions', () => {
+  it('plays Journey to the West banishment, natural Bowl Cave discovery, rescue, reconciliation, and scattered routes', () => {
     const { started, mainScenarioId, settle, actionsOf, clickAction, waitTimer } = createOneClickStoryDriver('scenario-journey-west-flaming-mountain')
     let w = settle(started.world, 0)
     const byKey = (state: WorldState, key: string) => state.entities.find(e => e.autonomy.decisionKey === key)!
@@ -441,9 +441,9 @@ describe('player-facing story actions', () => {
     w = clickAction(w, '逼出尸魔原形')
     w = clickAction(w, '击杀白骨夫人')
 
-    // Controller switches to Bajie; both Earth-God Shrine and Black Pine Forest ambush are offered
+    // Controller switches to Bajie; the ambush is discovered on foot, not offered.
     expect(byKey(w, 'xy-bajie').controller).toBe('player')
-    expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙', '黑松林遇妖'])
+    expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙'])
 
     // The door starts open for exploration and locks only after the abduction.
     const door = w.hiddenTargets.find(t => t.kind === 'brick')!
@@ -459,20 +459,23 @@ describe('player-facing story actions', () => {
     w = { ...w, entities: w.entities.map(e => e.id === bajie.id
       ? { ...e, transform: { ...e.transform, x: dx + 42.868, y: 0.4, z: dz - 3.843 } } : e) }
     w = parseStoredWorldState(JSON.parse(JSON.stringify(w)), w.planId)!
-    const escort = actionsOf(w).find(a => a.label === '黑松林遇妖')!
-    expect(escort.command).toMatchObject({ type: 'move', target: { kind: 'waypoint', id: `point:${dx + 22.5},0.4,${dz}` } })
-    expect(escort.companionCommands).toEqual([{ entityId: byKey(w, 'xy-tang').id, command: escort.command }])
-    const legacy = JSON.parse(JSON.stringify(w)) as WorldState
-    for (const area of legacy.scenarios.flatMap(sc => sc.areas ?? [])) delete area.waypointY
-    expect(actionsOf(legacy).find(a => a.label === '黑松林遇妖')?.command)
-      .toMatchObject({ target: { id: `point:${dx + 22.5},0,${dz}` } })
+    expect(actionsOf(w).map(a => a.label)).toEqual(['抵达土地庙'])
+    expect(byKey(w, 'xy-tang').activeCommand ?? byKey(w, 'xy-tang').commandQueue[0]).toMatchObject({
+      type: 'follow', target: { kind: 'entity', id: bajie.id },
+    })
 
     // Issue both the actor and escort's actions as in the Story Dock,
     // leaving NPCs active rather than injecting area-enter or talk events.
     const playToNextChoice = (state: WorldState, label: string, nextLabel: string, maxSeconds = 58) => {
-      const action = actionsOf(state).find(a => a.label === label)!
+      const action = actionsOf(state).find(a => a.label === label)
+      const orders = action ? [{ entityId: action.actorId, command: action.command }, ...(action.companionCommands ?? [])]
+        : label === 'ordinary navigation' ? [{
+          entityId: bajie.id,
+          command: { type: 'move' as const, target: { kind: 'waypoint' as const, id: `point:${dx + 22.5},0.4,${dz}` } },
+        }] : []
+      expect(orders.length, label).toBeGreaterThan(0)
       let current = state
-      for (const { entityId, command } of [{ entityId: action.actorId, command: action.command }, ...(action.companionCommands ?? [])]) {
+      for (const { entityId, command } of orders) {
         const issued = issueWorldEntityCommand(current, entityId, command, target =>
           target.kind === 'structure' ? started.plan.structures!.some(s => s.id === target.id)
             : target.kind === 'waypoint' ? target.id.startsWith('point:')
@@ -487,7 +490,8 @@ describe('player-facing story actions', () => {
       }
       throw new Error(`Failed to reach ${nextLabel} from ${label}`)
     }
-    w = playToNextChoice(w, '黑松林遇妖', '绕到后洞照月井', 30)
+    w = playToNextChoice(w, 'ordinary navigation', '绕到后洞照月井', 35)
+    expect(w.events.some(event => event.type === 'area-enter' && event.actorId === byKey(w, 'xy-tang').id && event.targetId === pine.id)).toBe(true)
     expect(byKey(w, 'xy-bajie').transform.x).toBeLessThan(dx + 38)
     expect(w.hiddenTargets).not.toContainEqual(door)
     expect(actionsOf(w).map(a => a.label)).toEqual(['力克黄袍怪直救师父', '八戒败阵·小白龙劝请大圣', '绕到后洞照月井'])
@@ -834,7 +838,33 @@ describe('player-facing story actions', () => {
       expect(actionsOf(fallen)).toEqual([])
     }
 
-    w = clickAction(w, '献酒行「无人」之计')
+    // Unlike the other scripted branch checks, this action must walk the
+    // giant to the inside face. Do not inject an interaction or skip that delay.
+    const wine = actionsOf(w).find(action => action.label === '献酒行「无人」之计')
+    if (wine?.command.type !== 'interact') throw new Error('Missing the Cyclops wine interaction')
+    const giantId = wine.command.target.id
+    const boulder = started.plan.structures?.find(structure => structure.name === '封洞巨石')
+    if (!boulder) throw new Error('Missing the physical cave seal')
+    const gateOpen = (state: WorldState) => state.hiddenTargets.some(t => t.kind === 'structure' && t.id === boulder.id)
+    const hasClue = (state: WorldState) => state.narrative.cluesByEntityId[wine.actorId]?.some(clue => clue.id === 'od-clue-nobody') ?? false
+    const giantAtStone = (state: WorldState) => state.entities.find(e => e.id === giantId)?.areaIds?.includes('od-area-cyclops-brace') ?? false
+    const order = issueWorldEntityCommand(w, wine.actorId, wine.command, undefined, 'replace')
+    expect(order.ok).toBe(true)
+    const paused = w.paused
+    w = { ...order.world, paused: false }
+    const engine = { enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false }
+    for (let tick = 0; tick < 150 && !gateOpen(w); tick++) {
+      expect(hasClue(w)).toBe(false)
+      const pressed = giantAtStone(w)
+      const dialogue = w.scenarios.find(sc => sc.graphState?.tokens.some(token => token.status === 'dialogue'))
+      if (dialogue) w = advanceWorldScenarioDialogue(w, dialogue.id, { plan: started.plan })
+      w = advanceWorldSimulationSteps(w, started.plan, 1, engine)
+      if (gateOpen(w)) expect(pressed).toBe(true)
+    }
+    expect(gateOpen(w)).toBe(true)
+    expect(hasClue(w)).toBe(true)
+    expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.graphState?.nodeRunCounts['od-m2-guide']).toBeUndefined()
+    w = { ...w, paused }
     // 25s sail window: optional boast approach + active sail countdown
     expect(actionsOf(w).map(a => a.label)).toContain('向独眼巨人报出真名夸口')
     w = waitTimer(w, '启航前往风神岛')
@@ -867,9 +897,28 @@ describe('player-facing story actions', () => {
 
     // c3 + m7: Siren Reef (bind to mast -> hear song -> 12s restore ctrl -> 15s sail to Strait)
     expect(actionsOf(w).map(a => a.label)).toEqual(['全员塞蜡驶过塞壬礁', '令船员将自己绑上桅杆'])
-    w = clickAction(w, '令船员将自己绑上桅杆')
+    const playQuayOrder = (label: string, ready: () => boolean) => {
+      const action = actionsOf(w).find(action => action.label === label)
+      if (!action) throw new Error(`Missing Siren quay action: ${label}`)
+      const order = issueWorldEntityCommand(w, action.actorId, action.command, target =>
+        target.kind === 'waypoint' || w.entities.some(entity => entity.id === target.id), 'replace')
+      expect(order.ok).toBe(true)
+      const paused = w.paused
+      w = { ...order.world, paused: false }
+      for (let tick = 0; tick < 180 && !ready(); tick++) {
+        const dialogue = w.scenarios.find(sc => sc.graphState?.tokens.some(token => token.status === 'dialogue'))
+        if (dialogue) w = advanceWorldScenarioDialogue(w, dialogue.id, { plan: started.plan })
+        w = advanceWorldSimulationSteps(w, started.plan, 1, engine)
+      }
+      expect(ready(), label).toBe(true)
+      w = { ...w, paused }
+    }
+    // The dock action checks the hero's area, not the mate's position. Use
+    // actual interaction range and then walk the planks, rather than moving
+    // the hero into the mate's occupied cell like the synthetic branch driver.
+    playQuayOrder('令船员将自己绑上桅杆', () => actionsOf(w).some(a => a.label === '绑缚桅杆聆听塞壬'))
     expect(actionsOf(w).map(a => a.label)).toEqual(['绑缚桅杆聆听塞壬'])
-    w = clickAction(w, '绑缚桅杆聆听塞壬')
+    playQuayOrder('绑缚桅杆聆听塞壬', () => getWorldStoryPendingTimer(w)?.label === '解开桅杆绳索')
     w = waitTimer(w, '解开桅杆绳索')
     w = waitTimer(w, '驶入斯库拉海峡')
 
@@ -897,7 +946,7 @@ describe('player-facing story actions', () => {
 
     // --- Non-golden Shipwreck -> Ogygia (m10) ---
     const onOgygia = clickAction(atThrinaciaDock, '神牛遇害·天怒沉船')
-    expect(actionsOf(onOgygia).map(a => a.label)).toEqual(['走入岩洞·长留仙岛', '登筏离岛归乡'])
+    expect(actionsOf(onOgygia).map(a => a.label)).toEqual(['走入岩洞·长留仙岛', '走上木筏中央启程归乡'])
 
     // Non-golden Ending B: 卡吕普索岛不死囚徒 (enter Calypso's cave -> od-ending-ogygia)
     {
@@ -911,7 +960,12 @@ describe('player-facing story actions', () => {
 
     // Non-golden Ending C: 孤身复仇 (board raft -> lone Ithaca homecoming -> 7-suitor reckoning -> m14 reunion)
     {
-      let alone = clickAction(onOgygia, '登筏离岛归乡')
+      let alone = clickAction(onOgygia, '走上木筏中央启程归乡')
+      const onboard = alone.entities.find(entity => entity.controller === 'player')!
+      expect(onboard.areaIds).toContain('od-area-ogygia-raft')
+      expect(onboard.transform.y).toBeCloseTo(0.4)
+      expect(findLine(alone, 'od-m10')?.graphState?.nodeRunCounts['od-m10-tp-ithaca']).toBeUndefined()
+      alone = waitTimer(alone, '乘木筏驶向伊萨卡')
       alone = finishIthacaViaOneClick(alone, '全歼盘踞正厅的求婚者', 'od-ending-alone-revenge')
       expect(findLine(alone, 'od-c1')?.haltedAtSeconds).toBeDefined()
     }
@@ -946,12 +1000,16 @@ describe('player-facing story actions', () => {
       // Underground gauntlet: trust Snape -> lull Fluffy -> Ron chess sacrifice -> Hermione flame riddle -> Snape rescue -> Trio Victory -> Feast!
       expect(actionsOf(w).map(a => a.label)).toEqual(['带着黑咒线索对质斯内普'])
       w = clickAction(w, '带着黑咒线索对质斯内普')
-      expect(actionsOf(w).map(a => a.label)).toContain('奏乐安抚三头犬路威')
-      w = clickAction(w, '奏乐安抚三头犬路威')
+      const musicRoute = '经西门外庭，进廊后为路威奏乐'
+      expect(actionsOf(w).find(a => a.label === musicRoute)?.command.type).toBe('move')
+      w = clickAction(w, musicRoute)
+      expect(actionsOf(w).find(a => a.label === musicRoute)?.command.type).toBe('interact')
+      w = clickAction(w, musicRoute)
       expect(actionsOf(w).map(a => a.label)).toContain('罗恩指挥弃子将军')
       w = clickAction(w, '罗恩指挥弃子将军')
       expect(actionsOf(w).map(a => a.label)).toEqual(['赫敏解开魔药火焰谜题'])
       w = clickAction(w, '赫敏解开魔药火焰谜题')
+      w = clickAction(w, '穿过门槛，走进魔镜圣殿')
       expect(actionsOf(w).map(a => a.label)).toEqual(['揭穿黑魔法寄生并迎斯内普驰援'])
       w = clickAction(w, '揭穿黑魔法寄生并迎斯内普驰援')
       expect(actionsOf(w).map(a => a.label)).toEqual(['铁三角并肩击败奇洛'])
@@ -977,6 +1035,7 @@ describe('player-facing story actions', () => {
       w = clickAction(w, '力战突破三头犬路威')
       w = clickAction(w, '击碎巫师棋白皇后')
       w = clickAction(w, '强行冲过魔法火焰门槛')
+      w = clickAction(w, '穿过门槛，走进魔镜圣殿')
       w = clickAction(w, '在厄里斯魔镜前质问奇洛')
       w = clickAction(w, '正面击败奇洛夺回魔法石')
       expect(w.scenarios.find(sc => sc.id === mainScenarioId)?.outcomeId).toBe('hp-ending-solo-victory')

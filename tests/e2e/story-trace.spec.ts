@@ -7,7 +7,7 @@ test('play-mode Scene Script locates the current story node without changing the
   page.on('dialog', dialog => dialog.accept())
   await page.goto('./?preset=robot&visual=lightweight')
   await page.getByLabel('作品与素材', { exact: true }).click()
-  await page.getByRole('button', { name: '世界场景', exact: true }).click()
+  await page.getByRole('button', { name: '场景', exact: true }).click()
   await page.locator('.scenario-card').filter({ hasText: '灰鸦边境酒馆' }).getByRole('button', { name: '开始场景' }).click()
 
   const open = () => page.getByRole('group', { name: '场景控制' }).getByRole('button', { name: '场景剧本', exact: true }).click()

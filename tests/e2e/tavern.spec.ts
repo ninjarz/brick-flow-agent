@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
   await page.goto('./')
   page.on('dialog', dialog => dialog.accept())
   await page.getByLabel('作品与素材', { exact: true }).click()
-  await page.getByRole('button', { name: '世界场景', exact: true }).click()
+  await page.getByRole('button', { name: '场景', exact: true }).click()
   await page.locator('.scenario-card').first().getByRole('button', { name: '开始场景', exact: true }).click()
   await page.locator('.world-story-dock').getByLabel('折叠', { exact: true }).click()
   await page.locator('.world-story-dock').getByLabel('场景剧本', { exact: true }).click()

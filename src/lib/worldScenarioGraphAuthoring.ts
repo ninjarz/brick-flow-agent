@@ -208,7 +208,39 @@ export const graphNodeGeometry = (node: WorldScenarioGraphNode): GraphNodeGeomet
 // ---------------------------------------------------------------------------
 // Auto layout: layers from left to right by longest path from the start; loop-back edges ignored.
 
-export const layoutScenarioGraph = (graph: WorldScenarioGraph): Record<string, { x: number; y: number }> => {
+/** Only uninterrupted action runs may fold. Forks, joins, loops and cross-line
+ * endpoints remain legible. A pure cycle has no head and is never folded. */
+export function compactActionChains(graph: WorldScenarioGraph, anchors: ReadonlySet<string>) {
+  const nodes = new Map(graph.nodes.map(node => [node.id, node]))
+  const incoming = new Map<string, number>()
+  const outgoing = new Map<string, WorldScenarioGraphEdge[]>()
+  for (const edge of graph.edges) {
+    if (!nodes.has(edge.from.nodeId) || !nodes.has(edge.to)) continue
+    incoming.set(edge.to, (incoming.get(edge.to) ?? 0) + 1)
+    const list = outgoing.get(edge.from.nodeId) ?? []
+    list.push(edge)
+    outgoing.set(edge.from.nodeId, list)
+  }
+  const eligible = (id: string) => nodes.get(id)?.kind === 'action' && !anchors.has(id)
+    && (incoming.get(id) ?? 0) <= 1 && (outgoing.get(id)?.length ?? 0) <= 1
+  const next = new Map<string, string>(), tails = new Set<string>()
+  for (const [id, [edge]] of outgoing) {
+    if (edge.from.port !== 'out' || edge.to === id || !eligible(id) || !eligible(edge.to)) continue
+    next.set(id, edge.to)
+    tails.add(edge.to)
+  }
+  const chains: string[][] = []
+  for (const head of next.keys()) {
+    if (tails.has(head)) continue
+    const chain = [head]
+    let id = head
+    while (next.has(id)) { id = next.get(id)!; chain.push(id) }
+    chains.push(chain)
+  }
+  return chains
+}
+
+export const layoutScenarioGraph = (graph: WorldScenarioGraph, crossAnchors?: ReadonlySet<string>): Record<string, { x: number; y: number }> => {
   const ids = graph.nodes.map((node) => node.id)
   const known = new Set(ids)
   const outgoing = new Map<string, string[]>()
@@ -244,6 +276,9 @@ export const layoutScenarioGraph = (graph: WorldScenarioGraph): Record<string, {
       }
     }
   }
+  const chains = crossAnchors ? compactActionChains(graph, crossAnchors) : []
+  const membersByHead = new Map(chains.map(chain => [chain[0], chain]))
+  const folded = new Set(chains.flatMap(chain => chain.slice(1)))
   // Longest-path layers over the forward edges (Kahn).
   const indegree = new Map(ids.map((id) => [id, 0]))
   for (const [from, targets] of outgoing) {
@@ -257,7 +292,7 @@ export const layoutScenarioGraph = (graph: WorldScenarioGraph): Record<string, {
     order.push(id)
     for (const to of outgoing.get(id) ?? []) {
       if (backEdges.has(`${id}>${to}`)) continue
-      layer.set(to, Math.max(layer.get(to) ?? 0, (layer.get(id) ?? 0) + 1))
+      layer.set(to, Math.max(layer.get(to) ?? 0, (layer.get(id) ?? 0) + (folded.has(to) ? 0 : 1)))
       indegree.set(to, (indegree.get(to) ?? 1) - 1)
       if (indegree.get(to) === 0) queue.push(to)
     }
@@ -271,6 +306,7 @@ export const layoutScenarioGraph = (graph: WorldScenarioGraph): Record<string, {
   }
   const columns = new Map<number, string[]>()
   for (const id of order) {
+    if (folded.has(id)) continue
     const column = layer.get(id) ?? 0
     columns.set(column, [...(columns.get(column) ?? []), id])
   }
@@ -287,7 +323,7 @@ export const layoutScenarioGraph = (graph: WorldScenarioGraph): Record<string, {
     const sorted = members.map((id, index) => ({ id, index, score: score(id) }))
       .sort((left, right) => left.score - right.score || left.index - right.index)
     let cursor = 40
-    for (const { id } of sorted) {
+    for (const { id: head } of sorted) for (const id of membersByHead.get(head) ?? [head]) {
       const geometry = graphNodeGeometry(nodeById.get(id)!)
       positions[id] = { x: 40 + column * (graphNodeWidth + gapX), y: cursor }
       centre.set(id, cursor + geometry.height / 2)

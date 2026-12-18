@@ -109,3 +109,99 @@ it('does not redownload a complete but invalid gzip payload', async () => {
   expect(fetcher).toHaveBeenCalledOnce()
   expect(post).toHaveBeenCalledExactlyOnceWith({ requestId: 6, error: expect.any(String) })
 })
+
+const timedBody = (intervalMs: number, chunks: Array<Uint8Array | undefined>, keepOpen = false) => {
+  let timer: ReturnType<typeof setInterval>
+  let index = 0
+  const cancel = vi.fn(() => clearInterval(timer))
+  return {
+    response: new Response(new ReadableStream<Uint8Array>({
+      start(stream) {
+        timer = setInterval(() => {
+          const chunk = chunks[index++]
+          if (chunk) stream.enqueue(chunk)
+          if (index >= chunks.length && !keepOpen) {
+            clearInterval(timer)
+            stream.close()
+          }
+        }, intervalMs)
+      },
+      cancel,
+    })),
+    cancel,
+  }
+}
+
+it('finishes a continuously advancing transfer even if its body needs more than 30s', async () => {
+  vi.useFakeTimers()
+  const binary = encodeLDrawBinary({ part: [0, -0, Math.PI, 1, 0, 0, 0, 1, 0] }, {})
+  const bytes = new Uint8Array(binary)
+  const size = Math.ceil(bytes.length / 4)
+  const stream = timedBody(12_000, Array.from({ length: 4 }, (_, i) => bytes.slice(i * size, (i + 1) * size)))
+  const fetcher = vi.fn().mockResolvedValueOnce(stream.response)
+  const { send, post } = await startWorker(fetcher)
+  const pending = send(11)
+  await vi.advanceTimersByTimeAsync(30_001)
+  expect(fetcher).toHaveBeenCalledOnce()
+  expect(fetcher.mock.calls[0][1].signal.aborted).toBe(false)
+  expect(post).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(18_000)
+  await pending
+  expect(post).toHaveBeenCalledExactlyOnceWith({ requestId: 11, buffer: binary }, [binary])
+  expect(stream.cancel).not.toHaveBeenCalled()
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('cancels a stalled partial body, counting only nonempty chunks as progress', async () => {
+  vi.useFakeTimers()
+  const binary = encodeLDrawBinary({ part: [0, 0, 0, 1, 0, 0, 0, 1, 0] }, {})
+  const stream = timedBody(10_000, [new Uint8Array(binary).slice(0, 8), new Uint8Array(0)], true)
+  const fetcher = vi.fn().mockResolvedValueOnce(stream.response).mockResolvedValueOnce(new Response(binary))
+  const { send, post } = await startWorker(fetcher)
+  const pending = send(12)
+  await vi.advanceTimersByTimeAsync(39_999)
+  expect(stream.cancel).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(stream.cancel).toHaveBeenCalledOnce()
+  expect(fetcher).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(250)
+  await pending
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(fetcher.mock.calls[1][1]).toMatchObject({ cache: 'reload', signal: { aborted: false } })
+  expect(post).toHaveBeenCalledExactlyOnceWith({ requestId: 12, buffer: binary }, [binary])
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('cancels a progressing second attempt at the original total deadline', async () => {
+  vi.useFakeTimers()
+  const small = new Uint8Array([1])
+  const first = timedBody(10_000, Array.from({ length: 7 }, () => small), true)
+  const fetcher = vi.fn().mockResolvedValueOnce(first.response).mockImplementationOnce(async () => second.response)
+  const { send, post } = await startWorker(fetcher)
+  const pending = send(13)
+  await vi.advanceTimersByTimeAsync(100_000)
+  expect(first.cancel).toHaveBeenCalledOnce()
+  const second = timedBody(5_000, Array.from({ length: 10 }, () => small), true)
+  await vi.advanceTimersByTimeAsync(19_999)
+  expect(fetcher).toHaveBeenCalledTimes(2)
+  expect(second.cancel).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  await pending
+  expect(second.cancel).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledExactlyOnceWith({ requestId: 13, error: 'LDRAW_BINARY_DOWNLOAD_LIMIT' })
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('stops an oversized body instead of filling a queue slot with an ever-growing buffer', async () => {
+  const block = new Uint8Array(1024 * 1024)
+  const cancel = vi.fn()
+  const fetcher = vi.fn().mockResolvedValue(new Response(new ReadableStream<Uint8Array>({
+    pull(stream) { stream.enqueue(block) },
+    cancel,
+  })))
+  const { send, post } = await startWorker(fetcher)
+  await send(14)
+  expect(fetcher).toHaveBeenCalledOnce()
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledExactlyOnceWith({ requestId: 14, error: 'LDRAW_BINARY_SIZE_LIMIT' })
+})

@@ -26,6 +26,8 @@ export type CameraPeekUniforms = {
   uPeekInnerTan: { value: number }
   uPeekOuterTan: { value: number }
   uPeekEnabled: { value: number }
+  uPeekVisualMix: { value: number }
+  uPeekActorMix: { value: number }
   uPeekActorBasis: { value: Matrix3 }
   /** Eye-to-torso distance (zero when inactive), floor height, inner and outer tangents. */
   uPeekActor: { value: Vector4 }
@@ -53,6 +55,8 @@ export const cameraPeekUniforms: CameraPeekUniforms = {
   uPeekInnerTan: { value: CAMERA_PEEK_INNER_TAN },
   uPeekOuterTan: { value: CAMERA_PEEK_OUTER_TAN },
   uPeekEnabled: { value: 0 },
+  uPeekVisualMix: { value: 1 },
+  uPeekActorMix: { value: 1 },
   uPeekActorBasis: { value: new Matrix3() },
   uPeekActor: { value: new Vector4(0, 0, 0, 0) },
   uPeekActorStart: { value: 0 },
@@ -243,6 +247,7 @@ export const getBrickObbCameraPeekAlpha = (
   if (!actor.x) return lensAlpha
   let alpha = actorPeekAlpha(uniforms.uPeekActorBasis.value, actor, uniforms.uPeekActorStart.value,
     uniforms.uPeekCameraPos.value.y, lensAlpha)
+  alpha = lensAlpha + (alpha - lensAlpha) * uniforms.uPeekActorMix.value
   for (let i = 0; i < uniforms.uPeekExtraCount.value && alpha > 0; i++) {
     const extra = uniforms.uPeekOthers.value[i]
     alpha = Math.min(alpha, actorPeekAlpha(extra.basis, extra.aperture, extra.startDepth,
@@ -291,7 +296,8 @@ export const isBrickObbInsideCameraPeek = (
   uniforms: CameraPeekUniforms = cameraPeekUniforms,
 ) => {
   if (uniforms.uPeekEnabled.value <= 0.5) return false
-  return getBrickObbCameraPeekAlpha(worldMatrix, localBox, uniforms) < CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD
+  const alpha = getBrickObbCameraPeekAlpha(worldMatrix, localBox, uniforms)
+  return 1 - (1 - alpha) * uniforms.uPeekVisualMix.value < CAMERA_PEEK_RAYCAST_ALPHA_THRESHOLD
 }
 
 // Quick previews and unbatched glass have no LDraw picking BVH. Filter only
@@ -325,6 +331,7 @@ uniform float uPeekCutDepth;
 uniform float uPeekInnerTan;
 uniform float uPeekOuterTan;
 uniform float uPeekEnabled;
+uniform float uPeekActorMix;
 uniform mat3 uPeekActorBasis;
 uniform vec4 uPeekActor;
 uniform float uPeekActorStart;
@@ -377,6 +384,7 @@ float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
   if (uPeekActor.x <= 0.0) return lensAlpha;
   float top = center.y + abs(halfX.y) + abs(halfY.y) + abs(halfZ.y);
   float alpha = actorPeekAlpha(uPeekActorBasis, uPeekActor, uPeekActorStart, toCenter, halfX, halfY, halfZ, top, lensAlpha);
+  alpha = mix(lensAlpha, alpha, uPeekActorMix);
   for (int i = 0; i < ${maxStoryApertures}; i++) {
     if (i >= uPeekExtraCount || alpha <= 0.0) break;
     alpha = min(alpha, actorPeekAlpha(uPeekOthers[i].basis, uPeekOthers[i].aperture, uPeekOthers[i].startDepth,
@@ -388,6 +396,7 @@ float computePeekAlpha(vec3 center, vec3 halfX, vec3 halfY, vec3 halfZ) {
 
 const PEEK_FRAGMENT_PARS = /* glsl */ `
 uniform float uPeekEnabled;
+uniform float uPeekVisualMix;
 uniform vec3 uPeekFogColor;
 uniform float uReticleActive;
 uniform vec3 uReticleCenter;
@@ -395,6 +404,16 @@ uniform float uReticleRadius;
 uniform vec3 uReticleColor;
 varying vec3 vPeekWorldPos;
 varying float vPeekAlpha;
+// Stable per-pixel coverage keeps depth writes and existing draw batches intact.
+float peekCoverageRank() {
+  vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
+  vec2 lo = mod(p, 2.0);
+  vec2 hi = floor(p * 0.5);
+  float a = mod(lo.x + lo.y, 2.0) * 2.0 + lo.y;
+  float b = mod(hi.x + hi.y, 2.0) * 2.0 + hi.y;
+  return (4.0 * a + b + 0.5) / 16.0;
+}
+
 `
 
 /**
@@ -404,18 +423,25 @@ varying float vPeekAlpha;
  */
 const PEEK_BODY_FRAGMENT_DISSOLVE = /* glsl */ `
 if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
+  float solidCoverage = mix(1.0, smoothstep(0.52, 0.995, vPeekAlpha), uPeekVisualMix);
+  float rank = peekCoverageRank();
   #ifdef PEEK_LOCAL_BOX
-    // Borderless and streaming views have no mould line batches. Ink only the
-    // rim's silhouette in this pass, without enabling edges on the entire map.
-    if (uPeekDrawRim < 0.5 || vPeekAlpha <= 0.001) discard;
+    // Derivatives must be evaluated before entering the per-pixel coverage branch.
     vec3 gradient = fwidth(vPeekBoxCoord);
-    vec3 edgePixels = abs(1.0 - abs(vPeekBoxCoord)) / max(gradient, vec3(0.00001));
-    edgePixels += step(gradient, vec3(0.00001)) * 2.0;
-    if (min(min(edgePixels.x, edgePixels.y), edgePixels.z) > 1.1) discard;
-    gl_FragColor = vec4(0.045, 0.105, 0.18, 1.0);
-  #else
-    discard;
   #endif
+  if (rank > solidCoverage) {
+    #ifdef PEEK_LOCAL_BOX
+      // Sketch the existing local-box rim only, without adding a draw call.
+      if (uPeekDrawRim < 0.5 || vPeekAlpha <= 0.001
+          || rank > solidCoverage + (1.0 - solidCoverage) * smoothstep(0.0, 0.28, vPeekAlpha)) discard;
+      vec3 edgePixels = abs(1.0 - abs(vPeekBoxCoord)) / max(gradient, vec3(0.00001));
+      edgePixels += step(gradient, vec3(0.00001)) * 2.0;
+      if (min(min(edgePixels.x, edgePixels.y), edgePixels.z) > 1.1) discard;
+      gl_FragColor = vec4(0.045, 0.105, 0.18, 1.0);
+    #else
+      discard;
+    #endif
+  }
 }
 if (uReticleActive > 0.5) {
   float retDist = length(vPeekWorldPos - uReticleCenter);
@@ -436,8 +462,10 @@ if (uReticleActive > 0.5) {
  */
 const PEEK_LINE_FRAGMENT_DISSOLVE = /* glsl */ `
 if (uPeekEnabled > 0.5 && vPeekAlpha < 0.999) {
-  if (vPeekAlpha <= 0.001) discard;
-  gl_FragColor.rgb = mix(vec3(0.08, 0.14, 0.24), gl_FragColor.rgb, vPeekAlpha);
+  float rimCoverage = vPeekAlpha <= 0.001 ? 0.0 : smoothstep(0.0, 0.28, vPeekAlpha);
+  if (peekCoverageRank() > mix(1.0, rimCoverage, uPeekVisualMix)) discard;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(0.08, 0.14, 0.24),
+    (1.0 - vPeekAlpha) * uPeekVisualMix);
 }
 `
 
@@ -450,6 +478,8 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uPeekInnerTan = cameraPeekUniforms.uPeekInnerTan
   shader.uniforms.uPeekOuterTan = cameraPeekUniforms.uPeekOuterTan
   shader.uniforms.uPeekEnabled = cameraPeekUniforms.uPeekEnabled
+  shader.uniforms.uPeekVisualMix = cameraPeekUniforms.uPeekVisualMix
+  shader.uniforms.uPeekActorMix = cameraPeekUniforms.uPeekActorMix
   shader.uniforms.uPeekActorBasis = cameraPeekUniforms.uPeekActorBasis
   shader.uniforms.uPeekActor = cameraPeekUniforms.uPeekActor
   shader.uniforms.uPeekActorStart = cameraPeekUniforms.uPeekActorStart
@@ -466,9 +496,9 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
   shader.uniforms.uReticleColor = cameraPeekUniforms.uReticleColor
 }
 
-export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v9'
-export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v9'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v10'
+export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v10'
+export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v10'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v11'
 
 /** The same local box drives a detailed mould, a quick preview box and its wire. */
 export const createCameraPeekStandardCompile = (localBox?: Box3, wire = false) => {

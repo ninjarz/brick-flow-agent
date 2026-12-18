@@ -38,6 +38,7 @@ const idsOf = (world: WorldState) => {
     quarry: structures.find((structure) => structure.id.endsWith('quarry-entrance'))!.id,
     courtyard: structures.find((structure) => structure.id.endsWith('courtyard'))!.id,
     raidApproach: world.scenarios[0].areas![0].id,
+    guestbook: world.scenarios[2].areas![0].id,
   }
 }
 
@@ -90,6 +91,7 @@ const paths: Record<string, (ids: Ids) => WorldEvent[]> = {
     talk('investigate', 1, ids.roland, ids.eileen),
     talk('recruit', 20, ids.roland, ids.eileen),
     talk('ask-mara', 40, ids.roland, ids.mara),
+    { id: 'read-guestbook', timeSeconds: 58, type: 'area-enter', actorId: ids.roland, targetId: ids.guestbook },
     talk('ask-mara-again', 60, ids.roland, ids.mara),
     arrive('quarry', 70, ids.roland, ids.quarry),
     talk('confront', 71, ids.roland, ids.envoy),
@@ -169,8 +171,15 @@ describe('Gray Raven storylines as node graphs', () => {
     expect(maraStory(graph)).toBe(false)
     const ids = idsOf(graph)
     const asked = runWorldScenarioScript(graph, [talk('ask-mara', 30, ids.roland, ids.mara)]).world
-    expect(maraStory(asked)).toBe(true)
-    expect(asked.scenarios[2].outcomeId).toBe('completed')
+    expect(maraStory(asked)).toBe(false)
+    expect(asked.scenarios[2].outcomeId).toBeUndefined()
+    const read = (id: string, timeSeconds: number): WorldEvent => ({
+      id, timeSeconds, type: 'area-enter', actorId: ids.roland, targetId: ids.guestbook,
+    })
+    const finished = runWorldScenarioScript(asked, [read('first-read', 60), read('second-entry', 70)]).world
+    expect(maraStory(finished)).toBe(true)
+    expect(finished.narrative.stories.filter(story => story.title === '支线 · 玛拉的宿客名录')).toHaveLength(1)
+    expect(finished.scenarios[2].outcomeId).toBe('completed')
   })
 
   it('ends with the same outcomes and shows the right objectives along the way', () => {

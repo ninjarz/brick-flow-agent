@@ -1,6 +1,8 @@
 import { once } from 'node:events'
 import { stdin, stdout } from 'node:process'
-import { brickById } from '../src/data/basicBricks'
+import { brickById, colorHex, colorOpacity } from '../src/data/basicBricks'
+import { resolveValidPartColor } from '../src/lib/brickArchitecture/builder'
+import { resolveColorId, resolvePartColor } from '../src/lib/colorIds'
 import { parseImportedPlan } from '../src/lib/planFileIO'
 import { getBlockingBuildPlanIssues, getBrickBounds, validateBuildPlan } from '../src/lib/planUtils'
 import { prepareAnalysisGeometry } from '../src/lib/prepareAnalysisGeometry'
@@ -21,11 +23,33 @@ const isObject = (value: unknown): value is Fields =>
 const serverInfo = { name: 'brick-flow-architecture', version: '1.4.0' }
 const capabilities = { tools: {} }
 const instructions = 'Search the catalog for individual buildings. For stories, inspect rebuildTargets, compare local variants with preview_scene_renovation or use suggest_scene_sites for additions. Preview before export. Expanded is the default; classic retains legacy gameplay. No tool reads or changes your active scene.'
+const maxPaletteSlots = 16
+const paletteSlotSchema = {
+  type: 'object',
+  description: 'Example: {partId:"plate-2x8",requestedColor:"lego-72"}. Check exact part colors before authoring.',
+  properties: {
+    partId: { type: 'string', minLength: 1, maxLength: 128 },
+    requestedColor: { type: 'string', minLength: 1, maxLength: 64 },
+  },
+  required: ['partId', 'requestedColor'],
+  additionalProperties: false,
+}
 const tools = [
   {
     name: 'search_architecture',
-    description: 'Find supported buildings by Chinese or English name. Omit query to see all IDs, aliases, scales and palettes.',
-    inputSchema: { type: 'object', properties: { query: { type: 'string', maxLength: 128 } }, additionalProperties: false },
+    description: 'Find supported buildings and theme palettes. For a custom build, pass paletteCheck with a part ID and requested color to see whether the real part supports it and what the builder would place. Use paletteChecks alone to audit a recipe.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', maxLength: 128 },
+        paletteCheck: paletteSlotSchema,
+        paletteChecks: {
+          type: 'array', minItems: 1, maxItems: maxPaletteSlots, items: paletteSlotSchema,
+          description: 'Pass alone. Audit part/color pairs in order; alternatives are included for fallback slots.',
+        },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: 'validate_architecture',
@@ -73,6 +97,31 @@ const toolResult = (structuredContent: Fields, isError = false) => ({
   isError, structuredContent, content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
 })
 
+function inspectPartPalette(input: unknown) {
+  if (!isObject(input) || Object.keys(input).some(key => key !== 'partId' && key !== 'requestedColor')) {
+    throw new Error('paletteCheck needs only partId and requestedColor.')
+  }
+  const { partId, requestedColor } = input
+  if (typeof partId !== 'string' || !partId || partId.length > 128 ||
+      typeof requestedColor !== 'string' || !requestedColor.trim() || requestedColor.length > 64) {
+    throw new Error('paletteCheck needs a part ID (up to 128 characters) and color (up to 64 characters).')
+  }
+  const part = brickById.get(partId)
+  if (!part) throw new Error('Unknown partId. Use the exact ID from the Parts catalogue.')
+  const requestedColorId = resolveColorId(requestedColor)
+  if (!requestedColorId) throw new Error('Unknown requestedColor. Use a recognized name or lego-N color ID.')
+  const compatible = resolvePartColor(part.colors, requestedColorId)
+  const placedColorId = compatible ?? resolveValidPartColor(part.colors, requestedColorId)
+  return {
+    partId, requestedColor, requestedColorId, placedColorId,
+    match: !compatible ? 'fallback' : compatible === requestedColorId ? 'exact' : 'equivalent',
+    ...(compatible ? {} : {
+      warning: 'This part does not carry the requested color. Choose an exact ID from availableColors to avoid a fallback.',
+    }),
+    availableColors: part.colors.map(id => ({ id, hex: colorHex[id], opacity: colorOpacity[id] })),
+  }
+}
+
 async function checkGeometry(plan: NonNullable<ReturnType<typeof parseImportedPlan>>) {
   const definitions = [...new Set(plan.bricks.map(brick => brickById.get(brick.brickId)))].filter(d => d !== undefined)
   await prepareAnalysisGeometry(definitions, [])
@@ -109,11 +158,32 @@ const callTool = async (name: string, args: Fields) => {
       })
     }
     if (name === 'search_architecture') {
-      const { query } = args
-      if (Object.keys(args).some(key => key !== 'query') || (query !== undefined && typeof query !== 'string')) {
-        throw new Error('Only an optional string query is accepted.')
+      if (args.paletteChecks !== undefined) {
+        const slots = args.paletteChecks
+        if (Object.keys(args).length !== 1) throw new Error('Pass paletteChecks alone.')
+        if (!Array.isArray(slots) || !slots.length || slots.length > maxPaletteSlots)
+          throw new Error(`paletteChecks must contain 1 to ${maxPaletteSlots} part/color pairs.`)
+        const paletteChecks = slots.map((slot, index) => {
+          try {
+            const { availableColors, ...result } = inspectPartPalette(slot)
+            return result.match === 'fallback' ? { ...result, availableColors } : result
+          } catch (cause) {
+            throw new Error(`paletteChecks[${index}]: ${cause instanceof Error ? cause.message : 'Invalid part/color pair.'}`)
+          }
+        })
+        return toolResult({ paletteChecks })
       }
-      return toolResult({ matches: searchArchitecture(query), scales: semanticScales, palettes: semanticPalettes })
+      const { query, paletteCheck } = args
+      if (Object.keys(args).some(key => key !== 'query' && key !== 'paletteCheck') ||
+          (query !== undefined && typeof query !== 'string')) {
+        throw new Error('Use an optional string query and/or a paletteCheck object.')
+      }
+      return toolResult({
+        ...(paletteCheck === undefined || query !== undefined ? {
+          matches: searchArchitecture(query), scales: semanticScales, palettes: semanticPalettes,
+        } : {}),
+        ...(paletteCheck === undefined ? {} : { paletteCheck: inspectPartPalette(paletteCheck) }),
+      })
     }
     spec = parseSemanticSpec(args)
     plan = compileArchitecture(spec)

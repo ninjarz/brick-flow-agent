@@ -16,4 +16,4 @@ export {
   type ChineseGableRoofSpec,
   type VaultedCaveRoofSpec,
 } from './roofs'
-export { getAutoHiddenRoofBrickIds, type AutoRoofCutawayOptions } from './roofCutaway'
+export { createAutoRoofCutawayQuery, getAutoHiddenRoofBrickIds, type AutoRoofCutawayOptions } from './roofCutaway'

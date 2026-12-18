@@ -9,6 +9,12 @@ export const withoutRescueCopy = (node: WorldScenarioGraphNode): WorldScenarioGr
   if (node.kind === 'action' && node.id === 'od-m5-act-13' && node.action.type === 'add-story') {
     return { ...node, action: { ...node.action, title: '', body: '' } }
   }
+  if (node.kind === 'dialogue' && node.id === 'od-m6-elp-say') {
+    return { ...node, lines: node.lines.map(line => ({ ...line, text: '', durationSeconds: 0 })) }
+  }
+  if (node.kind === 'action' && node.id === 'od-m6-elp-act-3' && node.action.type === 'adjust-relationship') {
+    return { ...node, action: { ...node.action, reason: '' } }
+  }
   if (node.kind === 'dialogue' && node.id === 'od-c2-say') {
     return { ...node, lines: node.lines.map(line => ({ ...line, text: '' })) }
   }

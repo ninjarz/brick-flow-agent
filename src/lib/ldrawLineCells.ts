@@ -1,6 +1,6 @@
 import { Box3, Frustum, LOD, Matrix4, Sphere, Vector3, type Camera, type DataTexture, type WebGLCapabilities } from 'three'
 import { LineMaterial, LineSegments2 } from 'three-stdlib'
-import { packIndexedInk } from './ldrawInkTable'
+import { LDrawInkLinearCache, packIndexedInk } from './ldrawInkTable'
 import { attachCameraPeekToLineMaterial, attachIndexedPeekToLineMaterial } from './cameraPeekShader'
 import { mergeLDrawLineBatches, type LDrawLineGroup } from './ldrawLineBatches'
 import { limitLDrawLineDrawRange } from './ldrawLineDrawRange'
@@ -62,6 +62,7 @@ function inkBytes({ geometry, texture }: IndexedInk) {
  * nearby outline, picking, bodies or shadows. Time is a soft budget: the
  * last cell may overrun it. Re-request a frame for demand-driven canvases. */
 export class LDrawInkBudget {
+  readonly linear = new LDrawInkLinearCache()
   private spent = 0
   private requested = false
 
@@ -199,7 +200,7 @@ export class LDrawResidentInk extends LOD {
     if (this.table) {
       // Recreate the child to reset draw-range hysteresis exactly as on a
       // cold admission. The GPU buffers and the peek texture can be reused.
-      const packed = this.budget?.take(this) ?? packIndexedInk(group, true)
+      const packed = this.budget?.take(this) ?? packIndexedInk(group, true, this.budget?.linear)
       geometry = packed.geometry
       structuralSegments = packed.structuralSegments
       this.table.value = packed.texture

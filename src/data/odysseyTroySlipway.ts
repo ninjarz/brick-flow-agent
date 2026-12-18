@@ -3,9 +3,9 @@ import { ARCH_PLATE_H as P, ArchitectureBuilder, slopeFacingRotation } from '../
 export const TROY_SLIPWAY = {
   id: 'struct-troy-shore',
   nameZh: '特洛伊海岸', nameEn: 'Shore of Troy',
-  descriptionZh: '红色旧旗标出残城门，门内是断柱庭院，门外的石缘小路通往整军海滩。西侧红瓦货栈内，绕过点货台可沿蓝白篷廊返回，沿码头灯可登上白帆黑船。',
-  descriptionEn: 'A faded red banner marks the ruined gate and its broken-column court. Follow the stone-edged lane to the beach, or circle the tally bench and return beneath the striped arcade to reach the quay lights and black galley.',
-  bounds: { minX: -76, maxX: -36, minZ: -45, maxZ: -13 },
+  descriptionZh: '红色旧旗标出残城门，门内是断柱庭院，门外的石缘小路通往整军海滩。西侧红瓦货栈后是值夜人的寝屋和海图桌，绕过点货台可沿蓝白篷廊返回，沿码头灯可登上白帆黑船。',
+  descriptionEn: 'A faded red banner marks the ruined gate and its broken-column court. A watchkeeper’s bunk and chart recess lie behind the red-tiled stores. From the tally bench, return beneath the striped arcade to the quay lights and black galley.',
+  bounds: { minX: -76, maxX: -36, minZ: -47, maxZ: -13 },
 } as const
 
 /** An optional walk before the first conversation. Keep the original crew
@@ -284,18 +284,25 @@ function bondedHall(b: ArchitectureBuilder) {
     b.place('plate-8x16', 'tan', x, 0, -41, 1)
     b.place('plate-6x8', 'cyan', x, 0, -25)
     for (const y of [P, 1.6]) {
-      b.place('hogwarts-ldraw-3008', 'lego-19', x, y, -41)
       b.place('hogwarts-ldraw-3008', 'lego-72', x, y, -26)
     }
     b.place('plate-1x2', 'gray', x + 2, 2.8, -26, 1)
     b.place('brick-1x1', 'brown', x + 2, P, -25)
     b.place('brick-1x1', 'brown', x + 2, 1.6, -25)
   }
+  // The old wall becomes the lodging's frontage, with an open four-stud door.
+  for (const y of [P, 1.6]) {
+    const stone = y === P ? 'gray' : 'lego-19'
+    b.place('brick-1x4', stone, -76, y, -41)
+    b.place('brick-1x1', stone, -72, y, -41)
+    b.place('brick-1x6', stone, -67, y, -41)
+    b.place('brick-1x1', stone, -61, y, -41)
+  }
   b.place('plate-1x2', 'tan', -61, P, -35)
   b.place('plate-1x2', 'tan', -61, P, -29)
   b.place('plate-1x4', 'tan', -70, P, -38)
   // Three frames, with a high central ridge and a lower striped loading apron.
-  for (const x of [-76, -69, -62]) {
+  for (const x of [-76, -71, -62]) {
     for (const z of [-37, -31, -27]) {
       b.place('hogwarts-ldraw-2453b', 'tan', x, P, z)
       b.place('plate-1x2', 'lego-70', x, 6.4, z)
@@ -336,6 +343,49 @@ function bondedHall(b: ArchitectureBuilder) {
   }
 }
 
+// Occupied harbor frontage behind the taller red cargo gable.
+function watchkeepersLodging(b: ArchitectureBuilder) {
+  const roof = { tag: 'roof' } as const
+  b.place('plate-6x12', 'tan', -75, 0, -47)
+  for (const y of [P, 1.6, 2.8, 4, 5.2, 6.4]) {
+    const stone = y <= 1.6
+    const beam = y === 6.4
+    const fill = beam ? 'brown' : stone ? 'lego-72' : 'tan'
+    for (const x of [-75, -64]) {
+      b.place('brick-1x4', fill, x, y, -46, 1)
+      b.place('brick-1x1', beam || !stone ? 'brown' : 'gray', x, y, -42)
+    }
+    b.place('brick-1x4', fill, -75, y, -47)
+    b.place('brick-1x1', beam || !stone ? 'brown' : 'gray', -71, y, -47)
+    b.place('brick-1x3', fill, -70, y, -47)
+    b.place('brick-1x1', beam || !stone ? 'brown' : 'gray', -67, y, -47)
+    b.place('brick-1x3', fill, -66, y, -47)
+    if (y > 1.6) {
+      b.place(y === 6.4 ? 'brick-1x3' : 'brick-1x4', fill, -75, y, -41)
+      b.place(y === 6.4 ? 'brick-1x3' : 'brick-1x4', fill, y === 6.4 ? -66 : -67, y, -41)
+    }
+  }
+  // Six studs clear below the lintel, spanning the two sets of masonry.
+  b.place('brick-2x4', 'brown', -72, 6.4, -42)
+  b.place('brick-2x2', 'brown', -68, 6.4, -42)
+  b.place('plate-1x8', 'brown', -73, 7.6, -41, 0, roof)
+  b.place('plate-6x12', 'brown', -75, 7.6, -47, 0, roof)
+  for (const x of [-75, -71, -67]) {
+    b.place('slope-2x4', 'gray', x, 8, -47, slopeFacingRotation['-z'], roof)
+    b.place('brick-2x4', 'gray', x, 8, -45, 0, roof)
+    b.place('slope-2x4', 'gray', x, 8, -43, slopeFacingRotation['+z'], roof)
+    b.place('plate-1x4', 'brown', x, 9.2, -45, 0, roof)
+  }
+  // A working bunk and folded linen in the west; chart desk and lamp in the east.
+  b.place('brick-2x3', 'lego-70', -74, P, -46)
+  b.place('plate-2x2', 'blue', -73, 1.6, -46)
+  b.place('tile-1x2', 'white', -74, 1.6, -46, 1)
+  b.place('brick-2x2', 'brown', -66, P, -46)
+  b.place('plate-2x2', 'tan', -66, 1.6, -46)
+  b.place('tile-1x2', 'white', -66, 2, -46)
+  b.place('round-1x1-plate', 'pearl-gold', -65, 2, -45)
+}
+
 export const TROY_GALLEY = 'od-troy-galley'
 
 export function buildTroySlipway() {
@@ -345,6 +395,7 @@ export function buildTroySlipway() {
   gateCourt(b)
   quayStores(b)
   bondedHall(b)
+  watchkeepersLodging(b)
   // Keep the hull, rigging and oars separate from the fixed quay and water.
   const ship = new ArchitectureBuilder(TROY_GALLEY)
   galley(ship)

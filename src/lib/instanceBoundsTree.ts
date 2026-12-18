@@ -15,8 +15,16 @@ export const createInstanceBoundsQuery = (bounds: Box3[]) => {
     const middle = Math.floor(indices.length / 2)
     return { bounds: envelope, left: build(indices.slice(0, middle)), right: build(indices.slice(middle)) }
   }
-  const root = build(bounds.map((_, index) => index))
-  return (ray: Ray, matrixWorld: Matrix4): number[] => {
+  return queryFromTree(bounds, build(bounds.map((_, index) => index)))
+}
+
+type InstanceBoundsQuery = {
+  (ray: Ray, matrixWorld: Matrix4): number[]
+  subset: (bounds: Box3[], sourceToDestination: Int32Array) => InstanceBoundsQuery
+}
+
+const queryFromTree = (bounds: Box3[], root: BoundsNode | undefined): InstanceBoundsQuery => {
+  const query = (ray: Ray, matrixWorld: Matrix4): number[] => {
     const candidates: number[] = []
     const worldBounds = new Box3()
     const visit = (node: BoundsNode) => {
@@ -30,7 +38,30 @@ export const createInstanceBoundsQuery = (bounds: Box3[]) => {
         visit(node.right!)
       }
     }
-    visit(root)
+    if (root) visit(root)
     return candidates.sort((a, b) => a - b)
   }
+  return Object.assign(query, {
+    // Preserve the settled partition, but re-fit every surviving branch and
+    // remap compacted rows. No subtree or source query is held by the result.
+    subset: (nextBounds: Box3[], sourceToDestination: Int32Array) => {
+      const filter = (node: BoundsNode): BoundsNode | undefined => {
+        if (node.indices) {
+          const indices: number[] = []
+          const envelope = new Box3()
+          for (const source of node.indices) {
+            const destination = sourceToDestination[source]
+            if (destination < 0) continue
+            indices.push(destination)
+            envelope.union(nextBounds[destination])
+          }
+          return indices.length ? { indices, bounds: envelope } : undefined
+        }
+        const left = filter(node.left!)
+        const right = filter(node.right!)
+        return left && right ? { bounds: left.bounds.clone().union(right.bounds), left, right } : left ?? right
+      }
+      return queryFromTree(nextBounds, root && filter(root))
+    },
+  })
 }

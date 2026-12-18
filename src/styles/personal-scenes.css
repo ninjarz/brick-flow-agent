@@ -1,0 +1,33 @@
+.project-work-grid > .project-work-card {
+  grid-column: 1 / -1;
+}
+.project-work-grid > .asset-create {
+  grid-column: auto;
+  min-width: 0;
+  align-self: stretch;
+}
+.project-work-grid { container: work-card-layout / inline-size; }
+
+@container work-card-layout (min-width: 580px) {
+  .project-work-grid > .project-work-card {
+    grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+    column-gap: 20px;
+  }
+  .project-work-grid > .project-work-card > :is(label,p) {
+    grid-column: 1;
+  }
+  .project-work-card > .project-work-actions {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: center;
+    min-width: 0;
+  }
+}
+
+.project-work-card > .project-work-actions > :is(button,.file-button) {
+  min-width: 0;
+  white-space: normal;
+}
+.project-work-card > .project-work-actions svg { flex-shrink: 0; }
+.personal-scene-switch,.personal-scene-actions {display:flex;flex-wrap:wrap;gap:8px}
+.personal-scene-switch button[aria-pressed="true"] {font-weight:700;box-shadow:inset 0 -2px currentColor}

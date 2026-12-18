@@ -1,4 +1,5 @@
-import { ARCH_BRICK_H as H, ARCH_PLATE_H, type ArchitectureBuilder } from '../lib/brickArchitecture'
+import { ARCH_BRICK_H as H, ARCH_PLATE_H, ArchitectureBuilder } from '../lib/brickArchitecture'
+import type { BrickColor, BuildPlan } from '../types/bricks'
 
 // A low saddle lines up with the timber gate (x=10..14). The two summits
 // lie on a diagonal, with a narrow gully winding down to the north door.
@@ -119,4 +120,98 @@ export function buildCuiyunMouth(b: ArchitectureBuilder) {
       b.place('brick-2x8', level === 6 ? 'tan' : 'lego-72', 8, y, 19)
     }
   }
+}
+
+/** An enclosed rock garden beyond the throne dais, not a second entrance.
+ * Reach it through the original front gate, then use either rear gallery. */
+export function mountCuiyunRainCourt(plan: BuildPlan, zh: boolean) {
+  const b = new ArchitectureBuilder('xy-cuiyun-rain-court')
+  const P = ARCH_PLATE_H
+  const stone = 'lego-28'
+  const basalt = 'lego-72'
+  const stair = (x: number) => {
+    // Threshold is flush with the existing dais; four shallow drops reach
+    // the new floor. Nothing occupies the original y=2.0 dais or front gate.
+    for (const z of [47, 48, 49, 50, 51]) {
+      const height = z < 49 ? 2 : (52 - z) * P + P
+      const base = z < 49 ? 0 : P
+      let y = base
+      while (height - y > 1.55) { b.place('brick-1x4', basalt, x, y, z); y += H }
+      while (y < height - .001) {
+        b.place('plate-1x4', height - y < .45 ? stone : basalt, x, y, z)
+        y += P
+      }
+    }
+  }
+  // The grey terrace continues under the stairs. Broad, unroofed paths
+  // run either side of a sunken-looking stone catchment.
+  b.plateFloor(2, 26, 49, 65, 0, (x, z) => x < 8 || x >= 20 || z >= 61 ? stone : 'gray')
+  stair(6)
+  stair(18)
+
+  // Continuous 8.4-stud shell blocks any approach from behind the mountain.
+  // Broad ribs and unequal heights, not alternating contrasting stripes.
+  for (let n = 0; n <= 6; n++) {
+    // The long and short wall moulds do not share the same warm/basalt
+    // slots. Pick their explicit equivalents instead of falling back to red.
+    const shellColor = (length: number, warmFace: boolean): BrickColor => {
+      if (warmFace) return length === 8 ? 'tan' : stone
+      if (n < 2) return length === 8 ? basalt : 'black'
+      return 'gray'
+    }
+    for (const x of [0, 26]) {
+      const runs = n % 2 ? [4, 8, 4] : [8, 8]
+      let z = 49
+      for (const length of runs) {
+        const mould = length === 8 ? 'brick-2x8' : 'brick-2x4'
+        b.place(mould, shellColor(length, n >= 4 && z >= 57 && x === 0), x, n * H, z, 1)
+        z += length
+      }
+    }
+    const runs = n % 2 ? [4, 8, 8, 8] : [8, 8, 8, 4]
+    let x = 0
+    for (const length of runs) {
+      const mould = length === 8 ? 'brick-2x8' : 'brick-2x4'
+      b.place(mould, shellColor(length, n >= 4 && x <= 8), x, n * H, 65)
+      x += length
+    }
+  }
+  // Outside shoulders lean away from the yard so the interior remains
+  // open to the sky. Sparse rock facets cast a softer edge at the ridge.
+  for (const [x, z, n] of [[2, 67, 4], [6, 67, 6], [10, 67, 5], [18, 67, 3], [22, 67, 5], [24, 67, 4]]) {
+    for (let layer = 0; layer < n; layer++) b.place('brick-2x2', layer < 2 ? 'gray' : stone, x, layer * H, z)
+    b.place(n > 4 ? 'slope-2x2x3' : 'slope-2x2', x === 6 || x === 22 ? 'green' : 'gray', x, n * H, z, 2)
+  }
+  for (const [x, n] of [[2, 1], [4, 2], [6, 3], [8, 1], [18, 1], [20, 2], [22, 1]]) {
+    for (let level = 0; level < n; level++) b.place('brick-2x2', level > 1 ? 'gray' : stone, x, 8.4 + level * H, 65)
+    b.place('slope-2x2', x < 12 ? 'gray' : 'green', x, 8.4 + n * H, 65, 2)
+  }
+
+  // Dark carved trough and a low reveal edge. Don't read as a vivid
+  // reflecting pool: a little blue in two channels is enough to cue water.
+  b.plateFloor(9, 19, 55, 60, P, 'black')
+  for (const x of [9, 13, 17]) {
+    b.place('plate-1x4', stone, x, P, 54)
+    b.place('plate-1x4', stone, x, P, 60)
+  }
+  b.place('plate-2x4', 'blue', 11, 2 * P, 56)
+  b.place('plate-1x4', 'blue', 14, 2 * P, 58)
+  for (const x of [4, 21]) {
+    b.place('brick-1x4', basalt, x, P, 64)
+    b.place('plate-1x4', 'brown', x, P + H, 64)
+  }
+  for (const x of [3, 24]) {
+    b.place('brick-1x1', stone, x, P, 55)
+    b.place('brick-round-1x1', 'yellow', x, P + H, 55)
+    b.place('cone-1x1-stop', 'black', x, P + 2 * H, 55)
+  }
+
+  const id = 'struct-xy-cuiyun-rain-court'
+  const name = zh ? '翠云山 · 承露庭' : 'Cuiyun Mountain · Rain Court'
+  const description = zh ? '从洞中高台两侧穿过石穴，沿两条石道绕过接雨的岩槽。崖壁抱住一方天光，后山不另开门。'
+    : 'Two stone openings beside the cave dais lead to a sky-lit rock garden. Walk either side of the rain basin; the mountain has no rear entrance.'
+  const brickIds = b.bricks.map(brick => brick.id)
+  plan.bricks.push(...b.bricks)
+  plan.structures!.push({ id, name, description, brickIds })
+  plan.steps.push({ id: 'step-' + id, title: name, description, brickIds })
 }

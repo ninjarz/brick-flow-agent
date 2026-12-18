@@ -209,6 +209,7 @@ describe('King Arthur deterministic LEGO map builder (9 complexes + 3 gates + 2 
       { name: 'lake', points: [[-4, 14], [-28, 14], [-28, 18], [-36, 18]] },
       { name: 'Camlann north lane', points: [[0, 18], [0, 31], [-10, 31]] },
       { name: 'Fisher King', points: [[10, 10], [10, 30], [21, 30], [21, 22], [22, 22]] },
+      { name: 'Fisher north postern', points: [[17, 7], [17, 16], [17, 20]] },
     ]
     const sealed = [
       { name: 'struct-morgan-thorns', points: [[0, -6], [24, -6], [24, -26], [38, -26]] },
@@ -548,8 +549,30 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
   it('directs each relocation without magic trails on marches or hidden staging', () => {
     for (const locale of ['zh-CN', 'en-US'] as const) {
       const asset = createArthurScenario(locale)
-      const moves = [asset.scenario!, ...(asset.additionalScenarios ?? [])]
-        .flatMap(scenarioAuthoredActions).filter(action => action.type === 'teleport')
+      const relocations = [asset.scenario!, ...(asset.additionalScenarios ?? [])]
+        .flatMap(scenario => scenario.graph.nodes.flatMap(node =>
+          node.kind === 'action' && node.action.type === 'teleport' ? [{ id: node.id, ...node.action }] : []))
+      expect(relocations).toHaveLength(18)
+      const retreat = relocations.filter(action => action.id.startsWith('ar-m11-tragedy-retreat-'))
+      expect(retreat).toMatchObject([
+        {
+          id: 'ar-m11-tragedy-retreat-1',
+          entityId: E.arthur,
+          target: { kind: 'waypoint', id: 'point:-28,0,18' },
+          suppressAreaEvents: true,
+          focusCamera: true,
+          animation: { path: 'instant', durationSeconds: 2, departureEffects: ['mist', 'fade'], arrivalEffects: ['mist', 'fade', 'spark'] },
+        },
+        {
+          id: 'ar-m11-tragedy-retreat-2',
+          entityId: E.ladyLake,
+          target: { kind: 'waypoint', id: 'point:-28,0,20' },
+          suppressAreaEvents: true,
+        },
+      ])
+      expect(retreat[1]?.animation).toBeUndefined()
+      expect(retreat[1]?.focusCamera).toBeUndefined()
+      const moves = relocations.filter(action => !retreat.includes(action))
       expect(moves).toHaveLength(16)
       expect(moves.filter(action => !action.animation).map(action => action.entityId).sort())
         .toEqual([E.galahad, E.greenKnight, E.greenKnight, E.ladyLake].sort())
@@ -634,6 +657,10 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
       const run = playToM10(initial, plan, { rebelMordred: true })
       let w = advanceStory(run.world, plan, run.tick(), ev('c6-m10', run.tick(), 'area-enter', E.arthur, 'ar-area-grail-altar'))
       w = advanceStory(w, plan, w.elapsedSeconds + 2, ev('c6-down', w.elapsedSeconds + 2, 'downed', E.mordred, E.arthur))
+      expect(w.teleportCue?.entityId).toBe(E.ladyLake)
+      w = advanceStory(w, plan, w.elapsedSeconds + 2)
+      expect(w.scenarios.find((s) => s.id === 'ar-main-grail')?.outcomeId).toBeUndefined()
+      w = advanceStory(w, plan, w.elapsedSeconds + 3.6)
       expect(w.scenarios.find((s) => s.id === 'ar-main-grail')?.outcomeId).toBe('ar-ending-camlann-avalon')
       expect(w.teleportCue).toMatchObject({ entityId: E.arthur, animation: { path: 'arc', travelEffects: ['mist'] } })
       // Validate the rendered crossing, not just the logical destination.
@@ -656,6 +683,9 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
       const run = playToM10(initial, plan, { rebelMordred: true })
       let w = advanceStory(run.world, plan, run.tick(), ev('c7-m10', run.tick(), 'area-enter', E.arthur, 'ar-area-grail-altar'))
       w = advanceStory(w, plan, w.elapsedSeconds + 2, ev('c7-def', w.elapsedSeconds + 2, 'defeated', E.arthur, E.mordred))
+      expect(w.teleportCue).toMatchObject({ entityId: E.arthur, animation: { path: 'instant', departureEffects: ['mist', 'fade'] } })
+      expect(w.scenarios.find((s) => s.id === 'ar-main-grail')?.outcomeId).toBeUndefined()
+      w = advanceStory(w, plan, w.elapsedSeconds + 2.1)
       expect(w.scenarios.find((s) => s.id === 'ar-main-grail')?.outcomeId).toBe('ar-ending-camlann')
       expect(w.entities.find((e) => e.id === E.arthur)?.health).toBe(1)
       expect(w.scenarios.find((s) => s.id === 'ar-side-avalon')?.haltedAtSeconds).toBeDefined()
@@ -673,10 +703,34 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
     w = advanceStory(w, plan, tick(), ev('a-m2', tick(), 'area-enter', E.arthur, 'ar-area-sword-stone'))
     w = advanceStory(w, plan, tick(), ev('a-s51', tick(), 'area-enter', E.arthur, 'ar-area-lake-shore'))
 
+    // Each rescue must finish the Lady's entrance before her first words and
+    // Arthur's return effect before rearming the trigger or exhausting it.
+    const moveBackIntoDanger = () => {
+      w = { ...w, entities: w.entities.map(e => e.id === E.arthur
+        ? { ...e, health: 1, transform: { ...e.transform, x: -6, z: 16 } } : e) }
+    }
+    const finishRescue = (charge: number) => {
+      const guard = () => w.scenarios.find(s => s.id === 'ar-side-avalon')!.graphState!
+      const entrance = w.teleportCue!
+      expect(entrance.entityId).toBe(E.ladyLake)
+      expect(guard().nodeRunCounts['ar-s6-1-say'] ?? 0).toBe(charge - 1)
+      w = advanceStory(w, plan, entrance.atSeconds + 1.9)
+      expect(guard().nodeRunCounts['ar-s6-1-say'] ?? 0).toBe(charge - 1)
+      w = advanceStory(w, plan, entrance.atSeconds + 2.1)
+      expect(guard().nodeRunCounts['ar-s6-1-say']).toBe(charge)
+      w = advanceStory(w, plan, tick(2.1))
+      const passage = w.teleportCue!
+      expect(passage.entityId).toBe(E.arthur)
+      w = advanceStory(w, plan, passage.atSeconds + 1.9)
+      expect(guard().nodeRunCounts['ar-s6-1-check'] ?? 0).toBe(charge - 1)
+      w = advanceStory(w, plan, passage.atSeconds + 2.1)
+      expect(guard().nodeRunCounts['ar-s6-1-check']).toBe(charge)
+    }
+
     // Rescue #1
-    w = { ...w, entities: w.entities.map((e) => e.id === E.arthur ? { ...e, health: 1 } : e) }
+    moveBackIntoDanger()
     w = advanceStory(w, plan, tick(10), ev('a-down-1', tick(10), 'downed', E.wraith1, E.arthur))
-    w = advanceStory(w, plan, tick(3))
+    finishRescue(1)
     expect(w.scenarios.find((s) => s.id === 'ar-side-avalon')?.graphState?.nodeRunCounts['ar-s6-1']).toBe(1)
     expect(w.teleportCue).toMatchObject({ entityId: E.arthur, animation: { path: 'instant', arrivalEffects: ['mist', 'fade', 'spark'] } })
     expect(w.entities.find((e) => e.id === E.ladyLake)?.transform).toMatchObject({ x: -36, z: 18 })
@@ -687,13 +741,15 @@ describe('King Arthur Stage 3: cast, validation, registration, 7 main endings & 
     expect(w.scenarios.find((s) => s.id === 'ar-side-avalon')?.graphState?.nodeRunCounts['ar-s6-1']).toBe(1)
 
     // Rescue #2 (after 60s cooldown)
+    moveBackIntoDanger()
     w = advanceStory(w, plan, tick(70), ev('a-down-2', tick(70), 'downed', E.wraith1, E.arthur))
-    w = advanceStory(w, plan, tick(3))
+    finishRescue(2)
     expect(w.scenarios.find((s) => s.id === 'ar-side-avalon')?.graphState?.nodeRunCounts['ar-s6-1']).toBe(2)
 
     // Rescue #3 -> locks ar-avalon-spent and ends storyline
+    moveBackIntoDanger()
     w = advanceStory(w, plan, tick(70), ev('a-down-3', tick(70), 'downed', E.wraith1, E.arthur))
-    w = advanceStory(w, plan, tick(3))
+    finishRescue(3)
     expect(w.scenarios.find((s) => s.id === 'ar-side-avalon')?.graphState?.nodeRunCounts['ar-s6-1']).toBe(3)
     expect(w.scenarios.find((s) => s.id === 'ar-side-avalon')?.outcomeId).toBe('ar-avalon-spent')
 

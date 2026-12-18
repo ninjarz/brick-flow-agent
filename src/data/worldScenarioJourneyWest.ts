@@ -1,9 +1,10 @@
+import { journeyWestBanishmentNarration } from './journeyWestBanishmentStory'
 /**
  * Deterministic LEGO map builder for "Journey to the West: Three Strikes & Three Borrows"
  * (docs/scenarios/journey_to_the_west_flaming_mountain_design_zh.md, Chapters 2 & 3).
  *
  * Classic keeps the 13 original story landmarks. Expanded opens the temple's
- * east wall onto a second playable route, without moving any plot anchors.
+ * east wall onto a second playable route, with its own orchard landing.
  */
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
 import {
@@ -33,6 +34,7 @@ import {
   show,
   story,
   talkTo,
+  type LineInput,
 } from '../lib/worldScenarioGraphBuilder'
 import type { BrickColor, BrickStructure, BuildPlan, BuildStep, PlacedBrick } from '../types/bricks'
 import type {
@@ -46,7 +48,8 @@ import type {
   WorldTeleportAnimation,
 } from '../types/world'
 import type { WorldScenarioAsset } from '../types/worldScenario'
-import { buildCuiyunMouth, buildCuiyunRidge } from './journeyWestBananaCave'
+import { dressMoonwell, MOONWELL_FIRST_REFLECTIONS } from './journeyWestMoonwell'
+import { buildCuiyunMouth, buildCuiyunRidge, mountCuiyunRainCourt } from './journeyWestBananaCave'
 import { buildBaihuPass } from './journeyWestBaihuRidge'
 import { buildEarthShrineRoof } from './journeyWestEarthShrine'
 import { buildFirePassVerge, buildVolcanicRidge } from './journeyWestFirePass'
@@ -285,8 +288,8 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
     if (spec.id === 'struct-xumi-mountain') {
       return {
         ...spec,
-        descriptionZh: '风从双峰间吹过，崖松向西斜倚。悟空落在山脚，循石阶折向朱柱下的禅院。',
-        descriptionEn: 'A cliff pine leans west beneath twin snowy peaks. From the lower landing, stone steps turn toward the red pillars of Lingji’s sanctuary.',
+        descriptionZh: '风从双峰间吹过，崖松向西斜倚。灵吉在山脚石坪迎客；东侧石阶通朱柱禅院，过木栈便可登天风亭。',
+        descriptionEn: 'A cliff pine leans west beneath twin snowy peaks. Lingji greets visitors on the lower stone terrace. Take the eastern steps past the red pillars and across the footbridge to reach Skywind Pavilion.',
       }
     }
     if (spec.id === 'struct-flaming-mountain-north') {
@@ -345,15 +348,18 @@ export const JOURNEY_WEST_STRUCTURE_SPECS: readonly JourneyWestStructureSpec[] =
   },
   {
     id: 'struct-xy-moonwell', nameZh: '照月井', nameEn: 'Moonwell Gallery',
-    descriptionZh: '青灯夹着两道石拱，井水映出星宿的真名。东侧暗道绕开正门守卫，沿溪回到桃林。',
-    descriptionEn: 'Twin arches lead to a pool that reflects a star’s true name. The eastern path skirts the guards and follows the brook to the orchard.',
+    descriptionZh: '青灯夹着两道石拱。低石圈围着井水，冷月和星点倒映在水中。东侧暗道绕开正门守卫，沿溪回到桃林。',
+    descriptionEn: 'Blue lanterns mark the two arches. Stars reflect in the shallow, stone-lined pool. The eastern path skirts the guards and follows the brook to the orchard.',
     bounds: { minX: 30, maxX: 52, minZ: 36, maxZ: 50 },
   },
 ]
 
+const classicPeachTree = { x: 44, y: 0, z: -14 } as const
+
 export const JOURNEY_WEST_WAYPOINTS = {
   templeSpawn: { x: 42, y: 0, z: -26 },
-  peachGrove: { x: 44, y: 0, z: -14 },
+  // The orchard east of the brook has real fruit trees and a plate to land on.
+  peachGrove: { x: 98, y: PLATE_H, z: 1 },
   baihuOldMan: { x: 46, y: 0, z: 2 },
   blackPine: { x: 22, y: 0, z: 0 },
   bowlCaveFight: { x: 40, y: 0, z: 24 },
@@ -369,10 +375,12 @@ export const JOURNEY_WEST_WAYPOINTS = {
 
 export const buildJourneyWestAreas = (locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded'): WorldScenarioArea[] => {
   const zh = locale === 'zh-CN'
+  const peaches = edition === 'expanded' ? JOURNEY_WEST_WAYPOINTS.peachGrove : classicPeachTree
   const areas: WorldScenarioArea[] = [
     { id: 'xy-area-temple', name: zh ? '古寺' : 'Ancient Temple', shape: { kind: 'structure', structureId: 'struct-ancient-temple' } },
     { id: 'xy-area-baihu-ridge', name: zh ? '白虎岭' : 'White Bone Ridge', shape: { kind: 'structure', structureId: 'struct-baihu-ridge' } },
-    { id: 'xy-area-peach-grove', name: zh ? '南山桃林' : 'South Peach Grove', shape: { kind: 'circle', x: 44, z: -14, radius: 3 } },
+    { id: 'xy-area-peach-grove', name: edition === 'expanded' ? (zh ? '溪东崖畔桃林' : 'East Bank Peach Grove') : (zh ? '南山桃林' : 'South Peach Grove'),
+      shape: { kind: 'circle', x: peaches.x, z: peaches.z, radius: 3 } },
     { id: 'xy-area-black-pine', name: zh ? '黑松林' : 'Black Pine Forest', shape: { kind: 'box', minX: 19, maxX: 26, minZ: -6, maxZ: 6 } },
     { id: 'xy-area-bowl-cave', name: zh ? '波月洞' : 'Moon-Wave Cave', shape: { kind: 'structure', structureId: 'struct-bowl-cave', padding: 2 } },
     { id: 'xy-area-bowl-cell', name: zh ? '波月洞囚室' : 'Moon-Wave Cave Cell', shape: { kind: 'box', minX: 40, maxX: 46, minZ: 26, maxZ: 32 } },
@@ -1047,14 +1055,14 @@ const buildMoonwell = () => {
       ...std2('white')(x, layer, length), color: i >= 2 && i <= 3 && x === 40 ? 'trans-cyan' : 'white',
     }))
   }
-  for (const [x, z] of [[38, 44], [40, 45], [39, 46]]) s.place('plate-1x4', 'cyan', x, PLATE_H, z)
+  for (const { x, z, color } of MOONWELL_FIRST_REFLECTIONS) s.place('round-1x1-plate', color, x, PLATE_H, z)
   for (const x of [33, 44]) {
     s.place('brick-2x2', 'gray', x, PLATE_H, 37)
     s.pillar('brick-2x2', 'brown', x, 37, 1.6, 2)
     s.place('brick-2x2', 'trans-cyan', x, 4, 37)
     s.place('slope-2x2', 'gray', x, 5.2, 37)
   }
-  return s.bricks
+  return [...s.bricks, ...dressMoonwell()]
 }
 
 /** ④ 花果山水帘洞: X[0,22] Z[-38,-22] (22x16). Twin 15.6H peaks, 4-stud north cliff, tall waterfall & full peach trees. */
@@ -1230,7 +1238,7 @@ const buildEarthGodTemple = (expanded = false) => {
  * Sole north mouth X[10,14] sealed by struct-banana-gate; interior features 6 towering stone pillars,
  * emerald light fissures, a grand 4-step stairway to Princess Iron Fan's southern throne dais, and eight stalactites.
  */
-const buildBananaCave = (expanded: boolean): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
+const buildBananaCave = (expanded: boolean, rainCourt: boolean): { bricks: PlacedBrick[]; roofBrickIds: string[] } => {
   const b = new ArchitectureBuilder('banana')
   // Full dark stone cavern floor X[2,26] Z[21,47] + north entrance threshold X[10,14] Z[19,21]
   b.plateFloor(2, 26, 21, 47, 0, (x, z) => (x >= 10 && x < 18 && z < 38 ? 'gray' : 'black'))
@@ -1270,7 +1278,10 @@ const buildBananaCave = (expanded: boolean): { bricks: PlacedBrick[]; roofBrickI
     axis: 'x', fixed: 19, from: 0, to: 28, y0: 0, courses: wallCourses, thickness: 2, color: rockColor,
     openings: [{ from: 10, to: 14, yStart: 0, yEnd: 6 * ARCH_BRICK_H }],
   })
-  // South wall X[0,28] Z[47,49] with high emerald cavern light fissures
+  // South wall X[0,28] Z[47,49] with high emerald cavern light fissures.
+  // Leave original numbering in place even when the two rear arches replace
+  // these pieces. Landing, gate, roof cutaway and the north silhouette stay put.
+  const wallStart = b.bricks.length
   b.wallSegment({
     axis: 'x',
     fixed: 47,
@@ -1285,6 +1296,7 @@ const buildBananaCave = (expanded: boolean): { bricks: PlacedBrick[]; roofBrickI
       { from: 18, to: 22, yStart: 4 * ARCH_BRICK_H, yEnd: 7 * ARCH_BRICK_H, glazeColor: 'trans-green' },
     ],
   })
+  const wallEnd = b.bricks.length
   // West wall X[0,2] & East wall X[26,28] along Z[21,47] with twin emerald crystal slits each
   for (const fixedX of [0, 26]) {
     b.wallSegment({
@@ -1346,7 +1358,17 @@ const buildBananaCave = (expanded: boolean): { bricks: PlacedBrick[]; roofBrickI
     })
   }
 
-  return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
+  if (!rainCourt) return { bricks: b.bricks, roofBrickIds: b.getRoofBrickIds() }
+
+  const rear = new ArchitectureBuilder('xy-cuiyun-arches')
+  rear.wallSegment({
+    axis: 'x', fixed: 47, from: 0, to: 28, y0: 0, courses: 7, thickness: 2, color: rockColor,
+    openings: [
+      { from: 6, to: 10, yStart: 0, yEnd: 8.4 },
+      { from: 18, to: 22, yStart: 0, yEnd: 8.4 },
+    ],
+  })
+  return { bricks: [...b.bricks.slice(0, wallStart), ...rear.bricks, ...b.bricks.slice(wallStart, wallEnd).filter(p => p.pose.yStud >= 8.4), ...b.bricks.slice(wallEnd)], roofBrickIds: b.getRoofBrickIds() }
 }
 
 /** ⑦ 积雷山摩云洞: X[12,26] Z[-21,-9] (14x12), 10.8H rock cavern + tall timber gatehouse open X[18,22] (7.2 headroom). */
@@ -1864,7 +1886,7 @@ const buildTempleGardens = () => {
 // Public deterministic BuildPlan entry point
 
 export const buildJourneyWestMapPlan = (
-  locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded', moyun: JourneyWestEdition = edition,
+  locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded', moyun: JourneyWestEdition = edition, rainCourt = false,
 ): BuildPlan => {
   const zh = locale === 'zh-CN'
   const expanded = edition === 'expanded'
@@ -1877,7 +1899,7 @@ export const buildJourneyWestMapPlan = (
     'struct-bowl-cave': () => buildBowlCave(expanded),
     'struct-huaguo-mountain': expanded ? () => openHuaguoWaterCurtain(reshapeHuaguoRim(buildHuaguoMountain())) : buildHuaguoMountain,
     'struct-earth-god-temple': () => buildEarthGodTemple(expanded),
-    'struct-banana-cave': () => buildBananaCave(expanded),
+    'struct-banana-cave': () => buildBananaCave(expanded, expanded && rainCourt),
     'struct-moyun-cave': expandedMoyun ? buildMoyunChamber : buildMoyunCave,
     'struct-flaming-mountain-north': () => buildFlamingMountainRidge('flame-n', bounds.minZ, -6, expanded),
     'struct-flaming-mountain-south': () => buildFlamingMountainRidge('flame-s', 6, bounds.maxZ, expanded),
@@ -2309,7 +2331,9 @@ const buildJourneyWestCast = (locale: Locale): WorldEntity[] => {
   ]
 }
 
-const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition): WorldScenarioRuntime[] => {
+const buildJourneyWestStorylines = (
+  locale: Locale, edition: JourneyWestEdition, cast: readonly WorldEntity[], stagedRidge = false,
+): WorldScenarioRuntime[] => {
   const zh = locale === 'zh-CN'
   const E = JOURNEY_WEST_ENTITY_IDS
   const partyName = zh ? '取经师徒' : 'Westward Pilgrims'
@@ -2336,6 +2360,11 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     ...teleportAnimationPresets.mist, durationSeconds,
     departureEffects: ['mist', 'fade'], travelEffects: [], arrivalEffects: ['mist', 'fade'],
   })
+  const meruWindFlight: WorldTeleportAnimation = {
+    ...cloudFlight(5, 21), easing: 'ease-out', arcAngleDegrees: -12,
+    departureEffects: ['mist', 'spark'], travelEffects: ['mist'],
+  }
+  const meruMistReturn: WorldTeleportAnimation = { ...mistCut(2.2), arrivalEffects: ['spark', 'fade'] }
   const teleportPoint = (entityId: string, x: number, z: number, motion?: Motion): WorldScenarioAction => ({
     type: 'teleport', entityId, target: { kind: 'waypoint', id: `point:${x},0,${z}` }, ...motion,
   })
@@ -2429,7 +2458,9 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         }),
       },
     }, {
-      title: zh ? '二借·化虫入腹' : 'Second Borrowing · Into the Cave',
+      title: edition === 'expanded'
+        ? (zh ? '二借·重叩洞门' : 'Second Borrowing · Back at the Gate')
+        : (zh ? '二借·化虫入腹' : 'Second Borrowing · Into the Cave'),
       description: zh ? '取得灵吉菩萨定风丹后重返芭蕉洞门前再借芭蕉扇。' : 'Return to Banana-Leaf Cave Gate carrying Lingji’s Wind-Fixing Pearl.',
     })
     const m10FireCond: WorldScenarioCondition[] = [hasClue(E.tang, 'xy-clue-false-fan')]
@@ -2507,33 +2538,85 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       m2,
     )
 
-    // m2 -> Tang hungry, Wukong teleports to peach grove, Maiden appears & walks to Tang -> m3
+    // The orchard trip is a round trip: the visual pose travels while the
+    // simulation already occupies its destination. Wait for each leg before
+    // starting the next one. Do not force a manual camera to follow.
+    const acrossBrook = edition === 'expanded'
+    const peaches = acrossBrook ? JOURNEY_WEST_WAYPOINTS.peachGrove : classicPeachTree
+    const flyOut = cloudFlight(acrossBrook ? 4.8 : 2, acrossBrook ? 18 : 5)
+    const flyBack = cloudFlight(acrossBrook ? 4.2 : 1.8, acrossBrook ? 15 : 4)
+    const onReturn = g.check('xy-m2-meet-at-ridge', {
+      fallen: [{ type: 'entity-alive', entityId: E.maiden, alive: false }],
+      together: [
+        { type: 'entity-alive', entityId: E.maiden, alive: true },
+        { type: 'near-entity', entityId: E.maiden, targetId: E.tang, maxDistanceStuds: 8 },
+      ],
+    })
     g.chain(
       g.port(m2, 'arrive'),
       g.say('xy-m2-say', [
-        [E.tang, zh ? '行了半日山路，腹中饥渴，悟空可否前去寻些瓜果斋饭？' : 'We have walked all morning and hunger sets in. Wukong, could you seek some fruit or alms?'],
-        [E.wukong, zh ? '南山崖畔似有鲜桃，师父莫动，老孙驾筋斗云去去就回！' : 'I spot ripe peaches on the southern ridge. Stay here, Master—I will cloud-leap there and back in a blink!'],
+        [E.tang, zh ? '悟空，为师腹中饥渴，你看这岭上可有果子充饥？' : 'Wukong, I am hungry and thirsty. Can you see any fruit on this ridge?'],
+        [E.wukong, acrossBrook
+          ? (zh ? '师父瞧，溪对岸的桃子把枝头都压弯了！你在岭上歇着，老孙驾筋斗云摘几个来。' : 'Look across the brook, Master! Those branches are bending under ripe peaches. Rest here. I’ll ride a cloud over and pick a few.')
+          : (zh ? '山道边就有一株桃树！师父歇一歇，老孙去摘两个。' : 'There’s a peach tree just off the trail! Rest a moment, Master. I’ll pick a couple.')],
       ]),
+      // Hold the escort in place rather than letting Tang's healer AI chase
+      // the party leader to the grove as soon as the simulation lands him.
+      g.act('xy-m2-hold-ridge', { type: 'join-party', entityId: E.tang, leaderId: E.wukong, partyName, status: 'reserve' }),
       g.acts('xy-m2-act', [
-        teleportPoint(E.wukong, 44, -14, { animation: cloudFlight(3.6, 9) }),
+        { type: 'teleport', entityId: E.wukong, target: { kind: 'waypoint', id: `point:${peaches.x},${peaches.y},${peaches.z}` }, animation: flyOut },
         show({ kind: 'entity', id: E.maiden }),
         { type: 'issue-command', entityId: E.maiden, command: { type: 'move', target: { kind: 'entity', id: E.tang } } },
       ]),
+      g.delay('xy-m2-outbound', flyOut.durationSeconds, { title: zh ? '悟空前往桃林' : 'Wukong heads for the grove' }),
+      g.delay('xy-m2-pick', 1.2, { title: zh ? '在枝头摘桃' : 'Picking peaches' }),
+      // Resolve against the actual master, not the center of a 24×24 trigger.
+      g.act('xy-m2-fly-back', teleportEntity(E.wukong, E.tang, { animation: flyBack })),
+      g.delay('xy-m2-inbound', flyBack.durationSeconds, { title: zh ? '携桃返回白虎岭' : 'Returning with peaches' }),
+      g.act('xy-m2-rejoin', { type: 'join-party', entityId: E.tang, leaderId: E.wukong, partyName, status: 'active' }),
+      onReturn,
+    )
+    g.chain(
+      g.port(onReturn, 'together'),
       g.say('xy-m3-arrival', [
-        [E.maiden, zh ? '长老，山里没什么好东西，这篮斋饭您趁热吃。' : 'Elder, it’s a humble meal, but please eat while it’s warm.'],
-        [E.tang, zh ? '悟空，先问清来意。你看她为送斋，篮上的红绳都磨断了一股。' : 'Ask before you act, Wukong. She’s carried that basket so far a strand of its red cord has snapped.'],
+        [E.wukong, zh ? '师父，接着！这两个桃子最红。咦，这位施主是？' : 'Catch, Master! These were the ripest two. Who is our visitor?', { listenerId: E.tang }],
+        [E.maiden, zh ? '长老，山里没什么好东西，这篮斋饭您趁热吃。' : 'Elder, it’s a humble meal, but please eat while it’s warm.', { listenerId: E.tang }],
+        [E.tang, zh ? '悟空，先问清来意。你看她为送斋，篮上的红绳都磨断了一股。' : 'Ask before you act, Wukong. She’s carried that basket so far a strand of its red cord has snapped.', { listenerId: E.wukong }],
+      ]),
+      m3,
+    )
+    // A player can defeat the maiden on the ridge before the flight lands.
+    // Do not ask a dead actor to speak or wait for a second defeat event.
+    g.link(g.port(onReturn, 'fallen'), 'xy-m3-strike-say')
+    // If the maiden's walk was interrupted, keep the handoff at Tang and
+    // offer the normal approach/attack actions. Do not fake her arrival or
+    // hold the player in a timer loop until a blocked NPC path clears.
+    g.chain(
+      g.port(onReturn, 'else'),
+      g.say('xy-m2-late-visitor', [
+        [E.wukong, zh ? '师父，接着这两个桃。山道上有个人提着篮子，俺也去问问。' : 'Here are your peaches, Master. Someone is carrying a basket down the trail. I’ll go and meet her.', { listenerId: E.tang }],
       ]),
       m3,
     )
 
+    // The public Long Road edition stages these meetings at the player's
+    // real interaction. The original map has its own classic campaign timing.
+    const elderArrival = () => g.say('xy-m4-arrival', [
+      [E.oldwoman, zh ? (stagedRidge ? '这位师父，可曾见我女儿？她提了篮饭出门，怎么还不回家？' : '几位师父，可曾见我女儿？她提了篮饭出门，怎么还不回家？') : 'Have you seen my daughter? She left with a basket of food and hasn’t come home.', stagedRidge ? { listenerId: E.wukong } : undefined],
+      [E.wukong, zh ? '怪哉。篮子不见了，那根断了一股的红绳，倒缠上了你的拐杖。' : 'Strange. The basket is gone, yet the very same frayed cord is wound around your cane.', stagedRidge ? { listenerId: E.oldwoman } : undefined],
+    ])
     // m3 shared transition -> m4
     const m3Next = g.acts('xy-m3-next', [
       hide({ kind: 'entity', id: E.maiden }, 1),
       show({ kind: 'entity', id: E.oldwoman }),
       { type: 'issue-command', entityId: E.oldwoman, command: { type: 'move', target: { kind: 'entity', id: E.tang } } },
     ])
+    const tangCanHear = g.check('xy-m3-witness', {
+      nearby: [{ type: 'near-entity', entityId: E.tang, targetId: E.wukong, maxDistanceStuds: 8 }],
+    })
+    g.link(g.port(m3, 'reveal'), tangCanHear)
     g.chain(
-      g.port(m3, 'reveal'),
+      g.port(tangCanHear, 'nearby'),
       g.say('xy-m3-reveal-say', [
         [E.wukong, zh ? '大胆妖精！休想哄骗俺师父，看你罐里装的尽是蛆虫青蛙！' : 'Bold demon! Think you can fool my Master? Your basket is full of maggots and frogs!', { listenerId: E.maiden }],
         [E.tang, zh ? '悟空，怎可无端惊吓施斋的良家女子，好生无礼。' : 'Wukong, why frighten a charitable young woman without cause?', { listenerId: E.wukong }],
@@ -2543,26 +2626,36 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         reason: zh ? '悟空惊走献斋村姑' : 'Wukong frightened away the maiden',
       }),
       m3Next,
-      g.say('xy-m4-arrival', [
-        [E.oldwoman, zh ? '几位师父，可曾见我女儿？她提了篮饭出门，怎么还不回家？' : 'Have you seen my daughter? She left with a basket of food and hasn’t come home.'],
-        [E.wukong, zh ? '怪哉。篮子不见了，那根断了一股的红绳，倒缠上了你的拐杖。' : 'Strange. The basket is gone, yet the very same frayed cord is wound around your cane.'],
-      ]),
+      ...(stagedRidge ? [] : [elderArrival()]),
       m4,
+    )
+    g.chain(
+      g.port(tangCanHear, 'else'),
+      g.say('xy-m3-reveal-on-trail', [
+        [E.wukong, zh ? '俺老孙眼里容不得假！你这一篮哪里是斋饭？' : 'You can’t fool my eyes! That basket holds no alms.', { listenerId: E.maiden }],
+        [E.maiden, zh ? '好没道理的和尚！这斋饭我拿走便是。' : 'What an ungrateful monk! I’ll take my basket elsewhere.', { listenerId: E.wukong }],
+      ]),
+      'xy-m3-reveal-rel',
     )
     g.chain(
       g.port(m3, 'strike'),
       g.say('xy-m3-strike-say', [
-        [E.bajie, zh ? '师父你看！猴哥一棒把好端端的村姑打死了，还赖人家是妖怪！' : 'Look, Master! Brother Monkey just struck down an innocent maiden and calls her a demon!'],
-        [E.tang, zh ? '泼猴竟敢行凶伤人！为师今日非念紧箍咒警醒你不可！' : 'Reckless ape, how dare you slay a mortal! I must chant the Tightening Fillet spell!'],
+        [E.bajie, zh ? '师父，你看！那送斋的村姑倒下了，篮里的饭都撒了！' : 'Master, look! The maiden is down. Her rice is scattered all over the path!'],
+        [E.tang, zh ? '悟空！为师教你护人，送斋的村姑却倒在路上。且听这紧箍咒！' : 'Wukong! I charged you with protecting travelers, yet the maiden lies dead. Hear the Tightening Spell!'],
       ]),
       g.acts('xy-m3-strike-act', [
-        grantTangClue('xy-clue-struck-maiden', '悟空在白虎岭当着唐僧的面一棒打死了村姑。', 'Wukong struck down the maiden in front of Tang Sanzang.', ['白骨精', '村姑']),
-        { type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: -25, reason: zh ? '一棒打死村姑' : 'Struck down the maiden' },
+        grantTangClue('xy-clue-struck-maiden', '白虎岭上，送斋的村姑遇害；唐僧怪悟空没能护住她。', 'The maiden offering alms died on White Bone Ridge. Tang blamed Wukong for not protecting her.', ['白骨精', '村姑']),
+        { type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: -25, reason: zh ? '送斋村姑遇害' : 'The maiden died on the ridge' },
         { type: 'set-health', entityId: E.wukong, mode: 'damage', value: 30, deferSupportSeconds: 4 },
       ]),
       m3Next[0],
     )
 
+    const elderManArrival = () => g.say('xy-m5-arrival', stagedRidge ? [
+      [E.boneDemon, zh ? '这位师父，你可见一位提饭篮的姑娘，或一位拄拐杖的老妇？' : 'Good monk, have you seen a girl with a food basket or an elderly woman with a cane?', { listenerId: E.wukong }],
+    ] : [
+      [E.bajie, zh ? '猴哥，又来个寻人的老头儿。咦，他腕上的红绳也断了一股！' : 'Another villager looking for his family, Monkey. Wait, the red cord on his wrist has a broken strand too!'],
+    ])
     // m4 shared transition -> m5
     const m4Next = g.acts('xy-m4-next', [
       hide({ kind: 'entity', id: E.oldwoman }, 1),
@@ -2572,6 +2665,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     ])
     g.chain(
       g.port(m4, 'reveal'),
+      ...(stagedRidge ? [elderArrival()] : []),
       g.say('xy-m4-reveal-say', [
         [E.wukong, zh ? '又是那妖精变作老妇来哄骗！快滚，莫再现眼！' : 'The same demon disguised as an old woman! Begone!', { listenerId: E.oldwoman }],
         [E.tang, zh ? '悟空一再驱赶山中行人，实在令人寒心。' : 'Driving away mountain folk twice over troubles my heart deeply, Wukong.', { listenerId: E.wukong }],
@@ -2581,9 +2675,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         reason: zh ? '悟空驱赶寻女老妇' : 'Wukong drove away the elderly woman',
       }),
       m4Next,
-      g.say('xy-m5-arrival', [
-        [E.bajie, zh ? '猴哥，又来个寻人的老头儿。咦，他腕上的红绳也断了一股！' : 'Another villager looking for his family, Monkey. Wait, the red cord on his wrist has a broken strand too!'],
-      ]),
+      ...(stagedRidge ? [] : [elderManArrival()]),
       m5,
     )
     g.chain(
@@ -2606,18 +2698,39 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       teleportEntity(E.baihuSpirit, E.wukong),
       show({ kind: 'entity', id: E.baihuSpirit }),
     ])
-    g.chain(
-      g.port(m5, 'question'),
-      g.say('xy-m5-question', [
-        [E.wukong, zh ? '老丈，这红绳是从篮子上解下来的，还是从拐杖上解下来的？' : 'Tell me, old man, did you untie that cord from a basket or a cane?', { listenerId: E.boneDemon }],
-        [E.tang, zh ? '他一听“拐杖”便去摸手腕……悟空，为师也看见了。' : 'His hand went straight to his wrist when you said “cane”. I saw it too, Wukong.', { listenerId: E.wukong }],
-      ]),
-      g.act('xy-m5-question-trust', {
-        type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: 10,
-        reason: zh ? '悟空让师父亲眼看破红绳的破绽' : 'Wukong let his master see the trick with the cord for himself',
-      }),
-      witness[0],
-    )
+    const ropeQuestion: LineInput = [E.wukong,
+      zh ? '老丈，这红绳是从篮子上解下来的，还是从拐杖上解下来的？' : 'Tell me, old man, did you untie that cord from a basket or a cane?',
+      { listenerId: E.boneDemon }]
+    const tangWitness: LineInput = [E.tang,
+      zh ? '他一听“拐杖”便去摸手腕……悟空，为师也看见了。' : 'His hand went straight to his wrist when you said “cane”. I saw it too, Wukong.',
+      { listenerId: E.wukong }]
+    const cordTrust = () => g.act('xy-m5-question-trust', {
+      type: 'adjust-relationship', fromId: E.tang, toId: E.wukong, trustDelta: 10,
+      reason: zh ? '悟空让师父亲眼看破红绳的破绽' : 'Wukong let his master see the trick with the cord for himself',
+    })
+    if (stagedRidge) {
+      const tangSawTheCord = g.check('xy-m5-cord-witness', {
+        nearby: [
+          { type: 'near-entity', entityId: E.tang, targetId: E.boneDemon, maxDistanceStuds: 8 },
+          { type: 'near-entity', entityId: E.tang, targetId: E.wukong, maxDistanceStuds: 8 },
+        ],
+      })
+      g.chain(
+        g.port(m5, 'question'),
+        elderManArrival(),
+        g.say('xy-m5-question', [ropeQuestion]),
+        tangSawTheCord,
+      )
+      g.chain(
+        g.port(tangSawTheCord, 'nearby'),
+        g.say('xy-m5-tang-saw-cord', [tangWitness]),
+        cordTrust(),
+        witness[0],
+      )
+      g.link(g.port(tangSawTheCord, 'else'), witness[0])
+    } else {
+      g.chain(g.port(m5, 'question'), g.say('xy-m5-question', [ropeQuestion, tangWitness]), cordTrust(), witness[0])
+    }
     g.chain(
       g.port(m5, 'unmask'),
       witness,
@@ -2706,9 +2819,11 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         { type: 'join-party', entityId: E.tang, leaderId: E.bajie, partyName, status: 'active' },
         { type: 'join-party', entityId: E.wujing, leaderId: E.bajie, partyName, status: 'active' },
         { type: 'join-party', entityId: E.whiteHorse, leaderId: E.bajie, partyName, status: 'active' },
+        // With no route shortcut, the escort follows the player by default.
+        { type: 'issue-command', entityId: E.tang, command: { type: 'follow', target: { kind: 'entity', id: E.bajie } } },
         story(
           zh ? '贬书逐徒' : 'The Letter of Banishment',
-          zh ? '悟空捧着贬书回了花果山。八戒接过缰绳：径往土地庙，少了猴哥恐怕过不了山；若穿黑松林，遇险还能问问白龙马。' : 'Wukong carries his banishment letter home. Bajie takes the reins. Without Monkey the shrine may be a dead end. If trouble finds you in Black Pine Forest, consult the White Horse.',
+          zh ? journeyWestBanishmentNarration.zh : journeyWestBanishmentNarration.en,
         ),
       ]),
       m7,
@@ -2770,10 +2885,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         // Do NOT set suppressAreaEvents: landing in Xumi triggers s4-1 (S1)
         teleportStructure(E.wukong, 'struct-xumi-mountain', {
           focusCamera: true,
-          animation: {
-            ...cloudFlight(5, 21), easing: 'ease-out', arcAngleDegrees: -12,
-            departureEffects: ['mist', 'spark'], travelEffects: ['mist'],
-          },
+          animation: meruWindFlight,
         }),
         setFaction(E.ironFan, 'neutral'),
         { type: 'issue-command', entityId: E.ironFan, command: { type: 'stop' } },
@@ -2790,14 +2902,20 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     // solid; don't transport the player through it just to play the exchange.
     g.chain(
       g.port(m9, 'arrive'),
+      ...(edition === 'expanded' ? [
+        g.delay('xy-m9-clear-mist', meruMistReturn.durationSeconds, {
+          title: zh ? '芭蕉洞前云雾散去' : 'Mist clears at Banana-Leaf Gate',
+        }),
+      ] : []),
       g.say('xy-m9-say', [
         [E.ironFan, zh ? '怎么扇不动这猴子了？不好，快闭洞门！' : 'Why won’t this monkey budge?! Quick—seal the cave!'],
         [E.wukong, zh ? '嘿嘿，有灵吉菩萨的定风丹，你可扇不动俺！再不借扇，老孙就化只小虫，从门缝钻进去！' : 'Ha! With Lingji’s Wind-Fixing Pearl, your wind can’t move me! Lend me the fan or I’ll turn into a gnat and slip through the crack!'],
       ]),
-      g.act('xy-m9-act-4', grantTangClue('xy-clue-false-fan', '罗刹女交出一把芭蕉扇。去火焰山口试试，能否扇灭山火？', 'Princess Iron Fan handed over a fan. Will it put out the flames at the pass?', ['芭蕉扇', '试扇'])),
       g.say('xy-m9-done', [
         [E.ironFan, zh ? '罢了！扇子从门缝递给你，拿了就走！' : 'Enough! I’ll pass the fan through the gate. Take it and go!'],
       ]),
+      // Add the journal entry only once the spoken handoff has finished.
+      g.act('xy-m9-act-4', grantTangClue('xy-clue-false-fan', '罗刹女交出一把芭蕉扇。去火焰山口试试，能否扇灭山火？', 'Princess Iron Fan handed over a fan. Will it put out the flames at the pass?', ['芭蕉扇', '试扇'])),
       m10,
     )
 
@@ -2976,14 +3094,14 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     ]
     const s21 = g.wait('xy-s2-1', {
       ambush: {
-        label: zh ? '黑松林遇妖' : 'Ambush in Black Pine Forest',
+        label: zh ? '唐三藏进入林中' : 'Tang Sanzang enters the forest',
         value: enters(E.tang, 'xy-area-black-pine', {
           conditions: { mode: 'all', conditions: [hasClue(E.tang, 'xy-clue-banishment-letter')] },
         }),
       },
     }, {
       title: zh ? '黑松林遇妖' : 'Ambush in Black Pine Forest',
-      description: zh ? '悟空被逐后，唐僧踏入黑松林恐遭波月洞黄袍怪截擒。' : 'After Wukong’s banishment, entering Black Pine Forest risks ambush by Yellow Robe.',
+      description: zh ? '护送唐三藏沿黑松林山路继续西行。' : 'Escort Tang Sanzang west along the Black Pine trail.',
     })
     const yellowRobeLow = healthBelow(E.yellowRobe, 0.2, {
       alternatives: [{
@@ -3148,18 +3266,41 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       )
     }
 
-    // Standard retreat path -> White Horse transforms into dragon -> grants seek-monkey clue -> s2-3
-    const s22RetreatEnd = g.chain(
+    // The retreat is a cut to the same clearing for its speakers. Resolve
+    // the Dragon's landing with his larger body, next to the actual landing
+    // for Bajie rather than the nominal center of a potentially occupied road.
+    const withinEarshot: WorldScenarioCondition = {
+      type: 'near-entity', entityId: E.whiteHorse, targetId: E.bajie, maxDistanceStuds: 6,
+    }
+    const canAdvise: WorldScenarioCondition[] = [withinEarshot, { type: 'entity-downed', entityId: E.whiteHorse, downed: false }]
+    const regroup = g.check('xy-s2-2-retreat-regroup', { together: canAdvise })
+    g.chain(
       g.port(s22, 'retreat'),
       g.acts('xy-s2-2-retreat-act', [
         teleportPoint(E.bajie, 22, 0, { animation: { ...mistCut(1.4), departureEffects: ['fade'], arrivalEffects: ['fade'] } }),
         teleportPoint(E.wujing, 22, 0),
         { type: 'set-definition', entityId: E.whiteHorse, definitionId: 'dragon', healthMode: 'full' },
       ]),
-      g.say('xy-s2-2-retreat-say', [
-        [E.whiteHorse, zh ? '二师兄！那黄袍怪神通广大，唯有速去花果山请回大师兄，方能救出师父！' : 'Second Brother! Yellow Robe is too mighty—fly to Flower-Fruit Mountain and bring back Senior Brother Wukong!'],
-        [E.bajie, zh ? '也罢也罢！俺老猪这就再去与白龙马商量腾云路线，赴花果山请猴哥！' : 'Fine, fine! I will speak with you once more and ride the clouds to Flower-Fruit Mountain!'],
-      ]),
+      g.act('xy-s2-2-retreat-dragon-land', teleportEntity(E.whiteHorse, E.bajie)),
+      regroup,
+    )
+    const advice = g.say('xy-s2-2-retreat-say', [
+      [E.whiteHorse, zh ? '二师兄！那黄袍怪神通广大，唯有速去花果山请回大师兄，方能救出师父！' : 'Second Brother! Yellow Robe is too mighty—fly to Flower-Fruit Mountain and bring back Senior Brother Wukong!', { listenerId: E.bajie }],
+      [E.bajie, zh ? '容俺喘口气。小白龙，一会儿你给俺指条云路，俺这就去花果山请猴哥！' : 'Let me catch my breath. Then show me the way through the clouds, Little Dragon, and I’ll fetch Brother Monkey!', { listenerId: E.whiteHorse }],
+    ])
+    g.link(g.port(regroup, 'together'), advice)
+    // An obstructed landing may leave the two apart. Fall back to the usual
+    // player interaction rather than speaking across the map or granting a clue.
+    const waitForDragon = g.wait('xy-s2-2-wait-for-dragon', {
+      meet: talkTo(E.bajie, E.whiteHorse, {
+        readyWhen: { mode: 'all', conditions: canAdvise },
+        cancelWhen: { mode: 'all', negate: true, conditions: [withinEarshot] },
+      }),
+    }, { title: zh ? '与小白龙会合' : 'Regroup with the White Dragon' })
+    g.link(g.port(regroup, 'else'), waitForDragon)
+    g.link(g.port(waitForDragon, 'meet'), advice)
+    const s22RetreatEnd = g.chain(
+      advice,
       g.act('xy-s2-2-clue', grantTangClue('xy-clue-seek-monkey', '小白龙现出龙身，力劝八戒速赴花果山请回大师兄。', 'The White Dragon urged Bajie to fly to Flower-Fruit Mountain and recall Wukong.', ['请回大圣', '小白龙'])),
     )
     // Revert dragon back to white-horse after 25s via a non-blocking stage-timer wait
@@ -3272,11 +3413,32 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       },
     }, { title: zh ? '唐僧归队检查' : 'Master Party Sync' })
 
+    // The rescue may finish in parallel while Bajie is away. Report what has
+    // actually happened, then name the grove where the cloud journey ends.
+    const s32Report = g.check('xy-s3-2-report', {
+      rescued: {
+        label: zh ? '师父已脱险' : 'Master is safe',
+        value: [{ type: 'faction', entityId: E.tang, factionId: 'blue' }],
+      },
+    }, { title: zh ? '师父近况' : 'News of Master' })
+    g.link(g.port(s32, 'provoke'), s32Report)
     g.chain(
-      g.port(s32, 'provoke'),
+      g.port(s32Report, 'rescued'),
+      g.say('xy-s3-2-report-safe', [
+        [E.bajie, zh ? '猴哥，师父已脱了险！可你若不回去，他怕是还要把白虎岭上的事想岔了。' : 'Brother Monkey, Master’s safe now! But if you don’t come back, he’ll never get White Bone Ridge straight.', { listenerId: E.wukong }],
+      ]),
+      'xy-s3-2-say',
+    )
+    g.chain(
+      g.port(s32Report, 'else'),
+      g.say('xy-s3-2-report-captive', [
+        [E.bajie, zh ? '猴哥！师父还困在波月洞。那黄袍怪还说你这齐天大圣不过是个畏战躲山的弼马温！' : 'Brother Monkey! Master’s still trapped in Moon-Wave Cave. Yellow Robe says the Great Sage is just a runaway stable-keeper hiding in the hills!', { listenerId: E.wukong }],
+      ]),
+      'xy-s3-2-say',
+    )
+    g.chain(
       g.say('xy-s3-2-say', [
-        [E.bajie, zh ? '猴哥！那波月洞黄袍怪口出狂言，说你齐天大圣不过是个畏战躲山的弼马温！' : 'Brother Monkey! Yellow Robe boasted that the Great Sage is just a runaway stable-keeper hiding in the hills!'],
-        [E.wukong, zh ? '好个泼魔竟敢辱我！八戒且随老孙杀回波月洞，救师父去！' : 'How dare that fiend insult me! Come, Bajie—back to Moon-Wave Cave to free Master!'],
+        [E.wukong, zh ? '八戒，跟紧了！咱们先在黑松林落脚，再去见师父。' : 'Stay close, Bajie! We’ll touch down in Black Pine Forest first, then go find Master.', { listenerId: E.bajie }],
       ]),
       g.act('xy-s3-2-rejoin-blue', setFaction(E.wukong, 'blue')),
       g.acts('xy-s3-2-act', [
@@ -3341,26 +3503,40 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       pearl: { label: zh ? '求取定风丹' : 'Receive Wind-Fixing Pearl', value: talkTo(E.wukong, E.lingji) },
     }, {
       title: zh ? '求取定风丹' : 'Obtain the Wind-Fixing Pearl',
-      description: zh ? '与灵吉菩萨交谈领取定风丹，随后返回芭蕉洞再借扇。' : 'Talk to Lingji Bodhisattva to receive the Wind-Fixing Pearl and return to Banana-Leaf Cave.',
+      description: edition === 'expanded'
+        ? (zh ? '到山脚石坪与灵吉菩萨交谈，领取定风丹后再回芭蕉洞借扇。' : 'Meet Lingji Bodhisattva on the lower stone terrace, then take the Wind-Fixing Pearl back to Banana-Leaf Cave.')
+        : (zh ? '与灵吉菩萨交谈领取定风丹，随后返回芭蕉洞再借扇。' : 'Talk to Lingji Bodhisattva to receive the Wind-Fixing Pearl and return to Banana-Leaf Cave.'),
     })
 
+    const listener = edition === 'expanded' ? { listenerId: E.wukong } : undefined
     g.chain(g.start('xy-xumi-start'), s41)
     g.chain(
       g.port(s41, 'land'),
+      // The entry event comes from the resolved landing immediately. Do
+      // not talk over the visible flight (or its camera shot).
+      ...(edition === 'expanded' ? [
+        g.delay('xy-s4-1-touch-down', meruWindFlight.durationSeconds, {
+          title: zh ? '狂风渐歇，悟空落入小须弥山' : 'The gale eases as Wukong lands at Little Mount Meru',
+        }),
+      ] : []),
       g.say('xy-s4-1-say', [
-        [E.lingji, zh ? '大圣何以至此？莫非是被翠云山罗刹女的芭蕉扇扇过来的？' : 'Great Sage, what wind brings you here? Princess Iron Fan’s Banana Fan, no doubt?'],
+        [E.lingji, edition === 'expanded'
+          ? (zh ? '大圣，来山脚石坪歇歇。是罗刹女一扇把你吹来的？' : 'Catch your breath on the lower terrace, Great Sage. Did Princess Iron Fan blow you here?')
+          : (zh ? '大圣何以至此？莫非是被翠云山罗刹女的芭蕉扇扇过来的？' : 'Great Sage, what wind brings you here? Princess Iron Fan’s Banana Fan, no doubt?'),
+        // Keep the existing reading window for this staged landing.
+        listener && { ...listener, seconds: zh ? 4.5 : 10 }],
       ]),
       s42,
     )
     g.chain(
       g.port(s42, 'pearl'),
       g.say('xy-s4-2-say', [
-        [E.lingji, zh ? '这枚定风丹赠予大圣，含在口中任她如何扇也吹不动分毫。我这就送你回芭蕉洞前。' : 'Take this Wind-Fixing Pearl—her gale will not move you an inch. I will send you back to Banana-Leaf Cave.'],
+        [E.lingji, zh ? '这枚定风丹赠予大圣，含在口中任她如何扇也吹不动分毫。我这就送你回芭蕉洞前。' : 'Take this Wind-Fixing Pearl—her gale will not move you an inch. I will send you back to Banana-Leaf Cave.', listener],
       ]),
       g.act('xy-s4-2-clue', grantTangClue('xy-clue-wind-pearl', '灵吉菩萨所赠定风丹，可令芭蕉扇狂风吹之不动。', 'Lingji Bodhisattva’s Wind-Fixing Pearl negates the Banana Fan’s gale.', ['定风丹', '灵吉菩萨'])),
       g.delay('xy-s4-2-delay', 2),
       // Do NOT suppressAreaEvents: landing at (12,13) with wind-pearl triggers m9 (S1)
-      g.act('xy-s4-2-tp', teleportPoint(E.wukong, 12, 13, { animation: { ...mistCut(2.2), arrivalEffects: ['spark', 'fade'] }, focusCamera: true })),
+      g.act('xy-s4-2-tp', teleportPoint(E.wukong, 12, 13, { animation: meruMistReturn, focusCamera: true })),
       g.outcome('xy-s4-2-end', 'completed', { lock: true }),
     )
 
@@ -3514,7 +3690,8 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
     if (edition === 'expanded') {
       g.chain(g.port(s53, 'banquet'), cease, banquet)
       // Only escorts who followed the duel through the narrow lantern gate
-      // need to walk back to the fork. Leave the open road party alone.
+      // need to clear the fork. Walk on toward the shrine so Tang cannot
+      // stop in the narrow north-south lane Wukong uses to exit the cave.
       const atGate = g.check('xy-s5-3-at-gate', {
         inside: [{ type: 'in-area', entityId: E.tang, areaId: 'xy-area-moyun' }],
       })
@@ -3523,7 +3700,7 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
         g.port(atGate, 'inside'),
         g.act('xy-s5-3-clear-gate', {
           type: 'issue-command', entityId: E.tang,
-          command: { type: 'move', target: { kind: 'waypoint', id: 'point:20,0.4,0' } },
+          command: { type: 'move', target: { kind: 'waypoint', id: 'point:16,0.4,0' } },
         }),
         departDelay,
       )
@@ -3533,27 +3710,67 @@ const buildJourneyWestStorylines = (locale: Locale, edition: JourneyWestEdition)
       g.chain(g.port(s53, 'banquet'), cease, banquet, departDelay, depart(), s54)
     }
 
-    // s5-4 (strict R5 order): teleport -> transform into rake-warrior -> neutral -> show -> dialogue -> revoke fan -> delay 3s -> bull-demon-king -> red -> attack -> s5-5
+    // Nameplates, roster, and interaction cards use the live entity
+    // identity. Swap it while still hidden, without changing the quest ID
+    // or dubbing the second actor with another hard-coded cast name.
+    const identityFor = (id: string) => {
+      const { name, description } = cast.find(entity => entity.id === id)!
+      return { name, description }
+    }
     g.chain(
       g.port(s54, 'ambush'),
       g.acts('xy-s5-4-disguise', [
         teleportEntity(E.bullKing, E.wukong),
-        { type: 'set-definition', entityId: E.bullKing, definitionId: 'rake-warrior', healthMode: 'keep-ratio' },
+        {
+          type: 'set-definition', entityId: E.bullKing, definitionId: 'rake-warrior',
+          healthMode: 'keep-ratio', identity: identityFor(E.bajie),
+        },
         setFaction(E.bullKing, 'neutral'),
         show({ kind: 'entity', id: E.bullKing }),
       ]),
       g.say('xy-s5-4-say', [
-        [E.bullKing, zh ? '师兄辛苦了！这芭蕉扇沉得很，递给俺老猪替你扛着吧！' : 'Hard work, Senior Brother! That fan looks heavy—hand it over and let me carry it!'],
-        [E.bajie, zh ? '哎呀不好！我在这儿呢，那是牛魔王变的假八戒！' : 'Wait—I am right here! That is the Bull King in disguise!'],
-        [E.bullKing, zh ? '哈哈，真扇到手！泼猴还敢耍老牛，今日定不饶你！' : 'Ha! The true fan is back in my grasp! Now face my wrath!'],
+        [E.bullKing, zh ? '师兄辛苦了！这芭蕉扇沉得很，递给俺老猪替你扛着吧！' : 'Hard work, Senior Brother! That fan looks heavy—hand it over and let me carry it!', { listenerId: E.wukong }],
       ]),
+    )
+    // Returning to the shrine doesn't imply Bajie came with the others.
+    // The real Bajie can interrupt only while he's nearby and able to speak.
+    const witness = g.check('xy-s5-4-witness', {
+      bajie: [
+        { type: 'near-entity', entityId: E.bajie, targetId: E.wukong, maxDistanceStuds: 8 },
+        { type: 'entity-downed', entityId: E.bajie, downed: false },
+      ],
+    }, { title: zh ? '谁看破了假八戒' : 'Who sees through the disguise?' })
+    const unmask = g.act('xy-s5-4-reveal-1', {
+      type: 'set-definition', entityId: E.bullKing, definitionId: 'bull-demon-king',
+      healthMode: 'full', identity: identityFor(E.bullKing),
+    })
+    const taken = g.say('xy-s5-4-taken', [
+      [E.bullKing, zh ? '哈哈，真扇到手！泼猴还敢耍老牛，今日定不饶你！' : 'Ha! The true fan is back in my grasp! Now face my wrath!', { listenerId: E.wukong }],
+    ])
+    g.link('xy-s5-4-say', witness)
+    g.chain(
+      g.port(witness, 'bajie'),
+      g.say('xy-s5-4-warn-bajie', [
+        [E.bajie, zh ? '哎呀不好！我在这儿呢，那是牛魔王变的假八戒！' : 'Wait—I am right here! That is the Bull King in disguise!', { listenerId: E.wukong }],
+      ]),
+      unmask,
+    )
+    g.chain(
+      g.port(witness, 'else'),
+      g.say('xy-s5-4-warn-wukong', [
+        [E.wukong, zh ? '八戒向来嫌行李沉，哪会主动帮俺扛扇子？坏了，是牛魔王！' : 'Bajie always grumbles about his own load. Why offer to carry mine? The Bull King!', { listenerId: E.bullKing }],
+      ]),
+      unmask,
+    )
+    g.chain(
+      unmask,
+      taken,
       g.act('xy-s5-4-revoke', revokeTangClue('xy-clue-true-fan')),
       g.delay('xy-s5-4-reveal-delay', 3),
-      g.acts('xy-s5-4-reveal', [
-        { type: 'set-definition', entityId: E.bullKing, definitionId: 'bull-demon-king', healthMode: 'full' },
-        setFaction(E.bullKing, 'red'),
-        { type: 'issue-command', entityId: E.bullKing, command: { type: 'attack', target: { kind: 'entity', id: E.wukong } } },
-      ]),
+      g.act('xy-s5-4-reveal-2', setFaction(E.bullKing, 'red')),
+      g.act('xy-s5-4-reveal-3', {
+        type: 'issue-command', entityId: E.bullKing, command: { type: 'attack', target: { kind: 'entity', id: E.wukong } },
+      }),
       s55,
     )
 
@@ -3732,15 +3949,17 @@ const groundEntitiesOnFloorPlates = (entities: WorldEntity[], bricks: PlacedBric
 
 export const createJourneyWestScenario = (
   locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded', moyun: JourneyWestEdition = edition,
+  options: { rainCourt?: boolean; stageRidgeIntroductions?: boolean } = {},
 ): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
-  const plan = buildJourneyWestMapPlan(locale, edition, moyun)
+  const plan = buildJourneyWestMapPlan(locale, edition, moyun, options.rainCourt)
+  if (edition === 'expanded' && options.rainCourt) mountCuiyunRainCourt(plan, zh)
   const entities = groundEntitiesOnFloorPlates(buildJourneyWestCast(locale), plan.bricks)
   const E = JOURNEY_WEST_ENTITY_IDS
   // Keep his landing spot available for Bajie's visit. This only suppresses
   // idle wandering, never explicit commands, scripted movement or combat.
   entities.find(entity => entity.id === E.wukong)!.autonomy.holdPositionWhenIdle = true
-  const [mainScenario, ...additionalScenarios] = buildJourneyWestStorylines(locale, edition)
+  const [mainScenario, ...additionalScenarios] = buildJourneyWestStorylines(locale, edition, entities, options.stageRidgeIntroductions)
 
   const world: WorldState = {
     ...createEmptyWorldState(plan.id),

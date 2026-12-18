@@ -1,5 +1,9 @@
+import type { WorldScenarioCondition } from '../types/world'
+import { lateLandingIds, lateLandingNodes, withoutStraitLandingAdjustment } from '../../tests/odysseyLateLandings'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { withoutRescueCopy } from '../../tests/odysseyRescue'
+import { withoutWindBagCopy } from '../../tests/odysseyWindBag'
+import { withoutSirenStaging } from '../../tests/odysseySirenStaging'
 import { brickById } from './basicBricks'
 import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
@@ -32,6 +36,42 @@ import {
   buildOdysseyMapPlan,
   createOdysseyScenario,
 } from './worldScenarioOdyssey'
+import { ODYSSEY_SIREN_MAST } from './odysseyIslandShores'
+
+it.each([
+  ['zh-CN', 'classic', '原来如此！有国王坦诚相告，我这就守在桅杆旁。', 3.5],
+  ['zh-CN', 'expanded', '明白了。轮班的事交给我，谁也不许碰绳结。', 3.5],
+  ['en-US', 'classic', 'Then I will guard it myself beside the mast, my king!', 9],
+  ['en-US', 'expanded', 'Understood, my king. I’ll make sure no one unties it.', 9],
+] as const)('keeps the exact wind-bag agreement and timing (%s, %s)', (locale, edition, text, durationSeconds) => {
+  const graph = createOdysseyScenario(locale, edition).additionalScenarios!.find(story =>
+    story.graph.nodes.some(node => node.id === 'od-c1-say'))!.graph
+  const line = graph.nodes.find(node => node.id === 'od-c1-say')
+  expect(line).toMatchObject({ kind: 'dialogue', lines: [
+    { id: 'od-c1-say-l1', speakerId: ODYSSEY_ENTITY_IDS.odysseus, text: expect.any(String) },
+    { id: 'od-c1-say-l2', speakerId: ODYSSEY_ENTITY_IDS.eurylochus, text, durationSeconds },
+  ] })
+})
+
+it.each([
+  ['zh-CN', 'classic', '宫顶', '东廊'],
+  ['zh-CN', 'expanded', '东廊', '宫顶'],
+  ['en-US', 'classic', 'roof', 'east gallery'],
+  ['en-US', 'expanded', 'east gallery', 'roof'],
+] as const)('aligns the Elpenor aftermath with %s %s Circe’s palace', (locale, edition, location, wrongLocation) => {
+  const asset = createOdysseyScenario(locale, edition)
+  const shade = asset.world.entities.find(entity => entity.id === ODYSSEY_ENTITY_IDS.elpenorShade)
+  const speech = asset.scenario!.graph.nodes.find(node => node.id === 'od-m6-elp-say')
+  const loss = asset.scenario!.graph.nodes.find(node => node.id === 'od-m6-elp-act-3')
+  if (speech?.kind !== 'dialogue' || loss?.kind !== 'action' || loss.action.type !== 'adjust-relationship') {
+    throw new Error('Missing Elpenor aftermath')
+  }
+  expect(shade?.description).toContain(location)
+  expect(speech.lines[0].text).toContain(location)
+  expect(speech.lines[0].text).not.toContain(wrongLocation)
+  expect(loss.action.trustDelta).toBe(-10)
+  if (edition === 'expanded') expect(loss.action.reason).toContain(location)
+})
 
 const EPS = 1e-3
 
@@ -131,31 +171,42 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     const blockingIssues = getBlockingBuildPlanIssues(validateBuildPlan(plan))
     expect(blockingIssues).toEqual([])
     expect(plan.bricks.length).toBeGreaterThanOrEqual(1100)
-    // The reachable Troy quay, Eumaeus estate and Aeolia terrace add 161 pieces; the new bonded hall allows 102 more.
-    expect(plan.bricks.length).toBeLessThanOrEqual(4272)
+    const troy = plan.structures!.find(structure => structure.id === 'struct-troy-shore')!
+    // Only the 90 new Troy pieces raise the budget; the rest of the map keeps its ceiling.
+    expect(troy.brickIds).toHaveLength(503)
+    expect(plan.bricks.length - troy.brickIds.length).toBeLessThanOrEqual(4276 - 413)
   })
 
-  it('is 100% deterministic and exports localized zh-CN / en-US structures and 25 scenario areas', () => {
+  it('is 100% deterministic and exports localized zh-CN / en-US structures and the expanded stone contact area', () => {
     expect(buildOdysseyMapPlan('zh-CN')).toEqual(plan)
 
     const enPlan = buildOdysseyMapPlan('en-US')
     expect(enPlan.structures).toHaveLength(19)
     expect(enPlan.structures![0].name).not.toBe(plan.structures![0].name)
 
-    expect(buildOdysseyAreas('zh-CN')).toHaveLength(25)
-    expect(buildOdysseyAreas('en-US')).toHaveLength(25)
+    expect(buildOdysseyAreas('zh-CN')).toHaveLength(26)
+    expect(buildOdysseyAreas('zh-CN', 'classic')).toHaveLength(25)
+    expect(buildOdysseyAreas('en-US')).toHaveLength(26)
   })
 
-  it('keeps every brick inside the expanded 166x118 map bounds and above ground', () => {
+  it('keeps only the Troy rear lodging in the two-stud northern extension', () => {
+    const troy = new Set(plan.structures!.find(structure => structure.id === 'struct-troy-shore')!.brickIds)
+    const northern: number[] = []
     for (const brick of plan.bricks) {
       const b = getBrickBounds(brick)
       expect(b, `missing bounds for ${brick.id} (${brick.brickId})`).toBeDefined()
       expect(b!.minX, `${brick.id} minX`).toBeGreaterThanOrEqual(ODYSSEY_MAP_BOUNDS.minX - EPS)
       expect(b!.maxX, `${brick.id} maxX`).toBeLessThanOrEqual(ODYSSEY_MAP_BOUNDS.maxX + EPS)
       expect(b!.minZ, `${brick.id} minZ`).toBeGreaterThanOrEqual(ODYSSEY_MAP_BOUNDS.minZ - EPS)
+      if (b!.minZ < -45 - EPS) {
+        expect(troy.has(brick.id), brick.id).toBe(true)
+        expect(b!.maxX, brick.id).toBeLessThanOrEqual(-63 + EPS)
+        northern.push(b!.minZ)
+      }
       expect(b!.maxZ, `${brick.id} maxZ`).toBeLessThanOrEqual(ODYSSEY_MAP_BOUNDS.maxZ + EPS)
       expect(b!.minY, `${brick.id} minY`).toBeGreaterThanOrEqual(-EPS)
     }
+    expect(Math.min(...northern)).toBeCloseTo(-47)
   })
 
   it('matches all 12 islands and four extension boxes with zero pairwise overlap and nests all 3 mechanisms strictly inside their parents', () => {
@@ -388,6 +439,24 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     }
   })
 
+  it.each(['zh-CN', 'en-US'] as const)('stages the expanded Siren scene at the physical mast in %s', locale => {
+    const expanded = createOdysseyScenario(locale)
+    const main = expanded.scenario!.graph.nodes
+    const crew = expanded.additionalScenarios!.find(s => s.id === 'od-side-crew')!.graph.nodes
+    const bound = main.find(n => n.id === 'od-m7-bound-say')
+    const order = crew.find(n => n.id === 'od-c3-say')
+    const pending = crew.find(n => n.id === 'od-c3-clue')
+    expect(bound?.kind === 'dialogue' && bound.lines[0]).toMatchObject({
+      speakerId: ODYSSEY_ENTITY_IDS.eurylochus, listenerId: ODYSSEY_ENTITY_IDS.odysseus, text: expect.stringMatching(/桅杆到了|Here is the mast/),
+    })
+    expect(order?.kind === 'dialogue' && order.lines[0].text).toMatch(/等我走到桅杆旁|Once I reach the mast/)
+    expect(pending?.kind === 'action' && pending.action.type === 'grant-clue' && pending.action.clue.text).toMatch(/等你走到桅杆旁|when you reach the mast/)
+    const song = buildOdysseyAreas(locale).find(a => a.id === 'od-area-siren-song')
+    expect(song).toMatchObject({ waypointY: ODYSSEY_SIREN_MAST.y, shape: { kind: 'box', minX: 14, maxX: 17, minZ: 2.5, maxZ: 4.5 } })
+    expect(buildOdysseyAreas(locale, 'classic').find(a => a.id === song?.id)?.shape)
+      .toEqual({ kind: 'circle', x: 15, z: -2, radius: 8 })
+  })
+
   it('keeps a playable classic edition and opens the four new districts only in the expanded edition', () => {
     const classic = createOdysseyScenario('zh-CN', 'classic')
     expect(classic.plan.structures!.map(s => s.id)).toEqual(ODYSSEY_CLASSIC_STRUCTURE_SPECS.map(s => s.id))
@@ -414,11 +483,28 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
       'od-m1-hearth', 'od-m1-guard', 'od-m1-hold',
       ...Array.from({ length: 6 }, (_, i) => `od-m4-landfall-${i + 1}`),
     ]
+    // Compare the unchanged cross-edition content strictly. These are the
+    // exact rows rewritten for physically opening the expanded stone door.
+    const stoneRows = new Set([
+      'od-m2-blind-act-1', 'od-m2-blind-act-2', 'od-m2-blind-act-3',
+      'od-m2-open-2', 'od-m2-open-3', 'od-m2-open-4', 'od-m2-open-5',
+      'od-m2-shoulder', 'od-m2-guide', 'od-m2-clear-passage', 'od-m2-heave', 'od-m2-release',
+    ])
+    const row = (asset: typeof classic, id: string) => asset.scenario!.graph.nodes.find(n => n.id === id)
+    expect(row(expanded, 'od-m2-blind-act-1')).toMatchObject({ action: { type: 'set-health', entityId: E.polyphemus, value: .5 } })
+    expect(row(expanded, 'od-m2-blind-act-2')).toMatchObject({ action: { command: { type: 'guard', target: { id: 'point:-13.5,0.4,-32' } } } })
+    expect(row(expanded, 'od-m2-open-2')).toMatchObject({ action: { command: { type: 'move', target: { id: 'point:-22,0,-32' } } } })
+    expect(row(expanded, 'od-m2-open-3')).toMatchObject({ action: { type: 'grant-clue', clue: { id: 'od-clue-nobody' } } })
+    expect(row(expanded, 'od-m2-open-4')).toMatchObject({ action: { type: 'adjust-relationship', trustDelta: 10 } })
+    expect(row(expanded, 'od-m2-open-5')).toMatchObject({ action: { type: 'add-story', title: '启航倒计时 25 息' } })
+    expect(row(classic, 'od-m2-blind-act-1')).toMatchObject({ action: { type: 'grant-clue', clue: { id: 'od-clue-nobody' } } })
+    expect(row(classic, 'od-m2-blind-act-3')).toMatchObject({ action: { command: { type: 'move', target: { id: 'point:-22,0,-32' } } } })
+    expect(row(classic, 'od-m2-shoulder')).toBeUndefined()
     const cameraArrivals = (asset: typeof classic) => asset.scenario!.graph.nodes.flatMap(node =>
       node.kind === 'action' && node.action.type === 'teleport' && node.action.focusCamera ? [node.id] : [],
     )
     // One authored transition per story beat, never one per passenger.
-    for (const [asset, total, crossings] of [[classic, 29, 11], [expanded, 34, 11], [playable, 33, 10]] as const) {
+    for (const [asset, total, crossings] of [[classic, 29, 11], [expanded, 52, 11], [playable, 51, 10]] as const) {
       const moves = [asset.scenario!, ...asset.additionalScenarios!].flatMap(sc => sc.graph.nodes.flatMap(node =>
         node.kind === 'action' && node.action.type === 'teleport' ? [node.action] : [],
       ))
@@ -426,10 +512,15 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
       const effects = moves.filter(move => move.animation)
       expect(effects.filter(move => move.entityId === E.odysseus)).toHaveLength(crossings)
       expect(effects.filter(move => move.entityId !== E.odysseus).map(move => move.entityId).sort())
-        .toEqual([E.athena, E.sailor4, E.sailor4].sort())
+        .toEqual([E.athena, E.hermes, E.sailor4, E.sailor4].sort())
       for (const move of effects) {
         expect(move.animation).toMatchObject({ path: 'instant', travelEffects: [] })
-        expect(move.animation!.durationSeconds).toBeGreaterThanOrEqual(1.6)
+        if (move.entityId === E.hermes) {
+          expect(move.animation).toMatchObject({ durationSeconds: 1.2, arrivalEffects: ['spark', 'mist', 'fade'] })
+          expect(move.focusCamera).not.toBe(true)
+        } else {
+          expect(move.animation!.durationSeconds).toBeGreaterThanOrEqual(1.6)
+        }
       }
     }
     expect(cameraArrivals(classic)).toEqual([])
@@ -437,8 +528,30 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
       'od-m1-tp', 'od-m2-tp-aeolia', 'od-m3-tp', 'od-m4-tp-aeaea', 'od-m5-tp-underworld', 'od-m6-tp-siren',
       'od-m7-tp-strait', 'od-m8-tp-thrinacia', 'od-m9-tp-ogygia', 'od-m9-tp-ithaca', 'od-m10-tp-ithaca',
     ])
-    const content = (asset: typeof classic) => asset.scenario!.graph.nodes.map(withoutRescueCopy)
-      .filter(node => !staging.includes(node.id)).map(node => {
+    expect(row(expanded, 'od-m7-tp-strait')).toMatchObject({ action: { target: { id: 'point:36,0,-3' } } })
+    expect(row(classic, 'od-m7-tp-strait')).toMatchObject({ action: { target: { id: 'point:35,0,-3' } } })
+    const lateNodesOf = (asset: typeof classic) => asset.scenario!.graph.nodes.filter(node => lateLandingIds.has(node.id))
+    expect(lateNodesOf(classic)).toEqual([])
+    expect(lateNodesOf(expanded).map(({ id, kind }) => `${id}:${kind}`).sort())
+      .toEqual(lateLandingNodes.map(({ id, kind }) => `${id}:${kind}`).sort())
+    for (const node of lateNodesOf(expanded)) {
+      if (node.kind !== 'action' || node.action.type !== 'teleport') continue
+      expect(node.action).toMatchObject({ type: 'teleport', suppressAreaEvents: true })
+      expect(node.action).not.toHaveProperty('focusCamera')
+      expect(node.action).not.toHaveProperty('animation')
+      const entityId = node.action.entityId
+      const guardId = node.id.replace(/-(\d+)$/, '-check-$1')
+      const conditions: WorldScenarioCondition[] = [
+        { type: 'party-member', leaderId: E.odysseus, entityId, status: 'active' },
+        { type: 'entity-alive', entityId, alive: true },
+        { type: 'visibility', target: { kind: 'entity', id: entityId }, visible: true },
+        { type: 'entity-downed', entityId, downed: false },
+      ]
+      if (entityId === E.elpenor) conditions.push({ type: 'clue', entityId: E.odysseus, clueId: 'od-clue-elpenor-safe' })
+      expect(row(expanded, guardId)).toMatchObject({ kind: 'check', cases: [{ id: 'ready', conditions: { mode: 'all', conditions } }] })
+    }
+    const content = (asset: typeof classic) => asset.scenario!.graph.nodes.map(withoutRescueCopy).map(withoutSirenStaging).map(withoutStraitLandingAdjustment)
+      .filter(node => !staging.includes(node.id) && !stoneRows.has(node.id) && !lateLandingIds.has(node.id)).map(node => {
         if (node.kind === 'dialogue' && node.id === 'od-m11-say') {
           expect(node.lines[0].text).toContain(asset === classic ? '北方欧迈俄斯' : '南方欧迈俄斯')
           return { ...node, position: undefined, lines: node.lines.map(line => ({ ...line, text: line.text.replace('南方欧迈俄斯', '北方欧迈俄斯') })) }
@@ -456,7 +569,7 @@ describe('The Odyssey deterministic LEGO archipelago builder (12 islands + 4 new
     expect(classic.scenario!.graph.nodes.some(node => staging.includes(node.id))).toBe(false)
     expect(expanded.scenario!.graph.nodes.filter(node => staging.includes(node.id)).map(node => node.id)).toEqual(staging)
     const sideContent = (asset: typeof classic) => asset.additionalScenarios!.slice(0, 3).map(s => ({
-      ...s, graph: { ...s.graph, nodes: s.graph.nodes.map(withoutRescueCopy) },
+      ...s, graph: { ...s.graph, nodes: s.graph.nodes.map(withoutRescueCopy).map(withoutSirenStaging).map(withoutWindBagCopy) },
     }))
     expect(sideContent(expanded)).toEqual(sideContent(classic))
     const house = (asset: typeof classic) => asset.additionalScenarios!.find(s => s.id === 'od-side-ithaca')!.graph
@@ -612,6 +725,21 @@ const advanceStory = (
       current = { ...current, paused }
       continue
     }
+    // Like the galley, a character must actually walk to an authored mark.
+    // A clock jump must never stand in for contact with the sealed stone.
+    const atPush = () => current.scenarios.some(sc => sc.graphState?.tokens.some(tok =>
+      tok.nodeId === 'od-m2-shoulder' || tok.nodeId === 'od-m2-clear-passage'))
+    if (atPush()) {
+      const paused = current.paused
+      current = { ...current, paused: false }
+      for (let tick = 0; tick < 120 && atPush(); tick++)
+        current = advanceWorldSimulationSteps(current, plan, 1, {
+          enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false,
+        })
+      expect(atPush()).toBe(false)
+      current = { ...current, paused }
+      continue
+    }
     const hasPendingDialogue = current.scenarios.some((sc) => sc.graphState?.tokens.some((tok) => tok.status === 'dialogue' || tok.status === 'queued'))
     if (hasPendingDialogue) {
       current = { ...current, elapsedSeconds: current.elapsedSeconds + 15 }
@@ -724,6 +852,7 @@ const sailToThrinacia = (
   w = walkOdysseus(w, plan, -15, -1)
   if (!options.saveElpenor) {
     expect(w.hiddenTargets.some((t) => t.kind === 'entity' && t.id === E.elpenorShade)).toBe(false)
+    expect(w.scenarios.find(sc => sc.id === 'od-main-nostos')?.graphState?.nodeRunCounts['od-m6-elp-say']).toBe(1)
   }
   // 30s sail to Siren Reef dock
   w = advanceStory(w, plan, tickOf(w, 31))
@@ -733,7 +862,13 @@ const sailToThrinacia = (
     w = advanceStory(w, plan, tickOf(w), ev(id('c3'), tickOf(w), 'interaction', E.odysseus, E.eurylochus))
     expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-bound-mast')).toBe(true)
   }
-  w = walkOdysseus(w, plan, 15, 4)
+  // A point by the deck midpoint in the former broad singing circle no
+  // longer starts the encounter. It starts only when we walk to the mast.
+  w = walkOdysseus(w, plan, 10, 4)
+  const mainStory = () => w.scenarios.find(sc => sc.id === 'od-main-nostos')?.graphState
+  expect(mainStory()?.nodeRunCounts['od-m7']).toBeUndefined()
+  w = walkOdysseus(w, plan, ODYSSEY_SIREN_MAST.x, ODYSSEY_SIREN_MAST.z)
+  expect(mainStory()?.nodeRunCounts['od-m7']).toBe(1)
   if (options.bindMast) {
     expect(w.entities.find((e) => e.id === E.eurylochus)?.controller).toBe('player')
     expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-siren-lore')).toBe(true)
@@ -974,7 +1109,9 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
       w = { ...w, entities: w.entities.map((e) => e.id === E.cattle1 ? { ...e, health: 0, behaviorState: 'dead' as const } : e) }
       w = advanceStory(w, plan, tickOf(w), ev(run.id('cow'), tickOf(w), 'defeated', E.eurylochus, E.cattle1))
       expect(w.narrative.cluesByEntityId[E.odysseus]?.some((c) => c.id === 'od-clue-hermes-decree')).toBe(true)
-      expect(w.teleportCue).toMatchObject({ entityId: E.odysseus, animation: { departureEffects: ['lightning', 'fade'] } })
+      expect(w.entities.find((e) => e.id === E.odysseus)?.transform).toMatchObject({ x: -22, y: .4, z: 20 })
+      // This helper drains all delays; the dedicated raft test samples the shipwreck before the messenger arrives.
+      expect(w.teleportCue).toMatchObject({ entityId: E.hermes, animation: { durationSeconds: 1.2 } })
       expect(w.hiddenTargets.some((t) => t.kind === 'structure' && t.id === 'struct-ogygia-raft')).toBe(false)
       return { world: w, id: run.id }
     }
@@ -991,6 +1128,7 @@ describe('The Odyssey Stage 3: 37 characters, validation, registration, S12 oath
     {
       const ogy = reachOgygia()
       let w = walkOdysseus(ogy.world, plan, -22, 31)
+      w = advanceStory(w, plan, tickOf(w, 4.1))
       w = playIthacaToM13(w, plan, ogy.id)
 
       const enemies = [E.antinous, E.eurymachus, E.amphinomus, E.ctesippus, E.agelaus, E.leodes, E.melanthius]

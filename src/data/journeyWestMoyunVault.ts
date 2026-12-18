@@ -1,4 +1,5 @@
 import { ArchitectureBuilder, ARCH_BRICK_H as H, ARCH_PLATE_H as P } from '../lib/brickArchitecture'
+import { mountMoyunWindCourt } from './journeyWestMoyunWindCourt'
 import { getBrickBounds } from '../lib/planUtils'
 import type { BuildPlan } from '../types/bricks'
 
@@ -104,4 +105,5 @@ export function extendMoyunVault(plan: BuildPlan, zh: boolean) {
     { id: 'struct-xy-jade-vault', name, description, brickIds: brickIds.slice(passageBrickCount), roofBrickIds: b.getRoofBrickIds() },
   )
   plan.steps.push({ id: 'step-xy-jade-vault', title: name, description, brickIds })
+  mountMoyunWindCourt(plan, zh)
 }

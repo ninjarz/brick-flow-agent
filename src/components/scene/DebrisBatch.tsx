@@ -149,6 +149,7 @@ export function DebrisBatch({ fragments = emptyFragments, fragmentsRef }: {
     motes?: MotionBatch
     transform: Object3D
     color: Color
+    moteNeutral: Color
   }>()
 
   useLayoutEffect(() => {
@@ -156,7 +157,7 @@ export function DebrisBatch({ fragments = emptyFragments, fragmentsRef }: {
       box: new BoxGeometry(), moteShape: new OctahedronGeometry(1, 0),
       solidMaterial: new MeshStandardMaterial({ roughness: 0.48, metalness: 0.02 }),
       moteMaterial: new ShaderMaterial({ vertexShader: MOTE_VERTEX_SHADER, fragmentShader: MOTE_FRAGMENT_SHADER, transparent: true, depthWrite: false }),
-      solid: new Map(), dissolving: new Map(), transform: new Object3D(), color: new Color(),
+      solid: new Map(), dissolving: new Map(), transform: new Object3D(), color: new Color(), moteNeutral: new Color(),
     }
     resources.current = cache
     return () => {
@@ -240,11 +241,17 @@ export function DebrisBatch({ fragments = emptyFragments, fragmentsRef }: {
     }
     if (cache.motes) {
       let index = 0
+      const { mesh, attribute } = cache.motes
+      // CSS parse and color-space conversion are shared by this fragment's
+      // three colored motes. Re-read working color settings on each sync.
+      if (mist.length) cache.moteNeutral.set('#e2e8f0')
       for (const fragment of mist) {
+        color.set(fragment.color)
         const progress = fragment.sublimationProgress ?? 0
         const opacity = Math.sin(progress * Math.PI) * 0.78
         const radius = Math.max(fragment.sx, fragment.sz) * 0.65
-        SUBLIMATION_MOTE_OFFSETS.forEach(([x, y, z], mote) => {
+        for (let mote = 0; mote < SUBLIMATION_MOTE_OFFSETS.length; mote += 1) {
+          const [x, y, z] = SUBLIMATION_MOTE_OFFSETS[mote]
           const swirl = progress * 2.2 + mote * 1.3
           transform.position.set(
             fragment.x + x * radius + Math.cos(swirl) * 0.14 * progress,
@@ -254,11 +261,11 @@ export function DebrisBatch({ fragments = emptyFragments, fragmentsRef }: {
           transform.rotation.set(swirl, swirl * 0.7, 0)
           transform.scale.setScalar((0.11 + (mote % 2) * 0.05) * (1 - progress * 0.55))
           transform.updateMatrix()
-          cache.motes!.mesh.setMatrixAt(index, transform.matrix)
-          cache.motes!.mesh.setColorAt(index, color.set(mote % 2 === 0 ? fragment.color : '#e2e8f0'))
-          cache.motes!.attribute!.setX(index, opacity)
+          mesh.setMatrixAt(index, transform.matrix)
+          mesh.setColorAt(index, mote % 2 === 0 ? color : cache.moteNeutral)
+          attribute!.setX(index, opacity)
           index += 1
-        })
+        }
       }
       markBatch(cache.motes, moteCount)
     }

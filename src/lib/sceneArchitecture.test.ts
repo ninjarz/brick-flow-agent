@@ -1,5 +1,9 @@
+import { classicLandingEdges, expandedLandingEdges, isLateLandingEdge, lateLandingIds, lateLandingNodes, lateLandingPositions, withoutStraitLandingAdjustment } from '../../tests/odysseyLateLandings'
 import { describe, expect, it } from 'vitest'
 import { withoutRescueCopy } from '../../tests/odysseyRescue'
+import { withoutWindBagCopy } from '../../tests/odysseyWindBag'
+import { withoutSirenStaging } from '../../tests/odysseySirenStaging'
+import type { WorldScenarioGraphNode } from '../types/world'
 import { compileSceneArchitecture, inspectSceneArchitecture, parseSceneArchitectureSpec } from './sceneArchitecture'
 import { compileArchitecture } from './semanticArchitecture'
 import { boundsOf, placeModule } from './semanticArchitecture/placeInScene'
@@ -27,21 +31,88 @@ describe('story scene authoring', () => {
         'od-m1-hearth', 'od-m1-guard', 'od-m1-hold', 'od-t2-gate',
         ...Array.from({ length: 6 }, (_, i) => `od-m4-landfall-${i + 1}`),
       ])
+      const stoneStaging = [
+        ['od-m2-shoulder', 'wait'], ['od-m2-clear-passage', 'wait'],
+        ['od-m2-guide', 'action'], ['od-m2-heave', 'delay'], ['od-m2-release', 'check'],
+        ['od-m2-open-4', 'action'], ['od-m2-open-5', 'action'],
+      ]
+      const stoneRows = new Set([
+        ...stoneStaging.map(([id]) => id),
+        'od-m2-blind-act-1', 'od-m2-blind-act-2', 'od-m2-blind-act-3', 'od-m2-open-2', 'od-m2-open-3',
+      ])
+      // Compare this changed corridor exactly, including both of its seams,
+      // before collapsing it out of the strict cross-edition edge comparison.
+      const stoneEdgeNodes = new Set([...stoneRows, 'od-m2-boulder-d', 'od-m2-open-1'])
+      const stoneEdges = (edges: typeof before[number]['edges']) =>
+        (edges ?? []).filter(edge => stoneEdgeNodes.has(edge.to) || stoneEdgeNodes.has(edge.from.nodeId))
+          .map(({ from, to }) => `${from.nodeId}:${from.port}→${to}`).sort()
       const cameraLandings = [
         'od-m1-tp', 'od-m2-tp-aeolia', 'od-m3-tp', 'od-m4-tp-aeaea', 'od-m5-tp-underworld',
         'od-m6-tp-siren', 'od-m7-tp-strait', 'od-m8-tp-thrinacia', 'od-m9-tp-ogygia',
         'od-m9-tp-ithaca', 'od-m10-tp-ithaca',
       ]
+      const classicSirenSong = { id: 'od-area-siren-song', name: '塞壬歌声区', shape: { kind: 'circle', x: 15, z: -2, radius: 8 } }
+      const deckSirenSong = {
+        id: classicSirenSong.id, name: '塞壬礁·黑船桅杆旁', waypointY: 0.4,
+        shape: { kind: 'box', minX: 14, maxX: 17, minZ: 2.5, maxZ: 4.5 },
+      }
+      expect(before.flatMap(s => s.areas ?? []).filter(area => area.id === classicSirenSong.id)).toEqual([classicSirenSong])
+      expect(after.flatMap(s => s.areas ?? []).filter(area => area.id === deckSirenSong.id)).toEqual([deckSirenSong])
+      const brace = {
+        id: 'od-area-cyclops-brace', name: '石门内侧', waypointY: 0.4,
+        shape: { kind: 'box', minX: -13.7, maxX: -13.2, minZ: -33.8, maxZ: -30.2, minY: .35, maxY: .45 },
+      }
+      expect(before.flatMap(s => s.areas ?? []).filter(area => area.id === brace.id)).toEqual([])
+      expect(after.flatMap(s => s.areas ?? []).filter(area => area.id === brace.id)).toEqual([brace])
+      expect(stoneEdges(before[0].edges)).toEqual([
+        'od-m2-ruse-say:out→od-m2-blind-act-1',
+        'od-m2-blind-act-1:out→od-m2-blind-act-2', 'od-m2-blind-act-2:out→od-m2-blind-act-3',
+        'od-m2-blind-act-3:out→od-m2-boulder-d', 'od-m2-boulder-d:out→od-m2-open-1',
+        'od-m2-open-1:out→od-m2-open-2', 'od-m2-open-2:out→od-m2-open-3', 'od-m2-open-3:out→od-m2-sail-wait',
+      ].sort())
+      expect(stoneEdges(after[0].edges)).toEqual([
+        'od-m2-ruse-say:out→od-m2-blind-act-1',
+        'od-m2-blind-act-1:out→od-m2-blind-act-2', 'od-m2-blind-act-2:out→od-m2-boulder-d',
+        'od-m2-boulder-d:out→od-m2-shoulder',
+        'od-m2-shoulder:timeout→od-m2-guide', 'od-m2-release:else→od-m2-guide', 'od-m2-guide:out→od-m2-clear-passage',
+        'od-m2-clear-passage:call→od-m2-guide',
+        'od-m2-shoulder:press→od-m2-heave', 'od-m2-clear-passage:press→od-m2-heave', 'od-m2-heave:out→od-m2-release',
+        ...['od-m2-shoulder', 'od-m2-clear-passage', 'od-m2-release'].flatMap(id => [
+          `${id}:weak→od-m2-fall-story`, `${id}:fallen→od-m2-kill-story`,
+        ]),
+        'od-m2-release:touching→od-m2-open-1',
+        'od-m2-open-1:out→od-m2-open-2', 'od-m2-open-2:out→od-m2-open-3', 'od-m2-open-3:out→od-m2-open-4',
+        'od-m2-open-4:out→od-m2-open-5', 'od-m2-open-5:out→od-m2-sail-wait',
+      ].sort())
+      const lateEdges = (edges: typeof before[number]['edges']) =>
+        (edges ?? []).filter(isLateLandingEdge).map(({ from, to }) => `${from.nodeId}:${from.port}→${to}`).sort()
+      expect(lateEdges(before[0].edges)).toEqual(classicLandingEdges)
+      expect(lateEdges(after[0].edges)).toEqual(expandedLandingEdges)
+      for (const [id, marker] of Object.entries(lateLandingPositions)) {
+        const classic = before[0].areas?.find(area => area.id === id)
+        const expanded = after[0].areas?.find(area => area.id === id)
+        expect(classic).toBeDefined()
+        expect(expanded).toEqual({ ...classic, ...marker })
+      }
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
-        // An expanded scene may author a landing height without moving the trigger.
-        expect(expandedStory.areas ?? []).toMatchObject(classicStory.areas ?? [])
+        // The new brace is checked above; only the singing zone is moved.
+        // Other destinations may gain height without changing their original trigger.
+        expect((expandedStory.areas ?? []).filter(area => area.id !== brace.id)).toMatchObject((classicStory.areas ?? []).map(area =>
+          area.id === deckSirenSong.id ? deckSirenSong : area))
         const extra = expandedStory.nodes?.filter(node => !classicStory.nodes?.some(old => old.id === node.id)) ?? []
         const stages = classicStory.id === 'od-side-ithaca' ? ['od-t2-gate'] : []
-        expect(extra.map(node => node.id).sort()).toEqual(i === 0 ? [...inserted].filter(id => id !== 'od-t2-gate').sort() : stages)
-        expect(extra.every(node => node.kind === 'action')).toBe(true)
-        const normalized = (nodes?: typeof classicStory.nodes) =>
-          nodes?.filter(node => !inserted.has(node.id)).map(withoutRescueCopy).map(node => ({ ...node, position: undefined }))
+        const insertedActions = i === 0 ? [...inserted].filter(id => id !== 'od-t2-gate') : stages
+        expect(extra.map(node => `${node.id}:${node.kind}`).sort()).toEqual([
+          ...insertedActions.map(id => `${id}:action`),
+          ...(i === 0 ? [
+            ...stoneStaging.map(([id, kind]) => `${id}:${kind}`),
+            ...lateLandingNodes.map(({ id, kind }) => `${id}:${kind}`),
+          ] : []),
+        ].sort())
+        const normalized = (nodes?: readonly WorldScenarioGraphNode[]) =>
+          nodes?.filter(node => !inserted.has(node.id) && !(i === 0 && (stoneRows.has(node.id) || lateLandingIds.has(node.id))))
+            .map(withoutRescueCopy).map(withoutSirenStaging).map(withoutWindBagCopy).map(node => ({ ...node, position: undefined }))
         // The expanded voyage follows these landings only. Assert the exact
         // flags before comparing all other action fields, including targets.
         const allowed = classicStory.id === 'od-main-nostos' ? cameraLandings : []
@@ -50,7 +121,7 @@ describe('story scene authoring', () => {
             ? [{ id: node.id, focusCamera: node.action.focusCamera }] : [])
         expect(teleportFlags(classicStory.nodes)).toEqual([])
         expect(teleportFlags(expandedStory.nodes)).toEqual(allowed.map(id => ({ id, focusCamera: true })))
-        const aligned = expandedStory.nodes?.map(node => {
+        const aligned = expandedStory.nodes?.map(withoutStraitLandingAdjustment).map(node => {
           if (node.kind === 'dialogue' && node.id === 'od-m11-say') {
             return { ...node, lines: node.lines.map(line => ({ ...line, text: line.text.replace('南方欧迈俄斯', '北方欧迈俄斯') })) }
           }
@@ -72,8 +143,10 @@ describe('story scene authoring', () => {
         const collapsed = (edges?: typeof classicStory.edges) => {
           // The gate order carries both existing parallel exits from the
           // father/son scene (restore disguise + visit the nurse).
-          const links = (edges ?? []).filter(edge => edge.to !== 'od-t2-gate').map(edge =>
-            edge.from.nodeId === 'od-t2-gate' ? { ...edge, from: { ...edge.from, nodeId: 'od-t2-clue' } } : edge)
+          const links = (edges ?? [])
+            .filter(edge => edge.to !== 'od-t2-gate')
+            .filter(edge => i !== 0 || !(stoneEdgeNodes.has(edge.to) || stoneEdgeNodes.has(edge.from.nodeId) || isLateLandingEdge(edge)))
+            .map(edge => edge.from.nodeId === 'od-t2-gate' ? { ...edge, from: { ...edge.from, nodeId: 'od-t2-clue' } } : edge)
           return links.filter(edge => !inserted.has(edge.from.nodeId)).map(({ from, to }) => {
             const seen = new Set<string>()
             while (inserted.has(to) && !seen.has(to)) {
@@ -102,9 +175,25 @@ describe('story scene authoring', () => {
       expect(classic.report.routes.some(route => route.id === 'moyun-audience')).toBe(false)
       expect(expanded.report.routes.find(route => route.id === 'moyun-audience'))
         .toMatchObject({ expected: 'open', passes: true, lengthStuds: 30 })
+      const classicPeachGrove = { id: 'xy-area-peach-grove', name: '南山桃林', shape: { kind: 'circle', x: 44, z: -14, radius: 3 } }
+      const eastBankGrove = {
+        id: classicPeachGrove.id, name: '溪东崖畔桃林', waypointY: 0.4,
+        shape: { kind: 'circle', x: 98, z: 1, radius: 3 },
+      }
+      expect(before.flatMap(s => s.areas ?? []).filter(area => area.id === classicPeachGrove.id)).toEqual([classicPeachGrove])
+      expect(after.flatMap(s => s.areas ?? []).filter(area => area.id === eastBankGrove.id)).toEqual([eastBankGrove])
+      expect(before[0].nodes?.find(node => node.id === 'xy-m2-act-1')).toMatchObject({
+        action: { type: 'teleport', target: { kind: 'waypoint', id: 'point:44,0,-14' }, animation: { path: 'arc', durationSeconds: 2 } },
+      })
+      expect(after[0].nodes?.find(node => node.id === 'xy-m2-act-1')).toMatchObject({
+        action: { type: 'teleport', target: { kind: 'waypoint', id: 'point:98,0.4,1' }, animation: { path: 'arc', durationSeconds: 4.8 } },
+      })
       for (const [i, classicStory] of before.entries()) {
         const expandedStory = after[i]
-        expect(expandedStory.areas).toEqual(expect.arrayContaining((classicStory.areas ?? []).map(area => expect.objectContaining(area))))
+        // The classic tree stays on the trail, while the expanded trip
+        // crosses the brook. Other classic areas and anchor IDs still survive.
+        expect(expandedStory.areas).toEqual(expect.arrayContaining((classicStory.areas ?? []).map(area =>
+          expect.objectContaining(area.id === eastBankGrove.id ? eastBankGrove : area))))
         // A new rescue branch may extend a decision and insert an action
         // at the cell; old entry, dialogue and outcome anchors must survive.
         for (const node of classicStory.nodes ?? []) {

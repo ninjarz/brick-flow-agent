@@ -41,6 +41,7 @@ type BrickGlyphProps = {
   footprint: BrickFootprint
   color?: BrickColor
   className?: string
+  variant?: 'catalog' | 'compact'
 }
 
 const studRadius = 0.16
@@ -533,6 +534,62 @@ const disposeScene = (scene: Scene) => {
   })
 }
 
+const catalogPreviewFrame = { width: 82, height: 58, padding: 4, pixelRatio: 2 }
+const catalogEye = new Vector3(3.5, 5.5, 8.8)
+const maxPixelsPerStud = 23
+const frameCatalogBrick = (model: Group, footprint: BrickFootprint) => {
+    // A long run of studs reads best along the screen rather than into depth.
+    model.rotation.y = footprint.depthStuds > footprint.widthStuds * 1.2 ? Math.PI / 2 : 0
+    model.updateMatrixWorld(true)
+    const { width, height, padding } = catalogPreviewFrame
+    const camera = new OrthographicCamera(-width / 2, width / 2, height / 2, -height / 2, 0.1, 100)
+    camera.position.copy(catalogEye)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld(true)
+    // Frame the real solid bounds in camera space, not nominal dimensions or edges.
+    // This includes studs, handles and clips, and also works with fallback meshes.
+    const transform = new Matrix4()
+    const point = new Vector3()
+    const min = new Vector3(Infinity, Infinity, Infinity)
+    const max = new Vector3(-Infinity, -Infinity, -Infinity)
+    model.traverse((object) => {
+        if (!(object instanceof Mesh))
+            return
+        const geometry = object.geometry
+        if (!geometry.boundingBox)
+            geometry.computeBoundingBox()
+        const bounds = geometry.boundingBox
+        if (!bounds || bounds.isEmpty())
+            return
+        transform.multiplyMatrices(camera.matrixWorldInverse, object.matrixWorld)
+        for (const x of [bounds.min.x, bounds.max.x]) {
+            for (const y of [bounds.min.y, bounds.max.y]) {
+                for (const z of [bounds.min.z, bounds.max.z]) {
+                    point.set(x, y, z).applyMatrix4(transform)
+                    min.min(point)
+                    max.max(point)
+                }
+            }
+        }
+    })
+    if (!Number.isFinite(min.x) || !Number.isFinite(max.x))
+        return camera
+    camera.zoom = Math.min((width - padding * 2) / Math.max(max.x - min.x, 0.001), (height - padding * 2) / Math.max(max.y - min.y, 0.001), maxPixelsPerStud)
+    const back = Math.max(0, max.z + 2)
+    camera.position.add(point.set((min.x + max.x) / 2, (min.y + max.y) / 2, back).applyQuaternion(camera.quaternion))
+    camera.far = Math.max(camera.far, back - min.z + 2)
+    camera.updateMatrixWorld(true)
+    camera.updateProjectionMatrix()
+    return camera
+}
+const lightCatalogBrick = (scene: Scene) => {
+    const key = new DirectionalLight(0xfff9ee, 2.25)
+    key.position.set(-3.8, 6.1, 4.5)
+    const fill = new DirectionalLight(0xe5efff, 0.55)
+    fill.position.set(6, 2.8, -1.5)
+    scene.add(new AmbientLight(0xf2f6ff, 0.85), key, fill)
+}
+
 const renderGlyph = (
   kind: BrickKind,
   footprint: BrickFootprint,
@@ -540,41 +597,38 @@ const renderGlyph = (
   bodyColor = previewColor,
   ldrawLoaded = false,
   opacity = 1,
+  variant: BrickGlyphProps['variant'] = 'catalog',
 ) => {
-  const cacheKey = getCacheKey(kind, footprint, brickId, bodyColor, ldrawLoaded, opacity)
+  const cacheKey = variant + ':' + getCacheKey(kind, footprint, brickId, bodyColor, ldrawLoaded, opacity)
   const cached = imageCache.get(cacheKey)
   if (cached) return cached
 
   const scene = new Scene()
-  const camera = new OrthographicCamera(
-    viewWidthPx / -2,
-    viewWidthPx / 2,
-    viewHeightPx / 2,
-    viewHeightPx / -2,
-    0.1,
-    100,
-  )
-  camera.position.copy(cameraPosition)
-  camera.lookAt(cameraTarget)
-  camera.zoom = getCameraZoom(kind, footprint, brickId)
-  camera.updateProjectionMatrix()
-  scene.add(new AmbientLight(0xffffff, 1.35))
-
-  const light = new DirectionalLight(0xffffff, 2.2)
-  light.position.set(3.5, 5, 4)
-  scene.add(light)
   const ldrawDefinition = brickId ? brickById.get(brickId) : undefined
-  const ldrawGeometry = ldrawDefinition
+  const ldrawGeometry = ldrawLoaded && ldrawDefinition
     ? createLoadedLDrawPartGeometry(ldrawDefinition.partNumber, ldrawDefinition.footprint)?.clone()
     : undefined
-
-  if (ldrawLoaded && ldrawGeometry) {
-    const group = new Group()
-    group.rotation.y = modelRotationY
-    group.add(makeMesh(ldrawGeometry, bodyColor, 12, false, true))
-    scene.add(group)
+  const model = ldrawGeometry ? new Group() : buildPreviewGroup(kind, footprint, brickId, bodyColor)
+  if (ldrawGeometry) {
+    model.rotation.y = modelRotationY
+    model.add(makeMesh(ldrawGeometry, bodyColor, 12, false, true))
+  }
+  scene.add(model)
+  const catalog = variant === 'catalog'
+  let camera: OrthographicCamera
+  if (catalog) {
+    camera = frameCatalogBrick(model, footprint)
+    lightCatalogBrick(scene)
   } else {
-    scene.add(buildPreviewGroup(kind, footprint, brickId, bodyColor))
+    camera = new OrthographicCamera(-viewWidthPx / 2, viewWidthPx / 2, viewHeightPx / 2, -viewHeightPx / 2, 0.1, 100)
+    camera.position.copy(cameraPosition)
+    camera.lookAt(cameraTarget)
+    camera.zoom = getCameraZoom(kind, footprint, brickId)
+    camera.updateProjectionMatrix()
+    scene.add(new AmbientLight(0xffffff, 1.35))
+    const light = new DirectionalLight(0xffffff, 2.2)
+    light.position.set(3.5, 5, 4)
+    scene.add(light)
   }
 
   if (opacity < 1 && ldrawDefinition?.pack !== 'minecraft') {
@@ -589,6 +643,13 @@ const renderGlyph = (
   }
 
   const renderer = getRenderer()
+  const { width, height, pixelRatio } = catalog
+    ? catalogPreviewFrame
+    : { width: viewWidthPx, height: viewHeightPx, pixelRatio: Math.min(window.devicePixelRatio || 1, 2) }
+  if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio)
+  if (renderer.domElement.width !== Math.floor(width * pixelRatio) || renderer.domElement.height !== Math.floor(height * pixelRatio)) {
+    renderer.setSize(width, height, false)
+  }
   renderer.clear()
   renderer.render(scene, camera)
   const url = renderer.domElement.toDataURL('image/png')
@@ -611,33 +672,38 @@ const enqueueGlyph = (render: () => void) => {
   })()
 }
 
-export const BrickGlyph = ({ brickId, kind, footprint, color, className }: BrickGlyphProps) => {
+export const BrickGlyph = ({ brickId, kind, footprint, color, className, variant = 'catalog' }: BrickGlyphProps) => {
   const bodyColor = color ? colorHex[color] : previewColor
   const bodyOpacity = color ? colorOpacity[color] : 1
-  const [imageUrl, setImageUrl] = useState(() => imageCache.get(getCacheKey(kind, footprint, brickId, bodyColor, false, bodyOpacity)))
+  const [image, setImage] = useState(() => {
+    const url = imageCache.get(variant + ':' + getCacheKey(kind, footprint, brickId, bodyColor, true, bodyOpacity))
+    if (url) return { url, source: 'ldraw' }
+    const fallback = imageCache.get(variant + ':' + getCacheKey(kind, footprint, brickId, bodyColor, false, bodyOpacity))
+    return fallback ? { url: fallback, source: 'fallback' } : undefined
+  })
 
   useEffect(() => {
     let cancelled = false
     const render = (loaded: boolean) => enqueueGlyph(() => {
-      if (!cancelled) setImageUrl(renderGlyph(kind, footprint, brickId, bodyColor, loaded, bodyOpacity))
+      if (!cancelled) setImage({ url: renderGlyph(kind, footprint, brickId, bodyColor, loaded, bodyOpacity, variant), source: loaded ? 'ldraw' : 'fallback' })
     })
     const ldrawDefinition = brickId ? brickById.get(brickId) : undefined
     if (ldrawDefinition) {
       // Use the final mould directly instead of building costly procedural
       // geometry that is discarded as soon as the official mould loads.
-      loadLDrawPartGeometry(ldrawDefinition.partNumber, ldrawDefinition.footprint).then(() => {
-        if (!cancelled) render(true)
+      loadLDrawPartGeometry(ldrawDefinition.partNumber, ldrawDefinition.footprint).then((geometry) => {
+        if (!cancelled) render(Boolean(geometry))
       }).catch(() => { if (!cancelled) render(false) })
     } else render(false)
 
     return () => {
       cancelled = true
     }
-  }, [bodyColor, bodyOpacity, brickId, footprint, kind])
+  }, [bodyColor, bodyOpacity, brickId, footprint, kind, variant])
 
   return (
     <span className={className} aria-hidden="true">
-      {imageUrl && <img src={imageUrl} alt="" />}
+      {image && <img src={image.url} alt="" data-glyph-source={variant === 'catalog' ? image.source : undefined} />}
     </span>
   )
 }

@@ -149,7 +149,7 @@ test('display pickers float one at a time and the story camera sits before AI di
   await page.getByRole('button', { name: '游玩', exact: true }).click()
   await expect(items).toHaveCount(0)
   await expect(camera).toHaveCount(1)
-  await expect(camera).toHaveAttribute('aria-pressed', 'false')
+  await expect(camera).toHaveAttribute('aria-pressed', 'true')
   await expect(header.locator('.story-follow-toggle + .world-story-auto-director')).toBeVisible()
   for (const [width, height] of [[1366, 864], [390, 844], [320, 844]]) {
     await page.setViewportSize({ width, height })
@@ -162,12 +162,19 @@ test('display pickers float one at a time and the story camera sits before AI di
         && button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
     }))).toBe(true)
     const before = await effects.boundingBox()
-    for (const [index, trigger] of [view, light, surface].entries()) {
+    const pickers = [[view, '边框'], [light, '建筑阴影'], [surface, '坐标网格']] as const
+    for (const [index, [trigger, selectedLabel]] of pickers.entries()) {
       await trigger.click()
       await expect(trigger).toHaveAttribute('aria-expanded', 'true')
       await expect(effects.getByRole('menu')).toHaveCount(1)
-      await expect(items.first()).toHaveAttribute('aria-checked', 'true')
-      if (width === 320 || index === 1) await page.screenshot({ path: testInfo.outputPath(`picker-${index}-${width}.png`) })
+      // The checked item is the saved setting, independent of its menu order.
+      const checked = effects.getByRole('menuitemradio', { checked: true })
+      await expect(checked).toHaveCount(1)
+      await expect(checked).toHaveText(selectedLabel)
+      // Optional evidence should not block geometry assertions on a slow renderer.
+      if (process.env.BRICK_VERIFY_SCREENSHOTS !== '0' && (width === 320 || index === 1)) {
+        await page.screenshot({ path: testInfo.outputPath(`picker-${index}-${width}.png`) })
+      }
       expect(await effects.boundingBox()).toEqual(before)
       const layout = await effects.evaluate(node => {
         const [view, light, ground] = [...node.querySelectorAll('[aria-haspopup="menu"]')].map(el => el.getBoundingClientRect())
@@ -195,15 +202,15 @@ test('display pickers float one at a time and the story camera sits before AI di
     })).toBe(true)
   }
   await camera.click()
-  await expect(camera).toHaveAttribute('aria-pressed', 'true')
+  await expect(camera).toHaveAttribute('aria-pressed', 'false')
   await surface.press('ArrowDown')
   await page.keyboard.press('End')
   await page.keyboard.press('Enter')
   await expect(page.locator('.viewer [data-ground]')).toHaveAttribute('data-ground', 'meadow')
-  await expect(camera).toHaveAttribute('aria-pressed', 'true')
+  await expect(camera).toHaveAttribute('aria-pressed', 'false')
   await expect(surface).toBeFocused()
   await camera.click()
-  await expect(camera).toHaveAttribute('aria-pressed', 'false')
+  await expect(camera).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('English display labels fit beside the lighting state without losing the full mode name', async ({ page }) => {

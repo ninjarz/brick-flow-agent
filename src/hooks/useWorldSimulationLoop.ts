@@ -8,6 +8,7 @@ import {
   appendWorldSimulationBacklog,
   applyWorldSimulationWorldPatch,
   createWorldSimulationPlanDelta,
+  createWorldSimulationWorkerInput,
   isExpectedWorldSimulationWorkerResponse,
   isWorldSimulationSnapshotCurrent,
   worldSimulationWorkerProtocolVersion,
@@ -20,6 +21,7 @@ type WorldSimulationLoopOptions = {
   enableAi: boolean
   readPlan: () => Pick<BuildPlan, 'bricks' | 'structures'>
   readWorld: () => WorldState
+  localControlActive: boolean
   readDirectorPlayback: () => {
     active: boolean
     simulationStarted: boolean
@@ -40,11 +42,12 @@ export const useWorldSimulationLoop = ({
   enableAi,
   readPlan,
   readWorld,
+  localControlActive,
   readDirectorPlayback,
   setWorld,
 }: WorldSimulationLoopOptions) => {
-  const sourcesRef = useRef({ enableAi, readPlan, readWorld, readDirectorPlayback })
-  sourcesRef.current = { enableAi, readPlan, readWorld, readDirectorPlayback }
+  const sourcesRef = useRef({ enableAi, readPlan, readWorld, localControlActive, readDirectorPlayback })
+  sourcesRef.current = { enableAi, readPlan, readWorld, localControlActive, readDirectorPlayback }
 
   useEffect(() => {
     if (!active) return
@@ -106,12 +109,7 @@ export const useWorldSimulationLoop = ({
           nextRequestId += 1
           inFlightStepCount = stepCount
           sentWorld = source.readWorld()
-          // The local first-person controller updates its actor between simulation ticks.
-          const workerHasInput = workerWorld?.world === sentWorld
-            && !sentWorld.entities.some(entity => entity.controller === 'player')
-          const worldInput = workerHasInput
-            ? { previousRequestId: workerWorld!.requestId }
-            : { snapshot: sentWorld }
+          const worldInput = createWorldSimulationWorkerInput(sentWorld, workerWorld, source.localControlActive)
           workerWorld = undefined
           const plan = source.readPlan()
           const planChanged = workerPlan?.bricks !== plan.bricks || workerPlan?.structures !== plan.structures

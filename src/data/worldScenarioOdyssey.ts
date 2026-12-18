@@ -3,12 +3,12 @@
  * (docs/scenarios/odyssey_design_zh.md v1.2, Chapters 2 & 3).
  *
  * Classic map: X ∈ [-60, +60], Z ∈ [-45, +45]. The expanded Ithaca extends to X=90, Z=73.
- * Contains 12 top-level islands/buildings, 3 embedded mechanisms, 25 scenario areas,
+ * Contains 12 top-level islands/buildings, 3 embedded mechanisms, 25 classic / 26 expanded scenario areas,
  * and 17 waypoints with verified catalog brickIds & legal colors, zero overlap, and strict island isolation.
  */
 import { sculptOdysseyStrait } from './odysseyStrait'
 import { rigOdysseyBlackShip } from './odysseyBlackShip'
-import { carveOgygia, erodeSirenReef, frameHeliosPasture, launchOgygiaRaft } from './odysseyIslandShores'
+import { carveOgygia, erodeSirenReef, frameHeliosPasture, launchOgygiaRaft, ODYSSEY_SIREN_MAST } from './odysseyIslandShores'
 import { shapeOdysseyUnderworld } from './odysseyUnderworld'
 import { ArchitectureBuilder, slopeFacingRotation } from '../lib/brickArchitecture'
 import { normalizeHorizontalStud, normalizeQuarterTurns, normalizeYStud } from '../lib/brickUnits'
@@ -46,7 +46,9 @@ import type {
   WorldEntity,
   WorldRelationship,
   WorldScenarioAction,
+  WorldScenarioCondition,
   WorldScenarioArea,
+  WorldScenarioDialogueLine,
   WorldScenarioRuntime,
   WorldState,
   WorldTeleportAnimation,
@@ -56,6 +58,7 @@ import { worldEntityDefinitionById } from './worldEntityDefinitions'
 
 const BRICK_H = 1.2
 const PLATE_H = 0.4
+const OGYGIA_RAFT_DECK = { minX: -24, maxX: -20, minZ: 29, maxZ: 33 } as const
 
 export type OdysseyEdition = 'classic' | 'expanded'
 
@@ -66,7 +69,8 @@ export const ODYSSEY_CLASSIC_MAP_BOUNDS = {
   maxZ: 45,
 } as const
 
-export const ODYSSEY_MAP_BOUNDS = { ...ODYSSEY_CLASSIC_MAP_BOUNDS, minX: -76, maxX: 90, maxZ: 73 } as const
+// Only the expanded Troy lodging reaches two studs farther north.
+export const ODYSSEY_MAP_BOUNDS = { ...ODYSSEY_CLASSIC_MAP_BOUNDS, minX: -76, maxX: 90, minZ: -47, maxZ: 73 } as const
 
 export type OdysseyTopLevelStructureId =
   | IthacaDistrictId
@@ -198,7 +202,7 @@ export const ODYSSEY_CLASSIC_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = 
     nameEn: 'Ogygia Raft',
     descriptionZh: '泊于卡吕普索岛西南浅滩的圆木小筏；初始隐藏，赫耳墨斯传旨后显现。',
     descriptionEn: 'The timber raft built on Ogygia’s southwestern shallows, revealed after Hermes’s decree.',
-    bounds: { minX: -24, maxX: -20, minZ: 29, maxZ: 33 },
+    bounds: OGYGIA_RAFT_DECK,
     parentId: 'struct-ogygia',
     mechanism: true,
   },
@@ -236,6 +240,11 @@ export const ODYSSEY_STRUCTURE_SPECS: readonly OdysseyStructureSpec[] = [
     if (spec.id === CYCLOPS_COVE.id) return CYCLOPS_COVE
     if (spec.id === AEOLIA.id) return AEOLIA
     if (spec.id === CIRCE_PALACE.id) return CIRCE_PALACE
+    if (spec.id === 'struct-siren-reef') return {
+      ...spec,
+      descriptionZh: '花草与白骨布满北岸，黑船狭窄的木甲板从南侧擦过。到卷帆桅杆旁听歌，或以蜂蜡封耳驶过。',
+      descriptionEn: 'Flowers and bones mark the north shore. Pass the singers on the Black Ship’s narrow deck; listen beside the furled mast or sail on with ears waxed shut.',
+    }
     if (spec.id === 'struct-ithaca-shore') return {
       ...spec,
       descriptionZh: '循橄榄林走到欧迈俄斯的庄院：红瓦下生着炉火，葡萄架后是留宿的石屋。东侧石门直通王宫。',
@@ -268,10 +277,16 @@ export const ODYSSEY_WAYPOINTS = {
 
 export const buildOdysseyAreas = (locale: Locale = 'zh-CN', edition: OdysseyEdition = 'expanded'): WorldScenarioArea[] => {
   const pavedFloor = edition === 'expanded' ? { waypointY: PLATE_H } : {}
+  const mast = ODYSSEY_SIREN_MAST
   const zh = locale === 'zh-CN'
   return [
     { id: 'od-area-troy-beach', name: zh ? '特洛伊海滩' : 'Troy Beach', shape: { kind: 'box', minX: -56, maxX: -38, minZ: -40, maxZ: -26 } },
     { id: 'od-area-cyclops-cave', name: zh ? '独眼巨人洞内' : 'Inside Cyclops Cave', shape: { kind: 'box', minX: -15, maxX: -4, minZ: -39, maxZ: -25 } },
+    ...(edition === 'expanded' ? [{
+      id: 'od-area-cyclops-brace', name: zh ? '石门内侧' : 'Inside the stone door',
+      waypointY: PLATE_H, shape: { kind: 'box' as const,
+        minX: -13.7, maxX: -13.2, minZ: -33.8, maxZ: -30.2, minY: .35, maxY: .45 },
+    }] : []),
     { id: 'od-area-cyclops-shore', name: zh ? '洞外海滩' : 'Cyclops Shore', shape: { kind: 'box', minX: -29, maxX: -18, minZ: -41, maxZ: -23 } },
     { id: 'od-area-aeolia-hall', name: zh ? '风神大厅' : 'Hall of Aeolia', shape: { kind: 'box', minX: 8, maxX: 18, minZ: -39, maxZ: -29 } },
     { id: 'od-area-ship-deck', name: zh ? '黑船甲板' : 'Ship Deck', shape: { kind: 'box', minX: -54, maxX: -36, minZ: -6, maxZ: 4 } },
@@ -279,17 +294,29 @@ export const buildOdysseyAreas = (locale: Locale = 'zh-CN', edition: OdysseyEdit
     { id: 'od-area-aeaea-woods', ...pavedFloor, name: zh ? '喀耳刻橡树林' : 'Aeaea Woods', shape: { kind: 'box', minX: 32, maxX: 42, minZ: -33, maxZ: -21 } },
     { id: 'od-area-aeaea-palace', ...pavedFloor, name: zh ? '喀耳刻宫殿' : 'Circe’s Palace', shape: { kind: 'box', minX: 44, maxX: 56, minZ: -41, maxZ: -29 } },
     { id: 'od-area-circe-sty', ...pavedFloor, name: zh ? '喀耳刻猪圈' : 'Circe’s Sty', shape: { kind: 'box', minX: 48, maxX: 56, minZ: -27, maxZ: -21 } },
-    { id: 'od-area-underworld-pit', name: zh ? '冥府祭坑' : 'Underworld Ritual Pit', shape: { kind: 'circle', x: -15, z: -1, radius: 4 } },
+    { id: 'od-area-underworld-pit', ...(edition === 'expanded' ? { waypointY: PLATE_H, waypointOffset: { x: -1, z: -1 } } : {}), name: zh ? '冥府祭坑' : 'Underworld Ritual Pit', shape: { kind: 'circle', x: -15, z: -1, radius: 4 } },
     { id: 'od-area-siren-dock', name: zh ? '塞壬码头' : 'Siren Reef Dock', shape: { kind: 'box', minX: 3, maxX: 6, minZ: 1, maxZ: 6 } },
-    { id: 'od-area-siren-song', name: zh ? '塞壬歌声区' : 'Siren Song Waters', shape: { kind: 'circle', x: 15, z: -2, radius: 8 } },
+    edition === 'expanded'
+      ? { id: 'od-area-siren-song', name: zh ? '塞壬礁·黑船桅杆旁' : 'Siren Reef · Beside the mast',
+        waypointY: mast.y, shape: { kind: 'box', minX: mast.x - 1, maxX: mast.x + 2, minZ: mast.z - 1.5, maxZ: mast.z + .5 } }
+      : { id: 'od-area-siren-song', name: zh ? '塞壬歌声区' : 'Siren Song Waters', shape: { kind: 'circle', x: 15, z: -2, radius: 8 } },
     { id: 'od-area-strait-west', name: zh ? '海峡西口' : 'Strait West Entry', shape: { kind: 'box', minX: 33, maxX: 37, minZ: -11, maxZ: 5 } },
-    { id: 'od-area-strait-scylla', name: zh ? '斯库拉北航道' : 'Scylla North Channel', shape: { kind: 'box', minX: 40, maxX: 52, minZ: -11, maxZ: -5 } },
-    { id: 'od-area-strait-charybdis', name: zh ? '卡律布狄斯南航道' : 'Charybdis South Channel', shape: { kind: 'box', minX: 40, maxX: 52, minZ: -1, maxZ: 5 } },
-    { id: 'od-area-thrinacia-dock', name: zh ? '太阳神岛码头' : 'Thrinacia Dock', shape: { kind: 'box', minX: -57, maxX: -50, minZ: 15, maxZ: 21 } },
-    { id: 'od-area-thrinacia-pasture', name: zh ? '太阳神牧场' : 'Thrinacia Pasture', shape: { kind: 'box', minX: -50, maxX: -36, minZ: 22, maxZ: 34 } },
+    { id: 'od-area-strait-scylla', ...(edition === 'expanded' ? { waypointY: PLATE_H, waypointOffset: { x: -3, z: 1 } } : {}), name: zh ? '斯库拉北航道' : 'Scylla North Channel', shape: { kind: 'box', minX: 40, maxX: 52, minZ: -11, maxZ: -5 } },
+    { id: 'od-area-strait-charybdis', ...pavedFloor, name: zh ? '卡律布狄斯南航道' : 'Charybdis South Channel', shape: { kind: 'box', minX: 40, maxX: 52, minZ: -1, maxZ: 5 } },
+    { id: 'od-area-thrinacia-dock', ...pavedFloor, name: zh ? '太阳神岛码头' : 'Thrinacia Dock', shape: { kind: 'box', minX: -57, maxX: -50, minZ: 15, maxZ: 21 } },
+    { id: 'od-area-thrinacia-pasture', ...pavedFloor, name: zh ? '太阳神牧场' : 'Thrinacia Pasture', shape: { kind: 'box', minX: -50, maxX: -36, minZ: 22, maxZ: 34 } },
     { id: 'od-area-ogygia-shore', name: zh ? '卡吕普索浅滩' : 'Ogygia Shore', shape: { kind: 'box', minX: -25, maxX: -19, minZ: 17, maxZ: 23 } },
-    { id: 'od-area-ogygia-raft', name: zh ? '归乡木筏处' : 'Ogygia Raft', shape: { kind: 'circle', x: -22, z: 31, radius: 2.5 } },
-    { id: 'od-area-ogygia-cave', name: zh ? '卡吕普索岩洞' : 'Calypso’s Cave', shape: { kind: 'box', minX: -13, maxX: -7, minZ: 17, maxZ: 25 } },
+    // Keep the trigger on the level deck, not on the shore walkway,
+    // the prow trim or the water beside the raft.
+    { id: 'od-area-ogygia-raft', name: zh ? '归乡木筏甲板' : 'Ogygia Raft Deck', waypointY: PLATE_H, shape: {
+      kind: 'box', minX: OGYGIA_RAFT_DECK.minX + 1, maxX: OGYGIA_RAFT_DECK.maxX - 1,
+      minZ: OGYGIA_RAFT_DECK.minZ + 1, maxZ: OGYGIA_RAFT_DECK.maxZ - 1,
+      minY: PLATE_H - .05, maxY: PLATE_H + .05,
+    } },
+    { id: 'od-area-ogygia-cave', name: zh ? '卡吕普索岩洞' : 'Calypso’s Cave',
+      // Aim just inside the mouth, in line with the flush spring crossing at z=22.
+      ...(edition === 'expanded' ? { waypointY: PLATE_H, waypointOffset: { x: -2, z: 1 } } : {}),
+      shape: { kind: 'box', minX: -13, maxX: -7, minZ: 17, maxZ: 25 } },
     { id: 'od-area-ithaca-shore', ...pavedFloor, name: zh ? '伊萨卡登陆点' : 'Ithaca Landing', shape: { kind: 'box', minX: 1, maxX: 9, minZ: 14, maxZ: 21 } },
     { id: 'od-area-eumaeus-hut', ...pavedFloor, name: zh ? '欧迈俄斯庄院' : 'Eumaeus’s Stead', shape: { kind: 'box', minX: 8, maxX: 20, minZ: 32, maxZ: 41 } },
     { id: 'od-area-ithaca-hall', ...pavedFloor, name: zh ? '伊萨卡王宫正厅' : 'Ithaca Great Hall', shape: { kind: 'box', minX: 28, maxX: 50, minZ: 16, maxZ: 37 } },
@@ -796,8 +823,8 @@ const buildOgygia = () => {
 const buildOgygiaRaft = () => {
   const s = createBrickSink('raft')
   // Flat 4x4 raft deck (y = 0..0.4) + corner mast (keeps (-22,31) center standable!)
-  s.place('plate-2x4', 'tan', -24, 0, 29, 0)
-  s.place('plate-2x4', 'tan', -24, 0, 31, 0)
+  s.place('plate-2x4', 'tan', OGYGIA_RAFT_DECK.minX, 0, OGYGIA_RAFT_DECK.minZ, 0)
+  s.place('plate-2x4', 'tan', OGYGIA_RAFT_DECK.minX, 0, OGYGIA_RAFT_DECK.maxZ - 2, 0)
   s.place('hogwarts-ldraw-30136', 'lego-70', -24, PLATE_H, 29, 0)
   s.place('hogwarts-ldraw-30136', 'lego-70', -22, PLATE_H, 29, 0)
   for (let layer = 0; layer < 4; layer += 1) {
@@ -1229,7 +1256,7 @@ const createCastEntity = (
   return entity
 }
 
-const buildOdysseyCast = (locale: Locale, meetsAtLandfall: boolean): WorldEntity[] => {
+const buildOdysseyCast = (locale: Locale, meetsAtLandfall: boolean, edition: OdysseyEdition): WorldEntity[] => {
   const zh = locale === 'zh-CN'
   const E = ODYSSEY_ENTITY_IDS
   return [
@@ -1281,7 +1308,9 @@ const buildOdysseyCast = (locale: Locale, meetsAtLandfall: boolean): WorldEntity
     createCastEntity('pikeman', {
       id: E.elpenor,
       name: zh ? '埃尔佩诺尔' : 'Elpenor',
-      description: zh ? '船队中最年轻的水手，贪杯嗜睡，容易在喀耳刻宫殿屋顶误事。' : 'Youngest sailor of the fleet—eager yet prone to falling asleep on high roofs after wine.',
+      description: edition === 'expanded'
+        ? (zh ? '船队中最年轻的水手，贪杯嗜睡，抵达喀耳刻岛后常在宫殿东廊打盹。' : 'The youngest sailor of the fleet, prone to dozing after wine in Circe’s east gallery.')
+        : (zh ? '船队中最年轻的水手，贪杯嗜睡，容易在喀耳刻宫殿屋顶误事。' : 'Youngest sailor of the fleet—eager yet prone to falling asleep on high roofs after wine.'),
       factionId: 'blue',
       x: -40, z: -30,
       spark: { motive: zh ? '平安跟着大伙回家' : 'Make it home with the rest of the crew.', temperament: zh ? '莽撞单纯' : 'Impulsive and naive.', voice: zh ? '青涩急促' : 'Youthful and hurried.', initiative: 0.45 },
@@ -1375,7 +1404,9 @@ const buildOdysseyCast = (locale: Locale, meetsAtLandfall: boolean): WorldEntity
     createCastEntity('shade', {
       id: E.elpenorShade,
       name: zh ? '埃尔佩诺尔之魂' : 'Shade of Elpenor',
-      description: zh ? '失足坠亡于喀耳刻宫顶的年轻水手之魂，恳请归返埋葬。' : 'Shade of young Elpenor who fell from Circe’s roof, pleading for burial.',
+      description: edition === 'expanded'
+        ? (zh ? '在喀耳刻宫东廊附近跌落台阶的年轻水手之魂，恳请归返埋葬。' : 'Shade of young Elpenor who fell on the steps by Circe’s east gallery, pleading for burial.')
+        : (zh ? '失足坠亡于喀耳刻宫顶的年轻水手之魂，恳请归返埋葬。' : 'Shade of young Elpenor who fell from Circe’s roof, pleading for burial.'),
       factionId: 'neutral',
       x: -19, z: 3,
       spark: { motive: zh ? '恳请同伴记得自己的亡故并立桨为碑' : 'Ask his shipmates not to leave him unburied.', temperament: zh ? '懊悔凄切' : 'Regretful and plaintive.', voice: zh ? '颤抖低语' : 'Trembling whisper.', initiative: 0.35 },
@@ -1571,6 +1602,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
   // below the terrace; sending the player upstairs wastes the rescue window.
   const eastGallery = edition === 'expanded'
   const sleepSpot = eastGallery ? '东廊' : '屋顶'
+  const sirenDeck = edition === 'expanded'
 
   const allCrewIds = odysseyCrew(E)
   const potentialSurvivorIds = [E.eurylochus, E.perimedes, E.elpenor, E.sailor4, E.polites] as const
@@ -1610,6 +1642,8 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
   ): WorldTeleportAnimation => ({
     path: 'instant', easing: 'ease-in-out', durationSeconds, departureEffects, travelEffects: [], arrivalEffects,
   })
+  const ogygiaLandfall = cut(2.4, ['lightning', 'fade'], ['mist', 'fade'])
+  const hermesDescent = cut(1.2, ['fade'], ['spark', 'mist', 'fade'])
   const teleportPoint = (
     entityId: string,
     x: number,
@@ -1655,6 +1689,32 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       title: zh ? '特洛伊海岸·整军出航' : 'Troy Shore · Set Sail',
       description: zh ? '与副手欧律洛科斯交谈，集结八名水手登船出航。' : 'Speak with Eurylochus to muster all eight crewmen and set sail.',
     })
+
+    // Chapter-cut staging only. Preserve the stock landing for absent,
+    // offstage or incapacitated characters. Order the markers deterministically
+    // because each placement sees the occupied spaces left by the previous one.
+    const lineUpLandingCrew = (
+      landing: string, prefix: string, crew: ReadonlyArray<readonly [string, number, number, WorldScenarioCondition?]>, next: string,
+    ) => {
+      let tail = next
+      if (edition === 'expanded') {
+        for (let index = crew.length - 1; index >= 0; index--) {
+          const [entityId, x, z, extra] = crew[index]
+          const checks: WorldScenarioCondition[] = [
+            { type: 'party-member', leaderId: E.odysseus, entityId, status: 'active' },
+            { type: 'entity-alive', entityId, alive: true },
+            { type: 'visibility', target: { kind: 'entity', id: entityId }, visible: true },
+            { type: 'entity-downed', entityId, downed: false },
+          ]
+          if (extra) checks.push(extra)
+          const check = g.check(`${prefix}-check-${index + 1}`, { ready: checks })
+          g.chain(g.port(check, 'ready'), g.act(`${prefix}-${index + 1}`, teleportPoint(entityId, x, z, { suppressAreaEvents: true })), tail)
+          g.link(g.port(check, 'else'), tail)
+          tail = check
+        }
+      }
+      g.link(landing, tail)
+    }
 
     const m2 = g.wait('od-m2', {
       fallenLow: {
@@ -1754,7 +1814,9 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       },
     }, {
       title: zh ? '塞壬之歌' : 'Song of the Sirens',
-      description: zh ? '可在码头让欧律洛科斯将你绑在桅杆上，再沿南侧航道驶入塞壬歌声范围。' : 'Optionally have Eurylochus lash you to the mast at the dock before entering the Siren song.',
+      description: sirenDeck
+        ? (zh ? '从码头登上黑船，沿木甲板走到卷帆桅杆旁。想亲耳听歌的话，先在码头告诉欧律洛科斯到桅杆后再绑。' : 'Board the Black Ship and walk the planks to the furled mast. To hear the song, arrange with Eurylochus at the dock to bind you once you reach it.')
+        : (zh ? '可在码头让欧律洛科斯将你绑在桅杆上，再沿南侧航道驶入塞壬歌声范围。' : 'Optionally have Eurylochus lash you to the mast at the dock before entering the Siren song.'),
     })
 
     const m8 = g.wait('od-m8', {
@@ -1812,7 +1874,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
         }),
       },
       raft: {
-        label: zh ? '登筏离岛归乡' : 'Board the raft for home',
+        label: zh ? '走上木筏中央启程归乡' : 'Step onto the raft deck to sail home',
         value: enters(E.odysseus, 'od-area-ogygia-raft', {
           conditions: {
             mode: 'all',
@@ -1825,7 +1887,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       },
     }, {
       title: zh ? '卡吕普索的岛' : 'Island of Calypso',
-      description: zh ? '听闻赫耳墨斯传旨后，可登上西南浅滩木筏启程归乡，或步入岩洞接受不死许诺长留此地。' : 'After Hermes delivers Zeus’s decree, board the raft to sail home—or enter the cave to accept immortality.',
+      description: zh ? '听闻赫耳墨斯传旨后，可走到西南浅滩的木筏中央启程归乡，或步入岩洞接受不死许诺长留此地。' : 'After Hermes delivers Zeus’s decree, step onto the raft deck in the southwest shallows to sail home—or enter the cave to accept immortality.',
     })
 
     const m11 = g.wait('od-m11', {
@@ -2016,25 +2078,102 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
     const m2SailWait = g.wait('od-m2-sail-wait', {
       sail: { label: zh ? '启航前往风神岛' : 'Sail to Aeolia', value: afterSeconds(25) },
     }, { title: zh ? '启航倒计时' : 'Sailing to Aeolia', description: zh ? '二十五秒后黑船离岸驶往风神岛；若趁此刻向巨人夸口，将招来海神之怒。' : 'The ship departs for Aeolia in 25 seconds; boasting to the Cyclops now invites Poseidon’s wrath.' })
-    g.chain(
-      g.port(m2, 'blind'),
-      g.say('od-m2-ruse-say', [
-        [E.odysseus, zh ? '巨人，尝尝这壶烈酒——若问我的名字，我叫「无人」！' : 'Taste this wine, Cyclops—and if you ask my name, I am called “Nobody”!'],
-        [E.polyphemus, zh ? '啊！我的眼睛！是「无人」刺瞎了我！快滚出我的洞穴！' : 'Agh—my eye! “Nobody” has blinded me! Out of my cave!'],
-      ]),
-      g.acts('od-m2-blind-act', [
-        grantOdClue('od-clue-nobody', '对波吕斐摩斯自称「无人」，趁其痛怒推石时逃出洞口。', 'Told Polyphemus your name is “Nobody” and escaped as he rolled the stone.', ['无人之计']),
-        healthRatio(E.polyphemus, 0.5),
-        { type: 'issue-command', entityId: E.polyphemus, command: { type: 'move', target: { kind: 'waypoint', id: 'point:-22,0,-32' } } },
-      ]),
-      g.delay('od-m2-boulder-d', 3),
-      g.acts('od-m2-open', [
+    const ruse = g.say('od-m2-ruse-say', [
+      [E.odysseus, zh ? '巨人，尝尝这壶烈酒——若问我的名字，我叫「无人」！' : 'Taste this wine, Cyclops—and if you ask my name, I am called “Nobody”!'],
+      [E.polyphemus, zh ? '啊！我的眼睛！是「无人」刺瞎了我！快滚出我的洞穴！' : 'Agh—my eye! “Nobody” has blinded me! Out of my cave!'],
+    ])
+    const sailingWindow = story(zh ? '启航倒计时 25 息' : 'Sailing in 25 Seconds', zh ? '封洞巨石已推开，二十五秒后船队将驶往风神岛。此刻克制不语便可悄然远遁。' : 'The boulder rolls aside—your ship leaves for Aeolia in 25 seconds. Hold your tongue to slip away safely.')
+    if (edition !== 'expanded') {
+      g.chain(
+        g.port(m2, 'blind'),
+        ruse,
+        g.acts('od-m2-blind-act', [
+          grantOdClue('od-clue-nobody', '对波吕斐摩斯自称「无人」，趁其痛怒推石时逃出洞口。', 'Told Polyphemus your name is “Nobody” and escaped as he rolled the stone.', ['无人之计']),
+          healthRatio(E.polyphemus, 0.5),
+          { type: 'issue-command', entityId: E.polyphemus, command: { type: 'move', target: { kind: 'waypoint', id: 'point:-22,0,-32' } } },
+        ]),
+        g.delay('od-m2-boulder-d', 3),
+        g.acts('od-m2-open', [
+          hide({ kind: 'structure', id: 'struct-cyclops-boulder' }),
+          trustDelta(10, '巧计逃出独眼巨人洞', 'Escaped the Cyclops’s cave alive'),
+          sailingWindow,
+        ]),
+        m2SailWait,
+      )
+    } else {
+      const pressPost = { kind: 'waypoint', id: 'point:-13.5,0.4,-32' } as const
+      const feelForStone: WorldScenarioAction = { type: 'issue-command', entityId: E.polyphemus,
+        command: { type: 'guard', target: pressPost } }
+      const walkToBeach: WorldScenarioAction = { type: 'issue-command', entityId: E.polyphemus,
+        command: { type: 'move', target: { kind: 'waypoint', id: 'point:-22,0,-32' } } }
+      const opening = grantOdClue('od-clue-nobody',
+        '我自称「无人」，巨人已推开封洞的石头。现在可以从西面的洞口出去。',
+        'I called myself Nobody. The giant has shifted the stone; the western passage is open.', ['无人之计'])
+      const approach = g.chain(
+        g.port(m2, 'blind'),
+        ruse,
+        g.acts('od-m2-blind-act', [
+          healthRatio(E.polyphemus, 0.5),
+          feelForStone,
+        ]),
+        g.delay('od-m2-boulder-d', 3),
+      )
+      const unblock = g.acts('od-m2-open', [
         hide({ kind: 'structure', id: 'struct-cyclops-boulder' }),
-        trustDelta(10, '巧计逃出独眼巨人洞', 'Escaped the Cyclops’s cave alive'),
-        story(zh ? '启航倒计时 25 息' : 'Sailing in 25 Seconds', zh ? '封洞巨石已推开，二十五秒后船队将驶往风神岛。此刻克制不语便可悄然远遁。' : 'The boulder rolls aside—your ship leaves for Aeolia in 25 seconds. Hold your tongue to slip away safely.'),
-      ]),
-      m2SailWait,
-    )
+        walkToBeach, opening,
+        trustDelta(10, '巧计打开独眼巨人洞门', 'Tricked the Cyclops into opening the cave'),
+        sailingWindow,
+      ])
+      // Walk onto the inside face first. A skipped timer, traffic, or an
+      // interrupted order must not open the stone from the far side.
+      const checkNow = (conditions: WorldScenarioCondition[], mode: 'all' | 'any' = 'all') => ({
+        ...afterSeconds(0), conditions: { mode, conditions },
+      })
+      const awake: WorldScenarioCondition = { type: 'entity-downed', entityId: E.polyphemus, downed: false }
+      const touching: WorldScenarioCondition = { type: 'in-area', entityId: E.polyphemus, areaId: 'od-area-cyclops-brace' }
+      const heroCannotContinue: WorldScenarioCondition[] = [
+        { type: 'health-ratio', entityId: E.odysseus, comparison: 'lte', value: .25 },
+        { type: 'entity-downed', entityId: E.odysseus, downed: true },
+      ]
+      const contact = {
+        weak: healthBelow(E.odysseus, .25, { alternatives: [
+          downed(E.odysseus), checkNow(heroCannotContinue, 'any'),
+        ] }),
+        fallen: defeated(E.polyphemus, { alternatives: [checkNow([{ type: 'entity-alive', entityId: E.polyphemus, alive: false }])] }),
+        press: enters(E.polyphemus, 'od-area-cyclops-brace', {
+          conditions: { mode: 'all', conditions: [touching, awake] },
+          alternatives: [checkNow([touching, awake])],
+        }),
+      }
+      const caption = { title: zh ? '巨人摸向石门' : 'The Cyclops feels for the stone',
+        description: zh ? '给门道让出路，等巨人从洞内抵住石门。' : 'Give him room to reach the inner face of the stone.' }
+      const press = g.wait('od-m2-shoulder', contact, { ...caption, timeoutSeconds: 6 })
+      const retry = g.wait('od-m2-clear-passage', {
+        ...contact,
+        call: { label: zh ? '让开门道，再招呼巨人' : 'Clear the passage and call to the giant',
+          value: talkTo(E.odysseus, E.polyphemus) },
+      }, caption)
+      g.link(approach, press)
+      const guide = g.act('od-m2-guide', feelForStone)
+      g.chain(g.port(press, 'timeout'), guide, retry)
+      g.link(g.port(retry, 'call'), guide)
+      const heave = g.delay('od-m2-heave', .7, { title: zh ? '抵肩推石' : 'Heave against the stone' })
+      const release = g.check('od-m2-release', {
+        weak: { mode: 'any', conditions: heroCannotContinue },
+        fallen: [{ type: 'entity-alive', entityId: E.polyphemus, alive: false }],
+        touching: [touching, awake],
+      })
+      for (const node of [press, retry, release]) {
+        g.link(g.port(node, 'weak'), 'od-m2-fall-story')
+        g.link(g.port(node, 'fallen'), 'od-m2-kill-story')
+      }
+      g.link(g.port(press, 'press'), heave)
+      g.link(g.port(retry, 'press'), heave)
+      g.link(heave, release)
+      g.link(g.port(release, 'touching'), unblock[0])
+      g.link(g.port(release, 'else'), guide)
+      g.link(unblock[unblock.length - 1], m2SailWait)
+    }
     g.chain(
       g.port(m2SailWait, 'sail'),
       g.act('od-m2-tp-aeolia', arriveAt(10, -36, { includeParty: true })),
@@ -2128,11 +2267,15 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       ]),
       m5SailWait,
     )
-    g.chain(
+    const underworldLandfall = g.chain(
       g.port(m5SailWait, 'sail'),
       g.act('od-m5-tp-underworld', arriveAt(-22, -6, { includeParty: true, animation: cut(2.2, ['mist', 'fade'], ['mist', 'fade']) })),
-      m6,
     )
+    // Keep the ritual approach open; the crew stand to one side of it.
+    lineUpLandingCrew(underworldLandfall, 'od-m5-underworld-line', [
+      [E.eurylochus, -23, -8], [E.polites, -24, -6], [E.perimedes, -24, -3],
+      [E.sailor3, -24, 3], [E.sailor4, -23, 5], [E.elpenor, -24, 0, hasClue(E.odysseus, 'od-clue-elpenor-safe')],
+    ], m6)
 
     // --- Wiring m6 ---
     const m6SailWait = g.wait('od-m6-sail-wait', {
@@ -2140,8 +2283,8 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
     }, { title: zh ? '启航前往塞壬礁' : 'Sailing to Siren Reef', description: zh ? '三十秒后驶往塞壬礁码头。' : 'Sailing to Siren Reef in 30 seconds.' })
     const m6Prophecy = g.chain(
       g.say('od-m6-prophecy-say', [
-        [E.tiresias, zh ? '奥德修斯，归途最致命的戒律只有一个：无论多么饥饿，绝不可伤害太阳神岛上赫利俄斯的白牛！' : 'Odysseus, heed one supreme law: however hunger gnaws, never harm Helios’s sacred cattle on Thrinacia!'],
-        [E.anticleia, zh ? '儿啊，佩涅罗珀仍在伊萨卡苦苦等你，莫要再滞留异乡了……' : 'My son, Penelope still waits faithfully on Ithaca—linger no longer in strange lands…'],
+        [E.tiresias, zh ? '奥德修斯，归途最致命的戒律只有一个：无论多么饥饿，绝不可伤害太阳神岛上赫利俄斯的白牛！' : 'Odysseus, heed one supreme law: however hunger gnaws, never harm Helios’s sacred cattle on Thrinacia!', { listenerId: E.odysseus }],
+        [E.anticleia, zh ? '儿啊，佩涅罗珀仍在伊萨卡苦苦等你，莫要再滞留异乡了……' : 'My son, Penelope still waits faithfully on Ithaca—linger no longer in strange lands…', { listenerId: E.odysseus }],
       ]),
       g.act('od-m6-clue', grantOdClue('od-clue-tiresias', '提瑞西阿斯预言：太阳神岛上的白牛绝不可伤害，否则船毁人亡。', 'Tiresias’s prophecy: harming Helios’s cattle brings shipwreck and ruin.', ['先知预言'])),
       m6SailWait,
@@ -2152,19 +2295,27 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       g.acts('od-m6-elp-act', [
         hide({ kind: 'entity', id: E.elpenor }),
         show({ kind: 'entity', id: E.elpenorShade }),
-        trustDelta(-10, '埃尔佩诺尔坠亡未葬', 'Elpenor perished on Circe’s roof'),
+        trustDelta(-10,
+          eastGallery ? '埃尔佩诺尔跌落东廊台阶，尚未安葬' : '埃尔佩诺尔坠亡未葬',
+          eastGallery ? 'Elpenor fell on the east gallery steps' : 'Elpenor perished on Circe’s roof'),
       ]),
       g.say('od-m6-elp-say', [
-        [E.elpenorShade, zh ? '国王啊，我醉倒宫顶失足坠亡……求您日后替我立桨为碑，莫让我做无主孤魂！' : 'My king, I fell from Circe’s roof in my sleep… plant an oar upon my grave so I am not forgotten!'],
+        [E.elpenorShade, eastGallery
+          ? (zh ? '国王啊，我在东廊醒来，听见船要开了，赶下台阶时失了脚……求您替我立桨为碑，莫让我做无主孤魂。' : 'My king, I woke in the east gallery, heard the ship was leaving, and fell rushing down the steps… plant an oar upon my grave so I am not forgotten.')
+          : (zh ? '国王啊，我醉倒宫顶失足坠亡……求您日后替我立桨为碑，莫让我做无主孤魂！' : 'My king, I fell from Circe’s roof in my sleep… plant an oar upon my grave so I am not forgotten!'), { listenerId: E.odysseus }],
       ]),
       'od-m6-prophecy-say',
     )
     g.chain(g.port(m6, 'default'), 'od-m6-prophecy-say')
-    g.chain(
+    const sirenLandfall = g.chain(
       g.port(m6SailWait, 'sail'),
       g.act('od-m6-tp-siren', arriveAt(4, 4, { includeParty: true })),
-      m7,
     )
+    // Take orders at the dock and leave the eastbound planks unobstructed.
+    lineUpLandingCrew(sirenLandfall, 'od-m6-siren-quay', [
+      [E.eurylochus, 4, 2], [E.polites, 7, -3], [E.perimedes, 7, -6],
+      [E.sailor3, 8, -1], [E.sailor4, 5, -6],
+    ], m7)
 
     // --- Wiring m7 (CRITICAL v1.2 parallel branch: 12s controller restore || 15s sail to Strait!) ---
     const m7SailWait = g.wait('od-m7-sail-wait', {
@@ -2174,11 +2325,20 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       restore: { label: zh ? '解开桅杆绳索' : 'Unbind Odysseus', value: afterSeconds(12) },
     }, { title: zh ? '解缚计时' : 'Unbinding Timer' })
 
+    // Preserve the existing song line IDs even with the new opening cue.
+    const boundLine = (n: number, speakerId: string, text: string): WorldScenarioDialogueLine => ({
+      id: `od-m7-bound-say-l${n}`, speakerId, text, durationSeconds: zh ? 5.5 : 10,
+    })
     const m7BoundNode = g.chain(
       g.port(m7, 'bound'),
       g.say('od-m7-bound-say', [
-        [E.siren1, zh ? '停桨吧，足智多谋的奥德修斯！我们知晓特洛伊与大地上发生的一切隐秘！' : 'Turn ashore, clever Odysseus! We know every secret of Troy and the wide earth!'],
-        [E.odysseus, zh ? '松绑！快放开我——不，欧律洛科斯，勒紧绳索，由你替我掌舵冲出去！' : 'Unbind me! No—Eurylochus, pull the knots tighter and take the helm!'],
+        ...(sirenDeck ? [{
+          id: 'od-m7-bound-say-tie', speakerId: E.eurylochus, listenerId: E.odysseus,
+          text: zh ? '桅杆到了。粗绳已经绕好，您背靠桅杆，我把绳结收紧。' : 'Here is the mast. The rope is looped; put your back to the timber and I’ll draw the knot tight.',
+          durationSeconds: 5,
+        }] : []),
+        boundLine(1, E.siren1, zh ? '停桨吧，足智多谋的奥德修斯！我们知晓特洛伊与大地上发生的一切隐秘！' : 'Turn ashore, clever Odysseus! We know every secret of Troy and the wide earth!'),
+        boundLine(2, E.odysseus, zh ? '松绑！快放开我——不，欧律洛科斯，勒紧绳索，由你替我掌舵冲出去！' : 'Unbind me! No—Eurylochus, pull the knots tighter and take the helm!'),
       ]),
       g.acts('od-m7-bound-act', [
         { type: 'set-controller', entityId: E.odysseus, controller: 'rule' },
@@ -2211,11 +2371,15 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       ]),
       m7SailWait,
     )
-    g.chain(
+    const straitLandfall = g.chain(
       g.port(m7SailWait, 'sail'),
-      g.act('od-m7-tp-strait', arriveAt(35, -3, { includeParty: true })),
-      m8,
+      g.act('od-m7-tp-strait', arriveAt(edition === 'expanded' ? 36 : 35, -3, { includeParty: true })),
     )
+    // Stand behind the bow, not in either of the two navigable mouths.
+    lineUpLandingCrew(straitLandfall, 'od-m7-strait-line', [
+      [E.eurylochus, 34, -9], [E.polites, 34, -7], [E.perimedes, 34, -5],
+      [E.sailor3, 34, -1], [E.sailor4, 34, 1],
+    ], m8)
 
     // --- Wiring m8 (3 strait outcomes -> 8s sail to Thrinacia with suppressAreaEvents: true!) ---
     const m8SailWait = g.wait('od-m8-sail-wait', {
@@ -2258,12 +2422,15 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       ]),
       m8SailWait,
     )
-    g.chain(
+    const pastureLandfall = g.chain(
       g.port(m8SailWait, 'sail'),
-      // CRITICAL (5.7 #11): suppressAreaEvents so landing at Thrinacia dock does NOT immediately fire m9 oathSail!
+      // Suppress the initial arrival, so it cannot count as returning to the dock after the oath.
       g.act('od-m8-tp-thrinacia', arriveAt(-54, 18, { includeParty: true, suppressAreaEvents: true })),
-      m9,
     )
+    // Let the first mate go ahead to the pasture, rather than waiting in the apron.
+    lineUpLandingCrew(pastureLandfall, 'od-m8-pasture-line', [
+      [E.eurylochus, -46, 25], [E.perimedes, -49, 17],
+    ], m9)
 
     // --- Wiring m9 (slaughter / starve -> shipwreck -> m10; oathSail -> direct to m11!) ---
     const m9WreckActs = g.acts('od-m9-wreck', [
@@ -2275,7 +2442,7 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
     g.chain(
       m9WreckActs[m9WreckActs.length - 1],
       g.delay('od-m9-wreck-d', 5),
-      g.act('od-m9-tp-ogygia', arriveAt(-22, 20, { animation: cut(2.4, ['lightning', 'fade'], ['mist', 'fade']) })),
+      g.act('od-m9-tp-ogygia', arriveAt(-22, 20, { animation: ogygiaLandfall })),
       m10,
     )
     g.chain(
@@ -2310,11 +2477,25 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
         haltCampaign: true,
       }),
     )
+    const raftDeparture = g.wait('od-m10-raft-d', {
+      ashore: {
+        label: zh ? '离开木筏·取消启航' : 'Step off the raft to cancel',
+        value: { eventType: 'area-exit', actorId: E.odysseus, targetId: 'od-area-ogygia-raft' },
+      },
+      sail: {
+        label: zh ? '乘木筏驶向伊萨卡' : 'Sail for Ithaca by raft',
+        value: {
+          ...afterSeconds(4),
+          conditions: { mode: 'all', conditions: [{ type: 'in-area', entityId: E.odysseus, areaId: 'od-area-ogygia-raft' }] },
+        },
+      },
+    }, { title: zh ? '木筏即将启航' : 'Raft Preparing to Sail' })
+    g.link(g.port(m10, 'raft'), raftDeparture)
+    g.link(g.port(raftDeparture, 'ashore'), m10)
     g.chain(
-      g.port(m10, 'raft'),
-      g.act('od-m10-raft-story', story(zh ? '孤筏漂流十八日' : 'Eighteen Days on the Raft', zh ? '奥德修斯谢绝永生，驾圆木小筏漂流十八日，终于踏上阔别二十年的伊萨卡海岸。' : 'Refusing immortality, Odysseus braves eighteen days on his timber raft and reaches Ithaca at last.')),
-      g.delay('od-m10-raft-d', 4),
+      g.port(raftDeparture, 'sail'),
       g.act('od-m10-tp-ithaca', arriveAt(5, 17)),
+      g.act('od-m10-raft-story', story(zh ? '孤筏漂流十八日' : 'Eighteen Days on the Raft', zh ? '奥德修斯谢绝永生，驾圆木小筏漂流十八日，终于踏上阔别二十年的伊萨卡海岸。' : 'Refusing immortality, Odysseus braves eighteen days on his timber raft and reaches Ithaca at last.')),
       m11,
     )
 
@@ -2563,7 +2744,12 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
           },
         }),
       },
-    }, { title: zh ? '绑上桅杆' : 'Bound to the Mast', description: zh ? '在塞壬码头与欧律洛科斯交谈，下令将你绑在桅杆上以亲听塞壬歌声。' : 'At Siren Reef dock, instruct Eurylochus to bind you to the mast.' })
+    }, {
+      title: zh ? '绑上桅杆' : 'Bound to the Mast',
+      description: sirenDeck
+        ? (zh ? '在码头与欧律洛科斯约定：等走到黑船桅杆旁，再用粗绳绑住你。' : 'Agree with Eurylochus at the dock: he’ll tie the rope when you reach the Black Ship’s mast.')
+        : (zh ? '在塞壬码头与欧律洛科斯交谈，下令将你绑在桅杆上以亲听塞壬歌声。' : 'At Siren Reef dock, instruct Eurylochus to bind you to the mast.'),
+    })
 
     const c4 = g.wait('od-c4', {
       oath: {
@@ -2606,7 +2792,10 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
       g.port(c1, 'watch'),
       g.say('od-c1-say', [
         [E.odysseus, zh ? '欧律洛科斯，袋里不是财宝，是风神封住的飓风！咱们两人轮班看紧它，谁也不许解绳。' : 'Eurylochus, there is no gold inside—only storm winds! Let us take turns watching it so no hand touches the cord.'],
-        [E.eurylochus, zh ? '原来如此！有国王坦诚相告，我这就守在桅杆旁。' : 'Then I will guard it myself beside the mast, my king!'],
+        [E.eurylochus, edition === 'expanded'
+          // The watch is a crew agreement. No one walks to the mast in this beat.
+          ? (zh ? '明白了。轮班的事交给我，谁也不许碰绳结。' : 'Understood, my king. I’ll make sure no one unties it.')
+          : (zh ? '原来如此！有国王坦诚相告，我这就守在桅杆旁。' : 'Then I will guard it myself beside the mast, my king!'), zh ? 3.5 : 9],
       ]),
       g.acts('od-c1-act', [
         grantOdClue('od-clue-bag-watch', '已与欧律洛科斯安排轮班看守风神皮袋。', 'Set a watch with Eurylochus over the bag of winds.', ['风袋值守']),
@@ -2638,9 +2827,14 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
     g.chain(
       g.port(c3, 'bind'),
       g.say('od-c3-say', [
-        [E.odysseus, zh ? '用蜂蜡塞紧你们的耳朵，再拿粗绳把我绑死在桅杆上——若我喊着松绑，就把绳扣勒得更紧！' : 'Stop your ears with beeswax and lash me tight to the mast—if I beg for release, bind me tighter!'],
+        [E.odysseus, sirenDeck
+          ? (zh ? '先把蜂蜡和粗绳备好。等我走到桅杆旁，你们再塞紧耳朵，把我绑牢。我若喊松绑，就把绳扣勒得更紧！' : 'Have the wax and rope ready. Once I reach the mast, stop your ears and lash me tight. If I beg for release, bind me tighter!')
+          : (zh ? '用蜂蜡塞紧你们的耳朵，再拿粗绳把我绑死在桅杆上——若我喊着松绑，就把绳扣勒得更紧！' : 'Stop your ears with beeswax and lash me tight to the mast—if I beg for release, bind me tighter!')],
       ]),
-      g.act('od-c3-clue', grantOdClue('od-clue-bound-mast', '已下令船员在塞壬礁前将自己牢牢绑在桅杆上。', 'Ordered the crew to bind you to the mast before Siren Reef.', ['绑上桅杆'])),
+      g.act('od-c3-clue', grantOdClue('od-clue-bound-mast',
+        sirenDeck ? '船员备好了粗绳，等你走到桅杆旁才绑。' : '已下令船员在塞壬礁前将自己牢牢绑在桅杆上。',
+        sirenDeck ? 'The crew have the rope ready and will bind you when you reach the mast.' : 'Ordered the crew to bind you to the mast before Siren Reef.',
+        ['绑上桅杆'])),
       c4,
     )
 
@@ -2731,13 +2925,15 @@ const buildOdysseyStorylines = (locale: Locale, edition: OdysseyEdition, railIds
     )
     g.chain(
       g.port(h2, 'decree'),
-      g.acts('od-h2-show', [
-        teleportPoint(E.hermes, -20, 21, { suppressAreaEvents: true }),
-        show({ kind: 'entity', id: E.hermes }),
-      ]),
+      // Only one relocation cue is displayed at a time. Let the landfall finish
+      // before revealing Hermes, and let his entrance finish before he speaks.
+      g.delay('od-h2-shipwreck-arrival', ogygiaLandfall.durationSeconds),
+      g.act('od-h2-show-2', show({ kind: 'entity', id: E.hermes })),
+      g.act('od-h2-show-1', teleportPoint(E.hermes, -20, 21, { suppressAreaEvents: true, animation: hermesDescent })),
+      g.delay('od-h2-hermes-arrival', hermesDescent.durationSeconds),
       g.say('od-h2-say', [
-        [E.hermes, zh ? '卡吕普索，我奉宙斯之命前来：放奥德修斯回乡，他命中注定要再见亲人与故土。' : 'Calypso, Zeus commands you to release Odysseus; his fate lies in Ithaca, not here.'],
-        [E.calypso, zh ? '神意难违……奥德修斯，木筏我替你备在西南浅滩；但若你愿步入岩洞留下，不死与永恒青春仍在等你。' : 'So be it… A raft awaits you on the southwest shallows, Odysseus—yet immortality remains yours if you enter my cave.'],
+        [E.hermes, zh ? '卡吕普索，我奉宙斯之命前来：放奥德修斯回乡，他命中注定要再见亲人与故土。' : 'Calypso, Zeus commands you to release Odysseus; his fate lies in Ithaca, not here.', { listenerId: E.calypso }],
+        [E.calypso, zh ? '神意难违……奥德修斯，我会把木筏备在西南浅滩；但若你愿步入岩洞留下，不死与永恒青春仍在等你。' : 'So be it… I’ll have a raft ready for you in the southwest shallows, Odysseus. Yet immortality remains yours if you enter my cave.', { listenerId: E.odysseus }],
       ]),
       g.acts('od-h2-clues', [
         grantOdClue('od-clue-hermes-decree', '宙斯命赫耳墨斯传旨：允许奥德修斯造筏离开卡吕普索岛。', 'Zeus’s decree allowing Odysseus to depart Ogygia by raft.', ['宙斯旨意']),
@@ -3029,7 +3225,7 @@ export const createOdysseyScenario = (
   const zh = locale === 'zh-CN'
   const plan = buildOdysseyMapPlan(locale, edition, troy)
   const sailsFromTroy = firstPassage === 'voyage' && edition === 'expanded' && troy === 'expanded'
-  const entities = groundOdysseyEntitiesOnFloorPlates(buildOdysseyCast(locale, sailsFromTroy), plan.bricks)
+  const entities = groundOdysseyEntitiesOnFloorPlates(buildOdysseyCast(locale, sailsFromTroy, edition), plan.bricks)
   const E = ODYSSEY_ENTITY_IDS
   if (edition === 'expanded') {
     // Random social visits used to pull the nurse/queen outside their

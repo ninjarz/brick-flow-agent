@@ -121,6 +121,20 @@ export const applyWorldSimulationPlanDelta = (
   return { bricks, structures: 'structures' in delta ? delta.structures : previous.structures }
 }
 
+/** Reuse only an acknowledged snapshot. First-person control mutates the active
+ * actor between simulation pulses, so reference equality alone isn't enough
+ * while local movement owns the actor. Ordinary story commands and watching do
+ * not mutate the world in place, even when its cast has a "player" role. */
+export const createWorldSimulationWorkerInput = (
+  world: WorldState,
+  confirmed: { requestId: number; world: WorldState } | undefined,
+  localControlActive: boolean,
+): WorldSimulationWorkerRequest['world'] => (
+  !localControlActive && confirmed?.world === world
+    ? { previousRequestId: confirmed.requestId }
+    : { snapshot: world }
+)
+
 export const appendWorldSimulationBacklog = (
   currentSteps: number,
   incomingSteps: number,

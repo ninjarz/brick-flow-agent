@@ -13,6 +13,15 @@ import {
 const ZOOM_DAMPING_RATE = 18
 const ZOOM_SETTLE_EPSILON_SQ = 1e-5
 
+type WheelGlide = { position: Vector3; target: Vector3; owner: OrbitControls }
+
+const finishWheelGlide = (ref: { current: WheelGlide | undefined }) => {
+  const goal = ref.current
+  if (!goal) return
+  ref.current = undefined
+  goal.owner.dispatchEvent({ type: 'end', target: goal.owner })
+}
+
 const isPanGesture = (event: PointerEvent) => (
   event.pointerType !== 'touch' && (
     event.button === 2
@@ -41,7 +50,7 @@ export const AdaptiveCameraControls = ({
 }) => {
   const { camera, controls, gl, invalidate } = useThree()
   const orbit = controls as OrbitControls | undefined
-  const zoomGoalRef = useRef<{ position: Vector3; target: Vector3 } | undefined>(undefined)
+  const zoomGoalRef = useRef<WheelGlide | undefined>(undefined)
   const boundsRef = useRef(bounds)
   boundsRef.current = bounds
   const maxDistanceRef = useRef(maxDistance)
@@ -49,7 +58,7 @@ export const AdaptiveCameraControls = ({
 
   useEffect(() => {
     if (!enabled || !orbit || !(camera instanceof PerspectiveCamera)) {
-      zoomGoalRef.current = undefined
+      finishWheelGlide(zoomGoalRef)
       return
     }
     const canvas = gl.domElement
@@ -65,9 +74,7 @@ export const AdaptiveCameraControls = ({
     } | undefined
 
     const cancelZoomGlide = () => {
-      if (!zoomGoalRef.current) return
-      zoomGoalRef.current = undefined
-      orbit.dispatchEvent({ type: 'end', target: orbit })
+      if (zoomGoalRef.current?.owner === orbit) finishWheelGlide(zoomGoalRef)
     }
 
     const translateGoal = (delta: Vector3) => {
@@ -135,7 +142,7 @@ export const AdaptiveCameraControls = ({
         return
       }
       if (!wasGliding) orbit.dispatchEvent({ type: 'start', target: orbit })
-      zoomGoalRef.current = next
+      zoomGoalRef.current = { ...next, owner: orbit }
       invalidate()
     }
 
@@ -237,8 +244,11 @@ export const AdaptiveCameraControls = ({
 
   useFrame((_state, delta) => {
     const goal = zoomGoalRef.current
-    if (!goal || !enabled || !orbit || !orbit.enabled) {
-      zoomGoalRef.current = undefined
+    if (!goal) return
+    // OrbitControls can be disabled or replaced before passive effect cleanup.
+    // Notify the same owner that received start rather than dropping the goal.
+    if (!enabled || !orbit?.enabled || goal.owner !== orbit) {
+      finishWheelGlide(zoomGoalRef)
       return
     }
     const dt = getManualCameraFrameTime(delta)

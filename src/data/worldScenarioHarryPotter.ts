@@ -21,6 +21,7 @@ import {
   healthRatio,
   hide,
   leaves,
+  passedAtLeast,
   scenarioGraph,
   setFaction,
   show,
@@ -40,6 +41,7 @@ import type {
 import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { openQuidditchSouthExit } from './hogwartsQuidditchExit'
+import { buildPotionsAnnex } from './hogwartsPotionsAnnex'
 
 const BRICK_H = 1.2
 const PLATE_H = 0.4
@@ -96,17 +98,17 @@ export const HP_STRUCTURE_SPECS: readonly HarryPotterStructureSpec[] = [
     id: 'struct-library-tower',
     nameZh: '图书馆与塔楼',
     nameEn: 'Library & North-West Tower',
-    descriptionZh: '西北圆塔以四面透光的琥珀灯楼为冠。南门与东门连通主廊，四组棕红书架环抱阅览台。',
-    descriptionEn: 'An amber lantern crowns the cylindrical northwest tower. Two entrances lead to four mahogany bookshelves and a reading desk.',
+    descriptionZh: '琥珀灯楼标出西北角。由南门或东门入内，深木书架的藏书围着亮着灯的阅览台。',
+    descriptionEn: 'An amber lantern crowns the northwest tower. Enter from the south or east to reach open bookcases and a lamplit reading desk.',
     bounds: { minX: -36, maxX: -20, minZ: -29, maxZ: -15 },
   },
   {
     id: 'struct-potions-dungeon',
     nameZh: '魔药地下教室',
     nameEn: 'Potions Dungeon',
-    descriptionZh: '深灰黑石砌筑的幽暗地牢教室，陈列三口黑铁坩埚与翠绿魔药火光，东门通礼堂、南门通海格小屋。',
-    descriptionEn: 'Dark-stone dungeon classroom with three black cauldrons and glowing emerald potion benches.',
-    bounds: { minX: -39, maxX: -25, minZ: -7, maxZ: 7 },
+    descriptionZh: '东门通礼堂，南门通海格小屋。穿过主教室西拱门，是斜瓦与烟囱下的低矮备料间。',
+    descriptionEn: 'An east door leads to the Great Hall and a south door to Hagrid’s yard. The west arch opens into a slate-roofed preparation wing.',
+    bounds: { minX: -44, maxX: -25, minZ: -12, maxZ: 7 },
   },
   {
     id: 'struct-quidditch-pitch',
@@ -199,6 +201,7 @@ export const HP_WAYPOINTS = {
   libraryCenter: { x: -26, y: 0, z: -20 },
   potionsCenter: { x: -31, y: 0, z: 0 },
   quidditchCenter: { x: 2, y: 0, z: 24 },
+  quidditchStands: { x: -6, y: PLATE_H, z: 29 },
   hagridYard: { x: -25, y: 0, z: 22 },
   hagridRetreat: { x: -25, y: 0, z: 20 },
   norbertPatch: { x: -33, y: 0, z: 26 },
@@ -221,12 +224,24 @@ export const buildHarryPotterAreas = (locale: Locale = 'zh-CN'): WorldScenarioAr
   const zh = locale === 'zh-CN'
   return [
     { id: 'hp-area-library', name: zh ? '霍格沃茨图书馆' : 'Hogwarts Library', shape: { kind: 'structure', structureId: 'struct-library-tower' } },
+    // Guide distant players to the north path. Those already in the outer
+    // court or guard room can play directly to Fluffy. Simply walking through
+    // the west corridor (including on an attack order) must not play music.
+    { id: 'hp-area-forbidden-forecourt', name: zh ? '禁区西门外庭石径' : 'West Gate Courtyard Walk',
+      shape: { kind: 'box', minX: -2, maxX: 28, minZ: -27, maxZ: -16 },
+      waypointOffset: { x: -13, z: 0.5 }, waypointY: PLATE_H },
     { id: 'hp-area-corridor-west', name: zh ? '禁区走廊西段' : 'West Forbidden Corridor', shape: { kind: 'box', minX: 12, maxX: 16, minZ: -27, maxZ: -17 } },
-    { id: 'hp-area-chess-entry', name: zh ? '棋盘大厅北门' : 'Wizard’s Chess Entry', shape: { kind: 'box', minX: 22, maxX: 26, minZ: -8, maxZ: -5 } },
-    { id: 'hp-area-flame-front', name: zh ? '火焰门槛前' : 'Before the Flame Barrier', shape: { kind: 'box', minX: 31, maxX: 34, minZ: -1, maxZ: 5 } },
+    // Place the story button on the walkable plates, not inside them.
+    { id: 'hp-area-chess-entry', waypointY: PLATE_H, name: zh ? '棋盘大厅北门' : 'Wizard’s Chess Entry', shape: { kind: 'box', minX: 22, maxX: 26, minZ: -8, maxZ: -5 } },
+    { id: 'hp-area-flame-front', waypointY: PLATE_H, name: zh ? '火焰门槛前' : 'Before the Flame Barrier', shape: { kind: 'box', minX: 31, maxX: 34, minZ: -1, maxZ: 5 } },
     { id: 'hp-area-mirror-chamber', name: zh ? '厄里斯魔镜圣殿' : 'Mirror of Erised Chamber', shape: { kind: 'structure', structureId: 'struct-mirror-chamber' } },
-    { id: 'hp-area-quidditch-stands', name: zh ? '魁地奇球场' : 'Quidditch Pitch', shape: { kind: 'structure', structureId: 'struct-quidditch-pitch' } },
-    { id: 'hp-area-hagrid-hut', name: zh ? '海格小屋庭院' : 'Hagrid’s Hut Yard', shape: { kind: 'box', minX: -30, maxX: -18, minZ: 16, maxZ: 26 } },
+    {
+      id: 'hp-area-quidditch-stands',
+      name: zh ? '西南蓝棚看台前排' : 'Southwest Blue Stand, Front Row',
+      waypointY: HP_WAYPOINTS.quidditchStands.y,
+      shape: { kind: 'circle', x: HP_WAYPOINTS.quidditchStands.x, z: HP_WAYPOINTS.quidditchStands.z, radius: 1.5 },
+    },
+    { id: 'hp-area-hagrid-hut', waypointY: PLATE_H, name: zh ? '海格小屋庭院' : 'Hagrid’s Hut Yard', shape: { kind: 'box', minX: -30, maxX: -18, minZ: 16, maxZ: 26 } },
   ]
 }
 
@@ -517,8 +532,8 @@ const buildGreatHall = () => {
     s.place('hogwarts-ldraw-13965', 'lego-19', 10, 7.2, z, 0)
   }
 
-  // North staff dais golden trim (leaves Dumbledore (0,-6) & McGonagall (-4,-6) standable!)
-  for (const x of [-6, -2, 2, 4]) {
+  // Keep a speaking aisle beside McGonagall, not merely a standable tile under her.
+  for (const x of [-6, 0, 2, 4]) {
     s.place('tile-1x2', 'lego-297', x, PLATE_H, -5, 0)
   }
 
@@ -611,28 +626,49 @@ const buildLibraryTower = () => {
     s.place('cone-2x2', 'blue', tx, 9.6, tz, 0)
   }
 
-  // Four mahogany bookshelves (brick-1x3 lego-70 x3 courses + colorful book-spine tiles, clear of Hermione (-26,-20))
-  const addShelf = (x: number, z: number, rot: 0 | 1, spineA: BrickColor, spineB: BrickColor) => {
-    for (let layer = 0; layer < 3; layer += 1) {
-      s.place('brick-1x3', 'lego-70', x, normalizeYStud(PLATE_H + layer * BRICK_H), z, rot)
+  // Give the library real shelves: visible upright books at two heights
+  // (three in the far corner), with gaps between partial sets of books.
+  // All cases stay tucked against the north/west wall outside both doors.
+  const stacks = createBrickSink('lib-stacks')
+  const addShelf = (x: number, z: number, rot: 0 | 1, palette: readonly BrickColor[], tiers: number) => {
+    const cell = (offset: number) => [x + (rot ? 0 : offset), z + (rot ? offset : 0)] as const
+    for (let layer = 0; layer <= tiers; layer++) {
+      const y = normalizeYStud(PLATE_H + layer * 1.6)
+      stacks.place('plate-1x4', 'brown', x, y, z, rot)
+      if (layer === tiers) break
+      const bookY = normalizeYStud(y + PLATE_H)
+      for (const offset of [0, 3]) {
+        const [bx, bz] = cell(offset)
+        stacks.place('brick-1x1', 'brown', bx, bookY, bz)
+      }
+      const [bx, bz] = cell(layer % 2 ? 2 : 1)
+      stacks.place('brick-1x1', palette[layer], bx, bookY, bz)
+      if (layer % 2 === 0) {
+        const [sx, sz] = cell(2)
+        stacks.place('plate-1x1', palette[1], sx, bookY, sz)
+        stacks.place('plate-1x1', palette[1], sx, bookY + PLATE_H, sz)
+      }
     }
-    s.place('tile-1x2', spineA, x, 4.0, z, rot)
-    s.place('tile-1x1', spineB, rot === 0 ? x + 2 : x, 4.0, rot === 1 ? z + 2 : z, 0)
   }
-  addShelf(-31, -27, 0, 'red', 'yellow')
-  addShelf(-26, -27, 0, 'blue', 'green')
-  addShelf(-34, -24, 1, 'green', 'red')
-  addShelf(-34, -20, 1, 'yellow', 'blue')
+  addShelf(-32, -27, 0, ['red', 'blue', 'tan'], 3)
+  addShelf(-27, -27, 0, ['blue', 'red'], 2)
+  addShelf(-34, -25, 1, ['green', 'yellow', 'red'], 3)
+  addShelf(-34, -21, 1, ['yellow', 'green'], 2)
 
-  // Reading desk with parchment (clear of Hermione (-26,-20))
-  s.place('brick-2x2', 'brown', -30, PLATE_H, -22, 0)
-  s.place('tile-1x2', 'tan', -30, 1.6, -22, 0)
-  s.place('round-1x1-plate', 'trans-orange', -29, 1.6, -21, 0)
+  // A lit, open folio is readable from the clear study aisle. Keep the
+  // previous desk footprint and Hermione's standing mark beside it.
+  const study = createBrickSink('lib-folio')
+  study.place('brick-1x1', 'brown', -30, PLATE_H, -22)
+  study.place('brick-1x1', 'brown', -29, PLATE_H, -21)
+  study.place('plate-2x2', 'brown', -30, 1.6, -22)
+  study.place('slope-cheese-1x1', 'white', -30, 2, -22, 1)
+  study.place('slope-cheese-1x1', 'white', -29, 2, -22, 3)
+  study.place('round-1x1-plate', 'trans-orange', -29, 2, -21)
 
-  return [...s.bricks, ...lantern.bricks]
+  return [...s.bricks, ...lantern.bricks, ...stacks.bricks, ...study.bricks]
 }
 
-/** ③ 魔药地下教室: X[-39,-25] Z[-7,+7] (14x14). Dark dungeon walls, 3 black cauldrons & emerald potion flames. */
+/** ③ 魔药地下教室: original hall plus a west preparation wing and a short north return. */
 const buildPotionsDungeon = () => {
   const s = createBrickSink('potions')
 
@@ -643,7 +679,11 @@ const buildPotionsDungeon = () => {
 
   // Solid 2-stud dungeon walls (6 courses = 7.2H), East gate Z[-2,2], South gate X[-34,-30]
   s.wallX2(-39, -25, -7, 0, 6, 'black', 'gray')
+  // Reserve the old partition's IDs: every east/south gate piece keeps
+  // its existing identity as the west wall is rebuilt with an internal arch.
+  const westWallStart = s.bricks.length
   s.wallZ2(-39, -5, 7, 0, 6, 'black', 'gray')
+  const westWallEnd = s.bricks.length
   s.wallX2(-37, -34, 5, 0, 6, 'black', 'gray')
   s.wallX2(-30, -25, 5, 0, 6, 'black', 'gray')
   s.wallZ2(-27, -5, -2, 0, 6, 'black', 'gray')
@@ -667,20 +707,20 @@ const buildPotionsDungeon = () => {
     s.place('cone-2x2', 'black', tx, 8.4, tz, 0)
   }
   s.place('hogwarts-ldraw-38317', 'lego-72', -34, 7.2, -7, 0)
-  s.place('hogwarts-ldraw-38317', 'lego-72', -39, 7.2, -2, 1)
+  s.place('hogwarts-ldraw-38317', 'lego-72', -39, 8.4, -2, 1)
 
   // Three black cauldrons (dish-3x3) & emerald potion benches (clear of Snape (-31,0) & both gates!)
   s.place('dish-3x3', 'black', -37, PLATE_H, -5, 0)
   s.place('dish-3x3', 'black', -30, PLATE_H, -5, 0)
-  s.place('dish-3x3', 'black', -37, PLATE_H, 2, 0)
+  s.place('dish-3x3', 'black', -43, PLATE_H, 2, 0)
 
   s.place('brick-1x2', 'black', -33, PLATE_H, -5, 0)
   s.place('round-1x1-plate', 'trans-green', -33, 1.6, -5, 0)
   s.place('round-1x1-plate', 'trans-lime', -32, 1.6, -5, 0)
 
-  s.place('brick-1x2', 'black', -37, PLATE_H, -1, 1)
-  s.place('round-1x1-plate', 'trans-lime', -37, 1.6, -1, 0)
-  s.place('round-1x1-plate', 'trans-green', -37, 1.6, 0, 0)
+  s.place('brick-1x2', 'black', -43, PLATE_H, -5, 1)
+  s.place('round-1x1-plate', 'trans-lime', -43, 1.6, -5, 0)
+  s.place('round-1x1-plate', 'trans-green', -43, 1.6, -4, 0)
 
   // Two flues of unequal height pierce the north parapet above the pots.
   for (const [x, courses] of [[-37, 4], [-29, 3]]) {
@@ -693,7 +733,11 @@ const buildPotionsDungeon = () => {
     s.place('cone-1x1-stop', 'green', x + 1, crown + PLATE_H, -7)
   }
 
-  return s.bricks
+  const wing = buildPotionsAnnex()
+  return {
+    bricks: [...s.bricks.slice(0, westWallStart), ...s.bricks.slice(westWallEnd), ...wing.bricks],
+    roofBrickIds: wing.roofBrickIds,
+  }
 }
 
 /** ④ 魁地奇球场: X[-11,+15] Z[+18,+34] (26x16). Green turf, four-House terraced stands & 6 staggered golden goal hoops. */
@@ -1140,7 +1184,10 @@ const buildHogwartsRoadsAndPassages = () => {
   // 2. Library East/South Gates -> NW Troll Corridor (-16,-12) -> West Road
   s.plateRect(-20, -11, -24, -20, 0, 'tan')
   s.plateRect(-18, -14, -20, -2, 0, 'tan')
-  s.plateRect(-28, -24, -15, -7, 0, 'tan')
+  s.plateRect(-28, -24, -15, -11, 0, 'tan')
+  // Keep the same two plates and clear floor at the closed north wall.
+  // The tan path now visibly turns east instead of pointing through stone.
+  s.plateRect(-28, -24, -11, -7, 0, 'green')
   s.plateRect(-24, -18, -15, -11, 0, 'tan')
   // 3. Great Hall North Gate -> Forbidden Corridor West Gate: X[-2,2] Z[-24,-9] + X[2,11] Z[-24,-20]
   s.plateRect(-2, 2, -24, -9, 0, 'tan')
@@ -1179,11 +1226,12 @@ export const buildHarryPotterMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => 
   const zh = locale === 'zh-CN'
 
   const hut = buildHagridHut()
+  const potions = buildPotionsDungeon()
   const hallRoof = buildHallRoof()
   const builders: Record<HarryPotterStructureId, () => PlacedBrick[]> = {
     'struct-great-hall': () => [...buildGreatHall(), ...hallRoof],
     'struct-library-tower': buildLibraryTower,
-    'struct-potions-dungeon': buildPotionsDungeon,
+    'struct-potions-dungeon': () => potions.bricks,
     'struct-quidditch-pitch': buildQuidditchPitch,
     'struct-hagrid-hut': () => hut.bricks,
     'struct-forbidden-corridor': buildForbiddenCorridor,
@@ -1210,6 +1258,7 @@ export const buildHarryPotterMapPlan = (locale: Locale = 'zh-CN'): BuildPlan => 
       brickIds,
       ...(spec.id === 'struct-great-hall' ? { roofBrickIds: hallRoof.map(b => b.id) } : {}),
       ...(spec.id === 'struct-hagrid-hut' ? { roofBrickIds: hut.roofBrickIds } : {}),
+      ...(spec.id === 'struct-potions-dungeon' ? { roofBrickIds: potions.roofBrickIds } : {}),
     })
     steps.push({
       id: `step-${spec.id}`,
@@ -1608,9 +1657,12 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
 
     const m5 = g.wait('hp-m5', {
       music: {
-        label: zh ? '奏乐安抚三头犬路威' : 'Lull Fluffy with music',
-        value: enters(E.harry, 'hp-area-corridor-west', {
-          conditions: { mode: 'all', conditions: [hasClue(E.harry, 'hp-clue-fluffy-music')] },
+        label: zh ? '经西门外庭，进廊后为路威奏乐' : 'Follow the west courtyard path, then play to Fluffy in the corridor',
+        value: talkTo(E.harry, E.fluffy, {
+          conditions: { mode: 'all', conditions: [
+            hasClue(E.harry, 'hp-clue-fluffy-music'),
+            { type: 'in-area', entityId: E.harry, areaId: 'hp-area-forbidden-forecourt' },
+          ] },
         }),
       },
       fight: {
@@ -1619,7 +1671,7 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       },
     }, {
       title: zh ? '闯入四楼禁区' : 'Past the Three-Headed Hound',
-      description: zh ? '穿过已开启的禁区西门：若已得知路威怕音乐，步入走廊西段即可奏乐令其沉睡；否则须硬战突破。' : 'Pass through the Forbidden Gate—lull Fluffy from the west corridor if you know his weakness, or fight past him.',
+      description: zh ? '带笛先到禁区西门外庭，再进入西廊奏乐；也可以直接与路威交战。' : 'With the music clue, follow the courtyard walk to the west gate, then play in the corridor. You can also fight past Fluffy.',
     })
 
     const m6 = g.wait('hp-m6', {
@@ -1849,22 +1901,34 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       // No telltale particles before the reveal.
       teleportPoint(E.quirrell, 49, 2, { animation: cut(1, ['fade'], ['fade']) }),
     ])
-    g.link(m7Open[m7Open.length - 1], m8)
+    const crossedFire = g.wait('hp-m7-cross', {
+      enter: { label: zh ? '穿过门槛，走进魔镜圣殿' : 'Cross the threshold into the Mirror Chamber',
+        value: enters(E.harry, 'hp-area-mirror-chamber') },
+    }, { title: zh ? '穿过黑火门槛' : 'Across the Black Fire' })
+    // Use the remedy actually chosen at the entrance, not the party roster
+    // after a save or a last-minute companion change on the far side.
+    const tookPotion = g.check('hp-m7-cross-remedy', {
+      safe: [passedAtLeast('hp-main-stone', 'hp-m7-hermione-rel', 1)],
+    })
+    g.chain(m7Open[m7Open.length - 1], crossedFire)
+    g.chain(g.port(crossedFire, 'enter'), tookPotion)
+    g.link(g.port(tookPotion, 'safe'), m8)
+    g.link(g.port(m7, 'bruteForce'), m7Open[0])
     g.chain(
       g.port(m7, 'hermionePuzzle'),
       g.say('hp-m7-hermione-say', [
-        [E.hermione, zh ? '不是魔法，是纯粹的逻辑推理！最小的这瓶魔药能带我们穿过黑火，快跟我来！' : 'It isn’t magic—it’s pure logic! The smallest bottle carries us safely through the black fire!'],
+        [E.hermione, zh ? '不是魔法，是纯粹的逻辑推理！喝下最小那瓶。趁黑火退开，沿石板路走进对面的拱门！' : 'It isn’t magic—it’s pure logic! Drink from the smallest bottle. When the flames part, take the flagstones through the opposite arch!'],
       ]),
       g.act('hp-m7-hermione-rel', { type: 'adjust-relationship', fromId: E.hermione, toId: E.harry, trustDelta: 10, reason: zh ? '并肩解开火焰魔药谜题' : 'Solved the flame potion riddle together' }),
       m7Open[0],
     )
     g.chain(
-      g.port(m7, 'bruteForce'),
+      g.port(tookPotion, 'else'),
       g.acts('hp-m7-brute-act', [
         { type: 'set-health', entityId: E.harry, mode: 'damage', value: 30 },
         story(zh ? '硬闯黑火门槛' : 'Braved the Black Fire', zh ? '无人破解魔药谜题，哈利强行冲过紫黑魔法火焰，衣袍焦黑负伤，终于踏入厄里斯魔镜圣殿。' : 'Without the riddle solved, Harry dashes through the magical flames, taking burns to reach the Mirror Chamber.'),
       ]),
-      m7Open[0],
+      m8,
     )
 
     // --- Wiring m8 (parasiteSnape / parasiteOnly / default -> shared Boss start -> m9) ---
@@ -1879,19 +1943,23 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     ])
     g.link(m8BossStart[m8BossStart.length - 1], m9)
 
+    // Give the player time to see Snape appear before his bubble and combat orders.
+    const snapeEntrance = cut(0.9, ['fade'], ['mist', 'fade'])
     g.chain(
       g.port(m8, 'parasiteSnape'),
       g.say('hp-m8-ps-say', [
         [E.harry, zh ? '不是斯内普——是你，奇洛！我在禁林就认出了你头巾下寄生的黑魔法气息！' : 'It wasn’t Snape—it’s you, Quirrell! I recognize the dark parasite beneath your turban from the Forbidden Forest!'],
         [E.quirrell, zh ? '可恶的小鬼！既然你已识破，就别想活着走出魔镜圣殿！' : 'Wretched boy! Since you know the truth, you shall never leave this chamber alive!'],
-        [E.snape, zh ? '奇洛，你的把戏到此为止！波特，退后——暗影卫交给我来牵制！' : 'Your charade ends here, Quirrell! Stay sharp, Potter—I will handle his shadow guards!'],
       ]),
-      g.acts('hp-m8-ps-act', [
-        { type: 'set-health', entityId: E.quirrell, mode: 'damage', value: 48 },
-        teleportPoint(E.snape, 42, 6, { animation: cut(0.9, ['fade'], ['mist', 'fade']) }),
-        setFaction(E.snape, 'blue'),
-        { type: 'issue-command', entityId: E.snape, command: { type: 'attack', target: { kind: 'entity', id: E.shadow1 } } },
+      g.act('hp-m8-ps-act-2', teleportPoint(E.snape, 42, 6, { animation: snapeEntrance })),
+      g.delay('hp-m8-ps-arrival', snapeEntrance.durationSeconds),
+      g.say('hp-m8-ps-intervene', [
+        [E.snape, zh ? '奇洛，你的把戏到此为止！' : 'Your charade ends here, Quirrell!', { listenerId: E.quirrell }],
+        [E.snape, zh ? '波特，退后！暗影卫交给我来牵制！' : 'Stand back, Potter! I’ll handle his shadow guards!', { listenerId: E.harry }],
       ]),
+      g.act('hp-m8-ps-act-1', { type: 'set-health', entityId: E.quirrell, mode: 'damage', value: 48 }),
+      g.act('hp-m8-ps-act-3', setFaction(E.snape, 'blue')),
+      g.act('hp-m8-ps-act-4', { type: 'issue-command', entityId: E.snape, command: { type: 'attack', target: { kind: 'entity', id: E.shadow1 } } }),
       m8BossStart[0],
     )
     g.chain(
@@ -2126,13 +2194,19 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     g.chain(
       g.port(s32, 'teacherSaved'),
       g.acts('hp-s3-2-b1', [
-        teleportPoint(E.mcgonagall, -15, -10),
+        teleportPoint(E.mcgonagall, -19, -13, { suppressAreaEvents: true }),
         healthRatio(E.hermione, 0.5),
-        teleportPoint(E.hermione, -4, 4, { animation: cut(1.6, ['spark', 'fade'], ['fade']) }),
+      ]),
+      // The rescue has already won this exchange. Stop the troll so
+      // Hermione can stay in the corridor long enough to hear her.
+      g.acts('hp-s3-2-b-contain', [
+        setFaction(E.troll, 'neutral'),
+        { type: 'issue-command', entityId: E.troll, command: { type: 'stop' } },
       ]),
       g.say('hp-s3-2-b-say', [
-        [E.mcgonagall, zh ? '昏昏倒地！格兰杰小姐快回礼堂休息，这头巨怪交给教授处理！' : 'Stupefy! Back to the Great Hall, Miss Granger—I have the troll under control!'],
+        [E.mcgonagall, zh ? '格兰杰小姐，先去礼堂歇一歇。这头巨怪交给我。' : 'Miss Granger, go to the Great Hall and rest. Leave the troll to me.', { listenerId: E.hermione }],
       ]),
+      g.act('hp-s3-2-b1-3', teleportPoint(E.hermione, -4, 4, { animation: cut(1.6, ['spark', 'fade'], ['fade']) })),
       g.delay('hp-s3-2-b-d', 3),
       g.acts('hp-s3-2-b2', [
         hide({ kind: 'entity', id: E.troll }),
@@ -2159,17 +2233,20 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
       taunt: { label: zh ? '在魁地奇球场对峙马尔福' : 'Confront Malfoy on the pitch', value: talkTo(E.harry, E.malfoy) },
     }, { title: zh ? '球场对峙马尔福' : 'Rivalry on the Pitch', description: zh ? '前往南侧魁地奇球场与马尔福交谈。' : 'Head south to the Quidditch pitch and confront Draco Malfoy.' })
 
+    const standsAreaId = 'hp-area-quidditch-stands'
+    const atStands = [{ type: 'in-area' as const, entityId: E.harry, areaId: standsAreaId }]
+    const standsCheck = g.check('hp-s4-at-stands', { inside: atStands }, {
+      title: zh ? '是否已到看台前排' : 'Already at the front row?',
+    })
     const s42 = g.wait('hp-s4-2', {
       hex: {
         label: zh ? '追查魁地奇看台黑咒' : 'Investigate the stands hex',
-        value: enters(E.harry, 'hp-area-quidditch-stands', {
-          conditions: { mode: 'all', negate: true, conditions: [{ type: 'in-area', entityId: E.harry, areaId: 'hp-area-quidditch-stands' }] },
-          alternatives: [talkTo(E.harry, E.malfoy, {
-            conditions: { mode: 'all', conditions: [{ type: 'in-area', entityId: E.harry, areaId: 'hp-area-quidditch-stands' }] },
-          })],
-        }),
+        value: enters(E.harry, standsAreaId, { conditions: { mode: 'all', conditions: atStands } }),
       },
-    }, { title: zh ? '追查看台黑咒' : 'Curse from the Stands', description: zh ? '在魁地奇球场看台查明暗中念咒害哈利的线索。' : 'Uncover the clue about someone muttering a hex from the Quidditch stands.' })
+    }, {
+      title: zh ? '追查看台黑咒' : 'Curse from the Stands',
+      description: zh ? '从球场走到西南边的蓝棚看台前排，看看能否辨明黑咒是从哪里来的。' : 'Walk to the front row of the blue stand on the southwest side and check where the hex might have come from.',
+    })
 
     g.chain(g.start('hp-quid-start'), s41)
     g.chain(
@@ -2178,10 +2255,16 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
         [E.malfoy, zh ? '小心你的飞天扫帚，波特！听说看台上可是有人盯着你念咒呢。' : 'Mind your broomstick, Potter! Word is someone in the stands has their eyes fixed on you.'],
       ]),
       g.act('hp-s4-1-rel', { type: 'adjust-relationship', fromId: E.malfoy, toId: E.harry, hostilityDelta: 20, reason: zh ? '魁地奇球场起冲突' : 'Clashed on the Quidditch pitch' }),
-      s42,
+      standsCheck,
     )
+    g.link(g.port(standsCheck, 'else'), s42)
+    const inspectStands = g.say('hp-s4-2-inspect', [
+      [E.harry, zh ? '从这里正好能看见扫帚失控的地方。那天斯内普也盯着我，可每次他念咒，扫帚反而稳了一点……得去问问他。' : 'From here I can see exactly where my broom went wild. Snape was watching me, but each time he spoke, the broom steadied a little… I should ask him why.'],
+    ])
+    g.link(g.port(standsCheck, 'inside'), inspectStands)
+    g.link(g.port(s42, 'hex'), inspectStands)
     g.chain(
-      g.port(s42, 'hex'),
+      inspectStands,
       g.acts('hp-s4-2-act', [
         grantHpClue('hp-clue-quidditch-hex', '魁地奇看台上有人对哈利念咒，但斯内普似乎在用相反的咒语稳住扫帚。', 'Someone jinxed Harry from the stands, while Snape appeared to chant a counter-curse.', ['黑咒', '魁地奇']),
         story(zh ? '看台黑咒疑云' : 'Mystery in the Stands', zh ? '球场看台暗藏黑咒疑云，或许应该带着这条线索去地牢当面问清楚斯内普。' : 'A dark hex from the stands points back to Snape—time to confront him in the dungeons.'),
@@ -2255,16 +2338,13 @@ const buildHarryPotterStorylines = (locale: Locale): WorldScenarioRuntime[] => {
     const s62 = g.wait('hp-s6-2', {
       retreat: {
         label: zh ? '禁林遇险·海格救回小屋' : 'Hagrid rescues Harry from the Forest',
-        value: healthBelow(E.harry, 0.3, {
-          alternatives: [
-            {
-              eventType: 'damage',
-              targetId: E.harry,
-              conditions: { mode: 'all', conditions: [{ type: 'health-ratio', entityId: E.harry, comparison: 'lte', value: 0.3 }] },
-            },
-            downed(E.harry),
-          ],
-        }),
+        // A different battle or a fall must not spend Hagrid's rescue. Even a
+        // lethal hit emits its attacker's damage event before essential downing.
+        // Threshold/downed signals alone can inherit an old lastAttackerId.
+        value: {
+          eventType: 'damage', actorId: E.forestShadow, targetId: E.harry,
+          conditions: { mode: 'all', conditions: [{ type: 'health-ratio', entityId: E.harry, comparison: 'lte', value: 0.3 }] },
+        },
       },
       defeatShadow: {
         label: zh ? '击退禁林黑袍暗影' : 'Defeat the Forbidden Forest Shadow',

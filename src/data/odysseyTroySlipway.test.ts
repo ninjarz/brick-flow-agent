@@ -40,6 +40,15 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
     { id: 'outward', x: -58, y: .4, z: -29 },
     ...stores.slice(2),
   ]
+  const lodging = [
+    { id: 'tally-west', x: -72, y: .4, z: -35 },
+    { id: 'door-approach', x: -68, y: .4, z: -35 },
+    { id: 'lintel', x: -68, y: .4, z: -42 },
+    { id: 'lodging-crossing', x: -68, y: .4, z: -43 },
+    { id: 'bunk-bay', x: -72, y: .4, z: -43 },
+    { id: 'lodging-return', x: -68, y: .4, z: -43 },
+    { id: 'chart-bay', x: -66, y: .4, z: -43 },
+  ]
   const court = [
     route[2], // Enter through the arch, not through the back wall.
     { id: 'court-entry', x: -52, y: .4, z: -41 },
@@ -55,6 +64,16 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
     const graph = createBuildGraph(troy)
     expect(graph.components).toHaveLength(1)
     expect(graph.groundedIds.size).toBe(troy.length)
+    expect(troy).toHaveLength(503)
+    // Large roof plates don't offer the catalogue's dark-brown slot.
+    const lodgingColors = [
+      ['plate-6x12', -75, 7.6, -47, 'brown'],
+      ['brick-2x4', -75, 8, -45, 'gray'],
+    ] as const
+    for (const [mould, x, y, z, color] of lodgingColors) {
+      const fitted = troy.find(brick => brick.brickId === mould && brick.pose.xStud === x && Math.abs(brick.pose.yStud - y) < .001 && brick.pose.zStud === z)
+      expect(fitted?.color).toBe(color)
+    }
     const classic = createOdysseyScenario('zh-CN', 'classic')
     const ship = (scene: typeof asset) => {
       const deck = new Set(scene.plan.structures!.find(s => s.id === 'struct-black-ship')!.brickIds)
@@ -68,9 +87,9 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
     expect(validateSceneRoute(plan.bricks, [prow, { id: 'water', x: prow.x, z: -14 }]).valid).toBe(false)
   })
 
-  it('walks the courtyard, stores, both gangways and the upper deck in either direction at 60 Hz', () => {
+  it('walks both lodging bays, courtyard, stores, gangways and the upper deck at 60 Hz', () => {
     const collider = createThirdPersonCollider(plan.bricks)
-    for (const path of [bondedHall, [...bondedHall].reverse(), route, [...route].reverse(), east, [...east].reverse(), court, [...court].reverse(), stores, [...stores].reverse()]) {
+    for (const path of [lodging, [...lodging].reverse(), bondedHall, [...bondedHall].reverse(), route, [...route].reverse(), east, [...east].reverse(), court, [...court].reverse(), stores, [...stores].reverse()]) {
       const report = validateSceneRoute(plan.bricks, path)
       expect(report.failure).toBeUndefined()
       expect(report.maxStepStuds).toBeLessThanOrEqual(.4)
@@ -104,10 +123,13 @@ describe('Troy: ruined gate, beach and two-way galley landing', () => {
     expect(walk.valid).toBe(true)
     expect(walk.minHeadroomStuds).toBeGreaterThanOrEqual(6)
     const hero = world.entities.find(e => e.id === E.odysseus)!
-    for (const point of stores) {
+    const walkLodging = validateSceneRoute(plan.bricks, lodging)
+    expect(walkLodging.failure).toBeUndefined()
+    expect(walkLodging.minHeadroomStuds).toBeGreaterThanOrEqual(6)
+    for (const point of [...stores, lodging[3]]) {
       const inside = { ...world, entities: [{ ...hero, transform: { ...hero.transform, ...point } }] }
       const hidden = getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside)
-      expect(hidden).toEqual(point.x === -58 ? roof : [])
+      expect(hidden).toEqual(point.x === -58 || point.id === 'lodging-crossing' ? roof : [])
       expect(getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, inside, hero.id)).toEqual([])
     }
   })

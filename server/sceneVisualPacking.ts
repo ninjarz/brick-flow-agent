@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gunzipSync } from 'node:zlib'
+import { minifigureMouldGroups } from '../src/data/minifigureMouldParts'
 import type { BrickFootprint } from '../src/types/bricks'
 import type { LDrawFixedColorLayer } from '../src/lib/ldrawGeneratedVisual'
 import { decodeLDrawBinary, encodeLDrawBinary } from '../src/lib/ldrawBinaryFormat'
@@ -25,6 +26,7 @@ const scenePacks = [
   '13965 6259 6636',
   '18838 22886 23996 2453b 2454b 3008 30165 3023b 3068b',
   '3460 4282 4477 59349 6111 6112 2431 3070',
+  ...minifigureMouldGroups.map(parts => parts.join(' ')),
 ]
 const byPart = new Map(scenePacks.flatMap((pack, i) => pack.split(' ').map(part => [part, i] as const)))
 const entry = /"([^"\n]+)": loadVisualChunk(\d+),/g

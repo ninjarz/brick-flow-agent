@@ -1,3 +1,5 @@
+import { ScenarioHistoryButtons } from './ScenarioHistoryButtons'
+import { type GraphHistory } from './ScenarioStudioControls'
 import {
   ChevronDown,
   ChevronRight,
@@ -57,6 +59,7 @@ import {
 import {
   computeScenarioSwimlanes,
   countCrossLinksByNode,
+  crossAnchorsForLine,
   extractCrossScenarioLinks,
   findSwimlaneAtPoint,
   toLaneLocalPoint,
@@ -68,6 +71,7 @@ import { scenarioTrace, type ScenarioTraceStatus } from '../lib/worldScenarioTra
 import { TraceJump, TraceLegend, TraceMark } from './ScenarioTraceControls'
 
 type Props = {
+  history?: GraphHistory
   playMode?: boolean
   scenarios: WorldScenarioRuntime[]
   selectedScenarioId: string
@@ -171,6 +175,7 @@ const storylineLocationSummary = (scenario: WorldScenarioRuntime, zh: boolean) =
 }
 
 export const WorldScenarioGraphEditor = ({
+  history,
   playMode,
   scenarios,
   selectedScenarioId,
@@ -361,13 +366,19 @@ export const WorldScenarioGraphEditor = ({
         if (!from || !to || !source || !sourceSize || !targetSize) return
         const sourceBottom = lane.globalPositions[edge.from.nodeId].y + sourceSize.height
         const targetBottom = lane.globalPositions[edge.to].y + targetSize.height
-        const path = edgePath(from, to, Math.max(sourceBottom, targetBottom) + 28 + (index % 4) * 8)
         const target = nodeByKey.get(`${scenario.id}::${edge.to}`)
+        const src = lane.globalPositions[edge.from.nodeId], dst = lane.globalPositions[edge.to]
+        const gap = dst.y - sourceBottom
+        const stacked = source.kind === 'action' && target?.kind === 'action' && edge.from.port === 'out'
+          && src.x === dst.x && gap > 0 && gap <= 32
+        const midX = src.x + Math.min(sourceSize.width, targetSize.width) / 2
+        const path = stacked ? { d: `M ${midX} ${sourceBottom} V ${dst.y}`, mid: { x: midX, y: sourceBottom + gap / 2 } }
+          : edgePath(from, to, Math.max(sourceBottom, targetBottom) + 28 + (index % 4) * 8)
         out.push({
           scenarioId: scenario.id,
           edge,
           ...path,
-          className: `from-${source.kind}${altPorts.has(edge.from.port) ? ' alt' : ''}${to.x <= from.x + 24 ? ' back' : ''}`,
+          className: `from-${source.kind}${altPorts.has(edge.from.port) ? ' alt' : ''}${!stacked && to.x <= from.x + 24 ? ' back' : ''}`,
           fromLabel: source.title || edge.from.nodeId,
           toLabel: target?.title || edge.to,
         })
@@ -826,6 +837,7 @@ export const WorldScenarioGraphEditor = ({
             >
               {sidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
             </button>
+            {!playMode && history && <ScenarioHistoryButtons history={history} zh={zh} />}
             <strong><GitBranch size={15} />{zh ? '剧情总图' : 'Story Graph'}</strong>
             <span className="scenario-flow-count-badge">{zh ? `${scenarios.length} 条线 · ${totalNodes} 节点` : `${scenarios.length} lines · ${totalNodes} nodes`}</span>
             {(totalErrors > 0 || totalWarnings > 0) && (
@@ -1099,7 +1111,7 @@ export const WorldScenarioGraphEditor = ({
                                   type="button"
                                   disabled={item.graph.nodes.length === 0}
                                   title={zh ? '自动整理本条剧情线节点' : 'Auto-layout this storyline'}
-                                  onClick={() => onChangeScenarioGraph(item.id, moveGraphNodes(item.graph, layoutScenarioGraph(item.graph)))}
+                                  onClick={() => onChangeScenarioGraph(item.id, moveGraphNodes(item.graph, layoutScenarioGraph(item.graph, crossAnchorsForLine(allCrossLinks, item.id))))}
                                 >
                                   <LayoutGrid size={12} />
                                 </button>

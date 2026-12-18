@@ -54,3 +54,21 @@ it('restores the crowd override and keeps legacy show or hide settings', () => {
   expect(restore({ showNameplates: true, showAllNameplates: false }).showAllNameplates).toBe(false)
   expect(restore({ showNameplates: true, showAllNameplates: 'false' }).showAllNameplates).toBe(true)
 })
+
+it('restores hidden actors in place without letting offstage bodies push visible actors', () => {
+  const actor = (id: string) => createWorldEntity(worldEntityDefinitionById.get('knight')!, { id, transform: { x: 5, z: 2 } })
+  const entities = ['ghost-a', 'living-a', 'ghost-b', 'living-b'].map(actor)
+  const world = { ...createEmptyWorldState('ghosts'), entities,
+    hiddenTargets: [{ kind: 'entity', id: 'ghost-a' }, { kind: 'entity', id: 'ghost-b' }, { kind: 'brick', id: 'living-b' }] }
+  const restored = parseStoredWorldState(JSON.parse(JSON.stringify(world)), world.planId)!.entities
+  expect(restored.map(e => e.id)).toEqual(entities.map(e => e.id))
+  for (const i of [0, 1, 2]) expect(restored[i].transform).toEqual(entities[i].transform)
+  // Two genuinely visible actors still separate; a same-named hidden brick
+  // must not make either of them non-solid.
+  expect(restored[3].transform).not.toEqual(entities[3].transform)
+  const noGhosts = parseStoredWorldState({ ...world, entities: [entities[1], entities[3]], hiddenTargets: [] }, world.planId)!
+  expect(restored[3].transform).toEqual(noGhosts.entities[1].transform)
+  // Old saves without hiddenTargets still repair the same overlap.
+  expect(parseStoredWorldState({ ...world, entities: [entities[1], entities[3]], hiddenTargets: undefined }, world.planId)!.entities)
+    .toEqual(noGhosts.entities)
+})

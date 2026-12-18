@@ -9,6 +9,7 @@ import {
   applyWorldSimulationPlanDelta,
   applyWorldSimulationWorldPatch,
   createWorldSimulationPlanDelta,
+  createWorldSimulationWorkerInput,
   createWorldSimulationWorldPatch,
   isExpectedWorldSimulationWorkerResponse,
   isWorldSimulationSnapshotCurrent,
@@ -35,6 +36,26 @@ describe('world simulation worker protocol', () => {
     expect(isExpectedWorldSimulationWorkerResponse(response, 6, world.id, 1)).toBe(false)
     expect(isExpectedWorldSimulationWorkerResponse(response, 7, 'another-world', 1)).toBe(false)
     expect(isExpectedWorldSimulationWorkerResponse(response, 7, world.id, 2)).toBe(false)
+  })
+
+  it('reuses the acknowledged world in story mode even when the cast assigns a player role', () => {
+    const player = createWorldEntity(worldEntityDefinitionById.get('knight')!, { controller: 'player' })
+    const world = { ...createEmptyWorldState('linked-story'), entities: [player] }
+    const acknowledged = { requestId: 17, world }
+    expect(createWorldSimulationWorkerInput(world, undefined, false)).toStrictEqual({ snapshot: world })
+    expect(createWorldSimulationWorkerInput(world, acknowledged, false)).toStrictEqual({ previousRequestId: 17 })
+    const newer = { ...world, elapsedSeconds: 2 }
+    expect(createWorldSimulationWorkerInput(newer, acknowledged, false)).toStrictEqual({ snapshot: newer })
+  })
+
+  it('sends current transform and block state during local control even with an unchanged world reference', () => {
+    const player = createWorldEntity(worldEntityDefinitionById.get('knight')!, { controller: 'player' })
+    const world = { ...createEmptyWorldState('controlled-story'), entities: [player] }
+    const acknowledged = { requestId: 41, world }
+    player.transform.x = 4
+    player.combat.isBlocking = true
+    const input = structuredClone(createWorldSimulationWorkerInput(world, acknowledged, true))
+    expect(input).toMatchObject({ snapshot: { entities: [{ transform: { x: 4 }, combat: { isBlocking: true } }] } })
   })
 
   it('sends only new world events and preserves the common suffix after history is trimmed', () => {

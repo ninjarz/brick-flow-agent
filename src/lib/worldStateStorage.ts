@@ -647,7 +647,6 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
   // Never separate a tight formation off a gangway or into water on reload.
   const pinned = voyage && (voyage.walking || voyage.phase === 'boarding' || voyage.phase === 'sailing')
     ? new Set(voyage.passengerIds) : undefined
-  const safeEntities = resolveOverlappingWorldEntities(parsedEntities, undefined, undefined, pinned)
   const claimedPartyMemberIds = new Set<string>()
   const parties: WorldState['parties'] = Array.isArray(value.parties)
     ? value.parties.flatMap((party) => {
@@ -797,7 +796,15 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
       storylineMemberships.set(entityId, [...(storylineMemberships.get(entityId) ?? []), scenario.id])
     }
   }
-  const restoredEntities = safeEntities.map((entity) => {
+  // Hidden characters are offstage, not solid. Include only visible bodies
+  // in overlap recovery, then reinsert them in the original entity order.
+  // In particular, a defeated story extra may share a narrow doorway with
+  // a live actor without pushing that actor into the wall on reload.
+  const visible = hiddenEntityIds.size ? parsedEntities.filter(entity => !hiddenEntityIds.has(entity.id)) : parsedEntities
+  const separated = resolveOverlappingWorldEntities(visible, undefined, undefined, pinned)
+  let visibleIndex = 0
+  const restoredEntities = parsedEntities.map((parsed) => {
+    const entity = hiddenEntityIds.has(parsed.id) ? parsed : separated[visibleIndex++]
     const memberships = storylineMemberships.get(entity.id) ?? []
     const restoredWithStoryline = entity.storylineId || memberships.length !== 1
       ? entity

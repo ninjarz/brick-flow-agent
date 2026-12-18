@@ -39,6 +39,29 @@ args = ["/absolute/path/to/brick-flow-agent/server/architecture-mcp.mjs"]
 MCP 进程不监听网络，不读取当前项目，也不能改动画布；本地导入是显式操作。
 结构校验通过表示满足数字编辑器的规则，不等同于真实积木的承重测试。
 
+### 自定义建筑：先验零件配色
+
+建筑主题（如 `jade`）和单个零件实际支持的颜色不是一回事。写逐砖搭建代码时，对不确定的颜色先用
+`search_architecture` 查询，例如：
+
+```json
+{"paletteCheck":{"partId":"plate-2x8","requestedColor":"lego-72"}}
+```
+
+只传 `paletteCheck` 时只返回该零件的检查结果。上例会显示 `match:"fallback"` 和
+`placedColorId:"red"`：这款长板没有深灰 `lego-72`，搭建器原本会退回红色。
+从 `availableColors`（ID、色值、不透明度）中显式选一个合适的 ID，再用原来的搭建流程。
+`exact` 表示支持所请求的颜色 ID，`equivalent` 表示搭建器选用该零件的同义色号。
+这只是检查，不会摆放砖件或改变已有项目。只传 `query` 的语义库搜索不变。
+
+同一建筑有多个待选色槽时，可单独传 `paletteChecks`（1–16 对），无需逐个发请求。例如翠云山承露庭的长短墙砖：
+
+```json
+{"paletteChecks":[{"partId":"brick-2x4","requestedColor":"lego-72"},{"partId":"brick-2x8","requestedColor":"lego-72"},{"partId":"brick-2x4","requestedColor":"lego-28"},{"partId":"brick-2x8","requestedColor":"lego-28"}]}
+```
+
+结果按输入顺序返回，只有 `fallback` 附带该零件的可用色号。上例中短砖不支持深灰，长砖不支持暖石色；不要只检查一种砖就给整面墙配色。输入错误会指出下标，不返回部分结果，也不修改场景。
+
 ## 剧情场景：从现有场景扩建或重建
 
 同一个 MCP 进程也支持《奥德赛》和《西游记》。生成的是带剧情、地图、人物和机关的**完整场景**，不是一堆独立的砖。

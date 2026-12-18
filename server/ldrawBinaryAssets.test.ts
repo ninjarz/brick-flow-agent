@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { expect, it } from 'vitest'
 import { decodeLDrawBinary, encodeLDrawBinary, expandLDrawBinary, packLDrawBinary } from '../src/lib/ldrawBinaryFormat'
+import { maxLDrawPackedVisualBytes } from '../src/lib/ldrawBinaryLimits'
 import { prepareLDrawBinaryAssets, stripLegacyLDrawChunkFallbacks } from './ldrawBinaryAssets'
 
 const withVisualSource = async (test: (root: string, source: string) => Promise<void>) => {
@@ -74,4 +75,16 @@ it('strips legacy JS visual chunk fallbacks for production browser builds', () =
   expect(transformed).toContain('chunk-00.bin.gz')
   expect(transformed).not.toContain('./ldrawGeneratedVisualChunks/chunk-00')
   expect(transformed).toContain("Promise.reject(new Error('LDRAW_BINARY_REQUIRED'))")
+})
+
+it('rejects a cache entry outside the worker budget instead of publishing a pack that cannot load', async () => {
+  await withVisualSource(async (root, source) => {
+    await writeFile(join(source, 'chunk-00.ts'), sourceFor([0, 0, 0, 1, 0, 0, 0, 1, 0]))
+    await prepareLDrawBinaryAssets(root)
+    const output = join(root, 'node_modules/.cache/brick-flow-visuals/chunk-00.bin.gz')
+    const cached = await readFile(output)
+    cached.writeUInt32LE(maxLDrawPackedVisualBytes + 1, cached.length - 4)
+    await writeFile(output, cached)
+    await expect(prepareLDrawBinaryAssets(root)).rejects.toThrow(/chunk-00.*exceeds the worker size limit/)
+  })
 })

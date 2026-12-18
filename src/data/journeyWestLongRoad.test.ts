@@ -36,6 +36,7 @@ describe('Long Road opt-in: joins and scenario import', () => {
   const builders = { market: () => market, refuge: () => refuge, ...spurs }
   const approaches = { ...LONG_ROAD_APPROACHES, ...LONG_ROAD_EXTENSION_APPROACHES }
   const slots = Object.keys(builders) as (keyof typeof builders)[]
+  const base = createJourneyWestScenario('zh-CN', 'expanded', 'expanded', { rainCourt: true })
   const asset = createJourneyWestLongRoadScenario('zh-CN', builders)
   let seq = 0
   const { plan, world } = startWorldScenario(asset, prefix => prefix + '-' + ++seq)!
@@ -45,11 +46,13 @@ describe('Long Road opt-in: joins and scenario import', () => {
 
   it('does not expose an empty duplicate, mutate local pieces or change existing story anchors', () => {
     expect(() => createJourneyWestLongRoadScenario('zh-CN', {})).toThrow(/one district/)
-    const base = createJourneyWestScenario()
+    const standalone = createJourneyWestScenario()
     expect(asset.id).not.toBe(base.id)
     expect(asset.world.planId).toBe(asset.plan.id)
     expect(asset.plan.bricks.slice(0, base.plan.bricks.length)).toEqual(base.plan.bricks)
+    // The new layout is a Long Road option, not a rewrite of the standalone scene.
     expect(asset.world.entities.map(e => e.transform)).toEqual(base.world.entities.map(e => e.transform))
+    expect(asset.world.entities.map(e => e.transform)).toEqual(standalone.world.entities.map(e => e.transform))
     expect(market.anchors[0].x).toBe(0)
     expect(refuge.anchors[0].x).toBe(0)
     expect(asset.plan.bricks).toEqual(createJourneyWestLongRoadScenario('en-US', {
@@ -105,7 +108,7 @@ describe('Long Road opt-in: joins and scenario import', () => {
   })
 
   it('keeps new districts clear of the core, connecting roads and one another', () => {
-    const core = createJourneyWestScenario().plan
+    const core = base.plan
     const index = createWorldObstacleIndex(asset.plan.bricks)
     const owners = new Map<string, string>()
     for (const brick of core.bricks) owners.set(brick.id, 'core')

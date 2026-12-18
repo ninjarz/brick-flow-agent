@@ -20,7 +20,7 @@ const COLOR_FALLBACKS: Partial<Record<BrickColor, BrickColor[]>> = {
   'trans-clear': ['white', 'gray'],
 }
 
-const resolveValidPartColor = (partColors: readonly BrickColor[], requested: BrickColor): BrickColor => {
+export const resolveValidPartColor = (partColors: readonly BrickColor[], requested: BrickColor): BrickColor => {
   const direct = resolvePartColor(partColors, requested)
   if (direct) return direct
   for (const candidate of COLOR_FALLBACKS[requested] ?? []) {

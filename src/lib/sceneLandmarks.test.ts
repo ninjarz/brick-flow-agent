@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createOdysseyScenario } from '../data/worldScenarioOdyssey'
 import { createJourneyWestScenario } from '../data/worldScenarioJourneyWest'
 import { createDefaultWorldScenario } from '../data/worldScenarios'
+import { getCanonicalFeaturedLandmarkNames } from '../data/featuredLandmarkNames.generated'
 import { startWorldScenario } from './worldScenarioImport'
 import { frameSceneLandmark, frameStoryTravel, getSceneLandmarks } from './sceneLandmarks'
 
@@ -36,7 +37,7 @@ describe('story landmark camera guides', () => {
   })
   it.each([
     ['scenario-border-tavern', ['scenario-border-tavern-structure', 'scenario-border-tavern-ledger-gallery', 'scenario-border-tavern-courtyard']],
-    ['scenario-harry-potter-philosophers-stone', ['struct-great-hall', 'struct-hagrid-hut', 'struct-quidditch-pitch']],
+    ['scenario-harry-potter-philosophers-stone', ['struct-great-hall', 'struct-library-tower', 'struct-potions-dungeon', 'struct-hagrid-hut', 'struct-quidditch-pitch']],
   ] as const)('guides public landmarks without spoiling hidden structures in %s', (scene, ids) => {
     const asset = createDefaultWorldScenario('en-US', scene)!
     let serial = 0
@@ -48,6 +49,31 @@ describe('story landmark camera guides', () => {
         radius: expect.any(Number),
       })
     }
+  })
+  it.each(['zh-CN', 'en-US'] as const)('offers public manual Arthur stops for direct and saved %s scenes', locale => {
+    const id = 'scenario-arthur-holy-grail'
+    const asset = createDefaultWorldScenario(locale, id)!
+    let serial = 0
+    const started = startWorldScenario(asset, tag => `${tag}-${++serial}`)!
+    const { plan } = started
+    const original = JSON.stringify(started)
+    const saved = getCanonicalFeaturedLandmarkNames(locale, id)
+    const tour = getSceneLandmarks(id, plan.structures, saved, new Set())
+    expect(tour.map(item => item.canonicalId)).toEqual(['struct-camelot', 'struct-sword-square', 'struct-lady-lake'])
+    expect(tour.every(item => item.manualOnly && item.id !== item.canonicalId)).toBe(true)
+    expect(getSceneLandmarks(id, plan.structures, asset.plan.structures, new Set())).toEqual(tour)
+    const lake = tour[2]
+    expect(lake.azimuthDegrees).toBe(77)
+    expect(frameSceneLandmark(plan, lake.id, new Set(), lake.canonicalId)).toMatchObject({ elevationDegrees: 52 })
+    expect(frameStoryTravel(plan, { type: 'move', target: { kind: 'structure', id: lake.id } },
+      { x: 75, z: 75 }, tour, new Set())).toBeUndefined()
+    expect(frameStoryTravel(plan, { type: 'move', target: { kind: 'waypoint', id: 'point:-28,.4,18' } },
+      { x: 75, z: 75 }, tour, new Set())).toBeUndefined()
+    const duplicate = { ...plan.structures!.find(group => group.id === lake.id)!, id: 'duplicate-lake' }
+    expect(getSceneLandmarks(id, [...plan.structures!, duplicate], saved, new Set()).map(item => item.canonicalId))
+      .toEqual(tour.slice(0, 2).map(item => item.canonicalId))
+    expect(getSceneLandmarks(id, plan.structures, saved, new Set([lake.id]))).toEqual(tour.slice(0, 2))
+    expect(JSON.stringify(started)).toBe(original)
   })
   it('guides Long Road visitors to the actual remapped districts without modifying the save', () => {
     const asset = createDefaultWorldScenario('en-US', 'scenario-journey-west-long-road')!
@@ -84,7 +110,7 @@ describe('story landmark camera guides', () => {
     const hidden = new Set<string>()
     const target = { kind: 'structure', id: well.id } as const
     const shot = frameStoryTravel(plan, { type: 'move', target }, viewer, landmarks, hidden)!
-    expect(shot).toEqual({ ...frameSceneLandmark(plan, well.id, hidden), azimuthDegrees: 167 })
+    expect(shot).toEqual({ ...frameSceneLandmark(plan, well.id, hidden), azimuthDegrees: 135 })
     expect(frameStoryTravel(plan, { type: 'move', target }, shot, landmarks, hidden)).toBeUndefined()
     expect(frameStoryTravel(plan, { type: 'move', target }, viewer, [], hidden)).toBeUndefined()
     expect(frameStoryTravel(plan, { type: 'interact', target }, viewer, landmarks, hidden)).toBeUndefined()
@@ -148,6 +174,19 @@ describe('story landmark camera guides', () => {
     expect(frameSceneLandmark(plan, wind.id, new Set(), wind.canonicalId))
       .toMatchObject({ elevationDegrees: 33, radius: expect.any(Number) })
   })
+  it('frames the remapped Siren deck over its outer gunwale', () => {
+    const asset = createOdysseyScenario('en-US', 'expanded')
+    let next = 0
+    const { plan } = startWorldScenario(asset, tag => `${tag}-${++next}`)!
+    const landmarks = getSceneLandmarks(asset.id, plan.structures, asset.plan.structures, new Set())
+    const guide = landmarks.find(item => item.canonicalId === 'struct-siren-reef')!
+    expect(guide.id).not.toBe(guide.canonicalId)
+    expect(guide.azimuthDegrees).toBe(-39)
+    expect(landmarks[landmarks.indexOf(guide) - 1].canonicalId).toBe('struct-aeaea')
+    expect(frameSceneLandmark(plan, guide.id, new Set(), guide.canonicalId))
+      .toMatchObject({ radius: 19.2, elevationDegrees: 44 })
+  })
+
   it('guides the remapped Troy shoreline from the open side of the slipway', () => {
     const asset = createOdysseyScenario('en-US', 'expanded')
     let next = 0

@@ -66,6 +66,35 @@ describe('story camera cues', () => {
     expect(getStoryDockDialogue(finished)).toBeUndefined()
   })
 
+  it('keeps a local explicit listener in the shot without turning them into a speaker', () => {
+    const g = scenarioGraph()
+    g.chain(g.start(), g.say('listen', [[master, 'A', { listenerId: monkey }], [bajie, 'B', { listenerId: monkey }]]))
+    const main = { ...ready.scenarios[0], graph: g.build(), graphState: undefined }
+    const scene = advanceWorldScenarios({ ...ready, scenarios: [main] }, { plan })
+    const cue = getStoryCameraCue(scene)
+    expect(cue.conversation?.actorIds).toEqual([monkey, master, bajie])
+    expect(cue.dialogueActorIds).toEqual([master, bajie])
+    expect(getStoryCameraCue(advanceWorldScenarioDialogue(scene, main.id, { plan }))).toEqual(cue)
+  })
+
+  it('does not compose a single speaker with a distant, hidden, or downed listener', () => {
+    const g = scenarioGraph()
+    g.chain(g.start(), g.say('listen', [[master, 'A', { listenerId: monkey }]]))
+    const main = { ...ready.scenarios[0], graph: g.build(), graphState: undefined }
+    const scene = advanceWorldScenarios({ ...ready, scenarios: [main] }, { plan })
+    expect(getStoryCameraCue(scene).conversation?.actorIds).toEqual([monkey, master])
+    const editListener = (edit: (entity: WorldState['entities'][number]) => WorldState['entities'][number]) =>
+      ({ ...scene, entities: scene.entities.map(entity => entity.id === monkey ? edit(entity) : entity) })
+    for (const other of [
+      { ...scene, hiddenTargets: [...scene.hiddenTargets, { kind: 'entity' as const, id: monkey }] },
+      editListener(e => ({ ...e, transform: { ...e.transform, x: e.transform.x + 40 } })),
+      editListener(e => ({ ...e, combat: { ...e.combat, downedUntilSeconds: scene.elapsedSeconds + 1 } })),
+    ]) {
+      expect(getStoryCameraCue(other).conversation).toBeUndefined()
+      expect(getStoryCameraCue(other).dialogueActorIds).toEqual([master])
+    }
+  })
+
   it('honours the authored handoff to Bajie even after focus expires; stale focus cannot undo control', () => {
     const main = ready.scenarios[0]
     const handoff = main.graph.nodes.find(node => node.kind === 'action' && node.action.type === 'set-controller'

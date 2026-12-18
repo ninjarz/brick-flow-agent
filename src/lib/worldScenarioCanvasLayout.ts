@@ -367,3 +367,12 @@ export const countCrossLinksByNode = (links: CrossScenarioLink[]): Map<string, n
   }
   return counts
 }
+
+export function crossAnchorsForLine(links: readonly CrossScenarioLink[], lineId: string) {
+  const anchors = new Set<string>()
+  for (const link of links) {
+    if (link.fromScenarioId === lineId && link.fromNodeId) anchors.add(link.fromNodeId)
+    if (link.toScenarioId === lineId && link.toNodeId) anchors.add(link.toNodeId)
+  }
+  return anchors
+}

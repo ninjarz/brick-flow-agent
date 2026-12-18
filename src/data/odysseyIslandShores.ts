@@ -17,15 +17,24 @@ function bank(b: ArchitectureBuilder, x: number, z: number, runs: readonly numbe
   }
 }
 
+export const ODYSSEY_SIREN_MAST = { x: 15, y: .4, z: 4 } as const
+
 export function erodeSirenReef(original: PlacedBrick[]) {
-  // Keep both singers' meadow, every deck tile of the original channel and
-  // the flowers. The western tooth and eastern overhang frame the singers.
-  const retained = original.filter(p => p.brickId.includes('plate'))
+  // Keep the singers' meadow and flowers. The old blue walkable strip now
+  // reads as the black ship's deck, on the same footprint and standing level.
+  const retained = original.filter(p => p.brickId.includes('plate') && p.pose.zStud < 1)
   const b = new ArchitectureBuilder('od-siren-crown')
   for (const y of [0, 1.2, 2.4]) {
     for (const x of [2, 10, 18]) b.place('brick-2x8', y === 1.2 ? 'lego-72' : 'gray', x, y, -11)
   }
-  bank(b, 2, 6, [8, 12, 4], 0)
+  // The former southern rock wall is the ship's gunwale, maintaining the
+  // same collision boundary. Stagger the strakes; leave the approach clear.
+  for (const y of [0, 1.2, 2.4]) {
+    const x = y === 1.2 ? 6 : 10
+    b.place(y === 1.2 ? 'brick-1x4' : 'hogwarts-ldraw-3008', 'black', 2, y, 6)
+    b.place('hogwarts-ldraw-6112', y === 1.2 ? 'brown' : 'black', x, y, 6)
+    b.place(y === 1.2 ? 'hogwarts-ldraw-3008' : 'brick-1x4', 'black', x + 12, y, 6)
+  }
   for (const x of [2, 25]) bank(b, x, -9, [12, 3], 1)
   for (const x of [4, 16]) b.place('brick-2x8', 'gray', x, 3.6, -11)
   b.place('brick-2x4', 'lego-72', 6, 4.8, -11)
@@ -45,11 +54,17 @@ export function erodeSirenReef(original: PlacedBrick[]) {
   b.place('plate-2x6', 'blue', 19, 0, -1)
   for (const x of [3, 11]) b.place('plate-1x8', 'cyan', x, 0, 5)
   b.place('plate-1x6', 'blue', 19, 0, 5)
-  for (const [x, y] of [[2, 3.6], [9, 3.6], [21, 3.6]]) {
-    b.place('brick-1x4', 'gray', x, y, 6)
-    b.place('slope-cheese-1x1', 'white', x + 2, y + 1.2, 6)
-  }
-  for (const [x, z] of [[5, -1], [10, 0], [17, -1], [22, 0]]) b.place('tile-1x2', 'white', x, .4, z)
+  for (const x of [5, 10, 19, 23]) b.place('round-1x1-plate', 'pearl-gold', x, 3.6, 6)
+
+  // The furled sail leaves the singers visible over the deck. The mast is
+  // on the north edge, beside rather than in the middle of the walking line.
+  for (const [x, id, color] of [
+    [3, 'plate-4x8', 'brown'], [11, 'plate-4x6', 'tan'], [17, 'plate-4x8', 'brown'],
+  ] as const) b.place(id, color, x, 0, 1)
+  const { x: mastX, y: deckY } = ODYSSEY_SIREN_MAST
+  for (let i = 0; i < 5; i++) b.place('brick-round-1x1', i === 2 ? 'tan' : 'brown', mastX, deckY + i * 1.2, 1)
+  b.place('plate-1x6', 'brown', mastX - 3, 6.4, 1)
+  for (const x of [mastX - 3, mastX]) b.place('brick-1x3', 'white', x, 6.8, 1)
   for (const [x, z] of [[7, -6], [18, -4]]) {
     b.place('tile-1x4', 'white', x, .4, z)
     for (const dx of [0, 2]) b.place('tile-1x2', 'white', x + dx, .4, z + 1, 1)
@@ -95,9 +110,10 @@ export function frameHeliosPasture(original: PlacedBrick[]) {
 }
 
 export function carveOgygia(original: PlacedBrick[]) {
-  // Preserve the east cliff, original shore and trees. The four blue dots
-  // become a continuous runnel with a stepping stone between pools.
-  const retained = original.filter(p => !p.brickId.startsWith('brick-1x') && p.brickId !== 'plate-1x1')
+  // Preserve the cliff, shore and trees. Split the meadow plate under the
+  // stepping stone so the tan crossing can be flush with the surrounding floor.
+  const retained = original.filter(p => !p.brickId.startsWith('brick-1x') && p.brickId !== 'plate-1x1'
+    && !(p.brickId === 'plate-4x6' && p.pose.xStud === -19 && p.pose.yStud === 0 && p.pose.zStud === 21))
   const b = new ArchitectureBuilder('od-ogygia-spring')
   for (const z of [16, 33]) bank(b, -26, z, [12, 6], 0)
   bank(b, -26, 17, [12, 4], 1)
@@ -107,8 +123,9 @@ export function carveOgygia(original: PlacedBrick[]) {
     b.place('slope-cheese-1x1', 'green', x + 1, 4.8, z)
   }
   b.place('plate-2x4', 'cyan', -16, .4, 17, 1)
-  b.place('tile-1x2', 'tan', -16, .4, 21)
-  b.place('plate-2x4', 'cyan', -16, .4, 22, 1)
+  // Passage to the grotto: two studs clear at Z[21,23], all at y=.4.
+  b.place('plate-2x2', 'tan', -16, 0, 21)
+  b.place('plate-2x3', 'cyan', -16, .4, 23, 1)
   b.place('plate-2x2', 'blue', -18, .4, 24)
   b.place('plate-2x2', 'blue', -18, .4, 17)
   // Two sandstone folds frame a full-height, west-facing grotto, not a
@@ -126,20 +143,27 @@ export function carveOgygia(original: PlacedBrick[]) {
   b.place('slope-2x2', 'green', -13, 7.2, 23, slopeFacingRotation['-x'], roof)
   b.place('slope-2x2x3', 'gray', -11, 7.2, 23, slopeFacingRotation['+z'], roof)
   b.place('plate-1x4', 'green', -14, 6.8, 21, 1, roof)
-  // The walkway stops at z=29, never entering the hidden raft's socket.
-  b.place('plate-4x4', 'tan', -24, 0, 25)
-  b.place('tile-1x4', 'brown', -24, .4, 28)
+  // Keep the brown boardwalk lip and the same footprint, with no step at
+  // the raft socket. The shore still stops at z=29.
+  b.place('plate-2x3', 'tan', -24, 0, 25, 1)
+  b.place('plate-1x4', 'brown', -24, 0, 28)
   for (const x of [-25, -20]) b.place('plate-1x8', 'cyan', x, 0, 25, 1)
+  b.place('plate-2x3', 'tan', -22, 0, 25, 1)
+  // Fill the remaining footprint of the split meadow plate.
+  b.place('plate-2x4', 'green', -19, 0, 21, 1)
+  b.place('plate-1x4', 'green', -17, 0, 21, 1)
+  b.place('plate-2x2', 'green', -16, 0, 23)
+  b.place('plate-1x4', 'green', -14, 0, 21, 1)
   return { bricks: [...retained, ...b.bricks], roofBrickIds: b.getRoofBrickIds() }
 }
 
 export function launchOgygiaRaft(original: PlacedBrick[]) {
   const b = new ArchitectureBuilder('od-raft-sail')
-  // Set the prow log one plate high so a human can board down the centre
-  // as well as at the edge. The original mast keeps its full-height base.
+  // Keep the mast and trim at the sides of a two-stud, flush boarding
+  // lane down the middle (x=-23 to -21). The deck stays four studs wide.
   const kept = original.filter(p => p.brickId !== 'hogwarts-ldraw-30136')
   b.place('brick-1x1', 'brown', -24, .4, 29)
-  b.place('plate-1x3', 'brown', -23, .4, 29)
+  b.place('plate-1x1', 'brown', -21, .4, 29)
   b.place('brick-1x2', 'white', -24, 6.8, 29)
   b.place('brick-1x3', 'white', -24, 8, 29)
   b.place('plate-1x3', 'red', -24, 9.2, 29)

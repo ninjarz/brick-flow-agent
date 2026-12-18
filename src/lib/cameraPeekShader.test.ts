@@ -27,6 +27,8 @@ const createTestUniforms = (): CameraPeekUniforms => ({
   uPeekInnerTan: { value: CAMERA_PEEK_INNER_TAN },
   uPeekOuterTan: { value: CAMERA_PEEK_OUTER_TAN },
   uPeekEnabled: { value: 1 },
+  uPeekVisualMix: { value: 1 },
+  uPeekActorMix: { value: 1 },
   uPeekActorBasis: { value: new Matrix3() },
   uPeekActor: { value: new Vector4(0, 0, 0, 0) },
   uPeekActorStart: { value: 0 },
@@ -44,6 +46,16 @@ const createTestUniforms = (): CameraPeekUniforms => ({
 })
 
 describe('cameraPeekShader', () => {
+  it('blocks picking through a still solid aperture until visual coverage opens', () => {
+    const uniforms = createTestUniforms()
+    const bounds = new Box3(new Vector3(-.5,-.5,-.5), new Vector3(.5,.5,.5))
+    const matrix = new Matrix4().makeTranslation(0, 2.5, 6)
+    updateCameraPeekSphere(new Vector3(0, 2.5, 10), new Vector3(0, 0, -1), true, uniforms, undefined, { x: 0, y: 0, z: 0, height: 4.8 })
+    uniforms.uPeekVisualMix.value = 0
+    expect(isBrickObbInsideCameraPeek(matrix, bounds, uniforms)).toBe(false)
+    uniforms.uPeekVisualMix.value = 1
+    expect(isBrickObbInsideCameraPeek(matrix, bounds, uniforms)).toBe(true)
+  })
   it('biases only mould-line depth after the actual LineMaterial expands the stroke and retains peek clipping', () => {
     const material = new LineMaterial({ linewidth: 1 })
     const shader = {

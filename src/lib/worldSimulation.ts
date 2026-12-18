@@ -13,6 +13,7 @@ import { reconcileWorldEntityGoals } from './worldCharacter'
 import { ingestWorldEvents } from './worldNarrative'
 import { getWorldProjectileArcHeight, getWorldProjectileFlightSeconds, sampleWorldProjectileArc, worldLightningDamageFactors, worldLightningJumpRangeStuds } from './worldProjectiles'
 import { createWorldObstacleIndex, forEachWorldObstacleBounds, getWorldBrickBodyBounds, getWorldGroundBounds, queryWorldObstacleBounds, someWorldObstacleBounds, someWorldObstacleBoundsAlongSegment, type WorldGroundBounds, type WorldObstacleBounds, type WorldObstacleIndex } from './worldObstacleIndex'
+import { getStructureTargetCenter } from './worldStructureTargetCenter'
 export { getWorldGroundBounds, type WorldGroundBounds }
 import { getVoyageFrameParts, getWorldVoyageBricks } from './worldVoyage'
 import { advanceWorldVoyage } from './worldVoyageSimulation'
@@ -919,12 +920,7 @@ const getTargetPoint = (
   }
   if (target.kind === 'structure') {
     if (lookup.structurePointById.has(target.id)) return lookup.structurePointById.get(target.id)
-    const bounds = getTargetStructureBounds(target.id, lookup)
-    const point = bounds.length > 0 ? {
-      x: (Math.min(...bounds.map((item) => item.minX)) + Math.max(...bounds.map((item) => item.maxX))) / 2,
-      y: Math.min(...bounds.map((item) => item.minY)),
-      z: (Math.min(...bounds.map((item) => item.minZ)) + Math.max(...bounds.map((item) => item.maxZ))) / 2,
-    } : undefined
+    const point = getStructureTargetCenter(target.id, lookup)
     lookup.structurePointById.set(target.id, point)
     return point
   }

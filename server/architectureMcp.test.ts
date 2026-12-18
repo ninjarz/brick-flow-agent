@@ -55,6 +55,85 @@ describe('architecture MCP over stdio', () => {
     expect(ping).toEqual({})
   }, 25_000)
 
+  it('preflights actual part palette fallback, exact and equivalent colors without placing bricks', () => {
+    const check = (partId: string, requestedColor: string) => ({ partId, requestedColor })
+    const [, discovery, unsupported, supported, equivalent, normal, invalid, typo, unknown, ping] =
+      run(initialize, initialized, request(1, 'tools/list'),
+        call(2, 'search_architecture', { paletteCheck: check('plate-2x8', 'lego-72') }),
+        call(3, 'search_architecture', { paletteCheck: check('plate-2x8', 'lego-28') }),
+        call(4, 'search_architecture', { query: '凉亭', paletteCheck: check('brick-1x4', 'dark-gray') }),
+        call(5, 'search_architecture', { query: '凉亭' }),
+        call(6, 'search_architecture', { paletteCheck: { ...check('plate-2x8', 'lego-72'), extra: true } }),
+        call(7, 'search_architecture', { paletteCheck: check('plate-2x8', 'not-a-color') }),
+        call(8, 'search_architecture', { paletteCheck: check('not-a-part', 'blue') }), request(9, 'ping'))
+      .map(row => row.result)
+    expect(discovery.tools.find(({ name }: { name: string }) => name === 'search_architecture').inputSchema)
+      .toMatchObject({ properties: { paletteCheck: { required: ['partId', 'requestedColor'], additionalProperties: false } } })
+    const failed = unsupported.structuredContent.paletteCheck
+    expect(failed).toMatchObject({
+      partId: 'plate-2x8', requestedColorId: 'lego-72', placedColorId: 'red', match: 'fallback', warning: expect.any(String),
+    })
+    expect(failed.availableColors).toContainEqual({ id: 'lego-28', hex: '#897D62', opacity: 1 })
+    expect(failed.availableColors).not.toContainEqual(expect.objectContaining({ id: 'lego-72' }))
+    expect(Object.keys(unsupported.structuredContent)).toEqual(['paletteCheck'])
+    expect(JSON.parse(unsupported.content[0].text)).toEqual(unsupported.structuredContent)
+    expect(supported.structuredContent.paletteCheck).toMatchObject({ placedColorId: 'lego-28', match: 'exact' })
+    expect(supported.structuredContent.paletteCheck).not.toHaveProperty('warning')
+    const { paletteCheck, ...baseSearch } = equivalent.structuredContent
+    expect(paletteCheck).toMatchObject({ placedColorId: 'lego-72', match: 'equivalent' })
+    expect(baseSearch).toEqual(normal.structuredContent)
+    expect(baseSearch.matches).toMatchObject([{ id: 'pavilion' }])
+    for (const rejected of [invalid, typo, unknown]) {
+      expect(rejected).toMatchObject({ isError: true, structuredContent: { valid: false, error: expect.any(String) } })
+    }
+    expect(ping).toEqual({})
+  }, 25_000)
+
+  it('audits real rain-court palette slots in order without changing single checks or searches', () => {
+    const slots = ['brick-2x4', 'brick-2x8'].flatMap(partId =>
+      ['lego-72', 'gray', 'lego-28'].map(requestedColor => ({ partId, requestedColor })))
+    slots.push({ partId: 'brick-1x4', requestedColor: 'dark-gray' }) // alias for the basalt stair
+    const search = (id: number, args: object) => call(id, 'search_architecture', args)
+    const [, before, batch, ...tail] = run(initialize, search(1, { query: '凉亭' }), search(2, { paletteChecks: slots }),
+      ...slots.map((paletteCheck, i) => search(10 + i, { paletteCheck })), search(30, { query: '凉亭' }))
+      .map(row => row.result)
+    expect(tail.pop()).toEqual(before)
+    expect(batch.isError).toBe(false)
+    expect(Object.keys(batch.structuredContent)).toEqual(['paletteChecks'])
+    expect(JSON.parse(batch.content[0].text)).toEqual(batch.structuredContent)
+    const expected = tail.map(single => {
+      const { availableColors, ...item } = single.structuredContent.paletteCheck
+      return item.match === 'fallback' ? { ...item, availableColors } : item
+    })
+    expect(batch.structuredContent.paletteChecks).toEqual(expected)
+    expect(expected.map(item => item.match)).toEqual(['fallback', 'exact', 'exact', 'exact', 'exact', 'fallback', 'equivalent'])
+    expect(expected[0]).toMatchObject({ partId: 'brick-2x4', placedColorId: 'red', availableColors: expect.arrayContaining([expect.objectContaining({ id: 'black' })]) })
+    expect(expected[5]).toMatchObject({ partId: 'brick-2x8', placedColorId: 'red', availableColors: expect.arrayContaining([expect.objectContaining({ id: 'tan' })]) })
+  }, 25_000)
+
+  it('enforces palette audit boundaries and identifies malformed entries without a partial result', () => {
+    const slot = { partId: 'brick-2x4', requestedColor: 'gray' }
+    const full = Array.from({ length: 16 }, () => slot)
+    const bad: object[] = [
+      { paletteChecks: [] }, { paletteChecks: [...full, slot] }, { paletteChecks: {} },
+      { paletteChecks: [slot], query: '凉亭' }, { paletteChecks: [slot], paletteCheck: slot },
+      ...[null, { ...slot, extra: true }, { ...slot, partId: 'no-such-brick' }, { ...slot, requestedColor: 'no-such-color' }]
+        .map(invalid => ({ paletteChecks: [slot, invalid] })),
+    ]
+    const [, discovery, accepted, ...rest] = run(initialize, request(1, 'tools/list'),
+      call(2, 'search_architecture', { paletteChecks: full }),
+      ...bad.map((args, i) => call(i + 3, 'search_architecture', args)), request(20, 'ping')).map(row => row.result)
+    const schema = discovery.tools.find(({ name }: { name: string }) => name === 'search_architecture').inputSchema
+    expect(schema.properties.paletteChecks).toMatchObject({ type: 'array', minItems: 1, maxItems: 16 })
+    expect(schema).not.toHaveProperty('not')
+    expect(accepted.structuredContent.paletteChecks).toHaveLength(16)
+    expect(rest.pop()).toEqual({})
+    for (const [i, error] of rest.entries()) {
+      expect(error.isError).toBe(true)
+      expect(error.structuredContent).toEqual({ valid: false, error: i < 5 ? expect.any(String) : expect.stringContaining('paletteChecks[1]:') })
+    }
+  }, 25_000)
+
   it('previews an addition without mutating the story and exports playable scene data, not just bricks', () => {
     const map = { scene: 'odyssey' }
     // The former site (-74, -43) belongs to the expanded Troy slipway.

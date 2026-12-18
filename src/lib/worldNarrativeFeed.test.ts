@@ -11,6 +11,23 @@ import {
 const makeWorld = (): WorldState => ({ ...createEmptyWorldState('feed-test'), entities: ['roland', 'eileen'].map((id) => createWorldEntity(worldEntityDefinitionById.get('knight')!, { id })) })
 
 describe('buildWorldNarrativeFeed', () => {
+  it('does not repeat the Black Pine teaser from archived banishment narration', () => {
+    const world = makeWorld()
+    const archived = {
+      id: 'story-scenario-pilgrimage-3',
+      title: '贬书逐徒',
+      body: '悟空捧着贬书回了花果山。八戒接过缰绳：径往土地庙，少了猴哥恐怕过不了山；若穿黑松林，遇险还能问问白龙马。',
+      createdAtSeconds: 1,
+      eventIds: [],
+      source: 'local' as const,
+    }
+    world.narrative.stories = [archived, { ...archived, id: 'custom-story' }]
+    const [builtIn, custom] = buildWorldNarrativeFeed(world)
+    expect(builtIn.blocks).toMatchObject([{ text: '悟空捧着贬书回了花果山。八戒接过缰绳，领着师父和师弟继续西行。' }])
+    expect(custom.blocks).toMatchObject([{ text: archived.body }])
+    expect(world.narrative.stories[0].body).toBe(archived.body)
+  })
+
   it('updates a streamed director entry in place without duplicating it', () => {
     const waiting = {
       id: 'dialogue-1',

@@ -32,10 +32,11 @@ const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; col
   </mesh>
 )
 
-const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, teleport, ghost = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
+const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, teleport, ghost = false, revealSelectable = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
   entity: WorldEntity
   teleport?: TeleportPlayback
   ghost?: boolean
+  revealSelectable?: boolean
   selected?: boolean
   hovered?: boolean
   sprites?: Map<string, Sprite>
@@ -161,7 +162,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
       position={ghost ? [entity.transform.x, entity.transform.y, entity.transform.z] : undefined}
       rotation={ghost ? [0, entity.transform.rotationRadians, 0] : undefined}
       userData={ghost ? { placementGhost: true } : undefined}
-      onClick={ghost || !onSelect ? undefined : (event) => {
+      onClick={(ghost && !revealSelectable) || !onSelect ? undefined : (event) => {
         if (placementActive) return
         event.stopPropagation()
         onSelect(entity.id)
@@ -210,7 +211,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
   )
 }, (before, after) => {
   if (before.teleport !== after.teleport || before.sprites !== after.sprites || before.readFrame !== after.readFrame || before.registry !== after.registry
-    || before.ghost !== after.ghost || before.selected !== after.selected || before.hovered !== after.hovered
+    || before.revealSelectable !== after.revealSelectable || before.ghost !== after.ghost || before.selected !== after.selected || before.hovered !== after.hovered
     || before.showNameplate !== after.showNameplate || before.placementActive !== after.placementActive
     || before.onSelect !== after.onSelect || before.onHover !== after.onHover) return false
   if (!after.readFrame) return before.entity === after.entity
@@ -732,6 +733,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
           showNameplate={showAllNameplates || (showNameplates && (entity.id === selectedId || entity.id === activeHoveredEntityId || entity.id === teleport?.entityId))}
           placementActive={placementActive}
           ghost={hiddenEntityIdSet.has(entity.id)}
+          revealSelectable={showHiddenObjects && hiddenEntityIdSet.has(entity.id)}
           onSelect={onSelect}
           onHover={hoverNameplateEnabled ? handleEntityHover : undefined}
           registry={batchModels && !hiddenEntityIdSet.has(entity.id) && !(teleport?.hasFade && teleport.entityId === entity.id) ? registry.current : undefined}

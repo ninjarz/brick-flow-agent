@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { access, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
@@ -12,20 +12,31 @@ import type { LDrawFixedColorLayer } from '../src/lib/ldrawGeneratedVisual'
 import type { Plugin } from 'vite'
 import { packSceneVisuals } from './sceneVisualPacking'
 import { encodeLDrawBinary, packLDrawBinary } from '../src/lib/ldrawBinaryFormat'
+import { maxLDrawPackedVisualBytes } from '../src/lib/ldrawBinaryLimits'
 
 const compress = promisify(gzip)
 const formatVersion = 'BFL1-v4'
 
+const checkVisualPackSize = (label: string, gzip: Buffer, packedBytes: number) => {
+  if (Math.max(gzip.length, packedBytes) > maxLDrawPackedVisualBytes) {
+    throw new Error(`LDraw visual pack ${label} exceeds the worker size limit (${gzip.length} gzip / ${packedBytes} packed bytes). Repartition it before shipping.`)
+  }
+  return gzip
+}
+
 // Compare on the wire, not just before gzip: interleaving still wins for
 // some moulds. Only the chosen asset is emitted and requested at runtime.
-const compressVisual = async (raw: ArrayBuffer) => {
+const compressVisual = async (label: string, raw: ArrayBuffer) => {
   const planar = packLDrawBinary(raw)
-  if (planar === raw) return compress(new Uint8Array(raw))
-  const [candidate, legacy] = await Promise.all([
+  if (planar === raw) return checkVisualPackSize(label, await compress(new Uint8Array(raw)), raw.byteLength)
+  const legacy = packLDrawBinary(raw, 'legacy')
+  const [planarGzip, legacyGzip] = await Promise.all([
     compress(new Uint8Array(planar)),
-    compress(new Uint8Array(packLDrawBinary(raw, 'legacy'))),
+    compress(new Uint8Array(legacy)),
   ])
-  return candidate.length < legacy.length ? candidate : legacy
+  return planarGzip.length < legacyGzip.length
+    ? checkVisualPackSize(label, planarGzip, planar.byteLength)
+    : checkVisualPackSize(label, legacyGzip, legacy.byteLength)
 }
 
 const footprints = new Map<string, BrickFootprint | null>()
@@ -71,7 +82,13 @@ export const prepareLDrawBinaryAssets = async (root: string) => {
     let current = ''
     try { current = await readFile(`${output}.sha256`, 'utf8') } catch { /* First build or cleared cache. */ }
     if (current === hash) {
-      try { await access(output); continue } catch { /* Recreate an incomplete cache. */ }
+      const cached = await readFile(output).catch(() => undefined)
+      if (cached && cached.length >= 18 && cached[0] === 0x1f && cached[1] === 0x8b) {
+        // Single-member gzip generated here: its footer gives the packed
+        // byte length without another decompression on cached builds.
+        checkVisualPackSize(name, cached, cached.readUInt32LE(cached.length - 4))
+        continue
+      }
     }
     const coordinates = text.match(/const ldrawGeneratedVisualTriangleValues[^\n]*?JSON\.parse\((.*)\)/)
     const prints = text.match(/const printLayers[^\n]*?JSON\.parse\((.*)\)/)
@@ -80,7 +97,7 @@ export const prepareLDrawBinaryAssets = async (root: string) => {
     const artwork = JSON.parse(JSON.parse(prints[1])) as Record<string, LDrawFixedColorLayer[]>
     const buffer = encodeLDrawBinary(values, artwork, prepareEdges(values, artwork))
     const temporary = `${output}.${randomUUID()}.tmp`
-    await writeFile(temporary, await compressVisual(buffer))
+    await writeFile(temporary, await compressVisual(name, buffer))
     await rename(temporary, output)
     await writeFile(`${output}.sha256`, hash)
   }
@@ -113,7 +130,8 @@ export const ldrawBinaryAssetsPlugin = (): Plugin => {
       const normalized = id.split('?')[0].replace(/\\/g, '/')
       if (!normalized.endsWith('/src/lib/ldrawGeneratedVisual.ts')) return null
       const next = await packSceneVisuals(stripLegacyLDrawChunkFallbacks(code), root, footprints, async (index, raw) => {
-        const ref = this.emitFile({ type: 'asset', name: `chunk-${index}.bin.gz`, source: await compressVisual(raw) })
+        const name = `chunk-${index}.bin.gz`
+        const ref = this.emitFile({ type: 'asset', name, source: await compressVisual(name, raw) })
         return `import.meta.ROLLUP_FILE_URL_${ref}`
       })
       return next === code ? null : { code: next, map: null }

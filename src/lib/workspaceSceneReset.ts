@@ -1,4 +1,5 @@
-import { createDefaultWorldScenario, createDefaultWorldScenarios } from '../data/worldScenarios'
+import { createDefaultWorldScenario } from '../data/worldScenarios'
+import { findResettableScenarioId } from '../data/worldScenarioIdentity'
 import type { Locale } from '../types/locale'
 import type { createWorkspaceSession, WorkspaceHistory, WorkspaceSnapshot } from './workspaceSession'
 import { startWorldScenario } from './worldScenarioImport'
@@ -20,8 +21,7 @@ export const restorePlayOpening = (session: Session, opening: PlayOpening) => {
 }
 
 export const findResettableScenario = (locale: Locale, planId: string, title: string, assetId?: string) =>
-  createDefaultWorldScenario(locale, assetId)
-    ?? createDefaultWorldScenarios(locale).find(scenario => scenario.plan.id === planId || scenario.plan.title === title)
+  createDefaultWorldScenario(locale, findResettableScenarioId(locale, planId, title, assetId))
 
 /** A running playtest owns its exact opening, even for an edited built-in scene.
  * Only legacy sessions without that opening may rebuild a scenario or fall back

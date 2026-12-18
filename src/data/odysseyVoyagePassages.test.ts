@@ -5,6 +5,7 @@ import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
 import { createThirdPersonCollider, stepThirdPersonPhysics } from '../lib/thirdPersonPhysics'
 import { brickById } from './basicBricks'
 import { ODYSSEY_BLACK_SHIP_ROUTE } from './odysseyBlackShip'
+import { ODYSSEY_SIREN_MAST } from './odysseyIslandShores'
 import { buildOdysseyMapPlan, createOdysseyScenario } from './worldScenarioOdyssey'
 
 const { plan, world } = createOdysseyScenario()
@@ -17,7 +18,11 @@ const shape = (asset: typeof plan, id: string) => {
 const legs = (points: [number, number][]) => points.map(([x, z], i) => ({ id: String(i), x, z }))
 const routes = [
   { label: 'Black Ship watch and bag', path: ODYSSEY_BLACK_SHIP_ROUTE },
-  { label: 'Siren passage', path: legs([[4, 4], [24, 4]]) },
+  { label: 'Siren passage', path: [
+    { id: 'dock', x: 4, y: .4, z: 4 },
+    { id: 'mast', ...ODYSSEY_SIREN_MAST },
+    { id: 'exit', x: 24, y: .4, z: 4 },
+  ] },
   { label: 'dock to pasture', path: legs([[-54, 18], [-54, 21], [-48, 21], [-48, 24], [-43, 24], [-43, 28]]) },
   { label: 'spring to Calypso', path: legs([[-22, 20], [-22, 22], [-10, 22]]) },
   { label: 'raft centre', path: legs([[-22, 20], [-22, 31]]) },
@@ -54,6 +59,15 @@ describe('Odyssey: late voyage and Ithaca passages', () => {
       expect(p.z).toBeGreaterThan(-6)
       expect(p.z).toBeLessThan(4)
     }
+  })
+
+  it('keeps the reef dock, mast and east deck on the same planks', () => {
+    const reef = shape(plan, 'struct-siren-reef')
+    expect(reef.filter(b => b.brickId === 'brick-round-1x1' && b.pose.xStud === ODYSSEY_SIREN_MAST.x)).toHaveLength(5)
+    expect(reef.filter(b => b.pose.yStud === 0 && b.pose.zStud === 1).map(b => b.color)).toEqual(['brown', 'tan', 'brown'])
+    const route = createSceneRouteValidator(reef)(routes[1].path, { width: 2, height: 5.5 })
+    expect(route).toMatchObject({ valid: true, maxStepStuds: 0, lengthStuds: 20 })
+    expect(route.checkpoints.map(p => p.y)).toEqual([.4, .4, .4])
   })
 
   it.each(routes)('walks $label and back at 60 Hz, no jump', ({ path }) => {

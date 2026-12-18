@@ -1,0 +1,48 @@
+/* Keep native keyboard/menu behavior; only style single-line selects. */
+#root select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) {
+  appearance: none;
+  padding-inline-end: 34px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='10' viewBox='0 0 14 10'%3E%3Cpath d='m2 2 5 5 5-5' fill='none' stroke='%23475569' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px 10px;
+}
+
+@media (forced-colors: active) {
+  #root select:not([multiple]):is(:not([size]), [size="0"], [size="1"]) {
+    appearance: auto;
+    background-image: none;
+  }
+}
+
+/* Existing LDraw thumbnails get more space, without new renders or assets. */
+.parts-list {
+  --catalog-thumb-width: 76px;
+  --catalog-thumb-height: 54px;
+}
+#root .parts-list .part-add-button {
+  grid-template-columns: var(--catalog-thumb-width) minmax(0, 1fr) auto;
+  min-height: calc(var(--catalog-thumb-height) + 8px);
+  column-gap: 7px;
+}
+#root .parts-list .part-glyph {
+  width: var(--catalog-thumb-width);
+  height: var(--catalog-thumb-height);
+}
+@media (max-width: 440px) {
+  .parts-list { --catalog-thumb-width: 66px; --catalog-thumb-height: 47px; }
+  #root .parts-list .part-add-button { column-gap: 6px; }
+}
+@media (max-width: 370px) {
+  .parts-list { --catalog-thumb-width: 60px; --catalog-thumb-height: 42px; }
+  #root .parts-list .part-add-button { column-gap: 5px; }
+}
+
+/* Keep the workspace controls compact; only the story graph owns its new history group. */
+.topbar .toolbar-group .editor-history-button {
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+.topbar .toolbar-group .editor-history-button > span { display: none; }
+.topbar .toolbar-group .editor-history-button > svg { width: 18px; height: 18px; }
