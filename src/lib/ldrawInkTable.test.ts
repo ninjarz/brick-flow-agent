@@ -1,3 +1,4 @@
+import { cameraPeekUniforms } from './cameraPeekShader'
 import { Box3, FloatType, Matrix4, OrthographicCamera, PerspectiveCamera, Vector3 } from 'three'
 import { expect, it, vi } from 'vitest'
 import { makeBrick } from './planUtils'
@@ -348,4 +349,47 @@ it('keeps existing cache entries and uses exact uncached fallback at its byte an
   expect(cache.resolve(p, matrix)).toBeUndefined()
   expect(cache.resolve(p, matrix.identity().setPosition(25,16,-44))).toBeDefined()
   expect(cache.storedBytes).toBe(p.length * 8)
+})
+
+it('skips indexed lookups only beyond the lens, restoring them for near cells and actor cutaways', () => {
+  const ink = new LDrawResidentInk(makeCell(8))
+  const camera = new PerspectiveCamera()
+  const u = cameraPeekUniforms
+  const enabled = u.uPeekEnabled.value
+  const actor = u.uPeekActor.value.x
+  const position = u.uPeekCameraPos.value.clone()
+  const direction = u.uPeekCameraForward.value.clone()
+  try {
+    ink.enableIndexedInk(compatible)
+    const shader = {
+      uniforms: { ...ink.material.uniforms }, vertexShader: ink.material.vertexShader, fragmentShader: ink.material.fragmentShader,
+    } as Parameters<typeof ink.material.onBeforeCompile>[0]
+    ink.material.onBeforeCompile(shader, {} as Parameters<typeof ink.material.onBeforeCompile>[1])
+    const flag = shader.uniforms.uPeekEnabled
+    expect(flag).not.toBe(u.uPeekEnabled)
+    u.uPeekEnabled.value = 1
+    u.uPeekActor.value.x = 0
+    u.uPeekCameraPos.value.set(0, 0, 0)
+    u.uPeekCameraForward.value.set(0, 0, -1)
+    ink.update(camera)
+    expect(flag.value).toBe(0)
+    ink.position.z = 2
+    ink.updateMatrixWorld()
+    ink.update(camera)
+    expect(flag.value).toBe(1)
+    ink.position.z = 0
+    ink.updateMatrixWorld()
+    u.uPeekActor.value.x = 15
+    ink.update(camera)
+    expect(flag.value).toBe(1)
+    u.uPeekEnabled.value = 0
+    ink.update(camera)
+    expect(flag.value).toBe(0)
+  } finally {
+    u.uPeekEnabled.value = enabled
+    u.uPeekActor.value.x = actor
+    u.uPeekCameraPos.value.copy(position)
+    u.uPeekCameraForward.value.copy(direction)
+    ink.dispose()
+  }
 })

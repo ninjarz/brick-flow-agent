@@ -1,3 +1,4 @@
+import { indexedBody } from './ldrawIndexedBody'
 import { limitLDrawBodyDrawRange } from './ldrawBodyDrawRange'
 import { describeLDrawLineCell, type LDrawLineCell } from './ldrawLineCells'
 import { mergeLDrawLineBatches, prepareLDrawLineBatches, type LDrawLineGroup } from './ldrawLineBatches'
@@ -193,6 +194,8 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     snapshots.set(result, { ...snapshot, options: { ...snapshot.options, highlightedIds: new Set(options.highlightedIds) } })
     return result
   }
+  // Full-map GPU savings outweigh index preparation only on wide terrain.
+  const reuseVertices = bricks.length >= wideTerrainMinBricks
   const addMesh = (geometry: BufferGeometry, matrix: Matrix4, brick: PlacedBrick, color: string, print: boolean, doubleSide: boolean, opacity: number) => {
     const positive = getPositiveLDrawGeometry(geometry, matrix)
     const scope = opacity >= 1 && splitSelection && options.highlightedIds.has(brick.id) ? 'active' as const : undefined
@@ -234,7 +237,7 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     const matrix = getLDrawSceneMatrix(definition!, brick)
     const opacity = displayColor !== undefined ? DISPLAY_COLOR_BATCH_OPACITY : 1
     if (brick.id === options.selectedId) individualBricks.push(brick)
-    else addMesh(body!, matrix, brick, displayColor ?? colorHex[brick.color], false, definition!.kind === 'slope', opacity)
+    else addMesh(reuseVertices ? indexedBody(body!) : body!, matrix, brick, displayColor ?? colorHex[brick.color], false, definition!.kind === 'slope', opacity)
     for (const layer of prints) addMesh(layer.geometry, matrix, brick, layer.color, true, false, opacity)
     if (brick.id === options.selectedId) continue
     const highlighted = options.highlightedIds.has(brick.id)

@@ -498,7 +498,7 @@ const attachSharedUniforms = (shader: WebGLProgramParametersWithUniforms) => {
 
 export const cameraPeekStandardProgramCacheKey = () => 'camera-peek-wireframe-standard-v10'
 export const cameraPeekMergedStandardProgramCacheKey = () => 'camera-peek-wireframe-merged-v10'
-export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v11'
+export const cameraPeekLineProgramCacheKey = () => 'camera-peek-wireframe-line-v12'
 
 /** The same local box drives a detailed mould, a quick preview box and its wire. */
 export const createCameraPeekStandardCompile = (localBox?: Box3, wire = false) => {
@@ -644,6 +644,23 @@ const compilePeekLines = (shader: WebGLProgramParametersWithUniforms, localBox?:
 
 const compileMouldLines = (shader: WebGLProgramParametersWithUniforms, table?: InkTable) => {
   compilePeekLines(shader, undefined, table)
+  // Use the nearer endpoint for the whole stroke. Unlike a cell-wide
+  // distance this stays continuous across cell boundaries and camera orbits.
+  // The CPU can omit .21-stud facets at <= 4 px/stud once they are invisible.
+  shader.vertexShader = shader.vertexShader
+    .replace('dir = normalize( dir );', `
+      float inkDensity = 0.5 * resolution.y * abs(projectionMatrix[1][1])
+        / max(0.0001, min(clipStart.w, clipEnd.w));
+      float inkNear = smoothstep(5.25, 14.0, inkDensity);
+      // Cap off-axis perspective stretch so the CPU micro-edge cutoff
+      // never removes strokes that are still visible.
+      float inkLength = min(length(dir) * resolution.y * 0.5, length(end.xyz - start.xyz) * inkDensity);
+      float inkDetail = mix(smoothstep(0.86, 1.75, inkLength), 1.0, inkNear);
+      float inkWidth = mix(inkDensity / (inkDensity + 3.6), 1.0, inkNear) * inkDetail;
+      dir = normalize( dir );`)
+    .replace('offset += - dir;', 'offset -= dir * inkNear;')
+    .replace('offset += dir;', 'offset += dir * inkNear;')
+    .replace('offset *= linewidth;', 'offset *= linewidth * inkWidth;')
   // LineSegments2 expands an edge across its supporting faces without
   // changing depth. At glancing angles that cuts holes in the 1px stroke.
   // Pull only the mould ink forward by 0.45 screen pixels in view depth,
@@ -656,8 +673,11 @@ const compileMouldLines = (shader: WebGLProgramParametersWithUniforms, table?: I
     gl_Position = clip;`)
 }
 export const applyCameraPeekToLineShader = (shader: WebGLProgramParametersWithUniforms) => compileMouldLines(shader)
-export const attachIndexedPeekToLineMaterial = <T extends Material>(material: T, table: InkTable): T => {
-  material.onBeforeCompile = shader => compileMouldLines(shader, table)
+export const attachIndexedPeekToLineMaterial = <T extends Material>(material: T, table: InkTable, enabled = cameraPeekUniforms.uPeekEnabled): T => {
+  material.onBeforeCompile = shader => {
+    compileMouldLines(shader, table)
+    shader.uniforms.uPeekEnabled = enabled
+  }
   material.customProgramCacheKey = () => cameraPeekLineProgramCacheKey() + '-indexed'
   return material
 }

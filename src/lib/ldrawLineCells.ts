@@ -1,7 +1,7 @@
 import { Box3, Frustum, LOD, Matrix4, Sphere, Vector3, type Camera, type DataTexture, type WebGLCapabilities } from 'three'
 import { LineMaterial, LineSegments2 } from 'three-stdlib'
 import { LDrawInkLinearCache, packIndexedInk } from './ldrawInkTable'
-import { attachCameraPeekToLineMaterial, attachIndexedPeekToLineMaterial } from './cameraPeekShader'
+import { cameraPeekUniforms, attachCameraPeekToLineMaterial, attachIndexedPeekToLineMaterial } from './cameraPeekShader'
 import { mergeLDrawLineBatches, type LDrawLineGroup } from './ldrawLineBatches'
 import { limitLDrawLineDrawRange } from './ldrawLineDrawRange'
 import { LDrawLineGeometry } from './ldrawLineGeometry'
@@ -158,7 +158,7 @@ export class LDrawResidentInk extends LOD {
     // imported groups must never wrap a 16-bit index.
     if (count > 0 && count <= 65536 && this.cell.group.length >= 6 * count * 4) {
       this.table = { value: null }
-      attachIndexedPeekToLineMaterial(this.material, this.table)
+      attachIndexedPeekToLineMaterial(this.material, this.table, this.peekEnabled)
       this.material.needsUpdate = true
     }
   }
@@ -185,7 +185,25 @@ export class LDrawResidentInk extends LOD {
       this.viewportWidth, this.viewportHeight, this.material.linewidth)
   }
 
+  private outsidePeek() {
+    const u = cameraPeekUniforms
+    if (u.uPeekEnabled.value <= 0.5) return true
+    if (u.uPeekActor.value.x > 0) return false
+    // Every endpoint box lies inside the expanded world bounds. Project
+    // the closest corner on the peek axis, allowing for shader rounding.
+    const { min, max } = inflatedBox.copy(this.cell.bounds).applyMatrix4(this.matrixWorld)
+    const f = u.uPeekCameraForward.value
+    eye.set(f.x < 0 ? max.x : min.x, f.y < 0 ? max.y : min.y, f.z < 0 ? max.z : min.z)
+    const depth = eye.sub(u.uPeekCameraPos.value).dot(f)
+    return depth > u.uPeekCutDepth.value + 0.1
+  }
+
+  private readonly peekEnabled = { value: 1 }
+
   override update(camera: Camera) {
+    // Preserve the exact program, depth and draw order. Skip the per-brick
+    // table reads only when the entire cell is clear of the cutaway.
+    if (this.table) this.peekEnabled.value = this.outsidePeek() ? 0 : 1
     const needed = this.needsInk(camera)
     if (needed === Boolean(this.line)) return
     // needsInk set probe to the cell's expanded world sphere. Protect the

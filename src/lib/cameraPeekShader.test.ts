@@ -64,6 +64,11 @@ describe('cameraPeekShader', () => {
       fragmentShader: material.fragmentShader,
     } as Parameters<typeof applyCameraPeekToLineShader>[0]
     applyCameraPeekToLineShader(shader)
+    expect(shader.vertexShader).toContain('min(clipStart.w, clipEnd.w)')
+    expect(shader.vertexShader).toContain('smoothstep(0.86, 1.75, inkLength)')
+    expect(shader.vertexShader).toContain('offset *= linewidth * inkWidth;')
+    expect(shader.vertexShader).toContain('offset -= dir * inkNear;')
+    expect(shader.vertexShader).toContain('offset += dir * inkNear;')
     const bias = shader.vertexShader.indexOf('clip.z += projectionMatrix[3][2]')
     expect(shader.vertexShader).toContain('clip.xy += offset;')
     expect(bias).toBeGreaterThan(shader.vertexShader.indexOf('clip.xy += offset;'))
