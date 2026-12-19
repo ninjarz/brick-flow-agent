@@ -25,7 +25,7 @@
   position: fixed;
   pointer-events: auto;
   max-height: none;
-  min-width: 440px;
+  min-width: min(440px, calc(100vw - 16px));
   min-height: 320px;
 }
 

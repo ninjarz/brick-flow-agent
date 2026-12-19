@@ -38,19 +38,21 @@ test('opens a shared siege in a disposable tab and returns to the saved work aft
   await page.getByRole('button', { name: 'Work & Library', exact: true }).click()
   await page.getByRole('button', { name: 'Scenes', exact: true }).click()
   const castle = page.getByRole('article').filter({ hasText: 'Grand Castle Siege (200 Units)' })
-  const previewLink = castle.getByRole('link', { name: 'Try in New Tab', exact: true })
+  const previewLink = castle.getByRole('link', { name: 'Open in New Tab', exact: true })
   const [preview] = await Promise.all([
     page.waitForEvent('popup'),
     previewLink.click(),
   ])
   const sharedUrl = preview.url()
   await expect(preview.getByText('200 active units', { exact: true })).toBeVisible()
+  await preview.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(preview.getByRole('button', { name: 'Pause world', exact: true })).toBeVisible()
   await preview.getByRole('button', { name: 'Reset world and bricks', exact: true }).click()
   await expect(preview.getByText('200 active units', { exact: true })).toBeVisible()
   await preview.getByRole('button', { name: 'Watch fullscreen', exact: true }).click()
   await expect(preview.getByRole('button', { name: 'Exit fullscreen', exact: true })).toBeVisible()
-  await preview.getByRole('button', { name: 'Exit Preview', exact: true }).click()
+  await preview.getByRole('button', { name: 'Exit fullscreen', exact: true }).click()
+  await preview.getByRole('button', { name: 'Exit and restore', exact: true }).click()
   await expect(preview.getByLabel('Current work title', { exact: true })).toHaveText('My saved build')
   await expect.poll(() => preview.evaluate(() => Boolean(document.fullscreenElement))).toBe(false)
   await expect(preview).not.toHaveURL(/scenario=/)
@@ -76,9 +78,10 @@ test('opens a shared siege in a disposable tab and returns to the saved work aft
     await visitor.goto(sharedUrl, { waitUntil: 'domcontentloaded' })
     await expect(visitor.getByText('200 active units', { exact: true })).toBeVisible()
     await expect.poll(() => headMouldRequested).toBe(true)
-    await expect(visitor.getByRole('button', { name: 'Preparing scene', exact: true })).toBeDisabled()
+    await expect(visitor.getByRole('button', { name: 'Start', exact: true })).toBeVisible()
     expect(simulationWorkers).toHaveLength(0)
     releaseHeadMould()
+    await visitor.getByRole('button', { name: 'Start', exact: true }).click()
     await expect(visitor.getByRole('button', { name: 'Pause world', exact: true })).toBeEnabled({ timeout: 25_000 })
     await expect.poll(() => simulationWorkers.length).toBe(1)
   } finally {
@@ -94,6 +97,7 @@ test('a failed castle brick asset starts the preview with simplified geometry', 
   await page.goto('./?scenario=scenario-castle-siege')
   await failedChunk
   await expect(page.getByText('200 active units', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Pause world', exact: true })).toBeEnabled({ timeout: 25_000 })
   await expect(page.locator('[data-geometry-ready="false"]')).toBeVisible()
   await expect(page.getByRole('progressbar')).toBeHidden()

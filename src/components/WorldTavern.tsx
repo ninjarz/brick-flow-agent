@@ -48,13 +48,13 @@ const WINDOW_MARGIN = 8
 const clampWindowRect = (rect: WindowRect): WindowRect => {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' ? window.innerHeight : 800
-  const maxWidth = Math.max(MIN_TAVERN_WIDTH, vw - WINDOW_MARGIN * 2)
+  const maxWidth = Math.max(1, vw - WINDOW_MARGIN * 2)
   const maxHeight = Math.max(MIN_TAVERN_HEIGHT, vh - WINDOW_MARGIN * 2)
   const width = Math.min(maxWidth, Math.max(Math.min(MIN_TAVERN_WIDTH, maxWidth), rect.width))
   const height = Math.min(maxHeight, Math.max(Math.min(MIN_TAVERN_HEIGHT, maxHeight), rect.height))
   const minX = Math.min(WINDOW_MARGIN, vw - 140)
   const maxX = Math.max(WINDOW_MARGIN, vw - Math.min(width, 140))
-  const x = Math.min(maxX, Math.max(minX - width + Math.min(width, 140), rect.x))
+  const x = width === maxWidth ? WINDOW_MARGIN : Math.min(maxX, Math.max(minX - width + Math.min(width, 140), rect.x))
   const y = Math.min(Math.max(WINDOW_MARGIN, vh - 56), Math.max(WINDOW_MARGIN, rect.y))
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
 }

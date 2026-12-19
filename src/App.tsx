@@ -4526,6 +4526,9 @@ function App() {
                 workspaceSession.restorePlaytest()
                 setScenarioPlaytest(undefined)
                 if (scenarioPlaytest.linked) {
+                  const url = new URL(window.location.href)
+                  for (const key of ['scenario', 'landmark', 'visual']) url.searchParams.delete(key)
+                  window.history.replaceState(window.history.state, '', url)
                   if (linkedVisuals) {
                     setSceneViewMode('border')
                     setSceneLightingLevel(readSceneLightingPreference())

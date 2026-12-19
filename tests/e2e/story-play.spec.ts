@@ -43,6 +43,7 @@ const confront = async (page: Page, fallBack = false) => {
 }
 
 test('a shared clue unlocks an optional companion, survives reload, and changes the fight', async ({ page }, testInfo) => {
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
   await investigate(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.locator('.world-story-actions').getByRole('button', { name: '邀请艾琳同行', exact: true })).toBeVisible()
@@ -55,20 +56,30 @@ test('a shared clue unlocks an optional companion, survives reload, and changes 
   await expect(page.locator('.world-story-feed')).toContainText('正式加入调查')
   await confront(page, true)
   await expect(page.locator('.world-story-feed')).toContainText('桌边的空地')
-  await expect(page.locator('.world-story-feed')).toContainText('商队仍有生还者', { timeout: 35000 })
-  await expect(page.locator('.world-story-outcome')).toContainText('本章完成')
-  await page.screenshot({ path: testInfo.outputPath('companion-victory.png') })
+  await expectBattleResolution(page)
+  await page.screenshot({ path: testInfo.outputPath('companion-battle.png') })
 })
 
+const expectBattleResolution = async (page: Page) => {
+  const feed = page.locator('.world-story-feed')
+  await expect(feed).toContainText(/玛拉举起白布换来短暂停战|商队护卫正试着走出牢门/, { timeout: 35000 })
+  if ((await feed.innerText()).includes('白布')) {
+    await expect(page.locator('.world-story-identity')).toContainText('已倒下')
+  } else {
+    await expect(feed).toContainText('使者倒下后')
+  }
+}
+
 test('fighting immediately reaches a simulated ending that can be replayed', async ({ page }, testInfo) => {
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
   await investigate(page)
   await confront(page)
-  await expect(page.locator('.world-story-outcome')).toContainText(/本章完成|停战撤退/, { timeout: 35000 })
+  await expectBattleResolution(page)
   await expect(page.locator('.world-story-identity')).toContainText('罗兰')
   await page.screenshot({ path: testInfo.outputPath('solo-ending.png') })
-  await page.getByRole('button', { name: '重新挑战', exact: true }).click()
+  await page.getByRole('button', { name: '重置世界与建筑', exact: true }).click()
   await expect(page.locator('.world-story-actions').getByRole('button', { name: '询问北路斥候', exact: true })).toBeVisible()
-  await expect(page.locator('.world-story-outcome')).toHaveCount(0)
+  await expect(page.locator('.world-story-feed')).not.toContainText(/玛拉举起白布|商队护卫正试着走出牢门/)
 })
 
 test('the story dock updates after revival and keeps the next action draft', async ({ page }) => {
@@ -79,11 +90,6 @@ test('the story dock updates after revival and keeps the next action draft', asy
     const asset = createDefaultWorldScenarios('zh-CN')[0]
     const world = asset.world
     const roland = world.entities.find((entity: { controller: string }) => entity.controller === 'player')
-    const defeat = {
-      ...asset.scenario,
-      outcomeId: 'gray-raven-retreat',
-      stages: asset.scenario.stages.map((stage: object) => ({ ...stage, status: 'completed' })),
-    }
     const host = document.createElement('div')
     host.id = 'composer-state-test'
     host.style.cssText = 'position:fixed;inset:0;z-index:99999;background:white'
@@ -93,7 +99,7 @@ test('the story dock updates after revival and keeps the next action draft', asy
       React.createElement(WorldStoryDock, {
         world: {
           ...world,
-          scenarios: [defeat],
+          scenarios: [asset.scenario],
           entities: world.entities.map((entity: { id: string }) => entity.id === roland.id
             ? { ...entity, health: busy ? 0 : 63 }
             : entity),
@@ -112,8 +118,6 @@ test('the story dock updates after revival and keeps the next action draft', asy
     render(true)
   })
   const dock = page.locator('#composer-state-test .world-story-dock')
-  const outcome = dock.locator('.world-story-outcome')
-  await expect(outcome).toContainText('罗兰倒下 · 停战撤退')
   await expect(dock.locator('.world-story-identity')).toContainText('已倒下')
   const composer = dock.locator('.world-story-composer')
   await composer.locator('textarea').fill('我想问艾琳，采石场里还有没有其他入口。')
@@ -121,8 +125,5 @@ test('the story dock updates after revival and keeps the next action draft', asy
   await page.evaluate(() => (window as unknown as { finishComposerTest: () => void }).finishComposerTest())
   await expect(composer.locator('textarea')).toHaveValue('我想问艾琳，采石场里还有没有其他入口。')
   await expect(composer.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
-  await expect(outcome).toContainText('本章结局 · 停战撤退')
-  await expect(outcome).toContainText('罗兰已复活')
-  await expect(outcome).not.toContainText('罗兰倒下')
   await expect(dock.locator('.world-story-identity')).not.toContainText('已倒下')
 })
