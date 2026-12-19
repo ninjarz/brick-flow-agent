@@ -1,4 +1,7 @@
-import { Box3, BoxGeometry, Frustum, Group, Matrix4, OrthographicCamera, PerspectiveCamera, Raycaster, Scene, Vector3, type Camera, type WebGLRenderer } from 'three'
+import { indexedBody } from './ldrawIndexedBody'
+import { shellFirst, shellCounts } from './ldrawShell'
+import { createLoadedLDrawBodyGeometry } from './ldrawVisualGeometry'
+import { Box3, BoxGeometry, Frustum, Group, Matrix4, OrthographicCamera, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, type Camera, type WebGLRenderer } from 'three'
 import { expect, it } from 'vitest'
 import { brickById } from '../data/basicBricks'
 import { LONG_ROAD_APPROACHES, LONG_ROAD_ID } from '../data/journeyWestLongRoad'
@@ -11,7 +14,7 @@ import { startWorldScenario } from './worldScenarioImport'
 import { createWorldHiddenTargetIndex } from './worldVisibility'
 
 const scene = new Scene(), group = new Group()
-const renderer = {} as WebGLRenderer
+const renderer = { getSize: (v: Vector2) => v.set(800, 600) } as WebGLRenderer
 
 function draw(mesh: ReturnType<typeof createLDrawBatchMesh>, camera: Camera) {
   const args = [renderer, scene, camera, mesh.geometry, mesh.material, group] as const
@@ -135,3 +138,39 @@ it.skipIf(process.env.PROFILE_LDRAW_BODY !== '1')('measures actual Long Road bod
   expect(overview.after).toBe(overview.before)
   for (const mesh of meshes) { mesh.dispose(); mesh.material.dispose() }
 }, 90_000)
+
+it('keeps the underside for close views, tilted transforms, BVH picking and subsequent shadow draws', async () => {
+  await loadLDrawGeneratedVisual(['3001'])
+  const brick = makeBrick('brick-2x4', 'red', 0, 0, 0)
+  const def = brickById.get(brick.brickId)!
+  const body = createLoadedLDrawBodyGeometry(def.partNumber, def.footprint)!
+  const geometry = shellFirst(indexedBody(body))
+  const prefix = shellCounts.get(geometry)!
+  expect(prefix).toBeGreaterThan(0)
+  expect(prefix).toBeLessThan(geometry.index!.count)
+  const initial = geometry.index!.array.slice()
+  const mesh = createLDrawBatchMesh({
+    key: 'test', geometry, print: false, doubleSide: false, cullTail: true,
+    instances: [{ brick, matrix: new Matrix4(), color: '#ff0000' }],
+  })
+  expect(geometry.index!.array).toEqual(initial)
+  const camera = new PerspectiveCamera(42, 1, .1, 2000)
+  const range = (y: number) => {
+    camera.position.set(0, y, 25)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    const args = [renderer, scene, camera, geometry, mesh.material, group] as const
+    mesh.onBeforeRender(...args)
+    const value = geometry.drawRange.count
+    mesh.onAfterRender(...args)
+    expect(geometry.drawRange.count).toBe(Infinity)
+    return value
+  }
+  expect(range(500)).toBe(Infinity)
+  expect(range(1000)).toBe(prefix)
+  expect(range(5)).toBe(Infinity)
+  expect(range(-500)).toBe(Infinity)
+  mesh.matrixWorld.makeRotationX(Math.PI / 2)
+  expect(range(500)).toBe(Infinity)
+  mesh.material.dispose()
+})

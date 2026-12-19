@@ -1,3 +1,4 @@
+import { shellCounts, shellFirst, upright } from './ldrawShell'
 import { indexedBody } from './ldrawIndexedBody'
 import { limitLDrawBodyDrawRange } from './ldrawBodyDrawRange'
 import { describeLDrawLineCell, type LDrawLineCell } from './ldrawLineCells'
@@ -25,8 +26,8 @@ const reflected = new WeakMap<BufferGeometry, BufferGeometry>()
 const box = new BoxGeometry(1, 1, 1)
 const boxEdges = getLDrawEdgePoints(box)
 const edgeChunkSize = 16
-const edgeChunk = (brick: PlacedBrick) =>
-  `${Math.floor(brick.pose.xStud / edgeChunkSize)}:${Math.floor(brick.pose.zStud / edgeChunkSize)}`
+const edgeChunk = (brick: PlacedBrick, size = edgeChunkSize) =>
+  `${Math.floor(brick.pose.xStud / size)}:${Math.floor(brick.pose.zStud / size)}`
 const highlightKey = (brick: PlacedBrick, rigid: boolean) =>
   `highlight:${rigid ? 'active:' : ''}${edgeChunk(brick)}`
 /** Tightly fitted oriented bounding-box matrix in world space for selection/highlight outlines. */
@@ -196,6 +197,7 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
   }
   // Full-map GPU savings outweigh index preparation only on wide terrain.
   const reuseVertices = bricks.length >= wideTerrainMinBricks
+  const terrainInkSize = reuseVertices && options.streamInk && options.spatialBodies ? 32 : edgeChunkSize
   const addMesh = (geometry: BufferGeometry, matrix: Matrix4, brick: PlacedBrick, color: string, print: boolean, doubleSide: boolean, opacity: number) => {
     const positive = getPositiveLDrawGeometry(geometry, matrix)
     const scope = opacity >= 1 && splitSelection && options.highlightedIds.has(brick.id) ? 'active' as const : undefined
@@ -237,13 +239,17 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     const matrix = getLDrawSceneMatrix(definition!, brick)
     const opacity = displayColor !== undefined ? DISPLAY_COLOR_BATCH_OPACITY : 1
     if (brick.id === options.selectedId) individualBricks.push(brick)
-    else addMesh(reuseVertices ? indexedBody(body!) : body!, matrix, brick, displayColor ?? colorHex[brick.color], false, definition!.kind === 'slope', opacity)
+    else {
+      const geo = reuseVertices ? indexedBody(body!) : body!
+      const shell = reuseVertices && opacity === 1 && /^(brick|plate)-\d+x\d+$/.test(brick.brickId) && upright(matrix)
+      addMesh(shell ? shellFirst(geo) : geo, matrix, brick, displayColor ?? colorHex[brick.color], false, definition!.kind === 'slope', opacity)
+    }
     for (const layer of prints) addMesh(layer.geometry, matrix, brick, layer.color, true, false, opacity)
     if (brick.id === options.selectedId) continue
     const highlighted = options.highlightedIds.has(brick.id)
     const floating = options.supportedByBrickId.get(brick.id) === false
     const splitBaseLines = splitSelection && highlighted
-    const chunk = edgeChunk(brick)
+    const chunk = edgeChunk(brick, splitBaseLines ? edgeChunkSize : terrainInkSize)
     if (options.showEdges || highlighted || floating) {
       appendLines(`body:${splitBaseLines ? 'active:' : ''}${chunk}`, '#172033', getLDrawEdgePoints(body), matrix, brick, splitBaseLines)
     }
@@ -251,7 +257,7 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
       const boundsMatrix = (x: number, y: number, z: number) => getBrickOrientedBoundsMatrix(definition, brick, x, y, z)
       const rigid = options.highlightedIds.size > 1 && highlighted
       if (highlighted) appendLines(highlightKey(brick, rigid), '#f59e0b', boxEdges, boundsMatrix(.16, .2, .16), brick, rigid)
-      if (floating) appendLines(`floating:${splitBaseLines ? 'active:' : ''}${chunk}`, '#ef4444', boxEdges, boundsMatrix(.14, .18, .14), brick, splitBaseLines)
+      if (floating) appendLines(`floating:${splitBaseLines ? 'active:' : ''}${edgeChunk(brick)}`, '#ef4444', boxEdges, boundsMatrix(.14, .18, .14), brick, splitBaseLines)
     }
   }
   const lineCells: LDrawLineCell[] = []
@@ -438,7 +444,9 @@ const pickupBounds = (batch: LDrawMeshBatch, mesh?: InstancedMesh) => {
 const createLDrawBodyMesh = (batch: LDrawMeshBatch, pickupSource?: InstancedMesh) => {
   const geometry = batch.geometry
   const opacity = batch.opacity ?? 1
-  if (!geometry.boundsTree) geometry.boundsTree = new MeshBVH(geometry)
+  // The direct BVH builder reorders indices, invalidating the shell prefix.
+  if (shellCounts.has(geometry)) prepareLDrawPickingGeometry(geometry)
+  else if (!geometry.boundsTree) geometry.boundsTree = new MeshBVH(geometry)
   if (!geometry.boundingBox) geometry.computeBoundingBox()
   const localBox = geometry.boundingBox!
   const material = attachCameraPeekToStandardMaterial(new MeshStandardMaterial({ color: 'white', roughness: batch.print ? .4 : .48, metalness: batch.print ? 0 : .02,

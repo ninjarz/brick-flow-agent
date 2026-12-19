@@ -1,5 +1,9 @@
-import { Frustum, Matrix4, type Box3, type Camera, type InstancedMesh } from 'three'
+import { shellCounts, upright } from './ldrawShell'
+import { getLDrawLinePixelDensity } from './ldrawLineVisibility'
+import { Frustum, Matrix4, Vector2, type Box3, type Camera, type InstancedMesh } from 'three'
 
+const viewport = new Vector2()
+const view = new Matrix4()
 const clip = new Matrix4()
 const frustum = new Frustum()
 
@@ -26,16 +30,33 @@ export function visibleBodyPrefix(bounds: readonly Box3[], camera: Camera, matri
  */
 export function limitLDrawBodyDrawRange(mesh: InstancedMesh, currentBounds: () => readonly Box3[] | undefined) {
   const before = mesh.onBeforeRender, after = mesh.onAfterRender
+  const shell = shellCounts.get(mesh.geometry)
+  let distant = false
+  let trimmed = false
   let previous: number | undefined
   mesh.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
     before.call(mesh, renderer, scene, camera, geometry, material, group)
     if (!mesh.frustumCulled || mesh.geometry !== geometry) return
     const bounds = currentBounds()
     if (!bounds || bounds.length !== mesh.count) return
+    if (shell && mesh.boundingBox && geometry.drawRange.start === 0 && geometry.drawRange.count === Infinity &&
+        upright(mesh.matrixWorld) && camera.matrixWorld.elements[13] > mesh.boundingBox.max.y + mesh.matrixWorld.elements[13] + 1) {
+      renderer.getSize(viewport)
+      view.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld)
+      const density = getLDrawLinePixelDensity(mesh.boundingBox, view, camera.projectionMatrix,
+        viewport.x, viewport.y) * mesh.matrixWorld.getMaxScaleOnAxis()
+      // A stud is .6 studs wide. Restore detail before it spans a CSS pixel.
+      distant = density <= (distant ? 1.6 : 1.35)
+      if (distant) {
+        geometry.setDrawRange(0, shell)
+        trimmed = true
+      }
+    }
     previous = mesh.count
     mesh.count = visibleBodyPrefix(bounds, camera, mesh.matrixWorld)
   }
   mesh.onAfterRender = (renderer, scene, camera, geometry, material, group) => {
+    if (trimmed) { geometry.setDrawRange(0, Infinity); trimmed = false }
     if (previous !== undefined) { mesh.count = previous; previous = undefined }
     after.call(mesh, renderer, scene, camera, geometry, material, group)
   }
