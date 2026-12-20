@@ -1253,8 +1253,9 @@ const BrickMeshBody = ({ brick, definition, selected, highlighted, floating, pre
       <group position={[frame.x, bodyY, frame.z]} visible={!inactive} {...interactionHandlers}>
         {rotateWithPose(
           <>
-            <mesh castShadow receiveShadow {...(selected || highlighted ? {} : { raycast: raycastPeekMesh })}>
-              <primitive object={ldrawGeometry} attach="geometry" />
+            {/* The mould is shared with other bricks and scenes. Mounting it as a
+                child lets deferred unmounts dispose geometry still in use. */}
+            <mesh geometry={ldrawGeometry} castShadow receiveShadow {...(selected || highlighted ? {} : { raycast: raycastPeekMesh })}>
               <BrickBodyMaterial
                 color={bodyColor}
                 warmLamp={Boolean(lighting && !displayColor && !ghost && isWarmLamp(brick))}
