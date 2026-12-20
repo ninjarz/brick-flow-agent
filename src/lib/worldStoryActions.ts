@@ -15,6 +15,7 @@ export type WorldStoryAction = {
   actorName: string
   /** An escort may still be en route after the controlled actor has arrived. */
   runningActorName?: string
+  blockedActorId?: string
   targetName: string
   command: WorldEntityCommand
   companionCommands?: Array<{ entityId: string; command: WorldEntityCommand }>
@@ -106,6 +107,7 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
   const playerActor = world.entities.find(entity => entity.controller === 'player' && entity.health > 0 && !hiddenEntityIds.has(entity.id))
   if (!playerActor) return []
 
+  const entityById = new Map(world.entities.map(e => [e.id, e]))
   const playerParty = playerActor.partyId
     ? world.parties.find(party => party.id === playerActor.partyId)
     : undefined
@@ -114,7 +116,7 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       .filter(member => member.status === 'active')
       .map(member => member.entityId)
       .filter(entityId => {
-        const entity = world.entities.find(candidate => candidate.id === entityId)
+        const entity = entityById.get(entityId)
         return Boolean(entity && entity.health > 0 && !hiddenEntityIds.has(entity.id))
       }),
   )
@@ -166,7 +168,7 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
         return undefined
       }
       const livingTargets = aliveCountCond.entityIds
-        .map(id => world.entities.find(candidate => candidate.id === id))
+        .map(id => entityById.get(id))
         .filter((candidate): candidate is WorldEntity => Boolean(
           candidate
           && candidate.id !== playerActor.id
@@ -224,13 +226,13 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
         target = { kind: 'structure', id: structure.id }
         targetName = structure.name
       } else {
-        const entity = world.entities.find(candidate => candidate.id === cand.targetId)
+        const entity = entityById.get(cand.targetId ?? '')
         if (!entity || playerActor.id === entity.id || entity.health <= 0 || hiddenEntityIds.has(entity.id)) return undefined
         target = { kind: 'entity', id: entity.id }
         targetName = entity.name
       }
     } else {
-      const entity = aliveCountTarget ?? world.entities.find(candidate => candidate.id === cand.targetId)
+      const entity = aliveCountTarget ?? entityById.get(cand.targetId ?? '')
       if (!entity || playerActor.id === entity.id || entity.health <= 0 || hiddenEntityIds.has(entity.id)) return undefined
       if (companionId && companionId === entity.id) return undefined
       // Never suggest attacking an ally (a "defeated" or "health-threshold" case on an ally is a losing/retreat condition).
@@ -276,6 +278,8 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       command,
       ...(companionCommands ? { companionCommands } : {}),
       running: Boolean(runningActor),
+      ...(runningActor?.navigation.status === 'blocked' && runningActor.navigation.blockedSinceSeconds !== undefined &&
+        world.elapsedSeconds - runningActor.navigation.blockedSinceSeconds >= 8 ? { blockedActorId: runningActor.id } : {}),
       ...(runningActor && runningActor !== playerActor ? { runningActorName: runningActor.name } : {}),
     }
   }

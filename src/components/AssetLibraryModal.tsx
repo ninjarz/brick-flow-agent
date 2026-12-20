@@ -4,7 +4,7 @@ import '../styles/personal-scenes.css'
 import { BookOpen, Box, Boxes, Landmark, Link, Play, Plus, Trash2, X } from 'lucide-react'
 import { useI18n } from '../lib/i18n'
 import type { BuildPlan, FinishedAsset } from '../types/bricks'
-import type { WorldScenarioAsset } from '../types/worldScenario'
+import type { sceneSummary } from '../data/sceneSummary'
 import { CurrentWorkPanel } from './CurrentWorkPanel'
 import { ArchitectureWorkshop, type RenovationControls } from './ArchitectureWorkshop'
 
@@ -39,7 +39,7 @@ type Props = {
   isLoadingAsset: boolean
   scenarioQuery: string
   worldScenariosCount: number
-  visibleWorldScenarios: WorldScenarioAsset[]
+  visibleWorldScenarios: ReturnType<typeof sceneSummary>[]
   onClose: () => void
   onSelectKind: (kind: AssetLibraryKind) => void
   onRetryAssetRecovery: () => void
@@ -291,7 +291,7 @@ export const AssetLibraryModal = ({
                     <h3>{scenario.title}</h3>
                     <p>{scenario.description}</p>
                     <small>
-                      {t('common.parts', { count: scenario.plan.bricks.length })} · {t('asset.scenarioEntities', { count: scenario.world.entities.length })} · {t('asset.scenarioChapters', { count: scenario.world.narrative.stories.length })}
+                      {t('common.parts', { count: scenario.parts })} · {t('asset.scenarioEntities', { count: scenario.characters })} · {t('asset.scenarioChapters', { count: scenario.chapters })}
                     </small>
                   </div>
                   <div className="asset-actions scenario-actions">

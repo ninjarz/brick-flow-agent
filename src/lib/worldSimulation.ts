@@ -1331,6 +1331,7 @@ const findBestEnemy = (
 const findPartyCombatTarget = (
   entity: WorldEntity,
   entities: WorldEntity[],
+  indexById: ReadonlyMap<string, number>,
   parties: WorldState['parties'],
   timeSeconds: number,
   downedAtSeconds = Number.POSITIVE_INFINITY,
@@ -1343,20 +1344,23 @@ const findPartyCombatTarget = (
     ...party.members.filter((member) => member.status === 'active' && member.entityId !== party.leaderId)
       .map((member) => member.entityId),
   ]
-  const targetId = orderedMemberIds.flatMap((memberId) => {
-    const member = entities.find((candidate) => candidate.id === memberId)
-    if (!member || member.health <= 0 || isDownedAt(member, downedAtSeconds)) return []
+  let targetId: string | undefined
+  for (const id of orderedMemberIds) {
+    const index = indexById.get(id)
+    if (index === undefined) continue
+    const member = entities[index]
+    if (!member || member.health <= 0 || isDownedAt(member, downedAtSeconds)) continue
     if (member.activeCommand?.type === 'attack' && member.activeCommand.target.kind === 'entity') {
-      return [member.activeCommand.target.id]
+      targetId = member.activeCommand.target.id
+      break
     }
-    if (
-      member.combat.lastAttackerId
-      && (member.combat.lastDamagedAtSeconds ?? -Infinity) + 8 >= timeSeconds
-    ) return [member.combat.lastAttackerId]
-    return []
-  })[0]
+    if (member.combat.lastAttackerId && (member.combat.lastDamagedAtSeconds ?? -Infinity) + 8 >= timeSeconds) {
+      targetId = member.combat.lastAttackerId
+      break
+    }
+  }
   if (!targetId) return undefined
-  const target = entities.find((candidate) => candidate.id === targetId)
+  const target = entities[indexById.get(targetId) ?? -1]
   const detectionRange = worldEntityDefinitionById.get(entity.definitionId)?.perception.detectionRangeStuds ?? 0
   return target
     && target.health > 0
@@ -3151,7 +3155,7 @@ const stepWorldSimulationCore = (
         }
       } else {
       const reviveTarget = definition?.support ? findNearestReviveTarget(entity, entities, canChooseReviveTarget, downedAtSeconds) : undefined
-      const partyEnemy = reviveTarget || holdingWallPost ? undefined : findPartyCombatTarget(entity, entities, world.parties, timeSeconds, downedAtSeconds)
+      const partyEnemy = reviveTarget || holdingWallPost ? undefined : findPartyCombatTarget(entity, entities, targetLookup.entityIndexById, world.parties, timeSeconds, downedAtSeconds)
       const partyTarget = partyEnemy && (!ruleRanged || canPursueEnemy(partyEnemy) || canShootNow(partyEnemy)) ? partyEnemy : undefined
       const localEnemy = reviveTarget ? undefined : partyTarget ?? (ruleRanged ? findShootableEnemy() : undefined)
         ?? (holdingWallPost ? undefined : findBestEnemy(
@@ -4101,6 +4105,12 @@ const stepWorldSimulationCore = (
     )
     const previousNavigation = entity.navigation
     entity = movement.entity
+    if (!('autonomous' in activeCommand && activeCommand.autonomous) && entity.navigation.status === 'blocked') {
+      const same = previousNavigation.status === 'blocked' && previousNavigation.target?.id === target.id &&
+        previousNavigation.target.kind === target.kind
+      entity = { ...entity, navigation: { ...entity.navigation,
+        blockedSinceSeconds: same ? previousNavigation.blockedSinceSeconds ?? timeSeconds : timeSeconds } }
+    }
     if (activeCommand.type === 'move' && activeCommand.autonomous && Boolean(definition?.support?.heal)
       && entity.navigation.status === 'blocked') {
       // Let an ally briefly occupying the lane pass before giving up the support post.

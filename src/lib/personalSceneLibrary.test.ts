@@ -50,3 +50,19 @@ describe('v44 personal scene storage',()=>{
     expect(rows.size).toBe(1)
   })
 })
+
+it('retains three prior snapshots and preserves unrelated malformed index rows', async () => {
+  const { library, rows, work } = fixture()
+  const key = 'personal-scene-library:index:v1'
+  rows.set(key, [null, { id: 'broken' }])
+  let entry = await library.save(work, 'first')
+  for (let i = 2; i <= 5; i++) entry = await library.save(work, 'version '+i, entry)
+  expect(entry.history).toEqual([4, 3, 2])
+  expect((await library.read(entry.id, 2)).snapshot.plan.title).toBe('version 2')
+  expect((await library.read(entry.id)).snapshot.plan.title).toBe('version 5')
+  await expect(library.read(entry.id, 1)).rejects.toThrow('SCENE_CONTENT_INVALID')
+  let skipped = 0
+  expect(await library.list(n => { skipped = n })).toEqual([entry])
+  expect(skipped).toBe(2)
+  expect(rows.get(key)).toEqual([entry, null, { id: 'broken' }])
+})

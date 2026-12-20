@@ -3,7 +3,7 @@ import { useI18n } from '../lib/i18n'
 import type { PersonalSceneEntry } from '../lib/personalSceneLibrary'
 export type PersonalControls = {
   canOpen: boolean; canSave: boolean; busy: boolean; active?: PersonalSceneEntry; entries: PersonalSceneEntry[]
-  status?: { error: boolean; text: string }; save: (name: string, update: boolean) => void; open: (entry: PersonalSceneEntry) => void
+  status?: { error: boolean; text: string }; save: (name: string, update: boolean) => void; open: (entry: PersonalSceneEntry, revision?: number) => void
 }
 export function PersonalSave({ controls: c, title }: { controls: PersonalControls; title: string }) {
   const {t} = useI18n()
@@ -18,13 +18,17 @@ export function PersonalSave({ controls: c, title }: { controls: PersonalControl
   </section>
 }
 export function PersonalList({controls:c,query}:{controls:PersonalControls;query:string}) {
-  const {t} = useI18n()
+  const {t, locale} = useI18n()
   const items = c.entries.filter(e=>e.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   return <><p>{t('asset.personalSceneLocal')}</p>{!c.canOpen && <p>{t('asset.personalSceneOpenUnavailable')}</p>}
     {c.status?.error && <p role="alert">{c.status.text}</p>}
     <div className="asset-list scenario-list">{items.map(e=><article className="asset-card scenario-card" key={e.id}><div>
       <span className="asset-status scenario">{t('asset.sceneStoryBadge')}</span><h3>{e.name}</h3>
       <small>{t('common.parts',{count:e.partCount})} · {t('asset.scenarioEntities',{count:e.characterCount})} · {t('asset.personalSceneStorylines',{count:e.storylineCount})}</small></div>
-      <button disabled={!c.canOpen || c.busy} onClick={()=>c.open(e)}>{t('asset.personalSceneOpen')}</button></article>)}
+      <button disabled={!c.canOpen || c.busy} onClick={()=>c.open(e)}>{t('asset.personalSceneOpen')}</button>
+      {e.history?.length ? <details><summary>{locale === 'zh-CN' ? '历史版本' : 'Version history'}</summary>
+        {e.history.map(r => <button key={r} disabled={!c.canOpen || c.busy} onClick={() => c.open(e, r)}>
+          {locale === 'zh-CN' ? '打开为副本' : 'Open as copy'} · v{r}
+        </button>)}</details> : null}</article>)}
       {!items.length && <p>{t(query.trim()?'asset.noScenarioMatches':'asset.personalSceneEmpty')}</p>}</div></>
 }

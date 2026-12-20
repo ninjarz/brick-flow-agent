@@ -71,6 +71,7 @@ type WorldStoryDockProps = {
   onSelectEntity: (entityId: string) => void
   onStoryAction: (actionId: string) => boolean
   onAdvanceDialogue: (scenarioId: string) => void
+  onRetryPath?: (actor: string, target: string) => void
   onResumeWorld: () => void
   onOpenTavern: () => void
   onClose: () => void
@@ -331,6 +332,7 @@ export const WorldStoryDock = ({
   onSelectEntity,
   onStoryAction,
   onAdvanceDialogue,
+  onRetryPath,
   onResumeWorld,
   onOpenTavern,
   onClose,
@@ -426,7 +428,7 @@ export const WorldStoryDock = ({
   const latestContextStats = useMemo(() => (
     [...world.narrative.directorTurns].reverse().find((turn) => turn.contextStats)?.contextStats
   ), [world.narrative.directorTurns])
-  const scenarioRuntimeIssues = useMemo(() => inspectWorldScenarioRuntime(world), [world])
+  const scenarioRuntimeIssues = useMemo(() => debugMode ? inspectWorldScenarioRuntime(world) : [], [debugMode, world])
   const displayedInputTokens = latestContextStats?.inputTokens ?? latestContextStats?.estimatedInputTokens
   const isScenarioPlaying = world.scenarios.some(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
@@ -1233,6 +1235,12 @@ export const WorldStoryDock = ({
             </>}
             {storyActions.map(action => {
               const actorName = action.runningActorName ?? action.actorName
+              const blocked = action.blockedActorId
+              const target = 'target' in action.command && action.command.target.id
+              if (blocked && target && onRetryPath) return <button key={action.id} type="button"
+                disabled={isDirectorThinking} onClick={() => onRetryPath(blocked, target)}>
+                {locale === 'zh-CN' ? `${actorName}前往${action.targetName}受阻 · 重新寻路` : `${actorName} blocked en route to ${action.targetName} · Retry path`}
+              </button>
               return <button key={action.id} type="button" disabled={isDirectorThinking || action.running}
                 title={`${actorName} → ${action.targetName}`}
                 onClick={() => {

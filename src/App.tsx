@@ -1,3 +1,5 @@
+import { deletionImpact, retryStoryPath } from './lib/storySafety'
+import sceneCatalog from './data/sceneCatalog.generated.json'
 import { readSceneLightingPreference, writeSceneLightingPreference, type SceneLightingLevel } from './lib/sceneLighting'
 import type { SceneGroundMode } from './lib/sceneGround'
 import { ScenePerformanceHud } from './components/ScenePerformanceHud'
@@ -47,7 +49,7 @@ import { brickById, getDefaultBrickColor } from './data/basicBricks'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from './data/worldEntityDefinitions'
 import type { ActorViewportVisibility } from './lib/actorViewportFocus'
 import { getWorldEntityCollisionRadius } from './lib/worldEntityCollision'
-import { createDefaultWorldScenario, createDefaultWorldScenarios, hasDefaultWorldScenario } from './data/worldScenarios'
+import { createDefaultWorldScenario, hasDefaultWorldScenario } from './data/worldScenarios'
 import { findResettableScenarioId } from './data/worldScenarioIdentity'
 import { getCanonicalFeaturedLandmarkNames } from './data/featuredLandmarkNames.generated'
 import { DeferBrickGlyphs } from './lib/deferBrickGlyphs'
@@ -1281,9 +1283,7 @@ function App() {
       setIsWorldStoryDockOpen(false)
     }
   }, [clearDestructionHistory, isPlayMode, launchParams, linkedScenario, locale, openingLink, workspaceSession, workspaceStorage.hydrated])
-  // Do not build the full catalog (including the 35k-brick Long Road) until its tab opens.
-  const worldScenarios = useMemo(() => isAssetLibraryOpen && assetLibraryKind === 'scenarios'
-    ? createDefaultWorldScenarios(locale) : [], [assetLibraryKind, isAssetLibraryOpen, locale])
+  const worldScenarios = sceneCatalog[locale]
   const visibleWorldScenarios = useMemo(() => {
     const query = scenarioQuery.trim().toLowerCase()
     if (!query) return worldScenarios
@@ -1291,7 +1291,7 @@ function App() {
       scenario.title,
       scenario.category,
       scenario.description,
-      scenario.plan.prompt,
+      scenario.prompt,
     ].some((value) => value.toLowerCase().includes(query)))
   }, [scenarioQuery, worldScenarios])
   useEffect(() => {
@@ -2765,8 +2765,17 @@ function App() {
     editWorld((current) => changeAllWorldEntityControllers(current, controller))
   }, [editWorld, isImmersivePlayLocked])
 
+  const confirmStoryDeletion = useCallback((ids: Set<string>) => {
+    const affected = deletionImpact(worldRef.current, planRef.current, ids)
+    if (!affected.length) return true
+    const names = affected.join('、')
+    return window.confirm(locale === 'zh-CN'
+      ? `删除后，以下剧情线将失去引用，可能无法继续。仍要删除吗？\n${names}`
+      : `Deleting this selection may break the following storylines. Continue?\n${names}`)
+  }, [locale, worldRef, planRef])
+
   const deleteWorldEntity = useCallback((entityId: string) => {
-    if (isImmersivePlayLocked) return
+    if (isImmersivePlayLocked || !confirmStoryDeletion(new Set([entityId]))) return
     editWorld((current) => {
       const withoutPartyMembership = leaveWorldParty(current, entityId)
       return {
@@ -2776,7 +2785,7 @@ function App() {
     })
     setSelectedWorldEntityId((current) => current === entityId ? '' : current)
     setControlledWorldEntityId((current) => current === entityId ? '' : current)
-  }, [editWorld, isImmersivePlayLocked, setControlledWorldEntityId])
+  }, [confirmStoryDeletion, editWorld, isImmersivePlayLocked, setControlledWorldEntityId])
 
   const issuePlayerWorldCommand = useCallback((entityId: string, command: WorldEntityCommand) => {
     const currentWorld = worldRef.current
@@ -3639,6 +3648,7 @@ function App() {
     if (!selectedBrick) return
     const selectionIds = activeSelectedIds.length > 0 ? activeSelectedIds : [selectedBrick.id]
     const selectionIdSet = new Set(selectionIds)
+    if (!confirmStoryDeletion(selectionIdSet)) return
     setPlan((current) => pruneBrickStructures({
       ...current,
       bricks: current.bricks.filter((brick) => !selectionIdSet.has(brick.id)),
@@ -3883,7 +3893,9 @@ function App() {
     if (!isAssetLibraryOpen) return
     let current = true
     setPersonalStatus(undefined)
-    void personalSceneLibrary.list().then(entries => { if (current) setPersonalEntries(entries) },
+    void personalSceneLibrary.list(count => {
+      if (current) setPersonalStatus({ error: true, text: t('asset.personalIndexDamaged', { count }) })
+    }).then(entries => { if (current) setPersonalEntries(entries) },
       () => { if (current) setPersonalStatus({error:true,text:t('asset.personalSceneFailed')}) })
     return () => { current = false }
   }, [isAssetLibraryOpen,t])
@@ -3903,28 +3915,30 @@ function App() {
     } catch(error) { setPersonalStatus({error:true,text:t(error instanceof Error && error.message==='SCENE_CONFLICT' ? 'asset.personalSceneConflict':'asset.personalSceneFailed')}) }
     finally {personalLock.current=false;setPersonalBusy(false)}
   }
-  const openPersonal = async (item:PersonalSceneEntry) => {
+  const openPersonal = async (item:PersonalSceneEntry, revision?: number) => {
     if (!canOpenPersonal || personalLock.current) return
     const before = workspaceSession.getSnapshot()
-    if ((before.plan.bricks.length || before.world.entities.length || before.world.scenarios.length) &&
-      !window.confirm(t('asset.importScenarioConfirm',{parts:item.partCount,characters:item.characterCount,stories:item.storylineCount}))) return
     personalLock.current=true;setPersonalBusy(true)
     try {
-      const {entry,snapshot} = await personalSceneLibrary.read(item.id)
+      const {entry,snapshot} = await personalSceneLibrary.read(item.id, revision)
       if (workspaceSession.getSnapshot()!==before) {setPersonalStatus({error:true,text:t('asset.personalSceneChanged')});return}
-      const planId='personal-scene-'+entry.id
+      if ((before.plan.bricks.length || before.world.entities.length || before.world.scenarios.length) &&
+        !window.confirm(t('asset.importScenarioConfirm', {
+          parts: snapshot.plan.bricks.length, characters: snapshot.world.entities.length, stories: snapshot.world.scenarios.length,
+        }))) return
+      const planId='personal-scene-'+(revision ? crypto.randomUUID() : entry.id)
       const next = {...snapshot,plan:{...snapshot.plan,id:planId},world:{...snapshot.world,planId,scenarioSource:'file' as const,paused:true}}
       const opening=copySceneSnapshot(next)
       playModeSnapshotRef.current=undefined;playRunStorage.clear();ownsEditorPlayCheckpoint.current=false
       workspaceSession.replace(next);worldResetSnapshotRef.current=opening
-      setPersonalOrigin({planId,projectId:activeProjectId,entry});setScenarioPlaytest(undefined);setWorkspaceMode('edit');setIsWorldStoryDockOpen(false)
+      setPersonalOrigin(revision ? undefined : {planId,projectId:activeProjectId,entry});setScenarioPlaytest(undefined);setWorkspaceMode('edit');setIsWorldStoryDockOpen(false)
       setShowHiddenScenarioObjects(false);setControlledWorldEntityId('');setBattleFocus(undefined);setScenarioCameraFocus(undefined)
       clearWorkspaceSelection();clearDestructionHistory();setAssetImportFrameVersion(v=>v+1);setIsAssetLibraryOpen(false);clearGenerationFeedback()
     } catch {setPersonalStatus({error:true,text:t('asset.personalSceneOpenFailed')})}
     finally {personalLock.current=false;setPersonalBusy(false)}
   }
   const applyWorldScenario = (mode: 'start' | 'add', scenarioId: string) => {
-    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId) ?? createDefaultWorldScenario(locale, scenarioId)
+    const scenario = createDefaultWorldScenario(locale, scenarioId)
     if (!scenario) return
     if (mode === 'start' && planRef.current.bricks.length > 0 && !window.confirm(t('asset.startScenarioConfirm'))) return
     const result = mode === 'start'
@@ -4260,7 +4274,7 @@ function App() {
       setIsTavernOpen(false)
       return
     }
-    const scenario = worldScenarios.find((candidate) => candidate.id === scenarioId) ?? createDefaultWorldScenario(locale, scenarioId)
+    const scenario = createDefaultWorldScenario(locale, scenarioId)
     const result = scenario && startWorldScenario(scenario)
     if (!scenario || !result) {
       setGenerationFailure(t('error.assetNoSpace'))
@@ -5045,6 +5059,7 @@ function App() {
                   return true
                 }}
                 onAdvanceDialogue={(scenarioId) => setWorld(current => advanceWorldScenarioDialogue(current, scenarioId, { enableAi: llmConfigComplete, plan: planRef.current }))}
+                onRetryPath={(actor, target) => setWorld(current => retryStoryPath(current, actor, target))}
                 onResumeWorld={() => setWorld(current => ({ ...current, paused: false }))}
                 onOpenTavern={() => openTavern()}
                 onClose={() => {

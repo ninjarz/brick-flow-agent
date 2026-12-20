@@ -1,0 +1,146 @@
+{
+  "zh-CN": [
+    {
+      "id": "scenario-border-tavern",
+      "title": "灰鸦边境酒馆",
+      "category": "剧情场景",
+      "description": "包含灰鸦酒馆、6 名具名角色（含 2 名随剧情登场的隐藏角色）、两处隐藏建筑、三条战前策略分支与两条可选支线。可用“显影”提前编辑所有隐藏要素。",
+      "prompt": "一座有角色和开场剧情的边境酒馆",
+      "parts": 411,
+      "characters": 6,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-journey-west-long-road",
+      "title": "西游记：长路西行",
+      "category": "剧情场景",
+      "description": "从莲桥往东，在茶亭前南拐，去晨钟集听钟。过火焰山后，沿大道西行，去山泉边歇脚。从晨钟集南巷下到河埠。沿集市北巷去抄经院。从送行石继续西行，过桥到石市。从石市鼓楼往西，走到云门山口。由晨钟集东行道可到驿园。过济民廊桥，从南驿道下到湿地。过云门山口，循西坡进入落霞峡。从湿地南堤过埠，去芦浜渡。出落霞峡西口，上白云驿。从驿园东门循溪声进灯林。由白云驿西去，到长路尽头。",
+      "prompt": "西游记：长路西行。从莲桥往东，在茶亭前南拐，去晨钟集听钟。过火焰山后，沿大道西行，去山泉边歇脚。从晨钟集南巷下到河埠。沿集市北巷去抄经院。从送行石继续西行，过桥到石市。从石市鼓楼往西，走到云门山口。由晨钟集东行道可到驿园。过济民廊桥，从南驿道下到湿地。过云门山口，循西坡进入落霞峡。从湿地南堤过埠，去芦浜渡。出落霞峡西口，上白云驿。从驿园东门循溪声进灯林。由白云驿西去，到长路尽头。",
+      "parts": 35727,
+      "characters": 20,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-arthur-holy-grail",
+      "title": "亚瑟王与圆桌骑士：寻找圣杯",
+      "category": "剧情场景",
+      "description": "大型史诗剧情场景：含 9 座乐高建筑群、3 处机关、2 处圣物子结构、25 名具名角色、7 条战役联动节点图剧情线与 7 个主线结局，覆盖石中剑、绿骑士、王者之剑、圣杯与卡姆兰之战。",
+      "prompt": "亚瑟王与圆桌骑士：寻找圣杯世界地图",
+      "parts": 1349,
+      "characters": 25,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-odyssey-nostos",
+      "title": "奥德赛：归乡之路",
+      "category": "剧情场景",
+      "description": "大型群岛航行剧情场景：12 座封闭乐高孤岛与 3 处机关、37 名具名角色、5 条战役联动节点图剧情线与 5 个结局，包含动态船员减员、乔装变身与确定性守誓路线。",
+      "prompt": "奥德赛：归乡之路十二座群岛与伊萨卡王宫",
+      "parts": 4366,
+      "characters": 37,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-harry-potter-philosophers-stone",
+      "title": "哈利·波特：魔法石之谜",
+      "category": "剧情场景",
+      "description": "超大规模霍格沃茨剧情场景：8 座乐高城堡建筑群 + 活板门竖井 + 3 处机关、21 名角色与 7 个魔法新原型、6 条战役联动节点图剧情线与 3 个锁定终局。",
+      "prompt": "哈利·波特与魔法石霍格沃茨八大建筑群与地下闯关世界地图",
+      "parts": 1871,
+      "characters": 21,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-siege-team-battle",
+      "title": "红蓝要塞团战 (5v5)",
+      "category": "团战场景",
+      "description": "内置双方要塞城墙、中场掩体与 5v5 全职业编队（双骑士 + 弓箭手 + 牧师 + 投石车），载入即可开打并支持一键复原战场。",
+      "prompt": "红蓝要塞 5v5 攻城团战",
+      "parts": 68,
+      "characters": 10,
+      "chapters": 0
+    },
+    {
+      "id": "scenario-castle-siege",
+      "title": "大型城堡攻防战 (200人)",
+      "category": "攻城场景",
+      "description": "200 人攻城战，红蓝各 100 人。红方分队强攻城门和墙段，第二梯队从营地跟进。蓝方前哨、城墙和庭院火力互相支援，内城预备队守住通道。",
+      "prompt": "有可破坏城门、双层防线和城墙弓手的积木要塞",
+      "parts": 1705,
+      "characters": 200,
+      "chapters": 0
+    }
+  ],
+  "en-US": [
+    {
+      "id": "scenario-border-tavern",
+      "title": "Gray Raven Frontier Tavern",
+      "category": "Story Scene",
+      "description": "Includes the Gray Raven Tavern, six named characters (two revealed by the story), two hidden buildings, three tactical pre-fight branches, and two optional side stories. Reveal mode keeps every hidden element editable.",
+      "prompt": "a frontier tavern with characters and an opening story",
+      "parts": 411,
+      "characters": 6,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-journey-west-long-road",
+      "title": "Journey to the West: The Long Road",
+      "category": "Story Scene",
+      "description": "East of Lotus Bridge, turn south before the tea pavilion to reach Bell Market. Beyond Flaming Mountain, take the west road to the spring. The south lane of Bell Market leads down to the canal. Take the north lane to the scriptorium. Continue west from the farewell stone to the stone market. Beyond Stone Market’s drum tower, follow the road to Cloud Gate Pass. The east road from Bell Market leads to the courier gardens. Cross Relief Bridge and take the south post road to the wetlands. Beyond Cloud Gate Pass, descend its west slope into Sunset Gorge. Follow the south bank of the wetland to Reed Ferry. The west ramp of Sunset Gorge leads up to White Cloud Post. Follow the creek east of Courier Garden into Lantern Forest. Beyond White Cloud Post, continue to the end of the long road.",
+      "prompt": "Journey to the West: The Long Road. East of Lotus Bridge, turn south before the tea pavilion to reach Bell Market. Beyond Flaming Mountain, take the west road to the spring. The south lane of Bell Market leads down to the canal. Take the north lane to the scriptorium. Continue west from the farewell stone to the stone market. Beyond Stone Market’s drum tower, follow the road to Cloud Gate Pass. The east road from Bell Market leads to the courier gardens. Cross Relief Bridge and take the south post road to the wetlands. Beyond Cloud Gate Pass, descend its west slope into Sunset Gorge. Follow the south bank of the wetland to Reed Ferry. The west ramp of Sunset Gorge leads up to White Cloud Post. Follow the creek east of Courier Garden into Lantern Forest. Beyond White Cloud Post, continue to the end of the long road.",
+      "parts": 35727,
+      "characters": 20,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-arthur-holy-grail",
+      "title": "King Arthur & the Round Table: Quest for the Holy Grail",
+      "category": "Story Scene",
+      "description": "Flagship epic story world with 9 LEGO complexes, 3 gates, 2 relic sub-structures, 25 characters, 7 linked node-graph storylines, and 7 main endings spanning Camelot, the Holy Grail, and Camlann.",
+      "prompt": "King Arthur and the Knights of the Round Table world map",
+      "parts": 1349,
+      "characters": 25,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-odyssey-nostos",
+      "title": "The Odyssey: Road Home",
+      "category": "Story Scene",
+      "description": "Epic archipelago story campaign featuring 12 enclosed LEGO islands, 3 mechanisms, 37 named characters, 5 linked node-graph storylines, crew attrition, transformations, and 5 endings.",
+      "prompt": "The Odyssey archipelago world map with 12 islands and the Palace of Ithaca",
+      "parts": 4366,
+      "characters": 37,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-harry-potter-philosophers-stone",
+      "title": "Harry Potter: The Philosopher’s Stone",
+      "category": "Story Scene",
+      "description": "Flagship Hogwarts story world featuring 8 LEGO complexes, the Trapdoor Shaft, 3 sequential gates, 21 characters, 7 magical prototypes, 6 linked storylines, and 3 locked endings.",
+      "prompt": "Hogwarts castle grounds and underground Philosopher’s Stone gauntlet map",
+      "parts": 1871,
+      "characters": 21,
+      "chapters": 1
+    },
+    {
+      "id": "scenario-siege-team-battle",
+      "title": "Red vs Blue Siege (5v5)",
+      "category": "Team Battle",
+      "description": "Destructible twin fortresses, central cover, and balanced 5v5 squads (2 Knights, Archer, Priest, Catapult) with one-click battle reset.",
+      "prompt": "Red vs Blue 5v5 fortress siege team battle",
+      "parts": 68,
+      "characters": 10,
+      "chapters": 0
+    },
+    {
+      "id": "scenario-castle-siege",
+      "title": "Grand Castle Siege (200 Units)",
+      "category": "Castle Siege",
+      "description": "A 200-unit siege with 100 per side. Red assault squads advance on the gates and curtains, with a second wave following from camp. Blue outposts, ramparts and courtyard archers support one another while the inner reserve holds the passage.",
+      "prompt": "A brick fortress with destructible gates, two defensive lines and rampart archers",
+      "parts": 1705,
+      "characters": 200,
+      "chapters": 0
+    }
+  ]
+}
