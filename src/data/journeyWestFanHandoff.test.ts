@@ -86,3 +86,44 @@ it('walks to the sealed Banana Gate, earns the borrowed fan only after the hando
   until('the original trail toward the Bull King opens', () =>
     state.narrative.cluesByEntityId[tang.id]?.some(c => c.id === 'xy-clue-seek-bull') ?? false)
 }, 30_000)
+
+it('ends Bajie’s pursuit and breach strike when Iron Fan returns to neutral after the first borrowing', () => {
+  const { plan, world } = startWorldScenario(createDefaultWorldScenario('zh-CN', LONG_ROAD_ID)!)!
+  const fan = world.entities.find(e => e.autonomy.decisionKey === E.ironFan)!
+  const bajie = world.entities.find(e => e.autonomy.decisionKey === E.bajie)!
+  const main = world.scenarios[0]
+  main.graphState = {
+    ...createScenarioGraphState(main.graph, 0),
+    tokens: [{ id: 'token-1', nodeId: 'xy-m8-blow-2', status: 'running', activatedAtSeconds: 0 }],
+  }
+  fan.factionId = 'red'
+  bajie.activeCommand = { type: 'attack', autonomous: true, target: { kind: 'entity', id: fan.id } }
+  bajie.commandQueue = [bajie.activeCommand]
+  bajie.combat.lastAttackerId = fan.id
+  bajie.combat.attackTargetId = plan.bricks[0].id
+  const point = { x: bajie.transform.x, y: bajie.transform.y, z: bajie.transform.z }
+  bajie.physics = { vx: 0, vy: 0, vz: 0, combatJump: {
+    startedAtSeconds: 0, from: point, landing: point, strike: { brickId: plan.bricks[0].id, point },
+  } }
+  const peace = main.graph.nodes.find(n => n.id === 'xy-m8-blow-2')
+  if (peace?.kind !== 'action' || peace.action.type !== 'set-faction') throw Error('missing truce')
+  expect(peace.action.ceasefire).toBe(true)
+  const legacy = structuredClone(world)
+  const oldNode = legacy.scenarios[0].graph.nodes.find(n => n.id === peace.id)
+  if (oldNode?.kind !== 'action' || oldNode.action.type !== 'set-faction') throw Error('missing legacy action')
+  delete oldNode.action.ceasefire
+  const loaded = parseStoredWorldState(legacy, plan.id)!
+  expect(loaded.scenarios[0].graph.nodes.find(n => n.id === peace.id)).toMatchObject({ action: { ceasefire: true } })
+  const after = advanceWorldScenarios({ ...world, paused: false }, { plan, enableAi: false })
+  const pig = after.entities.find(e => e.id === bajie.id)!
+  expect(after.entities.find(e => e.id === fan.id)?.factionId).toBe('neutral')
+  expect(pig.activeCommand).toBeUndefined()
+  expect(pig.commandQueue).toEqual([])
+  expect(pig.combat.attackTargetId).toBeUndefined()
+  expect(pig.combat.lastAttackerId).toBeUndefined()
+  expect(pig.physics?.combatJump?.strike).toBeUndefined()
+  const settled = advanceWorldSimulationSteps(after, plan, 20, {
+    enableAi: false, directorPlaybackActive: false, directorSimulationStarted: false,
+  })
+  expect(settled.events.filter(e => e.actorId === bajie.id && e.type === 'brick-hit')).toEqual([])
+})

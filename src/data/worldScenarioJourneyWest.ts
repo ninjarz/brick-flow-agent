@@ -2887,7 +2887,7 @@ const buildJourneyWestStorylines = (
           focusCamera: true,
           animation: meruWindFlight,
         }),
-        setFaction(E.ironFan, 'neutral'),
+        { type: 'set-faction', entityId: E.ironFan, factionId: 'neutral', ceasefire: true },
         { type: 'issue-command', entityId: E.ironFan, command: { type: 'stop' } },
         teleportPoint(E.ironFan, 12, 26),
         story(

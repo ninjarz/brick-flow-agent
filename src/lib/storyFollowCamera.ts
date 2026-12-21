@@ -75,6 +75,8 @@ const dialogueDirection = (actors: Subject[], offset: Vector3) => {
   return side
 }
 
+const automaticDistanceScale = 1.12
+
 const fitDialogue = (actors: Subject[], input: StorySample, direction: Vector3, prior?: Shot, manual?: Vector3): Shot => {
   const target = new Vector3()
   const lower = new Vector3(Infinity, Infinity, Infinity)
@@ -101,6 +103,7 @@ const fitDialogue = (actors: Subject[], input: StorySample, direction: Vector3, 
       near + (Math.abs(relative.dot(right)) + a.radius) / horizontalLimit,
       (.84 * near + (Math.abs(relative.dot(up)) + a.radius * Math.abs(direction.y)) / vertical) / (.84 - 2 * lift))
   }
+  distance *= automaticDistanceScale
   const offset = manual ?? (prior && Math.abs(distance - prior.offset.length()) < .65 ? prior.offset : direction.setLength(distance))
   liftTarget(target, offset, lower.y, lift, input.verticalFov)
   return { mode: 'dialogue', target, offset }
@@ -172,7 +175,7 @@ export const sampleStoryCamera = (previous: StoryRig, input: StorySample): Story
     if (input.now < change.at) pending = change
   }
   const followOffset = input.manualResume ? input.offset.clone() : previous.followOffset
-    ?? horizontal(input.offset).setY(.69).setLength(Math.max(19, (lead?.height ?? 5) * 3.5))
+    ?? horizontal(input.offset).setY(.69).setLength(automaticDistanceScale * Math.max(19, (lead?.height ?? 5) * 3.5))
   if (pending && previous.cast) {
     if (input.manualResume && previous.shot) {
       return { ...previous, followOffset, pending, manualDialogue: true, shot: { ...previous.shot, offset: followOffset } }

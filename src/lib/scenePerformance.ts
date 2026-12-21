@@ -12,12 +12,10 @@ export const getSimulationPlaybackFps = (brickCount: number) => {
   return 30
 }
 
-export const getWorldAnimationFps = (brickCount: number, entityCount: number) => {
-  if (entityCount <= 0) return 0
-  if (brickCount >= simplifiedBrickThreshold || entityCount >= crowdedBattleEntityThreshold) return 20
-  if (brickCount >= shadowBrickThreshold || entityCount >= 32) return 30
-  return 60
-}
+// A close-up of a large map still needs a frame for every step of the rig.
+// Only crowd animation has a separate budget. Simulation remains fixed-step.
+export const getWorldAnimationFps = (entityCount: number) =>
+  entityCount <= 0 ? 0 : entityCount >= crowdedBattleEntityThreshold ? 30 : 60
 
 export const getScenePerformanceSettings = (
   brickCount: number,

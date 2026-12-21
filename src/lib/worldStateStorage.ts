@@ -1,4 +1,5 @@
-import { migrateJourneyWestExile } from './journeyWestExile'
+import { ceasefire } from './worldCeasefire'
+import { isJourneyWestAsset, migrateJourneyWestExile } from './journeyWestExile'
 import { migrateJourneyWestSupport } from './journeyWestSupport'
 import { parseStoredVoyage } from './worldVoyageStorage'
 import { isWorldCoordinate } from './worldCoordinates'
@@ -880,7 +881,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
           : [],
       }
     : undefined
-  return {
+  let restored: WorldState = {
     id: typeof value.id === 'string' && value.id.trim() ? value.id.trim() : `world-${planId}`,
     planId,
     randomSeed: isFiniteNumber(value.randomSeed) ? Math.floor(value.randomSeed) : 1,
@@ -909,7 +910,25 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
       directorTurns,
       ...(directorMemory ? { directorMemory } : {}),
     },
-  } satisfies WorldState
+  }
+  // Old saves contain the original graph. Upgrade just the authored
+  // neutral/stop pair, keeping imports and unrelated faction edits intact.
+  if (!value.scenarioSource) for (const main of scenarios) {
+    if (!isJourneyWestAsset(main.assetId) || main.authoringVersion !== 9 ||
+        main.campaignId?.split('~')[0] !== 'xy-journey-west') continue
+    const peace = main.graph.nodes.find(n => n.id === 'xy-m8-blow-2')
+    const stop = main.graph.nodes.find(n => n.id === 'xy-m8-blow-3')
+    if (peace?.kind !== 'action' || peace.action.type !== 'set-faction' || peace.action.ceasefire ||
+        peace.action.factionId !== 'neutral' || stop?.kind !== 'action' || stop.action.type !== 'issue-command' ||
+        stop.action.command.type !== 'stop' || stop.action.entityId !== peace.action.entityId) continue
+    const id = peace.action.entityId
+    const fan = restored.entities.find(e => e.id === id && e.autonomy.decisionKey === 'xy-iron-fan')
+    if (!fan) continue
+    peace.action.ceasefire = true
+    if (fan.factionId === 'neutral' && main.graphState?.nodeRunCounts[peace.id] &&
+        !main.graphState.nodeRunCounts['xy-m9']) restored = ceasefire(restored, id)
+  }
+  return restored
 }
 
 const parseStoredDirectorCheckpoint = (

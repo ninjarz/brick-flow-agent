@@ -801,15 +801,15 @@ export const findWorldPath = (
         if (nx < minX || nx > maxX || nz < minZ || nz > maxZ) continue
         const nextIdx = currentIdx + dx + dz * width
         if (stamp[nextIdx] === gen && closed[nextIdx] === 1) continue
+        const nextCost = baseCost + (dx !== 0 && dz !== 0 ? Math.SQRT2 : 1)
+        const existingCost = stamp[nextIdx] === gen ? cost[nextIdx] : Infinity
+        if (nextCost >= existingCost) continue
         if (isCellBlocked(nx, nz, nextIdx)) continue
         if (dx !== 0 && dz !== 0 && (
           isCellBlocked(cx + dx, cz, currentIdx + dx)
           || isCellBlocked(cx, cz + dz, currentIdx + dz * width)
         )) continue
 
-        const nextCost = baseCost + (dx !== 0 && dz !== 0 ? Math.SQRT2 : 1)
-        const existingCost = stamp[nextIdx] === gen ? cost[nextIdx] : Infinity
-        if (nextCost >= existingCost) continue
         touchCell(nextIdx)
         cost[nextIdx] = nextCost
         cameFrom[nextIdx] = currentIdx
@@ -2085,6 +2085,16 @@ const moveEntityToward = (
       && isClearNavigationSegment(entity.transform, corner, createObstacleTest(bricks, entity, entityOccupancy, groundBounds))) {
       pathIndex = lookAheadIndex
     }
+  }
+  // Don't lose the rest of a tick at each half-stud waypoint on a level,
+  // straight walk. Never skip a turn, stair or the final stopping point.
+  const here = path[pathIndex], next = path[pathIndex + 1]
+  if (usesSteps && here && next && here.y === next.y && here.y === entity.transform.y &&
+      definition.movement.speedStudsPerSecond * deltaSeconds <= navigationGridStuds &&
+      distance2d(entity.transform, here) < definition.movement.speedStudsPerSecond * deltaSeconds) {
+    const ax = here.x - entity.transform.x, az = here.z - entity.transform.z
+    const bx = next.x - here.x, bz = next.z - here.z
+    if (ax * bx + az * bz >= 0 && Math.abs(ax * bz - az * bx) < 1e-8) pathIndex++
   }
   const destination = path[pathIndex] ?? boundedTargetPoint
   const dx = destination.x - entity.transform.x

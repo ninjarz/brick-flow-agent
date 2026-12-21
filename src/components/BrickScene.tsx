@@ -951,7 +951,8 @@ const SceneAnimationDriver = ({ active, targetFps }: {
     let previousRenderMs: number | undefined
     const animate = (timeMs: number) => {
       if (previousRenderMs === undefined || timeMs - previousRenderMs >= intervalMs - 1) {
-        previousRenderMs = timeMs
+        previousRenderMs = previousRenderMs === undefined || timeMs - previousRenderMs > 2 * intervalMs
+          ? timeMs : previousRenderMs + intervalMs
         invalidate()
       }
       animationFrameId = window.requestAnimationFrame(animate)
@@ -2850,7 +2851,7 @@ export const BrickScene = ({
   const ldrawPreparationFailed = failedDefinitionIdsKey === renderLDrawDefinitionIdsKey
   const ldrawDefinitionsPrepared = !renderLDrawDefinitionIdsKey || renderLDrawDefinitionIdsKey.split('|').every(id => preparedDefinitionIds.has(id))
   const performanceSettings = getScenePerformanceSettings(visibleBricks.length, viewMode)
-  const worldAnimationFps = getWorldAnimationFps(bricks.length, worldEntities.length)
+  const worldAnimationFps = getWorldAnimationFps(worldEntities.length)
   const battleRenderScale = useBattleRenderScale(worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
   const { lightMode, activeLightingLevel, softModelShadows } = getLightingPlan(
     lightingLevel, viewMode, visibleBricks.length, stageView, worldEntities.length,

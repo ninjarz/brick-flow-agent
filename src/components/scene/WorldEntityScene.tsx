@@ -1,3 +1,5 @@
+import { createMotionBlend } from '../../lib/worldMotion'
+import { worldSimulationStepSeconds } from '../../lib/worldSimulation'
 import { Html } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefCallback } from 'react'
@@ -58,6 +60,8 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
   const fallAmountRef = useRef(0)
   const fallAxis = useRef(new Vector3())
   const animationTimeRef = useRef(0)
+  const motionBlend = useMemo(createMotionBlend, [entity.id])
+  const gait = useRef(0)
   const visualClockRef = useRef(elapsedSeconds)
   const idlePose = useMemo(() => createIdlePose(entity.autonomy.decisionKey ?? entity.id), [entity.autonomy.decisionKey, entity.id])
   const pivotHeight = (definition?.body.heightStuds ?? 4.8) * .43
@@ -76,13 +80,16 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
     const elapsedSeconds = frame?.elapsedSeconds ?? initialElapsed
     const dt = Math.min(deltaSeconds, 0.05)
     if (!paused) animationTimeRef.current += dt
+    const moving = !paused && !teleport && entity.behaviorState === 'moving'
+    const translation = motionBlend(entity.transform, elapsedSeconds, dt, moving, worldSimulationStepSeconds)
     const interpolation = 1 - Math.exp(-dt * 18)
+    if (!paused) gait.current += (Number(moving) - gait.current) * interpolation
     // Move the original rig (including its nameplate), never a second clone
     // travelling towards an already visible destination.
     if (teleport) groupRef.current.position.copy(teleport.position)
     else {
-      groupRef.current.position.x += (entity.transform.x - groupRef.current.position.x) * interpolation
-      groupRef.current.position.z += (entity.transform.z - groupRef.current.position.z) * interpolation
+      groupRef.current.position.x += (entity.transform.x - groupRef.current.position.x) * translation
+      groupRef.current.position.z += (entity.transform.z - groupRef.current.position.z) * translation
     }
     const heading = teleport?.heading ?? entity.transform.rotationRadians
     const yawDelta = Math.atan2(
@@ -111,7 +118,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
       body.quaternion.identity()
       body.position.y = pivotHeight
     }
-    const movingBob = !fall && entity.behaviorState === 'moving' ? Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 : 0
+    const movingBob = fall ? 0 : Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 * gait.current
     let attackBob = 0
     let attackLungeZ = 0
     if (!fall && entity.behaviorState === 'attacking' && definition && definition.id !== 'catapult') {
@@ -194,6 +201,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
             paused={paused}
             motionRoot={groupRef}
             bodyPivot={bodyPivotRef}
+            gait={gait}
             fallAmount={fallAmountRef}
             idlePose={idlePose}
             registry={registry}

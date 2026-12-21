@@ -55,7 +55,7 @@ const UnitSelectionBounds = ({ model }: { model?: Group }) => {
 }
 
 export const WorldEntityModel = memo(function WorldEntityModel({
-  entity, elapsedSeconds, ghost, teleportFade, paused: initialPaused, motionRoot, bodyPivot, fallAmount, idlePose, registry, selected, readFrame,
+  entity, elapsedSeconds, ghost, teleportFade, paused: initialPaused, motionRoot, bodyPivot, fallAmount, gait, idlePose, registry, selected, readFrame,
 }: {
   entity: WorldEntity
   teleportFade?: TeleportPlayback
@@ -64,6 +64,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   paused: boolean
   motionRoot: RefObject<Group>
   bodyPivot: RefObject<Group>
+  gait: RefObject<number>
   fallAmount: RefObject<number>
   idlePose: IdlePose
   registry?: WorldEntityModelRegistry
@@ -259,7 +260,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     joints[2].rotation.z = 0
     joints[3].rotation.z = 0
     const walking = alive && behaviorState === 'moving'
-    const swing = walking ? Math.sin(time.current * 9) * .38 : 0
+    const swing = alive ? Math.sin(time.current * 9) * .38 * (gait.current ?? 0) : 0
     joints[0].rotation.x = swing
     joints[1].rotation.x = -swing
     joints[2].rotation.x = (definitionId === 'knight' || definitionId === 'heavy-knight') && blocking
