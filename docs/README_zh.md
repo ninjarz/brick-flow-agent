@@ -4,9 +4,11 @@
 
 **[打开在线试玩](https://ninjarz.github.io/brick-flow-agent/)** · [English README](../README.md)
 
-[![积流工坊中的霍格沃茨城堡全景](../preview/hogwarts/castle.webp)](https://ninjarz.github.io/brick-flow-agent/)
-
-*LEGO 71043 霍格沃茨城堡共有 6,025 个可编辑零件，可在素材库打开。*
+| 场景预览 | 在线试玩 |
+| --- | --- |
+| [<img src="../preview/castle-siege.gif" width="420" alt="红方攻向蓝方城堡">](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-castle-siege) | **[大型城堡攻防战](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-castle-siege)**<br>红蓝双方共 200 个单位，在城门和城墙上交战。 |
+| [<img src="../preview/journey-west-long-road.gif" width="420" alt="西行路线全景与师徒出场">](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-journey-west-long-road) | **[西游记：长路西行](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-journey-west-long-road)**<br>从西行全图拉近到师徒身边，跟随他们上路。 |
+| [<img src="../preview/hogwarts/castle.webp" width="420" alt="霍格沃茨城堡模型">](https://ninjarz.github.io/brick-flow-agent/?asset=finished-lego-71043) | **[LEGO 71043 霍格沃茨城堡](https://ninjarz.github.io/brick-flow-agent/?asset=finished-lego-71043)**<br>共 6,025 个可编辑零件。 |
 
 ## 在浏览器里试试
 

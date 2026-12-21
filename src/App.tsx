@@ -278,7 +278,8 @@ function App() {
   }), [t])
   const [launchParams] = useState(() => new URLSearchParams(window.location.search))
   const linkedScenario = useMemo(() => createDefaultWorldScenario(locale, launchParams.get('scenario')), [launchParams, locale])
-  const [linkStage, setLinkStage] = useState<'opening' | 'refining' | 'ready'>(linkedScenario ? 'opening' : 'ready')
+  const linkedAssetId = linkedScenario ? null : launchParams.get('asset')
+  const [linkStage, setLinkStage] = useState<'opening' | 'refining' | 'ready'>(linkedScenario || linkedAssetId ? 'opening' : 'ready')
   const openingLink = linkStage === 'opening'
   useEffect(() => {
     // Fetch the renderer in parallel with storage. Do not mount it on the
@@ -286,10 +287,10 @@ function App() {
     if (openingLink) void loadBrickScene().catch(() => { /* React.lazy handles a failed import. */ })
   }, [openingLink])
   const useRobotPreset = launchParams.get('preset') === 'robot'
-  const shouldLoadDefaultHogwarts = !workspaceDraft && !useRobotPreset && !linkedScenario
+  const shouldLoadDefaultHogwarts = !workspaceDraft && !useRobotPreset && !linkedScenario && !linkedAssetId
   const [initialPlan] = useState(() => synchronizePlanVoxelBlockStates(
     workspaceDraft?.plan
-      ?? (useRobotPreset || linkedScenario
+      ?? (useRobotPreset || linkedScenario || linkedAssetId
         ? generateBuildPlan({ prompt: defaultPrompt })
         : createEmptyBuildPlan({ title: locale === 'zh-CN' ? 'LEGO 71043 霍格沃茨城堡' : 'LEGO 71043 Hogwarts Castle' })),
   ))
@@ -1243,6 +1244,35 @@ function App() {
       return matchesCategory && matchesQuery
     })
   }, [assetCategoryFilter, assetQuery, localizedFinishedAssets])
+  useEffect(() => {
+    if (!linkedAssetId || !openingLink || !workspaceStorage.hydrated) return
+    let cancelled = false
+    const open = async () => {
+      const asset = defaultFinishedAssets.find(item => item.id === linkedAssetId)
+        ?? (await loadAllDefaultFinishedAssets({ deferPlans: true })).find(item => item.id === linkedAssetId)
+      if (!asset) throw new Error('Unknown built-in model')
+      const model = asset.id === hogwartsAssetId
+        ? (await resolveDefaultHogwartsSnapshot()).plan
+        : synchronizePlanVoxelBlockStates(await getAssetDisplayPlan(localizeFinishedAsset(asset, t)))
+      if (cancelled) return
+      const original = workspaceSession.getSnapshot()
+      clearDestructionHistory()
+      workspaceSession.beginPlaytest(createEmptyWorldState(model.id), { plan: model, prompt: model.prompt })
+      setScenarioPlaytest({
+        world: original.world, plan: original.plan, scenarioTitle: model.title,
+        stageTitle: locale === 'zh-CN' ? '模型预览' : 'Model preview', linked: true,
+      })
+      setAssetImportFrameVersion(version => version + 1)
+      setLinkStage('refining')
+    }
+    void open().catch(() => {
+      if (cancelled) return
+      setLinkStage('ready')
+      setGenerationFailure(locale === 'zh-CN' ? '无法打开模型，请检查链接或从素材库重试。' : 'Could not open the model. Check the link or try the Asset Library.')
+    })
+    return () => { cancelled = true }
+  }, [linkedAssetId, resolveDefaultHogwartsSnapshot, openingLink, workspaceStorage.hydrated, workspaceSession, clearDestructionHistory, locale, t, setGenerationFailure])
+
   useEffect(() => {
     if (!linkedScenario || !workspaceStorage.hydrated || !openingLink) return
     const result = startWorldScenario(linkedScenario)
@@ -4523,11 +4553,13 @@ function App() {
 
           {scenarioPlaytest && (
             <div className="scenario-playtest-bar" role="status">
-              <span>{locale === 'zh-CN' ? `试演：${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}` : `Playtest: ${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}`}</span>
-              <button type="button" onClick={() => {
-                if (!isPlayMode) enterPlayMode()
-                else setWorld((current) => ({ ...current, paused: !current.paused }))
-              }}>{!isPlayMode || world.paused ? (locale === 'zh-CN' ? '开始试演' : 'Start') : (locale === 'zh-CN' ? '暂停' : 'Pause')}</button>
+              {scenarioPlaytest.linked && linkedAssetId ? <span>{scenarioPlaytest.stageTitle} · {scenarioPlaytest.scenarioTitle}</span> : <>
+                <span>{locale === 'zh-CN' ? `试演：${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}` : `Playtest: ${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}`}</span>
+                <button type="button" onClick={() => {
+                  if (!isPlayMode) enterPlayMode()
+                  else setWorld((current) => ({ ...current, paused: !current.paused }))
+                }}>{!isPlayMode || world.paused ? (locale === 'zh-CN' ? '开始试演' : 'Start') : (locale === 'zh-CN' ? '暂停' : 'Pause')}</button>
+              </>}
               {scenarioPlaytest.linked && deferPreviewDetail && (
                 <button type="button" title={locale === 'zh-CN' ? '退出轻量预览，加载原始零件网格' : 'Leave lightweight preview and load the exact part meshes'}
                   onClick={() => { setDeferPreviewDetail(false); setLinkStage('refining') }}>
@@ -4536,12 +4568,12 @@ function App() {
                 </button>
               )}
               <button type="button" onClick={() => {
-                if (scenarioPlaytest.linked) playRunStorage.clear(playRunScope)
+                if (scenarioPlaytest.linked && linkedScenario) playRunStorage.clear(playRunScope)
                 workspaceSession.restorePlaytest()
                 setScenarioPlaytest(undefined)
                 if (scenarioPlaytest.linked) {
                   const url = new URL(window.location.href)
-                  for (const key of ['scenario', 'landmark', 'visual']) url.searchParams.delete(key)
+                  for (const key of ['scenario', 'asset', 'landmark', 'visual']) url.searchParams.delete(key)
                   window.history.replaceState(window.history.state, '', url)
                   if (linkedVisuals) {
                     setSceneViewMode('border')

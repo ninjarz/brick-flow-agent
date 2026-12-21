@@ -4,9 +4,11 @@ A 3D brick-building workspace in your browser. Open a model and make it your own
 
 **[Open the live demo](https://ninjarz.github.io/brick-flow-agent/)** · [Chinese README](docs/README_zh.md)
 
-[![Hogwarts Castle rendered in Brick Flow Agent](preview/hogwarts/castle.webp)](https://ninjarz.github.io/brick-flow-agent/)
-
-*LEGO 71043 Hogwarts Castle · 6,025 editable pieces. Find it in the Asset Library.*
+| Preview | Play in your browser |
+| --- | --- |
+| [<img src="preview/castle-siege.gif" width="420" alt="Red troops storm the blue castle">](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-castle-siege) | **[Grand Castle Siege](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-castle-siege)**<br>Watch 200 units fight at the gates and along the ramparts. |
+| [<img src="preview/journey-west-long-road.gif" width="420" alt="The pilgrimage route and the opening scene">](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-journey-west-long-road) | **[Journey to the West: The Long Road](https://ninjarz.github.io/brick-flow-agent/?scenario=scenario-journey-west-long-road)**<br>Zoom from the full route to the pilgrims as they set out. |
+| [<img src="preview/hogwarts/castle.webp" width="420" alt="Hogwarts Castle model">](https://ninjarz.github.io/brick-flow-agent/?asset=finished-lego-71043) | **[LEGO 71043 Hogwarts Castle](https://ninjarz.github.io/brick-flow-agent/?asset=finished-lego-71043)**<br>Explore all 6,025 editable pieces. |
 
 ## Try it in the browser
 
