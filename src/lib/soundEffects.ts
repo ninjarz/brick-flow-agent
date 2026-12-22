@@ -1,3 +1,4 @@
+import { channel, muteMix, type Channel } from './audioMix'
 /**
  * Hybrid Web Audio engine for tactile LEGO & medieval siege SFX.
  * - Prefers decoded AudioBuffer samples from `public/sfx/` (listed in `public/sfx/manifest.json`)
@@ -108,7 +109,12 @@ const createCourtyardImpulse = (ctx: AudioContext): AudioBuffer => {
   return impulse
 }
 
-const getMasterOutput = (ctx: AudioContext): AudioNode => {
+const getMasterOutput = (ctx: AudioContext, group: Channel = 'combat') => channel(group, masterInput(ctx))
+export const soundOutput = () => {
+  const ctx = getAudioContext()
+  return ctx ? masterInput(ctx) : undefined
+}
+const masterInput = (ctx: AudioContext): AudioNode => {
   if (masterBus) return masterBus
   // Warm low-pass + subtle courtyard reverb + soft limiter prevents harsh highs & clipping.
   const warmth = ctx.createBiquadFilter()
@@ -141,7 +147,7 @@ const getMasterOutput = (ctx: AudioContext): AudioNode => {
   dryGain.connect(limiter)
   wetGain.connect(limiter)
   limiter.connect(masterGain)
-  masterGain.connect(ctx.destination)
+  masterGain.connect(channel('master', ctx.destination))
   masterBus = warmth
   return masterBus
 }
@@ -290,6 +296,8 @@ const jitterPitch = (spread = 0.08) => 1 + (Math.random() * 2 - 1) * spread
 export const isSoundMuted = () => muted
 export const setSoundMuted = (next: boolean) => {
   muted = next
+  muteMix(next)
+  if (next) for (const stop of activeTones) stop()
   if (next && battleBedGain && audioCtx) {
     const t = audioCtx.currentTime
     battleBedGain.gain.cancelScheduledValues(t)
@@ -318,6 +326,7 @@ const playNoiseBurst = (
   filterFreq: number,
   filterType: BiquadFilterType = 'bandpass',
   startDelay = 0,
+  group: Channel = 'combat',
 ) => {
   const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration))
   const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate)
@@ -338,7 +347,7 @@ const playNoiseBurst = (
 
   source.connect(filter)
   filter.connect(gain)
-  gain.connect(getMasterOutput(ctx))
+  gain.connect(getMasterOutput(ctx, group))
   source.start(t0)
   source.stop(t0 + duration + 0.01)
 }
@@ -357,7 +366,7 @@ export const playBrickPlaceSound = () => {
   gain.gain.setValueAtTime(0.16, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.05)
   osc.connect(gain)
-  gain.connect(ctx.destination)
+  gain.connect(channel('master', ctx.destination))
   osc.start(t0)
   osc.stop(t0 + 0.055)
   playNoiseBurst(ctx, 0.028, 0.09, 2400, 'highpass')
@@ -378,7 +387,7 @@ export const playBrickBreakSound = () => {
   gain.gain.setValueAtTime(0.08, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.075)
   osc.connect(gain)
-  gain.connect(ctx.destination)
+  gain.connect(channel('master', ctx.destination))
   osc.start(t0)
   osc.stop(t0 + 0.08)
 }
@@ -396,7 +405,7 @@ export const playJumpSound = () => {
   gain.gain.setValueAtTime(0.09, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.1)
   osc.connect(gain)
-  gain.connect(ctx.destination)
+  gain.connect(getMasterOutput(ctx, 'movement'))
   osc.start(t0)
   osc.stop(t0 + 0.11)
 }
@@ -405,7 +414,7 @@ export const playJumpSound = () => {
 export const playFootstepSound = (onBrick = false) => {
   const ctx = getAudioContext()
   if (!ctx) return
-  playNoiseBurst(ctx, 0.032, onBrick ? 0.048 : 0.036, onBrick ? 1450 : 620, 'bandpass')
+  playNoiseBurst(ctx, 0.032, onBrick ? 0.048 : 0.036, onBrick ? 1450 : 620, 'bandpass', 0, 'movement')
   const t0 = ctx.currentTime
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
@@ -415,7 +424,7 @@ export const playFootstepSound = (onBrick = false) => {
   gain.gain.setValueAtTime(0.035, t0)
   gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.04)
   osc.connect(gain)
-  gain.connect(ctx.destination)
+  gain.connect(getMasterOutput(ctx, 'movement'))
   osc.start(t0)
   osc.stop(t0 + 0.045)
 }
@@ -632,8 +641,68 @@ export const playTacticalPingSound = (isAttack = false) => {
     gain.gain.setValueAtTime(0.12, t0)
     gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.16)
     osc.connect(gain)
-    gain.connect(ctx.destination)
+    gain.connect(channel('master', ctx.destination))
     osc.start(t0)
     osc.stop(t0 + 0.18)
   })
+}
+
+// Short, independently panned cues. Only one syllable is scheduled at a time.
+const actorSounds = {
+  step: [138, 76, .085, .19], click: [520, 175, .056, .14],
+  land: [185, 50, .19, .36], jump: [145, 430, .125, .18],
+  rush: [370, 95, .31, .13], arrive: [370, 860, .22, .12],
+  hit: [240, 52, .12, .36], crack: [930, 173, .09, .22],
+  fall: [302, 64, .33, .23], voice: [1, .91, .136, .38],
+} as const
+let textureNoise: AudioBuffer | undefined
+const activeTones = new Set<() => void>()
+export function playActorTone(kind: keyof typeof actorSounds, level: number, pan: number, pitch: number) {
+  if (level <= 0 || activeTones.size >= 12 || typeof document === 'undefined' || document.hidden) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const [from, to, duration, volume] = actorSounds[kind]
+  const voice = kind === 'voice'
+  const start = ctx.currentTime
+  const end = start + duration
+  const scale = pitch * (.92 + Math.random() * .16)
+  const osc = ctx.createOscillator()
+  const filter = ctx.createBiquadFilter()
+  const env = ctx.createGain()
+  const stereo = ctx.createStereoPanner()
+  stereo.pan.value = pan
+  osc.type = voice ? 'sawtooth' : 'triangle'
+  osc.frequency.setValueAtTime(from * scale, start)
+  osc.frequency.exponentialRampToValueAtTime(to * scale * (voice ? .92 + Math.random() * .32 : 1), end)
+  filter.frequency.value = voice ? 420 + Math.random() * 660 : 2200
+  filter.Q.value = voice ? 5 : .5
+  env.gain.setValueAtTime(0, start)
+  env.gain.linearRampToValueAtTime(level * volume, start + (voice ? .024 : .004))
+  env.gain.exponentialRampToValueAtTime(.0001, end)
+  const group = voice ? 'voice' : kind === 'hit' || kind === 'crack' || kind === 'fall' ? 'combat' : 'movement'
+  osc.connect(filter).connect(env).connect(stereo).connect(getMasterOutput(ctx, group))
+  if (!voice && kind !== 'arrive' && kind !== 'jump') {
+    if (!textureNoise) {
+      textureNoise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .4), ctx.sampleRate)
+      const data = textureNoise.getChannelData(0)
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    }
+    const noise = ctx.createBufferSource()
+    noise.buffer = textureNoise
+    const band = ctx.createBiquadFilter()
+    band.type = 'bandpass'
+    band.frequency.value = kind === 'step' ? 640 : 1850
+    if (kind === 'rush') band.frequency.exponentialRampToValueAtTime(380, end)
+    noise.connect(band).connect(env)
+    noise.start(start, Math.random() * .06, duration)
+  }
+  const stop = () => {
+    env.gain.cancelScheduledValues(ctx.currentTime)
+    env.gain.setTargetAtTime(0, ctx.currentTime, .006)
+  }
+  activeTones.add(stop)
+  osc.onended = () => { activeTones.delete(stop); stereo.disconnect() }
+  osc.start(start)
+  osc.stop(end)
+  return stop
 }

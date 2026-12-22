@@ -1,0 +1,22 @@
+.sound-controls {
+  width: min(350px, 90vw);
+  margin: auto;
+  padding: 20px;
+  background: #fffaf0;
+  color: #233447;
+  border: 1px solid #cbbd9c;
+  border-radius: 18px;
+  font-size: 14px;
+  pointer-events: auto;
+}
+.sound-controls::backdrop { background: #11243b55; }
+.sound-controls label {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr) 3em;
+  align-items: center;
+  margin: 16px 0;
+  gap: 6px;
+}
+.sound-controls input { width: 100%; accent-color: #087e79; }
+.sound-controls span { text-align: right; font-variant-numeric: tabular-nums; }
+.sound-controls footer { display: flex; justify-content: space-between; }

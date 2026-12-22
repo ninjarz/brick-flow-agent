@@ -1,3 +1,4 @@
+import { SoundControls, WorldSoundscape } from './components/SoundControls'
 import { deletionImpact, retryStoryPath } from './lib/storySafety'
 import sceneCatalog from './data/sceneCatalog.generated.json'
 import { readSceneLightingPreference, writeSceneLightingPreference, type SceneLightingLevel } from './lib/sceneLighting'
@@ -4386,6 +4387,7 @@ function App() {
 
   return (
     <DeferBrickGlyphs.Provider value={linkedPreview}>
+      {isPlayMode && <WorldSoundscape world={world} focus={activeControlledWorldEntityId || storyDialogue?.line?.speakerId} muted={sfxMuted} />}
     <main className={`app-shell${workspaceMode === 'play' ? ' app-shell--play-mode' : ''}`} data-workspace-storage={workspaceStorage.status}>
       <WorkspaceStorageStatus {...workspaceStorage} />
       {isFileDragActive && (
@@ -4688,6 +4690,10 @@ function App() {
                       {battleResultLabel ?? t('worldEntity.roster')}
                     </button>
                     {isPlayMode && <>
+                      <SoundControls zh={locale === 'zh-CN'} muted={sfxMuted} toggle={() => {
+                        setSoundMuted(!sfxMuted)
+                        setSfxMuted(!sfxMuted)
+                      }} />
                       <button
                         type="button"
                         aria-label={world.paused ? (world.elapsedSeconds > 0 ? t('worldEntity.resume') : t('worldEntity.start')) : t('worldEntity.pause')}

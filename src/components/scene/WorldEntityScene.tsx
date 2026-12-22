@@ -1,8 +1,9 @@
+import { createActorAudio } from '../../lib/worldActorAudio'
 import { createMotionBlend } from '../../lib/worldMotion'
 import { worldSimulationStepSeconds } from '../../lib/worldSimulation'
 import { Html } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefCallback } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefCallback } from 'react'
 import { DoubleSide, type Object3D, type Sprite, Vector3, type Group, type InstancedMesh } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { useI18n } from '../../lib/i18n'
@@ -705,6 +706,18 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   const storySpeaker = showSpeechBubbles && storyDialogueLine && !hiddenEntityIdSet.has(storyDialogueLine.speakerId)
     ? entities.find(entity => entity.id === storyDialogueLine.speakerId && entity.health > 0)
     : undefined
+  const audio = useMemo(createActorAudio, [])
+  useEffect(() => {
+    document.addEventListener('visibilitychange', audio.reset)
+    return () => {
+      document.removeEventListener('visibilitychange', audio.reset)
+      audio.reset()
+    }
+  }, [audio])
+  useFrame(({ camera }) => {
+    if (paused || document.hidden) return audio.reset()
+    audio.update(camera, elapsedSeconds, solidRenderedEntities, events, storyDialogueLine, controlledEntityId, teleport)
+  })
   const [hoveredEntityId, setHoveredEntityId] = useState<string | undefined>(undefined)
   const showAllNameplates = showNameplates && (forceNameplates || solidRenderedEntities.length <= 24)
   const hoverNameplateEnabled = showNameplates && !showAllNameplates && !placementActive
