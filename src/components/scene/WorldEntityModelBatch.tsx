@@ -110,7 +110,7 @@ export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, se
           currentGroups.set(key, entries)
         }
         if (adaptiveDetail && rig.visual) {
-          const mesh = getDistantWorldEntityVisual(rig.visual.role, rig.visual.faction)
+          const mesh = getDistantWorldEntityVisual(rig.visual.role, rig.visual.faction, rig.visual.factionColor)
           const key = `distant:${mesh.geometry.id}`
           const entries = currentGroups.get(key) ?? []
           entries.push({ mesh, rig, parent: rig.rootMatrix, distant: true })

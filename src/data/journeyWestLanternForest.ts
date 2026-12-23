@@ -184,19 +184,19 @@ function cabin(b: Builder, p: typeof keeper) {
   for (const fixed of [front, back]) {
     const windows = [x - 7, x + 3].map(from => ({ from, to: from + 4, yStart: 3.2, yEnd: 5.6 }))
     b.wallSegment({ axis: 'x', fixed, from: x - 9, to: x + 9, thickness: 1,
-      courses: 6, color: wood, y0: .8, openings: fixed === front ? [...windows, { ...door, from: x - 2, to: x + 2 }] : windows })
+      courses: 11, color: wood, y0: .8, openings: fixed === front ? [...windows, { ...door, from: x - 2, to: x + 2 }] : windows })
     for (const dx of [-6, -4, 3, 5]) for (const y of [3.2, 4.4]) {
       b.place('brick-1x1', trim, x + dx, y, fixed)
     }
   }
   for (const fixed of [x - 9, x + 8]) {
     const exit = artisan === (fixed > x)
-    b.wallSegment({ axis: 'z', fixed, from: z - 5, to: z + 5, thickness: 1, courses: 6, y0: .8, color: wood,
+    b.wallSegment({ axis: 'z', fixed, from: z - 5, to: z + 5, thickness: 1, courses: 11, y0: .8, color: wood,
       openings: exit ? [{ ...door, from: z - 2, to: z + 2 }] : [] })
   }
   const porch = front + (artisan ? -1 : 1)
   for (const dx of [-9, -3, 2, 8]) {
-    for (let j = 0; j < 5; j++) b.place('brick-1x1', j ? trim : 'gray', x + dx, .8 + j * H, porch)
+    for (let j = 0; j < 10; j++) b.place('brick-1x1', j ? trim : 'gray', x + dx, .8 + j * H, porch)
   }
   for (const dx of [-7, 3]) {
     b.place('brick-1x4', 'gray', x + dx, .8, porch)
@@ -231,14 +231,14 @@ function cabin(b: Builder, p: typeof keeper) {
     b.place('tile-1x2', 'white', x + 5, 2.4, z - 2)
   }
   const cap = b.bricks.length
-  for (const dx of [-9, 3]) b.place('brick-1x6', 'brown', x + dx, 6.8, porch)
-  b.place('brick-1x6', trim, x - 3, 6.8, porch)
-  b.spanningDeck(x - 10, x + 10, z - 7, z + 7, 8, 'brown')
+  for (const dx of [-9, 3]) b.place('brick-1x6', 'brown', x + dx, 12.8, porch)
+  b.place('brick-1x6', trim, x - 3, 12.8, porch)
+  b.spanningDeck(x - 10, x + 10, z - 7, z + 7, 14, 'brown')
   // Unequal slopes: the keeper has a steep tile roof to clear tall pines,
   // the carver a broad low roof with a shelf for drying shingles.
   const rows = artisan ? 4 : 6
   for (let j = 0; j < rows; j++) {
-    const y = 8.8 + j * H
+    const y = 14.8 + j * H
     for (const dx of [-10, -6, -2, 2, 6]) {
       b.place('slope-2x4', j ? tile : 'black', x + dx, y, z - 7 + j)
       b.place('slope-2x4', j ? tile : 'black', x + dx, y, z + 5 - j, 2)
@@ -248,7 +248,7 @@ function cabin(b: Builder, p: typeof keeper) {
       y0: y, courses: 1, color: j % 2 === 0 ? trim : 'tan',
     })
   }
-  const ridge = 8.8 + rows * H
+  const ridge = 14.8 + rows * H
   if (artisan) {
     for (const dx of [-10, -6, -2, 2, 6]) b.place('plate-4x6', 'brown', x + dx, ridge, z - 3, 1)
     for (const dx of [-9, -3, 3]) b.place('plate-2x6', 'tan', x + dx, ridge + P, z - 1)
@@ -267,10 +267,10 @@ function refuge(b: Builder) {
   b.plateFloor(67, 85, 8, 28, P, 'gray')
   for (const x of [68, 82]) for (const z of [9, 15, 20, 25]) {
     if (x === 68 && (z === 15 || z === 20)) continue
-    b.pillar({ x, z, y0: .8, courses: 6, baseColor: 'gray', color: 'brown', capitalColor: 'red' })
+    b.pillar({ x, z, y0: .8, courses: 11, baseColor: 'gray', color: 'brown', capitalColor: 'red' })
   }
   for (const z of [9, 25]) {
-    for (const x of [72, 78]) b.pillar({ x, z, y0: .8, courses: 6, baseColor: 'gray', color: 'red', capitalColor: 'brown' })
+    for (const x of [72, 78]) b.pillar({ x, z, y0: .8, courses: 11, baseColor: 'gray', color: 'red', capitalColor: 'brown' })
     for (const x of [70, 80]) for (const y of [.8, 2]) b.place('brick-2x2', 'tan', x, y, z)
   }
   // Split windscreen facing the stream, with room to enter from the west.
@@ -282,9 +282,9 @@ function refuge(b: Builder) {
     b.place('plate-2x3', 'tan', 79, 2, z)
   }
   const cap = b.bricks.length
-  b.spanningDeck(66, 86, 8, 28, 8, 'brown')
+  b.spanningDeck(66, 86, 8, 28, 14, 'brown')
   for (let i = 0; i < 4; i++) {
-    const y = 8.8 + H * i
+    const y = 14.8 + H * i
     for (const z of [8, 12, 16, 20, 24]) {
       b.place('slope-2x4', i ? 'lego-72' : 'black', 66 + i, y, z, 3)
       b.place('slope-2x4', i ? 'lego-72' : 'black', 84 - i, y, z, 1)
@@ -294,15 +294,15 @@ function refuge(b: Builder) {
   }
   // A weathered raised vent over a charcoal collar. Keep the steep front
   // courses distinct from the lamp trail, where red and amber guide visitors.
-  b.spanningDeck(70, 82, 8, 28, 13.6, 'gray')
-  for (const z of [10, 16, 23]) for (const x of [73, 78]) b.place('brick-1x4', 'brown', x, 14.4, z, 1)
+  b.spanningDeck(70, 82, 8, 28, 19.6, 'gray')
+  for (const z of [10, 16, 23]) for (const x of [73, 78]) b.place('brick-1x4', 'brown', x, 20.4, z, 1)
   for (const z of [8, 12, 16, 20, 24]) for (let i = 0; i < 2; i++) {
     const color = i === 0 ? 'lego-72' : 'black'
-    if (i === 0) b.place('plate-4x6', 'brown', 73, 15.6, z)
-    b.place('slope-2x4', color, 73 + i, 16 + H * i, z, 3)
-    b.place('slope-2x4', color, 77 - i, 16 + H * i, z, 1)
+    if (i === 0) b.place('plate-4x6', 'brown', 73, 21.6, z)
+    b.place('slope-2x4', color, 73 + i, 22 + H * i, z, 3)
+    b.place('slope-2x4', color, 77 - i, 22 + H * i, z, 1)
   }
-  for (const z of [8, 18]) b.place('plate-2x10', 'black', 75, 18.4, z, 1)
+  for (const z of [8, 18]) b.place('plate-2x10', 'black', 75, 24.4, z, 1)
   return cap
 }
 
@@ -394,5 +394,27 @@ export function buildLanternForest(zh = true) {
   group(shelter, '三面开敞，东墙背风，檐下可歇脚。', 'A windbreak shelters the seats in this three-sided pavilion.', refuge)
   group(point('pines', 0, 0, '挂灯松林', 'Lantern pines'), '松枝高低错落，枝下悬着路灯。', 'Lamp shades hang beneath overlapping branches.', pines)
   group(point('lamps', 0, 0, '引路灯', 'Trail lamps'), '临溪一线黄灯引人去浅汀。', 'Yellow lamps guide walkers to the ford.', markers)
+  // Working porches grow sideways from the existing doors, not into the trail.
+  // The canopy belongs to the yard itself so a player looking down sees the workbench.
+  const oilYard = anchors.find(p => p.id === prefix + '-oil-yard')!
+  const timberYard = anchors.find(p => p.id === prefix + '-timber')!
+  group(oilYard, '穿过卸油檐，沿干地推车送油。', 'A covered yard keeps the oil delivery dry.', b => {
+    for (const x of [1, 7]) for (const z of [-30, -24]) {
+      for (let n = 0; n < 7; n++) b.place('brick-1x1', n === 0 ? 'gray' : 'brown', x, P + n * H, z)
+    }
+    const cap = b.bricks.length
+    b.spanningDeck(1, 8, -30, -22, 8.8, 'brown')
+    b.place('plate-2x6', 'tan', 2, 9.6, -27)
+    return cap
+  })
+  group(timberYard, '廊下通向木料场，靠边留一道卸货架。', 'Timber passes under a shallow, open-sided shed.', b => {
+    for (const x of [28, 35]) {
+      for (let n = 0; n < 6; n++) b.place('brick-1x1', n === 0 ? 'gray' : 'brown', x, P + n * H, 34)
+    }
+    const cap = b.bricks.length
+    b.spanningDeck(28, 36, 30, 35, 7.6, 'brown')
+    b.place('plate-2x8', 'tan', 28, 8.4, 33)
+    return cap
+  })
   return { bricks: b.bricks, structures, steps, anchors, routes } satisfies LongRoadDistrict
 }

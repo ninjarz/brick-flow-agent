@@ -1,3 +1,5 @@
+import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
+import { allied, type Diplomacy } from '../../lib/worldCombatDiplomacy'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Box3, BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Euler, type Mesh, type Object3D } from 'three'
@@ -131,6 +133,7 @@ export const ThirdPersonCharacterController = ({
   storyPromptKey,
   entity,
   worldEntities = [],
+  diplomacy = {},
   voyage,
   bricks,
   selectedId,
@@ -155,6 +158,7 @@ export const ThirdPersonCharacterController = ({
   storyPromptKey?: string
   entity?: WorldEntity
   worldEntities?: WorldEntity[]
+  diplomacy?: Diplomacy
   voyage?: WorldVoyage
   bricks: PlacedBrick[]
   selectedId?: string
@@ -605,6 +609,12 @@ export const ThirdPersonCharacterController = ({
     const activeEntity = entityRef.current
     const pose = stateRef.current
     if (!activeEntity || !pose || !collider) return
+    const protectedRay = (hit: {object: Object3D; instanceId?: number}) => {
+      const actorId = firstPersonRayActor(hit.object, hit.instanceId)
+      if (!actorId) return false
+      const target = worldEntitiesRef.current.find(e => e.id === actorId)
+      return actorId === activeEntity.id || (!!target && allied(diplomacy, activeEntity, target))
+    }
     const ride = voyage?.passengerIds.includes(activeEntity.id) ? voyage : undefined
     const current = rideVoyageFrame(pose, activeEntity, ride, rideRef.current)
     rideRef.current = ride
@@ -906,7 +916,7 @@ export const ThirdPersonCharacterController = ({
       pingRequestedRef.current = false
       raycaster.setFromCamera(CENTER_NDC, camera)
       const pingHit = raycaster.intersectObjects(scene.children, true).find(
-        (hit) => hit.distance <= 36 && !shouldIgnoreRaycastObject(hit.object),
+        (hit) => hit.distance <= 36 && !shouldIgnoreRaycastObject(hit.object) && !protectedRay(hit),
       )
       let pingPoint: CatapultVec3 | undefined
       if (pingHit) {
@@ -922,7 +932,7 @@ export const ThirdPersonCharacterController = ({
         let bestDist = 3.0
         for (const candidate of worldEntitiesRef.current) {
           if (candidate.id === entityId || candidate.health <= 0) continue
-          if (activeEntity.factionId !== 'neutral' && candidate.factionId === activeEntity.factionId) continue
+          if (allied(diplomacy, activeEntity, candidate)) continue
           const d = Math.hypot(candidate.transform.x - pingPoint.x, candidate.transform.z - pingPoint.z)
           if (d < bestDist) {
             bestDist = d
@@ -1017,7 +1027,7 @@ export const ThirdPersonCharacterController = ({
           let primary: WorldEntity | undefined
           let nearest = definition.combat.attackRangeStuds
           for (const enemy of worldEntitiesRef.current) {
-            if (!canWorldLightningHit(activeEntity, enemy)) continue
+            if (!canWorldLightningHit(activeEntity, enemy, diplomacy)) continue
             const { x, y, z } = enemy.transform
             const radius = getWorldEntityCollisionRadius(enemy)
             const height = worldEntityDefinitionById.get(enemy.definitionId)?.body.heightStuds ?? 4.8
@@ -1030,7 +1040,7 @@ export const ThirdPersonCharacterController = ({
             nearest = distance
           }
           const chain = primary ? getWorldLightningChain(activeEntity, primary, definition.combat.damage,
-            () => worldEntitiesRef.current, isClear) : []
+            () => worldEntitiesRef.current, isClear, undefined, undefined, diplomacy) : []
           const staffTip = new Vector3(0.44, -0.34, -0.58).applyQuaternion(camera.quaternion).add(origin)
           const appendArc = (from: CatapultVec3, end: CatapultVec3, age: number) => {
             effectsRef.current.push({
@@ -1095,7 +1105,7 @@ export const ThirdPersonCharacterController = ({
           )
           raycaster.setFromCamera(CENTER_NDC, camera)
           const meleeHit = raycaster.intersectObjects(scene.children, true).find(
-            (hit) => hit.distance <= meleeReach && !shouldIgnoreRaycastObject(hit.object),
+            (hit) => hit.distance <= meleeReach && !shouldIgnoreRaycastObject(hit.object) && !protectedRay(hit),
           )
           const cleaveCenter: CatapultVec3 = meleeHit
             ? {
@@ -1136,7 +1146,7 @@ export const ThirdPersonCharacterController = ({
           const hitPad = projectile.kind === 'stone' ? 1.15 : 0.85
           for (let i = 0; i < others.length; i++) {
             const other = others[i]
-            if (other.id === entityId || other.health <= 0) continue
+            if (other.id === entityId || other.health <= 0 || allied(diplomacy, activeEntity, other)) continue
             const otherDef = worldEntityDefinitionById.get(other.definitionId)
             const otherH = otherDef?.body.heightStuds ?? 4.8
             const dx = moved.x - other.transform.x

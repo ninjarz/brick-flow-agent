@@ -231,6 +231,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'stabilityLab.tippingMargin': '倾覆裕度 {margin}',
     'scene.performanceMode': '大型模型优化渲染',
     'scene.loading': '正在加载 3D 场景…',
+    'scene.detailFailure': '部分零件的细节未能加载。',
+    'scene.retryDetails': '重试加载',
     'scene.refining': '正在加载零件细节…',
     'scene.building': '搭建中',
     'scene.validating': '正在校验搭建结果',
@@ -1092,6 +1094,8 @@ const translations: Record<Locale, Record<string, string>> = {
     'stabilityLab.tippingMargin': 'Tipping margin {margin}',
     'scene.performanceMode': 'Large-model optimized rendering',
     'scene.loading': 'Loading 3D scene…',
+    'scene.detailFailure': 'Some part details could not be loaded.',
+    'scene.retryDetails': 'Retry loading',
     'scene.refining': 'Loading part details…',
     'scene.building': 'Building',
     'scene.validating': 'Validating build',
@@ -1776,6 +1780,8 @@ export const I18nProvider = ({ children }: { children: ReactNode }) => {
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
 }
+
+export const useOptionalI18n = () => useContext(I18nContext)
 
 export const useI18n = () => {
   const context = useContext(I18nContext)

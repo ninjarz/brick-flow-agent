@@ -1,3 +1,5 @@
+import { getFactionRelation } from '../lib/worldFactions'
+import type { Diplomacy } from '../lib/worldCombatDiplomacy'
 import { Eye, Gamepad2, Swords, Volume2, VolumeX } from 'lucide-react'
 import { memo } from 'react'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -17,7 +19,7 @@ export type FirstPersonHotbarSlot = {
   color: BrickColor
 }
 
-type FirstPersonHudOverlayProps = {
+type FirstPersonHudOverlayProps = Diplomacy & {
   controlledEntity: WorldEntity
   entities: WorldEntity[]
   elapsedSeconds: number
@@ -47,7 +49,7 @@ const COMPASS_CARDINALS: ReadonlyArray<{ label: string; angle: number }> = [
 ]
 
 export const FirstPersonHudOverlay = memo(({
-  controlledEntity,
+  controlledEntity, factions, factionRelations,
   entities,
   elapsedSeconds,
   paused,
@@ -103,11 +105,12 @@ export const FirstPersonHudOverlay = memo(({
           const bearing = Math.atan2(dx, dz)
           const left = relPercent(bearing)
           if (left < 3 || left > 97) return null
-          const isAlly = controlledEntity.factionId !== 'neutral' && other.factionId === controlledEntity.factionId
+          const relation = getFactionRelation({factions, factionRelations}, controlledEntity.factionId, other.factionId)
+          const tone = relation === 'allied' ? 'ally' : relation === 'hostile' || !(factions?.length || factionRelations?.length) ? 'enemy' : 'neutral'
           return (
             <span
               key={other.id}
-              className={`fp-compass-blip ${isAlly ? 'ally' : 'enemy'}`}
+              className={`fp-compass-blip ${tone}`}
               style={{ left: `${left.toFixed(1)}%` }}
             />
           )
@@ -195,7 +198,7 @@ export const FirstPersonHudOverlay = memo(({
           {controlledDef && (
             <div className="fp-stats-group">
               <span className="fp-stat-chip role-chip">
-                <i className={`faction-${controlledEntity.factionId}`} />
+                <i className={`faction-${controlledEntity.factionId}`} style={{backgroundColor:factions?.find(f=>f.id===controlledEntity.factionId)?.color}} />
                 {localizeWorldEntityDefinition(controlledDef, locale).displayName}
               </span>
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>

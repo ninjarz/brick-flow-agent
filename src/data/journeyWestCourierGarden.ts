@@ -87,34 +87,34 @@ const highWindow = (from: number, to: number) => ({ from, to, yStart: 2.8, yEnd:
 function guesthouse(b: ArchitectureBuilder) {
   b.plateFloor(6, 44, -29, -4, 0, (x, z) => (z >= -18 && z < -4) || x >= 20 && x < 30 ? 'tan' : 'gray')
   const sides = (axis: 'x' | 'z', from: number, to: number, fixed: number, openings: ReturnType<typeof door>[]) =>
-    b.wallSegment({ axis, from, to, fixed, y0: P, courses: 7, color: timberWall, openings })
-  sides('x', 10, 38, -17, [door(21, 27), highWindow(14, 18), highWindow(30, 34)])
+    b.wallSegment({ axis, from, to, fixed, y0: P, courses: 12, color: timberWall, openings })
+  sides('x', 10, 38, -21, [door(21, 27), highWindow(14, 18), highWindow(30, 34)])
   sides('x', 10, 38, -7, [door(21, 27), highWindow(14, 18), highWindow(30, 34)])
-  sides('z', -15, -7, 10, [highWindow(-13, -9)])
-  sides('z', -15, -7, 36, [door(-14, -8)])
+  sides('z', -19, -7, 10, [highWindow(-13, -9)])
+  sides('z', -19, -7, 36, [door(-14, -8)])
   for (const x of [9, 14, 20, 27, 33, 38]) {
-    b.pillar({ x, z: -19, y0: P, courses: 7, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
-    b.pillar({ x, z: -5, y0: P, courses: 7, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
+    b.pillar({ x, z: -23, y0: P, courses: 12, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
+    b.pillar({ x, z: -5, y0: P, courses: 12, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
   }
   // Alcoves: two sleeping platforms each under a luggage wall, not blocks
   // in the public spine. Congee trays and a writing table mark the tea court.
   for (const x of [12, 16, 28, 32]) {
-    b.place('brick-2x4', 'brown', x, P, -15)
-    b.place('plate-2x4', 'tan', x, 1.6, -15)
-    b.place('tile-1x2', 'white', x, 2, -15, 1)
-    b.place('plate-1x2', x < 24 ? 'red' : 'green', x + 2, 2, -14)
+    b.place('brick-2x4', 'brown', x, P, -19)
+    b.place('plate-2x4', 'tan', x, 1.6, -19)
+    b.place('tile-1x2', 'white', x, 2, -19, 1)
+    b.place('plate-1x2', x < 24 ? 'red' : 'green', x + 2, 2, -18)
   }
   for (const x of [11, 16, 30, 35]) {
-    b.place('brick-2x4', 'brown', x, P, -24)
-    b.place('plate-2x4', 'tan', x, 1.6, -24)
-    b.place('brick-round-1x1', 'white', x, 2, -24)
-    b.place('brick-round-1x1', 'gray', x + 2, 2, -23)
-    lantern(b, x + 1, -27)
+    b.place('brick-2x4', 'brown', x, P, -26)
+    b.place('plate-2x4', 'tan', x, 1.6, -26)
+    b.place('brick-round-1x1', 'white', x, 2, -26)
+    b.place('brick-round-1x1', 'gray', x + 2, 2, -25)
+    lantern(b, x, -28)
   }
-  b.place('brick-2x4', 'gray', 28, P, -29)
-  b.place('brick-round-2x2-axle', 'black', 29, 1.6, -29)
-  b.place('plate-2x2', 'tan', 29, 2.8, -29)
-  lowGable(b, 8, 40, -20, -2, 8.8, 'lego-72')
+  b.place('brick-2x4', 'gray', 26, P, -29)
+  b.place('brick-round-2x2-axle', 'black', 27, 1.6, -29)
+  b.place('plate-2x2', 'tan', 27, 2.8, -29)
+  lowGable(b, 8, 40, -22, -2, 14.8, 'lego-72')
 }
 
 function orchardAndStables(b: ArchitectureBuilder) {
@@ -147,7 +147,7 @@ function orchardAndStables(b: ArchitectureBuilder) {
     }
   }
   for (const x of [7, 14, 18, 25, 30, 38]) {
-    for (const z of [28, 34]) b.pillar({ x, z, y0: P, courses: 6, color: 'brown', baseColor: 'gray', capitalColor: 'tan' })
+    for (const z of [28, 34]) b.pillar({ x, z, y0: P, courses: 10, color: 'brown', baseColor: 'gray', capitalColor: 'tan' })
   }
   b.wallSegment({ axis: 'x', fixed: 34, from: 7, to: 40, thickness: 2, y0: P, courses: 3,
     color: (x, i) => i === 0 ? 'gray' : x < 20 ? 'brown' : 'tan', openings: [
@@ -163,7 +163,7 @@ function orchardAndStables(b: ArchitectureBuilder) {
     b.place('plate-1x4', 'tan', x, 1.6, 30)
     for (let i = 0; i < 2; i++) b.place('brick-round-1x1', 'yellow', x + i * 3, P, 33)
   }
-  lowGable(b, 6, 42, 27, 37, 7.6, 'brown')
+  lowGable(b, 6, 42, 27, 37, 12.4, 'brown')
 }
 
 function reflectionCourt(b: ArchitectureBuilder) {
@@ -254,7 +254,7 @@ function gallery(b: ArchitectureBuilder, east: boolean) {
 function teaArcade(b: ArchitectureBuilder) {
   for (const x of [44, 53, 61, 69, 82]) {
     for (const z of [-32, -26]) {
-      b.pillar({ x, z, y0: P, courses: 6, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
+      b.pillar({ x, z, y0: P, courses: 11, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
     }
   }
   for (const x of [48, 56, 64, 72, 78]) {
@@ -263,7 +263,7 @@ function teaArcade(b: ArchitectureBuilder) {
     b.place('brick-round-1x1', 'white', x + 1, 2, -32)
     b.place('brick-round-1x1', 'black', x + 3, 2, -32)
   }
-  lowGable(b, 44, 84, -34, -24, 7.6, 'green')
+  lowGable(b, 44, 84, -34, -24, 13.6, 'green')
 }
 
 function terrace(b: ArchitectureBuilder) {
@@ -284,8 +284,8 @@ function terrace(b: ArchitectureBuilder) {
     }
   }
   for (const x of [50, 55, 71, 76]) {
-    b.pillar({ x, z: 26, y0: 2, courses: 6, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
-    b.pillar({ x, z: 32, y0: 2, courses: 6, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
+    b.pillar({ x, z: 26, y0: 2, courses: 13, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
+    b.pillar({ x, z: 32, y0: 2, courses: 13, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
   }
   // Interleaved wood lattice across the back and two acoustical screens.
   for (const x of [52, 57, 62, 67, 72]) {
@@ -299,7 +299,7 @@ function terrace(b: ArchitectureBuilder) {
     b.place('plate-2x2', 'yellow', x + 1, 4.8, 30)
     for (const z of [22, 24]) lantern(b, x, z, 2)
   }
-  lowGable(b, 48, 80, 25, 35, 9.2, 'brown')
+  lowGable(b, 48, 80, 24, 36, 17.6, 'brown')
 }
 
 /** Built contiguous with Bell Market’s east socket at x=212, z=-24 in

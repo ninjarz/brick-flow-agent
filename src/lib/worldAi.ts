@@ -1,3 +1,4 @@
+import { hostile } from './worldCombatDiplomacy'
 import type { BrickStructure, LlmConfig, PlacedBrick } from '../types/bricks'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type {
@@ -325,10 +326,10 @@ export const createWorldAiSnapshot = (
     activeOrder: entity.activeCommand ? { type: entity.activeCommand.type, target: activeTarget } : undefined,
     queuedOrderCount: entity.commandQueue.length,
     nearbyHostileIds: nearbyEntities
-      .filter((candidate) => entity.factionId !== 'neutral' && candidate.factionId !== 'neutral' && candidate.factionId !== entity.factionId)
+      .filter((candidate) => hostile(world, entity, candidate))
       .map((candidate) => candidate.id),
     nearbyFriendlyIds: nearbyEntities
-      .filter((candidate) => entity.factionId === 'neutral' || candidate.factionId === 'neutral' || candidate.factionId === entity.factionId)
+      .filter((candidate) => !hostile(world, entity, candidate))
       .map((candidate) => candidate.id),
     mind: {
       ...entity.mind.spark,

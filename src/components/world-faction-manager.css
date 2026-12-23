@@ -1,0 +1,21 @@
+.world-faction-manager{margin-block:12px;padding:14px;border:1px solid #d5c9b8;border-radius:10px;background:#fffcf6;color:#42372a;min-width:0}
+.world-faction-manager header,.world-faction-create{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.world-faction-manager header{justify-content:space-between;align-items:center}
+.world-faction-manager header div{flex:1 1 190px}
+.world-faction-manager h4{font-size:14px;margin:0}
+.world-faction-manager p,.world-faction-manager small{font-size:12px;color:#685d50;margin:3px 0;line-height:1.55}
+.world-faction-manager input,.world-faction-manager select,.world-faction-manager button{box-sizing:border-box;min-height:32px;max-width:100%;border:1px solid #c8bba8;border-radius:6px;background:#fffefa;color:inherit;font:inherit;font-size:13px;padding:4px 8px}
+.world-faction-manager button{cursor:pointer;white-space:normal}
+.world-faction-manager button:disabled{opacity:.55;cursor:not-allowed}
+.world-faction-manager label{min-width:0;font-size:12px}
+.world-faction-create{margin-block:10px}
+.world-faction-create label{display:grid;gap:3px}
+.world-faction-create label:first-child{flex:1 1 110px}
+.world-faction-create input[type=color]{width:40px;padding:3px}
+.world-faction-create small{flex:1 1 100%}
+.world-faction-picker,.world-faction-relations label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.world-faction-picker{margin-block:12px 4px;font-weight:600}
+.world-faction-manager select{max-width:65%;padding-right:26px}
+.world-faction-relations label{padding-block:5px;border-top:1px solid #e8dfd1}
+.world-faction-relations span{display:inline-flex;align-items:center;gap:6px;overflow-wrap:anywhere;min-width:0}
+.world-faction-relations i{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}

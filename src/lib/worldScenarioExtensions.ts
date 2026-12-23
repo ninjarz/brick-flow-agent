@@ -185,7 +185,7 @@ const isTeleportSeparatedByWall = (
 // ---------------------------------------------------------------------------
 
 export const scenarioExtensionConditionTypes = [
-  'in-area', 'near-entity', 'relationship', 'stage-status', 'party-size', 'definition', 'stage-elapsed', 'alive-count', 'entity-downed', 'voyage-docked',
+  'in-area', 'near-entity', 'relationship', 'stage-status', 'party-at-area', 'party-size', 'definition', 'stage-elapsed', 'alive-count', 'entity-downed', 'voyage-docked',
 ] as const
 
 export type ScenarioExtensionCondition = Extract<WorldScenarioCondition, { type: typeof scenarioExtensionConditionTypes[number] }>
@@ -247,6 +247,7 @@ export const scenarioActionEntityIds = (action: WorldScenarioAction): string[] =
     case 'teleport': return [action.entityId, ...(action.target.kind === 'entity' ? [action.target.id] : [])]
     case 'adjust-relationship': return [action.fromId, action.toId]
     case 'set-outcome':
+    case 'set-faction-relation':
     case 'set-scenario-state':
       return []
     default: return [action.entityId]
@@ -297,6 +298,17 @@ export const evaluateScenarioExtensionCondition = (
       if (condition.status && progress.status !== condition.status) return false
       if (condition.minRuns !== undefined && progress.runs < condition.minRuns) return false
       return true
+    }
+    case 'party-at-area': {
+      const byId = new Map(world.entities.map(e => [e.id, e]))
+      const party = world.parties.find(p => p.leaderId === condition.leaderId)
+      // No party in a standalone playtest: still wait for the real leader.
+      const active = party?.members.filter(m => m.status === 'active').map(m => m.entityId) ?? [condition.leaderId]
+      return active.every(id => {
+        const actor = byId.get(id)
+        return !actor || actor.health <= 0 || isWorldEntityDowned(actor, now) || isEntityHidden(world, id)
+          || actor.areaIds?.includes(condition.areaId)
+      })
     }
     case 'party-size': {
       const party = world.parties.find((candidate) => candidate.leaderId === condition.leaderId)
@@ -836,6 +848,10 @@ export const parseStoredScenarioExtensionCondition = (value: Record<string, unkn
       ...(isFiniteNumber(value.minRuns) ? { minRuns: Math.max(0, Math.floor(value.minRuns)) } : {}),
     }
   }
+  if (value.type === 'party-at-area') {
+    const leaderId = shortString(value.leaderId), areaId = shortString(value.areaId)
+    return leaderId && areaId ? { type: 'party-at-area', leaderId, areaId } : undefined
+  }
   if (value.type === 'party-size') {
     const leaderId = shortString(value.leaderId)
     if (!leaderId || !isComparison(value.comparison) || !isFiniteNumber(value.value)) return undefined
@@ -1089,6 +1105,7 @@ export const remapScenarioExtensionCondition = (
       const scenarioId = refs.scenario[condition.scenarioId]
       return scenarioId ? { ...condition, scenarioId } : undefined
     }
+    case 'party-at-area':
     case 'party-size': {
       const leaderId = refs.entity[condition.leaderId]
       return leaderId ? { ...condition, leaderId } : undefined

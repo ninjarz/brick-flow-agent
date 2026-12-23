@@ -2321,6 +2321,8 @@ details.world-character-spark:not([open]) > summary::after {
   box-shadow: 0 0 6px rgba(56, 189, 248, 0.9);
 }
 
+.fp-compass-blip.neutral { background: #cbd5e1; }
+
 .fp-compass-blip.enemy {
   background: #f87171;
   box-shadow: 0 0 6px rgba(248, 113, 113, 0.95);
@@ -2797,7 +2799,8 @@ details.world-character-spark:not([open]) > summary::after {
    visually distinct from the white nameplates and incidental combat lines. */
 .world-entity-speech-bubble[data-scripted-dialogue] {
   box-sizing: border-box;
-  height: 44px;
+  max-width: none;
+  height: auto;
   padding: 5px 9px;
   align-items: center;
   color: #fffdf7;
@@ -2811,10 +2814,16 @@ details.world-character-spark:not([open]) > summary::after {
 .world-entity-speech-bubble[data-scripted-dialogue][data-compact] strong { display: none; }
 .world-entity-speech-bubble[data-scripted-dialogue] p {
   margin: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.world-entity-speech-bubble[data-scripted-dialogue][data-scrollable] p {
+  overflow-y: auto;
+  max-height: var(--speech-content-height);
+  pointer-events: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .world-entity-speech-bubble[data-scripted-dialogue]::after {
   left: var(--speech-pointer);

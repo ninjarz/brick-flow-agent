@@ -5,6 +5,7 @@ import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios } from '../lib/worldScenarioRuntime'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import { getWorldStoryActions } from '../lib/worldStoryActions'
+import { longRoadCoreX } from './journeyWestTravelLayout'
 import { LONG_ROAD_ID } from './journeyWestLongRoad'
 import { JOURNEY_WEST_ENTITY_IDS as E } from './worldScenarioJourneyWest'
 import { createDefaultWorldScenario } from './worldScenarios'
@@ -22,15 +23,15 @@ it.each([false, true])('hears the White Dragon in the same clearing after the re
   // has not retreated. The player's actual interaction triggers the scene.
   world.entities = [wukong, tang, bajie, wujing, horse, yellowRobe]
   const place = (e: typeof bajie, x: number, z: number) => {
-    e.transform = { ...e.transform, x: x + dx, y: .4, z: z + dz }
+    e.transform = { ...e.transform, x: longRoadCoreX(x) + dx, y: .4, z: z + dz }
     e.autonomy.holdPositionWhenIdle = true
   }
-  place(bajie, 40, 13)
-  place(horse, 40, 17)
+  place(bajie, 40, 13 + 32)
+  place(horse, 40, 17 + 32)
   place(wujing, 30, 4)
-  place(tang, 43, 29)
-  place(wukong, 8, -28)
-  place(yellowRobe, 40, 25)
+  place(tang, 43, 29 + 32)
+  place(wukong, 8, -28 - 96)
+  place(yellowRobe, 40, 25 + 32)
   if (downed) {
     horse.health = 1
     horse.combat.downedUntilSeconds = 10
@@ -89,7 +90,7 @@ it.each([false, true])('hears the White Dragon in the same clearing after the re
   const speaker = dragon().transform
   const separation = Math.hypot(speaker.x - listener.x, speaker.y - listener.y, speaker.z - listener.z)
   expect(separation, 'Bajie must not hear this from the other side of the map').toBeLessThanOrEqual(6)
-  expect(Math.hypot(listener.x - dx - 22, listener.z - dz)).toBeLessThan(3)
+  expect(Math.hypot(listener.x - dx - longRoadCoreX(22), listener.z - dz)).toBeLessThan(3)
   expect(dragon().definitionId).toBe('dragon')
   expect(dragon().combat.downedUntilSeconds).toBeUndefined()
   expect(dialogue()?.generatedDialogue[0]).toMatchObject({ speakerId: horse.id, listenerId: bajie.id })

@@ -7,10 +7,11 @@ import { PLATE_HEIGHT_WORLD } from '../lib/brickUnits'
 import { getBrickCatalogName, getBrickCatalogSearchTerms } from '../lib/brickCatalog'
 import { loadCatalogPreferences, saveCatalogPreferences, type CatalogPackPreference } from '../lib/catalogPreferences'
 import { beginCatalogCardPointerDrag } from '../lib/catalogDragPlacement'
+import { useWorldFactionOptions } from './WorldFactionContext'
 import { useI18n } from '../lib/i18n'
 import {
   WORLD_ENTITY_BATCH_COUNTS,
-  WORLD_ENTITY_FACTION_ORDER,
+
   type WorldEntityBatchCount,
   type WorldEntityFactionOption,
 } from '../lib/worldEntityClipboard'
@@ -94,6 +95,7 @@ export const ControlPanel = ({
   onCatalogPackChange,
 }: ControlPanelProps) => {
   const { locale, t } = useI18n()
+  const factionOptions = useWorldFactionOptions()
   const [initialCatalogPreferences] = useState(loadCatalogPreferences)
   const [partQuery, setPartQuery] = useState(initialCatalogPreferences.query)
   const [partKindFilter, setPartKindFilter] = useState(initialCatalogPreferences.kind)
@@ -323,15 +325,15 @@ export const ControlPanel = ({
               <div className="npc-placement-row">
                 <span className="npc-placement-label">{t('control.npcFactionLabel')}</span>
                 <div className="npc-placement-pills" role="group" aria-label={t('control.npcFactionLabel')}>
-                  {WORLD_ENTITY_FACTION_ORDER.map((faction) => (
+                  {factionOptions.map(({id: faction, name, color}) => (
                     <button
                       key={faction}
                       type="button"
                       className={`npc-faction-pill ${faction}${npcPlacementFaction === faction ? ' active' : ''}`}
                       onClick={() => onNpcPlacementFactionChange?.(faction)}
                     >
-                      <i aria-hidden="true" />
-                      {t(`worldEntity.faction.${faction}`)}
+                      <i aria-hidden="true" style={{ backgroundColor: color }} />
+                      {name}
                     </button>
                   ))}
                 </div>

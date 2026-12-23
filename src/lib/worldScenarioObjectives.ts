@@ -28,7 +28,7 @@ export type WorldScenarioObjective = {
 }
 
 /** Objectives of one storyline, whether or not it is enabled. */
-export const getScenarioObjectives = (scenario: WorldScenarioRuntime): WorldScenarioObjective[] => {
+export const getScenarioObjectives = (scenario: WorldScenarioRuntime, includeDiscoveries = false): WorldScenarioObjective[] => {
   const { graph } = scenario
   const seen = new Set<string>()
   // Not started yet (e.g. the world is still paused): the first wait nodes after the start.
@@ -43,7 +43,7 @@ export const getScenarioObjectives = (scenario: WorldScenarioRuntime): WorldScen
     // The ambush is discovered on foot: neither a suggested action nor a
     // pending objective should reveal it. Match authored IDs rather than text
     // so older saved graphs keep the natural trigger and lose the button too.
-    if (scenario.campaignId?.split('~', 1)[0] === 'xy-journey-west' && node.id === 'xy-s2-1'
+    if (!includeDiscoveries && scenario.campaignId?.split('~', 1)[0] === 'xy-journey-west' && node.id === 'xy-s2-1'
       && node.cases.some(item => item.id === 'ambush' && item.trigger.eventType === 'area-enter'
         && item.trigger.targetId === 'xy-area-black-pine')) return []
     const title = node.title || scenario.title

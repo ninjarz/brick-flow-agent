@@ -111,7 +111,7 @@ test('the story dock updates after revival and keeps the next action draft', asy
         onDirectWorld: async () => ({ requestMessage: '', responseMessage: '' }),
         onSetContinuousAiDirectorEnabled() {}, onStopDirector() {}, onCommitDirectorTurn() {},
         onReplayDirectorTurn: async () => {}, onReplayDirectorEntry: async () => {},
-        onSelectEntity() {}, onOpenTavern() {}, onClose() {},
+        onSelectEntity() {}, onSelectReference() {}, onOpenTavern() {}, onClose() {},
         onStoryAction: () => false, onAdvanceDialogue() {}, onResumeWorld() {},
       })))
     ;(window as unknown as { finishComposerTest: () => void }).finishComposerTest = () => render(false)

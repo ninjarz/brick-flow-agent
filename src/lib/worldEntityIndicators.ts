@@ -36,7 +36,7 @@ export function createWorldIndicatorWriter() {
   return (
     entities: readonly WorldEntity[], selectedId: string | undefined, rotation: Quaternion, deltaSeconds: number,
     bgMesh: InstancedMesh, fillMesh: InstancedMesh, ringMesh: InstancedMesh,
-    teleport?: TeleportPlayback,
+    teleport?: TeleportPlayback, colors?: ReadonlyMap<string,string>,
   ) => {
     const interp = 1 - Math.exp(-Math.min(deltaSeconds, 0.05) * 18)
     const count = Math.min(entities.length, maxEntityIndicators)
@@ -103,7 +103,7 @@ export function createWorldIndicatorWriter() {
       } else barSlots[barCount] = { x: pos.x, y: barY, z: pos.z, ratio, color }
       barCount += 1
 
-      const hex = getWorldFactionPalette(entity.factionId).groundRing
+      const hex = getWorldFactionPalette(entity.factionId, colors?.get(entity.factionId)).groundRing
       if (hex && entity.id !== selectedId && (teleport?.entityId !== entity.id || teleport.instant)) {
         let color = ringColors.get(hex)
         if (!color) {

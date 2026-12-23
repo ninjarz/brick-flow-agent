@@ -55,7 +55,7 @@ describe('Bell Market: temple-side pilgrimage district', () => {
     const assembly = (key: string) => named(key).brickIds.map(id => parts.get(id)!)
     const cap = (key: string) => named(key).roofBrickIds!.map(id => parts.get(id)!)
     expect(assembly('hostel').length + assembly('fruit').length + assembly('lights').length)
-      .toBeLessThanOrEqual(339)
+      .toBeLessThanOrEqual(378) // includes the hostel room extension and taller market canopies
     expect(Math.max(...cap('hostel').map(b => getBrickBounds(b)!.maxY))).toBeLessThan(14.6)
     expect(cap('fruit').filter(b => b.brickId === 'slope-2x2').map(b => b.pose.zStud)).toEqual([5, 5, 5, 5])
     expect(cap('lights').filter(b => b.color === 'trans-orange').map(b => [b.pose.xStud, b.pose.zStud]))

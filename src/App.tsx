@@ -2,6 +2,9 @@ import { SoundControls, WorldSoundscape } from './components/SoundControls'
 import { deletionImpact, retryStoryPath } from './lib/storySafety'
 import sceneCatalog from './data/sceneCatalog.generated.json'
 import { readSceneLightingPreference, writeSceneLightingPreference, type SceneLightingLevel } from './lib/sceneLighting'
+import { WorldFactionContext } from './components/WorldFactionContext'
+import { getWorldFactions } from './lib/worldFactions'
+import { resolveNarrativeSelection, type NarrativeTarget } from './lib/narrativeReference'
 import type { SceneGroundMode } from './lib/sceneGround'
 import { ScenePerformanceHud } from './components/ScenePerformanceHud'
 import { createSceneFrameMeter } from './lib/sceneFrameMeter'
@@ -11,7 +14,7 @@ import { WorldVoyageStatus } from './components/WorldVoyageStatus'
 import { RenovationPlaytestBar } from './components/RenovationPlaytestBar'
 import type { RenovationPlaytestRoute } from './lib/renovationPlaytest'
 import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type BattleFocusShot, type PendingBattleFocus } from './lib/worldBattleFocus'
-import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome } from './lib/worldBattleResult'
+import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome, usesTwoTeamResult } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
 import { getStoryCameraCue, type StoryCameraCue } from './lib/storyCameraCue'
 import { createCumulativeManualView } from './lib/manualPresentation'
@@ -108,7 +111,9 @@ import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenar
 import { getStoryDockDialogue, graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
 import { getWorldScenarioObjectives, scenarioTriggerActorIds } from './lib/worldScenarioObjectives'
-import { beginWorldScenarioPlaytest } from './lib/worldScenarioPlaytest'
+import { stageWorldScenarioRehearsal } from './lib/worldScenarioPlaytest'
+import { prepareNodeRehearsal, type NodeRehearsalPreparation } from './lib/nodeRehearsalPreparation'
+import { NodeRehearsalDialog } from './components/NodeRehearsalDialog'
 import { clearWorkspaceDraft, loadWorkspaceDraft } from './lib/workspaceDraft'
 import type { WorkspaceSnapshot } from './lib/workspaceSession'
 import {
@@ -175,6 +180,15 @@ type WorldEntityPlacementSession = {
 type ClipboardNotice =
   | { kind: 'bricks'; count: number }
   | { kind: 'entity'; factionId: string; name: string }
+type NodeRehearsalRequest = {
+  baseline: WorldState
+  plan: BuildPlan
+  scenarioId: string
+  stageId: string
+  label: string
+  choices: Record<string, string>
+  result: NodeRehearsalPreparation
+}
 type ScenarioPlaytestSession = {
   world: WorldState
   plan: BuildPlan
@@ -319,6 +333,9 @@ function App() {
   })
   const [imagePreview, setImagePreview] = useState<string>()
   const [imageName, setImageName] = useState<string>()
+  const [nodeRehearsalLabel, setNodeRehearsalLabel] = useState('')
+  const [nodeRehearsalRequest, setNodeRehearsalRequest] = useState<NodeRehearsalRequest>()
+  const nodeRehearsal = useRef<{ restore: () => void }>()
   const [scenarioPlaytest, setScenarioPlaytest] = useState<ScenarioPlaytestSession>()
   const stationarySpatialStateCacheRef = useRef<StationaryPlanSpatialData>()
   const placementPointerKeyRef = useRef('')
@@ -420,7 +437,7 @@ function App() {
   const [isWorldStoryDockOpen, setIsWorldStoryDockOpen] = useState(false)
   const [storyDockOpenRequest, setStoryDockOpenRequest] = useState(0)
   const [battleFocus, setBattleFocus] = useState<BattleFocusFrame & { planId: string }>()
-  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot; entityId?: string; manual?: boolean }>()
+  const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot; entityId?: string; manual?: boolean; narrative?: boolean }>()
   const lastCameraFocusRequestIdRef = useRef('')
   const [hasBattleFocus, setHasBattleFocus] = useState(false)
   const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
@@ -469,7 +486,7 @@ function App() {
   // streams. Other editor plans retain their existing staged replacement.
   const progressiveScenePreview = scenarioPlaytest?.linked || (!generationPreview && plan.id === 'lego-71043-hogwarts-castle')
   const activeProjectId = workspaceStorage.current?.id
-  const playRunScope = scenarioPlaytest?.linked && linkedScenario
+  const playRunScope = nodeRehearsalLabel ? undefined : scenarioPlaytest?.linked && linkedScenario
     ? `linked:${linkedScenario.id}`
     : !linkedPreview && !scenarioPlaytest && activeProjectId ? `project:${activeProjectId}` : undefined
   useEffect(() => {
@@ -507,7 +524,7 @@ function App() {
     if (!isPlayMode || !playRunScope) return
     const persist = () => {
       const base = playModeSnapshotRef.current
-      if (base) {
+      if (base && !nodeRehearsal.current) {
         const { plan, world, prompt } = base
         playRunStorage.save({ plan, world, prompt }, workspaceSession.getSnapshot(), renovationRun.current)
       }
@@ -790,6 +807,7 @@ function App() {
   const canRedo = workspaceSession.getHistory().future.length > 0
 
   const selectBrick = useCallback((id: string, options?: { toggle?: boolean }) => {
+    setScenarioCameraFocus(current => current?.narrative ? undefined : current)
     connectedSelectionRequest.current += 1
     setSelectedWorldEntityId('')
     if (isPlayMode) {
@@ -816,6 +834,7 @@ function App() {
   }, [isPlayMode, planRef, selectedGroupIds, selectedId])
 
   const selectWorldEntity = useCallback((id: string) => {
+    setScenarioCameraFocus(current => current?.narrative ? undefined : current)
     connectedSelectionRequest.current += 1
     setSelectedId('')
     setSelectedGroupIds([])
@@ -894,12 +913,13 @@ function App() {
     [revealActive, world.entities, worldHiddenTargets],
   )
   const scriptedBattleOutcome = useMemo(() => hasScriptedBattleOutcome(world.scenarios), [world.scenarios])
-  const battleResult = useMemo(() => {
-    const combatants = worldHiddenTargets.hiddenEntityIds.size > 0
-      ? world.entities.filter(entity => !worldHiddenTargets.hiddenEntityIds.has(entity.id))
-      : world.entities
-    return getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts, scriptedBattleOutcome)
-  }, [world.entities, world.pendingImpacts, scriptedBattleOutcome, worldHiddenTargets.hiddenEntityIds])
+  const combatants = useMemo(() => worldHiddenTargets.hiddenEntityIds.size > 0
+    ? world.entities.filter(entity => !worldHiddenTargets.hiddenEntityIds.has(entity.id))
+    : world.entities, [world.entities, worldHiddenTargets.hiddenEntityIds])
+  const showTeamResult = !scriptedBattleOutcome && usesTwoTeamResult(world, combatants)
+  const battleResult = useMemo(() => showTeamResult
+    ? getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts)
+    : undefined, [combatants, world.pendingImpacts, showTeamResult])
   const battleResultLabel = battleResult === 'draw' ? t('worldEntity.rosterDraw')
     : battleResult ? t('worldEntity.rosterVictory', { faction: t(`worldEntity.faction.${battleResult}`) }) : undefined
   const replaySnapshot = worldResetSnapshotRef.current
@@ -946,10 +966,10 @@ function App() {
     return () => window.clearInterval(interval)
   }, [battleFocus, canFollowBattle, followingBattle, plan.id, readBattleFocus, stopBattleFocus])
   const ambientStoryCamera = isPlayMode && !diagnosticView && !isManualOpen
-  const storyDockVisible = isPlayMode && isWorldStoryDockOpen && visibleWorldEntities.length > 0 && !placementSession && !worldEntityPlacement
+  const storyDockVisible = isPlayMode && isWorldStoryDockOpen && (Boolean(nodeRehearsalLabel) || visibleWorldEntities.length > 0) && !placementSession && !worldEntityPlacement
   const readActiveLine = storyDockVisible || Boolean(isPlayMode && activeControlledWorldEntityId && worldSettings.showSpeechBubbles)
   const storyDialogue = useMemo(() => readActiveLine ? getStoryDockDialogue(world) : undefined, [readActiveLine, world])
-  const storyActions = useMemo(() => storyDockVisible ? getWorldStoryActions(world, plan.structures) : [], [plan.structures, storyDockVisible, world])
+  const storyActions = useMemo(() => storyDockVisible ? getWorldStoryActions(world, plan.structures, { rehearsal: Boolean(nodeRehearsalLabel) }) : [], [plan.structures, storyDockVisible, world, nodeRehearsalLabel])
   const firstPersonStoryPromptKey = storyDockVisible && activeControlledWorldEntityId && !firstPersonWatching
     ? storyDialogue
       ? `dialogue:${storyDialogue.scenario.id}:${storyDialogue.active.eventId}:${storyDialogue.active.stageId}`
@@ -986,7 +1006,7 @@ function App() {
     const request = world.cameraFocusRequest
     if (!request || request.id === lastCameraFocusRequestIdRef.current) return
     lastCameraFocusRequestIdRef.current = request.id
-    if (firstPersonWatching || worldHiddenTargets.hiddenEntityIds.has(request.entityId)) return
+    if (firstPersonWatching || (scenarioCameraFocus?.narrative && scenarioCameraFocus.planId === plan.id) || worldHiddenTargets.hiddenEntityIds.has(request.entityId)) return
     const target = world.entities.find((entity) => (
       entity.id === request.entityId
       && entity.health > 0
@@ -1014,7 +1034,13 @@ function App() {
       ...(request.kind !== 'arrival' ? { entityId: target.id } : {}),
       shot: { x: target.transform.x, y: target.transform.y + 1.5, z: target.transform.z, radius: request.kind === 'arrival' ? 10 : 6, teleportCueId },
     })
-  }, [activeControlledWorldEntityId, firstPersonWatching, plan.id, scenarioPlaytest?.linked, storyFollowInPlay, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, world.teleportCue, worldHiddenTargets.hiddenEntityIds, worldRef])
+  }, [activeControlledWorldEntityId, firstPersonWatching, plan.id, scenarioCameraFocus?.narrative, scenarioCameraFocus?.planId, scenarioPlaytest?.linked, storyFollowInPlay, switchThirdPersonControlTarget, world.cameraFocusRequest, world.entities, world.teleportCue, worldHiddenTargets.hiddenEntityIds, worldRef])
+  // Keep Context consumers stable across simulation ticks that only move actors.
+  const factionIdsKey = useMemo(() => JSON.stringify([...new Set(world.entities.map(e => e.factionId))].sort()), [world.entities])
+  const factionOptions = useMemo(() => getWorldFactions({
+    factions: world.factions, entities: (JSON.parse(factionIdsKey) as string[]).map(factionId => ({ factionId })),
+  }, locale), [world.factions, factionIdsKey, locale])
+  const factionName = useCallback((id: string) => factionOptions.find(f => f.id === id)?.name ?? id, [factionOptions])
   const worldCommandTargets = useMemo<WorldCommandTargetOption[]>(() => [
     ...visibleWorldEntities.map((entity) => {
       const downed = isWorldEntityDowned(entity, world.elapsedSeconds)
@@ -1026,7 +1052,7 @@ function App() {
       return {
         kind: 'entity' as const,
         id: entity.id,
-        label: `${entity.name} · ${t(`worldEntity.faction.${entity.factionId}`)}${statusSuffix}`,
+        label: `${entity.name} · ${factionName(entity.factionId)}${statusSuffix}`,
         health: entity.health,
         downed,
       }
@@ -1039,7 +1065,7 @@ function App() {
       id: structure.id,
       label: `${structure.name} · ${t('structure.solidified')}`,
     })),
-  ], [locale, plan.structures, t, visibleWorldEntities, world.elapsedSeconds, worldHiddenTargets.hiddenStructureIds])
+  ], [factionName, locale, plan.structures, t, visibleWorldEntities, world.elapsedSeconds, worldHiddenTargets.hiddenStructureIds])
   const activeSelectedIds = useMemo(() => {
     if (!selectedId) return []
     const liveBrickIds = new Set(plan.bricks.map((brick) => brick.id))
@@ -1058,6 +1084,31 @@ function App() {
     () => getExactSelectionStructure(plan, activeSelectedIds),
     [activeSelectedIds, plan],
   )
+  const selectedNarrativeStructureId = selectedStructure?.id
+  const selectedNarrativeReference = useMemo<NarrativeTarget | undefined>(() => selectedWorldEntityId
+    ? { kind: 'entity', id: selectedWorldEntityId }
+    : selectedNarrativeStructureId ? { kind: 'structure', id: selectedNarrativeStructureId } : undefined,
+    [selectedWorldEntityId, selectedNarrativeStructureId])
+  const selectNarrativeReference = (target: NarrativeTarget) => {
+    if (placementSession || generationPreview) return
+    const selection = resolveNarrativeSelection(planRef.current, worldRef.current, target)
+    if (!selection) return
+    // Clicking a story reference is explicit inspection, not a movement order.
+    if (activeControlledWorldEntityId) exitThirdPersonControl(activeControlledWorldEntityId)
+    const request = ++connectedSelectionRequest.current
+    setStoryFollowEnabled(false)
+    setBattleFocus(undefined)
+    if (target.kind === 'entity') {
+      setSelectedId(''); setSelectedGroupIds([]); setSelectedWorldEntityId(target.id)
+    } else {
+      const ids = selection.brickIds!
+      setSelectedWorldEntityId(''); setSelectedId(ids[0]); setSelectedGroupIds(ids.length > 1 ? ids : [])
+    }
+    setScenarioCameraFocus({ requestId: `narrative:${target.kind}:${target.id}:${request}`,
+      planId: planRef.current.id, manual: true, narrative: true,
+      ...(target.kind === 'entity' ? { entityId: target.id } : {}), shot: selection.shot })
+  }
+
   const getSelectedIdsForPlan = (bricks: PlacedBrick[]) => {
     if (!selectedId) return []
     const liveBrickIds = new Set(bricks.map((brick) => brick.id))
@@ -2822,6 +2873,8 @@ function App() {
     const currentWorld = worldRef.current
     const actor = currentWorld.entities.find((entity) => entity.id === entityId)
     if (!actor || !canPlayerIssueOrderToWorldEntity(actor, resolveWorldSettings(currentWorld))) return false
+    // Re-check at click time: a hit may have downed the actor since the dock rendered.
+    if (actor.essential && isWorldEntityDowned(actor, currentWorld.elapsedSeconds) && command.type !== 'stop') return false
     const currentPlan = planRef.current
     const currentHidden = createWorldHiddenTargetIndex(currentWorld.hiddenTargets, currentPlan.structures ?? [])
     if (currentHidden.hiddenEntityIds.has(entityId)) return false
@@ -3365,9 +3418,7 @@ function App() {
     placementPointerKeyRef.current = ''
     setClipboardNotice(undefined)
     setPlacementSession(undefined)
-    if (copied.factionId === 'blue' || copied.factionId === 'red' || copied.factionId === 'neutral') {
-      setNpcPlacementFaction(copied.factionId)
-    }
+    setNpcPlacementFaction(copied.factionId)
     setWorldEntityPlacement({
       template: copied,
       entities,
@@ -3515,7 +3566,7 @@ function App() {
           rotateWorldEntityPlacement(event.shiftKey ? -1 : 1)
         } else if (lowerKey === 'f') {
           event.preventDefault()
-          handleNpcPlacementFactionChange(cycleWorldEntityFaction(worldEntityPlacement.template.factionId))
+          handleNpcPlacementFactionChange(cycleWorldEntityFaction(worldEntityPlacement.template.factionId, factionOptions.map(f => f.id)))
         } else if (event.key === '1') {
           event.preventDefault()
           handleNpcPlacementBatchCountChange(1)
@@ -3545,7 +3596,7 @@ function App() {
     }
     window.addEventListener('keydown', handlePlacementKeyDown)
     return () => window.removeEventListener('keydown', handlePlacementKeyDown)
-  }, [cancelPlacement, handleNpcPlacementBatchCountChange, handleNpcPlacementFactionChange, placementSession, rotateActivePlacement, rotateWorldEntityPlacement, worldEntityPlacement])
+  }, [cancelPlacement, factionOptions, handleNpcPlacementBatchCountChange, handleNpcPlacementFactionChange, placementSession, rotateActivePlacement, rotateWorldEntityPlacement, worldEntityPlacement])
 
   const duplicateSelected = () => {
     if (!selectedBrick) return
@@ -4268,7 +4319,17 @@ function App() {
     }
   }
 
+  const exitNodeRehearsal = useCallback(() => {
+    const current = nodeRehearsal.current
+    if (!current) return false
+    current.restore()
+    nodeRehearsal.current = undefined
+    setNodeRehearsalLabel('')
+    return true
+  }, [])
+
   const exitPlayMode = useCallback(() => {
+    if (exitNodeRehearsal()) return
     if (workspaceMode !== 'play') return
     renovationRun.current = undefined
     renovationPendingControl.current = undefined
@@ -4297,7 +4358,65 @@ function App() {
       setWorld((current) => ({ ...current, paused: true }))
     }
     setWorkspaceMode('edit')
-  }, [clearDestructionHistory, playRunStorage, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
+  }, [clearDestructionHistory, exitNodeRehearsal, playRunStorage, setControlledWorldEntityId, setWorld, stopTavernDirector, workspaceMode, workspaceSession])
+
+  const launchNodeRehearsal = (staged: WorldState, label: string, stagedPlan?: BuildPlan) => {
+    const origin = workspaceSession.getSnapshot()
+    const previousOpening = playModeSnapshotRef.current
+    const previousDock = isWorldStoryDockOpen
+    const previousControl = activeControlledWorldEntityId
+    const ticket = { restore: () => {} }
+    nodeRehearsal.current = ticket
+    const live = { ...structuredClone(staged), paused: false }
+    const restore = workspaceSession.beginNodeRehearsal(live, stagedPlan)
+    playModeSnapshotRef.current = { ...origin, ...(stagedPlan ? { plan: stagedPlan } : {}), world: staged, history: workspaceSession.getHistory() }
+    ticket.restore = () => {
+      restore()
+      playModeSnapshotRef.current = previousOpening
+      setControlledWorldEntityId(previousControl ?? '')
+      setWorkspaceMode(workspaceMode)
+      setIsWorldStoryDockOpen(previousDock)
+      setScenarioCameraFocus(undefined)
+      setIsTavernOpen(true)
+    }
+    setNodeRehearsalRequest(undefined)
+    setNodeRehearsalLabel(label)
+    setControlledWorldEntityId('')
+    setWorkspaceMode('play')
+    setIsWorldStoryDockOpen(true)
+    setStoryDockOpenRequest(r => r + 1)
+    setIsTavernOpen(false)
+  }
+  const evaluateNodeRehearsal = (request: Omit<NodeRehearsalRequest, 'result'>) => {
+    const result = prepareNodeRehearsal(request.baseline, request.scenarioId, request.stageId, {
+      plan: request.plan, choices: request.choices, locale,
+    })
+    if (result.kind === 'ready' && !result.warnings.length) launchNodeRehearsal(result.world, request.label, request.plan)
+    else setNodeRehearsalRequest({ ...request, result })
+  }
+  const requestNodeRehearsal = (scenarioId: string, stageId: string) => {
+    const origin = workspaceSession.getSnapshot()
+    const liveScenario = origin.world.scenarios.find(s => s.id === scenarioId)
+    if (!liveScenario) return
+    const label = liveScenario.title + ' · ' + (liveScenario.graph.nodes.find(n => n.id === stageId)?.title || stageId)
+    // If already at this node, use the actual reached state; no need to replay history.
+    if (liveScenario.graphState?.tokens.some(token => token.nodeId === stageId)) {
+      const staged = stageWorldScenarioRehearsal(origin.world, scenarioId, stageId)
+      if (staged) launchNodeRehearsal(staged, label)
+      return
+    }
+    // The linked preview has a disposable but real authored opening. Never
+    // replay prefix effects into a progressed game or a different graph revision.
+    const candidates = workspaceMode === 'play' || scenarioPlaytest
+      ? [playModeSnapshotRef.current, worldResetSnapshotRef.current] : [origin]
+    const baseline = candidates.find(snapshot => snapshot?.plan.id === origin.plan.id && snapshot.world.scenarios.some(s => s.id === scenarioId && JSON.stringify(s.graph) === JSON.stringify(liveScenario.graph)))
+    if (!baseline) {
+      setNodeRehearsalRequest({ baseline: origin.world, plan: origin.plan, scenarioId, stageId, label, choices: {},
+        result: {kind: 'blocked', reason: locale === 'zh-CN' ? '找不到与当前流程图一致的开局状态。请从当前状态直接试演，或退出后重新开始剧本。' : 'No matching authored opening exists. Rehearse from the current state or restart the scenario.'} })
+      return
+    }
+    evaluateNodeRehearsal({ baseline: baseline.world, plan: baseline.plan, scenarioId, stageId, label, choices: {} })
+  }
 
   const restartWorldStory = (scenarioId: string) => {
     if (!isPlayMode) {
@@ -4386,6 +4505,7 @@ function App() {
   } : undefined
 
   return (
+    <WorldFactionContext.Provider value={factionOptions}>
     <DeferBrickGlyphs.Provider value={linkedPreview}>
       {isPlayMode && <WorldSoundscape world={world} focus={activeControlledWorldEntityId || storyDialogue?.line?.speakerId} muted={sfxMuted} />}
     <main className={`app-shell${workspaceMode === 'play' ? ' app-shell--play-mode' : ''}`} data-workspace-storage={workspaceStorage.status}>
@@ -4553,7 +4673,12 @@ function App() {
             </div>
           )}
 
-          {scenarioPlaytest && (
+          {nodeRehearsalLabel && <div className="scenario-playtest-bar" role="status">
+            <span>{locale === 'zh-CN' ? '节点试演：' : 'Node rehearsal: '}{nodeRehearsalLabel}</span>
+            <button type="button" onClick={() => setWorld(w => ({ ...w, paused: !w.paused }))}>{world.paused ? (locale === 'zh-CN' ? '继续' : 'Resume') : (locale === 'zh-CN' ? '暂停' : 'Pause')}</button>
+            <button type="button" onClick={exitNodeRehearsal}>{locale === 'zh-CN' ? '退出并还原' : 'Exit and restore'}</button>
+          </div>}
+          {!nodeRehearsalLabel && scenarioPlaytest && (
             <div className="scenario-playtest-bar" role="status">
               {scenarioPlaytest.linked && linkedAssetId ? <span>{scenarioPlaytest.stageTitle} · {scenarioPlaytest.scenarioTitle}</span> : <>
                 <span>{locale === 'zh-CN' ? `试演：${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}` : `Playtest: ${scenarioPlaytest.scenarioTitle} · ${scenarioPlaytest.stageTitle}`}</span>
@@ -4784,7 +4909,7 @@ function App() {
                     </button>
                   </header>
                   <WorldUnitRoster
-                    showBattleResult={!scriptedBattleOutcome}
+                    showBattleResult={showTeamResult}
                     resultLabel={battleResultLabel}
                     onReplay={canReplayBattle ? resetWorldScene : undefined}
                     entities={visibleWorldEntities}
@@ -4890,12 +5015,12 @@ function App() {
               <strong>{worldEntityPlacement
                 ? (worldEntityPlacement.count > 1
                   ? t('placement.addingNpcBatch', {
-                      faction: t(`worldEntity.faction.${worldEntityPlacement.template.factionId === 'blue' || worldEntityPlacement.template.factionId === 'red' ? worldEntityPlacement.template.factionId : 'neutral'}`),
+                      faction: factionName(worldEntityPlacement.template.factionId),
                       name: worldEntityPlacement.template.name,
                       count: worldEntityPlacement.count,
                     })
                   : t('placement.addingNpc', {
-                      faction: t(`worldEntity.faction.${worldEntityPlacement.template.factionId === 'blue' || worldEntityPlacement.template.factionId === 'red' ? worldEntityPlacement.template.factionId : 'neutral'}`),
+                      faction: factionName(worldEntityPlacement.template.factionId),
                       name: worldEntityPlacement.template.name,
                     }))
                 : placementSession?.isPaste
@@ -4906,7 +5031,7 @@ function App() {
                       ? t('placement.moving')
                       : clipboardNotice?.kind === 'entity'
                         ? t('placement.copiedEntity', {
-                            faction: t(`worldEntity.faction.${clipboardNotice.factionId === 'blue' || clipboardNotice.factionId === 'red' ? clipboardNotice.factionId : 'neutral'}`),
+                            faction: factionName(clipboardNotice.factionId),
                             name: clipboardNotice.name,
                           })
                         : t('placement.copied', { count: clipboardNotice?.count ?? 0 })}</strong>
@@ -4920,6 +5045,8 @@ function App() {
           <SceneErrorBoundary locale={locale} resetKey={`${generationPreview?.id ?? plan.id}:${sceneViewMode}`}>
             <Suspense fallback={<div className="scene-loading">{t('scene.loading')}</div>}>
               {openingLink ? <div className="scene-loading">{t('scene.loading')}</div> : <BrickScene
+                worldFactions={world.factions}
+                worldFactionRelations={world.factionRelations}
               frameMeter={frameMeter}
               progressivePreview={progressiveScenePreview}
               lightweightGeometry={Boolean(scenarioPlaytest?.linked) && deferPreviewDetail && !tourBrickIds}
@@ -5018,6 +5145,7 @@ function App() {
           {storyDockVisible && (
             <Suspense fallback={null}>
               <WorldStoryDock
+                rehearsal={Boolean(nodeRehearsalLabel)}
                 dialogueEntry={storyDialogue}
                 storyActions={storyActions}
                 firstPersonWatching={firstPersonWatching}
@@ -5047,10 +5175,12 @@ function App() {
                 onReplayDirectorTurn={replayTavernDirectorTurn}
                 onReplayDirectorEntry={replayTavernDirectorTurn}
                 onSelectEntity={selectWorldEntity}
+                selectedReference={selectedNarrativeReference}
+                onSelectReference={selectNarrativeReference}
                 onStoryAction={(actionId) => {
                   const storyWorld = worldRef.current
                   const storyPlan = planRef.current
-                  const action = getWorldStoryActions(storyWorld, storyPlan.structures).find(candidate => candidate.id === actionId)
+                  const action = getWorldStoryActions(storyWorld, storyPlan.structures, { rehearsal: Boolean(nodeRehearsalLabel) }).find(candidate => candidate.id === actionId)
                   if (!action || action.running || !issuePlayerWorldCommand(action.actorId, action.command)) return false
                   // The authored order, not manual physics, now drives this actor.
                   if (!firstPersonWatching && action.actorId === activeControlledWorldEntityId) enterFirstPersonWatch(action.actorId)
@@ -5137,6 +5267,8 @@ function App() {
           )}
           {controlledWorldEntity && (
             <FirstPersonHudOverlay
+              factions={world.factions}
+              factionRelations={world.factionRelations}
               controlledEntity={controlledWorldEntity}
               watching={firstPersonWatching}
               canControl={canPlayerControlWorldEntity(controlledWorldEntity, worldSettings)}
@@ -5172,7 +5304,7 @@ function App() {
                 onEnterThirdPerson={enterThirdPersonControl}
                 onWatchFirstPerson={watchFirstPerson}
                 onDelete={deleteWorldEntity}
-                onClose={() => setSelectedWorldEntityId('')}
+                onClose={() => selectWorldEntity('')}
               />
             </Suspense>
           )}
@@ -5340,6 +5472,7 @@ function App() {
             key={tavernCharacterId ?? 'story'}
             history={{ canUndo, canRedo, undo: undoPlan, redo: redoPlan }}
             initialCharacterId={tavernCharacterId}
+            onEditFactions={isPlayMode ? undefined : editWorld}
             onUpdateCharacter={isPlayMode ? undefined : updateWorldEntity}
             playMode={isPlayMode}
             world={world}
@@ -5363,18 +5496,7 @@ function App() {
             structures={plan.structures ?? []}
             bricks={plan.bricks}
             onSetTargetVisibility={setWorldTargetVisibility}
-            onPlaytestStage={(scenario, stageId) => {
-              const result = beginWorldScenarioPlaytest(worldRef.current, scenario, stageId)
-              if (!result) return
-              setScenarioPlaytest({
-                world: structuredClone(worldRef.current),
-                plan: structuredClone(planRef.current),
-                scenarioTitle: scenario.title,
-                stageTitle: scenario.graph.nodes.find((node) => node.id === stageId)?.title ?? stageId,
-              })
-              workspaceSession.beginPlaytest(result.world)
-              setIsTavernOpen(false)
-            }}
+            onPlaytestStage={nodeRehearsalLabel ? undefined : (scenario, stageId) => requestNodeRehearsal(scenario.id, stageId)}
             onClose={() => {
               tavernAiAbortRef.current?.abort()
               setIsTavernOpen(false)
@@ -5382,6 +5504,20 @@ function App() {
           />
         </Suspense>
       )}
+
+      {nodeRehearsalRequest && <NodeRehearsalDialog
+        label={nodeRehearsalRequest.label}
+        result={nodeRehearsalRequest.result}
+        onChoose={(key, id) => evaluateNodeRehearsal({ ...nodeRehearsalRequest, choices: { ...nodeRehearsalRequest.choices, [key]: id } })}
+        onPrepared={() => {
+          if (nodeRehearsalRequest.result.kind === 'ready') launchNodeRehearsal(nodeRehearsalRequest.result.world, nodeRehearsalRequest.label, nodeRehearsalRequest.plan)
+        }}
+        onCurrent={() => {
+          const stage = stageWorldScenarioRehearsal(workspaceSession.getSnapshot().world, nodeRehearsalRequest.scenarioId, nodeRehearsalRequest.stageId)
+          if (stage) launchNodeRehearsal(stage, nodeRehearsalRequest.label)
+        }}
+        onClose={() => setNodeRehearsalRequest(undefined)}
+      />}
 
       {isConfigOpen && (
         <Suspense fallback={null}>
@@ -5526,6 +5662,7 @@ function App() {
       )}
     </main>
     </DeferBrickGlyphs.Provider>
+    </WorldFactionContext.Provider>
   )
 }
 

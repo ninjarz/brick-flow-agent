@@ -41,7 +41,7 @@ describe('Pine Lantern Trail east of Courier Garden', () => {
 
   it('lifts each roof as one piece, never hiding the crossing deck or a neighbouring house', () => {
     const roofs = structures.filter(s => s.roofBrickIds)
-    expect(roofs).toHaveLength(3)
+    expect(roofs).toHaveLength(5)
     for (const s of roofs) {
       const roof = bricks.filter(b => s.roofBrickIds!.includes(b.id))
       expect(createBuildGraph(roof).components).toHaveLength(1)
@@ -58,11 +58,11 @@ describe('Pine Lantern Trail east of Courier Garden', () => {
 
   it('uses supported slate and timber on the raised rain vent, not a scarlet stripe', () => {
     const lid = new Set(structures.find(s => s.id === 'struct-xy-atlas-lantern-shelter')!.roofBrickIds)
-    const roof = bricks.filter(b => lid.has(b.id) && b.pose.yStud >= 13.6)
+    const roof = bricks.filter(b => lid.has(b.id) && b.pose.yStud >= 19.6)
     expect(roof).not.toHaveLength(0)
     expect(roof.every(b => ['gray', 'lego-72', 'brown', 'black'].includes(b.color))).toBe(true)
     expect(roof.every(b => brickById.get(b.brickId)!.colors.includes(b.color))).toBe(true)
-    expect(roof.filter(b => b.pose.yStud === 15.6).every(b => b.color === 'brown')).toBe(true)
+    expect(roof.filter(b => b.pose.yStud === 21.6).every(b => b.color === 'brown')).toBe(true)
   })
 
   it('walks both branches, the lodges and the stone lookout in either direction without jumping', () => {

@@ -11,8 +11,9 @@ export type WorkspaceStorageValue = {
 
 /** Keep authored animations, never already-fired effects or camera requests. */
 export function withoutPresentationCues(world: WorldState): WorldState {
-  if (!world.teleportCue && !world.cameraFocusRequest) return world
+  if (!world.teleportCue && !world.cameraFocusRequest && !world.structureCollapseCues) return world
   const copy = { ...world }
+  delete copy.structureCollapseCues
   delete copy.teleportCue
   delete copy.cameraFocusRequest
   return copy

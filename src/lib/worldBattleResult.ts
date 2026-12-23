@@ -1,7 +1,17 @@
+import { getFactionRelation } from './worldFactions'
+import type { Diplomacy } from './worldCombatDiplomacy'
 import type { WorldEntity, WorldPendingImpact, WorldScenarioRuntime } from '../types/world'
 
 export const battleFactions = ['blue', 'red'] as const
 type BattleFaction = typeof battleFactions[number]
+
+// The two-team scoreboard cannot decide a diplomatic or three-way battle.
+export function usesTwoTeamResult(world: Diplomacy, actors: readonly Pick<WorldEntity, 'factionId'>[]) {
+  if (getFactionRelation(world, 'red', 'blue') !== 'hostile') return false
+  const teams = new Set(actors.map(actor => actor.factionId))
+  for (const id of teams) if (id !== 'blue' && id !== 'red' && id !== 'neutral') return false
+  return !teams.has('neutral') || battleFactions.every(id => getFactionRelation(world, 'neutral', id) === 'neutral')
+}
 
 export const countBattleFactions = (entities: readonly WorldEntity[]) => {
   const counts = { blue: { alive: 0, total: 0 }, red: { alive: 0, total: 0 } }

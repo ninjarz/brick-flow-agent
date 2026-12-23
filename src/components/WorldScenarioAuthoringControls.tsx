@@ -1,12 +1,15 @@
 import { Plus, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { TeleportAnimationEditor } from './TeleportAnimationEditor'
+import { useWorldFactionOptions } from './WorldFactionContext'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { getVoxelInteractionKind } from '../lib/voxelBlockState'
 import { isAreaTrigger, scenarioTriggerLabel, scenarioTriggerTypes, withTriggerDefaults } from '../lib/worldScenarioAuthoringOptions'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 import type {
   WorldEntity,
+  WorldFactionDefinition,
+  WorldFactionRelation,
   WorldEntityCommand,
   WorldEvent,
   WorldScenarioAction,
@@ -37,7 +40,6 @@ export type ScenarioAuthoringContext = {
 
 
 const commandTypes: WorldEntityCommand['type'][] = ['attack', 'interact', 'follow', 'guard', 'move', 'revive', 'wander', 'stop']
-const factions = ['blue', 'red', 'neutral']
 const definitions = () => [...worldEntityDefinitionById.values()]
 
 const commandLabel = (type: WorldEntityCommand['type'], zh: boolean) => ({
@@ -100,6 +102,7 @@ const ComparisonSelect = ({ value, onChange }: { value: 'gte' | 'lte'; onChange:
 const actionLabel = (type: WorldScenarioAction['type'], zh: boolean) => {
   const labels: Record<WorldScenarioAction['type'], [string, string]> = {
     'set-faction': ['阵营变化', 'Faction'],
+    'set-faction-relation': ['阵营关系', 'Faction relation'],
     'join-party': ['加入队伍', 'Join party'],
     'leave-party': ['离开队伍', 'Leave party'],
     'grant-clue': ['授予线索', 'Grant clue'],
@@ -127,13 +130,39 @@ const ScenarioActionFields = ({ action, onChange, context }: {
   context: ScenarioAuthoringContext
 }) => {
   const { entities, structures, bricks, scenarios, zh } = context
+  const factions = useWorldFactionOptions(zh ? 'zh-CN' : 'en-US')
   const firstEntityId = entities[0]?.id ?? ''
   const interactiveBricks = bricks.filter((brick) => getVoxelInteractionKind(brick))
   switch (action.type) {
     case 'set-faction':
       return <>
         <EntitySelect value={action.entityId} entities={entities} onChange={(entityId) => onChange({ ...action, entityId })} />
-        <select value={action.factionId} onChange={(event) => onChange({ ...action, factionId: event.target.value })}>{factions.map((faction) => <option key={faction} value={faction}>{faction}</option>)}</select>
+        <select aria-label={zh ? '目标阵营' : 'Target faction'} value={action.factionId} onChange={(event) => onChange({ ...action, factionId: event.target.value })}>
+          {!factions.some(faction => faction.id === action.factionId) && <option value={action.factionId}>{action.factionId}</option>}
+          {factions.map(faction => <option key={faction.id} value={faction.id}>{faction.name}</option>)}
+        </select>
+      </>
+    case 'set-faction-relation':
+      return <>
+        <label>{zh ? '阵营 A' : 'Faction A'}
+          <select value={action.a} onChange={event => onChange({ ...action, a: event.target.value })}>
+            {!factions.some(faction => faction.id === action.a) && <option value={action.a}>{action.a}</option>}
+            {factions.filter(faction => faction.id !== action.b || faction.id === action.a).map(faction => <option key={faction.id} value={faction.id}>{faction.name}</option>)}
+          </select>
+        </label>
+        <label>{zh ? '阵营 B' : 'Faction B'}
+          <select value={action.b} onChange={event => onChange({ ...action, b: event.target.value })}>
+            {!factions.some(faction => faction.id === action.b) && <option value={action.b}>{action.b}</option>}
+            {factions.filter(faction => faction.id !== action.a || faction.id === action.b).map(faction => <option key={faction.id} value={faction.id}>{faction.name}</option>)}
+          </select>
+        </label>
+        <label>{zh ? '关系（双方）' : 'Mutual relation'}
+          <select value={action.relation} onChange={event => onChange({ ...action, relation: event.target.value as WorldFactionRelation['relation'] })}>
+            <option value="allied">{zh ? '友好' : 'Allied'}</option>
+            <option value="hostile">{zh ? '敌对' : 'Hostile'}</option>
+            <option value="neutral">{zh ? '中立' : 'Neutral'}</option>
+          </select>
+        </label>
       </>
     case 'join-party':
       return <>
@@ -176,14 +205,20 @@ const ScenarioActionFields = ({ action, onChange, context }: {
       return <>
         <select value={action.target.kind} onChange={(event) => {
           const kind = event.target.value as 'entity' | 'structure' | 'brick'
-          onChange({ ...action, target: { kind, id: kind === 'entity' ? firstEntityId : kind === 'brick' ? bricks[0]?.id ?? '' : structures[0]?.id ?? '' } })
+          onChange({ ...action, hideEffect: undefined, target: { kind, id: kind === 'entity' ? firstEntityId : kind === 'brick' ? bricks[0]?.id ?? '' : structures[0]?.id ?? '' } })
         }}><option value="entity">{zh ? '单位' : 'Entity'}</option><option value="structure">{zh ? '建筑' : 'Structure'}</option>{action.target.kind === 'brick' && <option value="brick">{zh ? '零件' : 'Part'}</option>}</select>
         <select value={action.target.id} onChange={(event) => onChange({ ...action, target: { ...action.target, id: event.target.value } })}>
           {action.target.kind === 'brick'
             ? <option value={action.target.id}>{bricks.find(b => b.id === action.target.id)?.brickId ?? action.target.id}</option>
             : (action.target.kind === 'entity' ? entities : structures).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-        <select value={action.visible ? 'show' : 'hide'} onChange={(event) => onChange({ ...action, visible: event.target.value === 'show' })}><option value="show">{zh ? '显示登场' : 'Reveal'}</option><option value="hide">{zh ? '隐藏退场' : 'Hide'}</option></select>
+        <select value={action.visible ? 'show' : 'hide'} onChange={(event) => onChange({ ...action, visible: event.target.value === 'show', hideEffect: undefined })}><option value="show">{zh ? '显示登场' : 'Reveal'}</option><option value="hide">{zh ? '隐藏退场' : 'Hide'}</option></select>
+        {!action.visible && action.target.kind === 'structure' && <label>{zh ? '退场效果' : 'Exit effect'}
+          <select value={action.hideEffect ?? 'none'} onChange={event => onChange({ ...action, hideEffect: event.target.value === 'collapse' ? 'collapse' : undefined })}>
+            <option value="none">{zh ? '直接隐藏' : 'Hide immediately'}</option>
+            <option value="collapse">{zh ? '建筑坍塌' : 'Building collapse'}</option>
+          </select>
+        </label>}
       </>
     case 'add-story':
       return <>
@@ -319,13 +354,14 @@ const ScenarioActionFields = ({ action, onChange, context }: {
   }
 }
 
-const newActionFor = (type: WorldScenarioAction['type'], context: ScenarioAuthoringContext): WorldScenarioAction | undefined => {
+const newActionFor = (type: WorldScenarioAction['type'], context: ScenarioAuthoringContext, factions: readonly WorldFactionDefinition[]): WorldScenarioAction | undefined => {
   const entityId = context.entities[0]?.id ?? ''
   const secondId = context.entities[1]?.id ?? entityId
   const brick = context.bricks.find((candidate) => getVoxelInteractionKind(candidate))
   const zh = context.zh
   switch (type) {
     case 'set-faction': return { type, entityId, factionId: 'red' }
+    case 'set-faction-relation': return { type, a: factions[0]?.id ?? 'blue', b: factions[1]?.id ?? 'red', relation: 'neutral' }
     case 'join-party': return { type, entityId, leaderId: entityId }
     case 'leave-party': return { type, entityId }
     case 'grant-clue': return { type, entityId, clue: { id: `clue-${Date.now()}`, text: '', kind: 'fact', confidence: 1, tags: [] } }
@@ -346,9 +382,9 @@ const newActionFor = (type: WorldScenarioAction['type'], context: ScenarioAuthor
   }
 }
 
-const needsEntity = (type: WorldScenarioAction['type']) => type !== 'add-story' && type !== 'world-object' && type !== 'set-outcome' && type !== 'set-scenario-state'
+const needsEntity = (type: WorldScenarioAction['type']) => type !== 'set-faction-relation' && type !== 'add-story' && type !== 'world-object' && type !== 'set-outcome' && type !== 'set-scenario-state'
 
-const baseActionTypes: WorldScenarioAction['type'][] = ['set-faction', 'join-party', 'leave-party', 'grant-clue', 'issue-command', 'add-story', 'set-visibility', 'world-object']
+const baseActionTypes: WorldScenarioAction['type'][] = ['set-faction', 'set-faction-relation', 'join-party', 'leave-party', 'grant-clue', 'issue-command', 'add-story', 'set-visibility', 'world-object']
 const extensionActionTypes: WorldScenarioAction['type'][] = ['teleport', 'adjust-relationship', 'set-outcome', 'set-definition', 'set-health', 'revoke-clue', 'set-controller', 'set-scenario-state', 'set-essential']
 
 // ---------------------------------------------------------------------------
@@ -360,6 +396,7 @@ const ExtensionConditionOptions = ({ zh }: { zh: boolean }) => <>{([
   ['near-entity', zh ? '两角色距离' : 'Distance between characters'],
   ['relationship', zh ? '关系数值' : 'Relationship'],
   ['stage-status', zh ? '节点进度' : 'Stage progress'],
+  ['party-at-area', zh ? '在场队员全部抵达区域' : 'Present party reached area'],
   ['party-size', zh ? '队伍人数' : 'Party size'],
   ['definition', zh ? '当前原型' : 'Definition'],
   ['stage-elapsed', zh ? '节点已激活' : 'Stage elapsed'],
@@ -419,6 +456,11 @@ const ExtensionConditionFields = ({ condition, onChange, context, currentScenari
         <label title={zh ? '可重复节点至少完成过几次' : 'Repeatable stage completed at least'}>{zh ? '完成次数 ≥' : 'Runs ≥'}<input type="number" min="0" value={condition.minRuns ?? ''} onChange={(event) => onChange({ ...condition, minRuns: optionalNum(event.target.value, 0, 999) })} /></label>
       </>
     }
+    case 'party-at-area':
+      return <>
+        <EntitySelect value={condition.leaderId} entities={entities} label={zh ? '队长' : 'Leader'} onChange={leaderId => onChange({ ...condition, leaderId })} />
+        <AreaSelect value={condition.areaId} areas={areas} zh={zh} onChange={areaId => onChange({ ...condition, areaId })} />
+      </>
     case 'party-size':
       return <>
         <EntitySelect value={condition.leaderId} entities={entities} label={zh ? '队长' : 'Leader'} onChange={(leaderId) => onChange({ ...condition, leaderId })} />
@@ -639,6 +681,7 @@ const makeCondition = (
   if (type === 'near-entity') return { type, entityId: firstEntityId, targetId: secondEntityId, maxDistanceStuds: 8 }
   if (type === 'relationship') return { type, fromId: firstEntityId, toId: secondEntityId || firstEntityId, metric: 'trust', comparison: 'gte', value: 30 }
   if (type === 'stage-status') return { type, scenarioId: '', stageId: '', status: 'completed' }
+  if (type === 'party-at-area') return { type, leaderId: firstEntityId, areaId: '' }
   if (type === 'party-size') return { type, leaderId: firstEntityId, comparison: 'gte', value: 2 }
   if (type === 'definition') return { type, entityId: firstEntityId, definitionId: '' }
   if (type === 'stage-elapsed') return { type, comparison: 'gte', seconds: 30 }
@@ -664,6 +707,7 @@ export const ScenarioConditionEditor = ({
   onChange: (group: WorldScenarioConditionGroup | undefined) => void
 }) => {
   const { entities, structures, zh } = context
+  const factions = useWorldFactionOptions(zh ? 'zh-CN' : 'en-US')
   const firstEntityId = entities[0]?.id ?? ''
   const secondEntityId = entities[1]?.id ?? firstEntityId
   const firstStructureId = structures[0]?.id ?? ''
@@ -718,7 +762,10 @@ export const ScenarioConditionEditor = ({
           {(condition.type === 'faction' || condition.type === 'party-member' || condition.type === 'entity-alive' || condition.type === 'clue') && (
             <select value={condition.entityId} onChange={(event) => patchCondition(index, { ...condition, entityId: event.target.value })}>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
           )}
-          {condition.type === 'faction' && <select value={condition.factionId} onChange={(event) => patchCondition(index, { ...condition, factionId: event.target.value })}>{factions.map((faction) => <option key={faction} value={faction}>{faction}</option>)}</select>}
+          {condition.type === 'faction' && <select aria-label={zh ? '所属阵营' : 'Faction membership'} value={condition.factionId} onChange={(event) => patchCondition(index, { ...condition, factionId: event.target.value })}>
+            {!factions.some(faction => faction.id === condition.factionId) && <option value={condition.factionId}>{condition.factionId}</option>}
+            {factions.map(faction => <option key={faction.id} value={faction.id}>{faction.name}</option>)}
+          </select>}
           {condition.type === 'party-member' && <>
             <select value={condition.leaderId ?? ''} onChange={(event) => patchCondition(index, { ...condition, leaderId: event.target.value || undefined })}><option value="">{zh ? '任意队长' : 'Any leader'}</option>{entities.map((entity) => <option key={entity.id} value={entity.id}>{entity.name}</option>)}</select>
             <select value={condition.status ?? ''} onChange={(event) => patchCondition(index, { ...condition, status: event.target.value ? event.target.value as 'active' | 'reserve' : undefined })}><option value="">{zh ? '任意身份' : 'Any status'}</option><option value="active">{zh ? '正式' : 'Active'}</option><option value="reserve">{zh ? '候补' : 'Reserve'}</option></select>
@@ -875,12 +922,13 @@ export const ScenarioSingleActionEditor = ({ action, onChange, context }: {
   context: ScenarioAuthoringContext
 }) => {
   const { zh } = context
+  const factions = useWorldFactionOptions(zh ? 'zh-CN' : 'en-US')
   const types = [...baseActionTypes, ...extensionActionTypes]
   if (context.passengerIds?.length || action.type === 'start-voyage') types.push('start-voyage')
   return <>
     <label>{zh ? '行为' : 'Action'}
       <select value={action.type} onChange={(event) => {
-        const next = newActionFor(event.target.value as WorldScenarioAction['type'], context)
+        const next = newActionFor(event.target.value as WorldScenarioAction['type'], context, factions)
         if (next) onChange({ ...next, ...(action.delaySeconds ? { delaySeconds: action.delaySeconds } : {}) })
       }}>
         {types.map((type) => (

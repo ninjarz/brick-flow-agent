@@ -1,3 +1,4 @@
+import { districtAnnex, groupedDistrictParts } from './journeyWestDistrictAnnex'
 import { ArchitectureBuilder, ARCH_BRICK_H as H, ARCH_PLATE_H as P } from '../lib/brickArchitecture'
 import type { BrickColor, BrickStructure, BuildStep } from '../types/bricks'
 import type { LongRoadDistrict } from './journeyWestLongRoad'
@@ -66,8 +67,8 @@ function ferryBridge(b: ArchitectureBuilder) {
     b.place('plate-2x6', z === 16 || z === 26 ? 'tan' : 'brown', -25, P, z)
   }
   for (const x of [-25, -20]) {
-    for (const z of [16, 20, 23, 27]) b.place('brick-1x1', 'brown', x, .8, z)
-    for (const z of [16, 20, 24]) b.place('plate-1x4', 'tan', x, 2, z, 1)
+    for (const z of [16, 20, 23, 27]) b.place('brick-1x1', 'brown', x === -25 && (z === 20 || z === 23) ? x - 4 : x, .8, z)
+    for (const z of [16, 20, 24]) b.place('plate-1x4', 'tan', x === -25 && z === 20 ? x - 4 : x, 2, z, 1)
   }
 }
 
@@ -93,10 +94,10 @@ function arcade(b: ArchitectureBuilder) {
     }
   }
   const cap = b.bricks.length
-  for (const x of [-4, 3]) for (const z of [17, 26]) lantern(b, x, z, 8.8)
-  b.spanningDeck(-5, 5, 16, 28, 8.8, 'brown')
+  for (const x of [-4, 3]) for (const z of [17, 26]) lantern(b, x, z, 13.6)
+  b.spanningDeck(-5, 5, 16, 28, 13.6, 'brown')
   for (let i = 0; i < 4; i++) {
-    const y = 9.6 + i * H
+    const y = 14.4 + i * H
     for (const z of [16, 20, 24]) {
       b.place('slope-2x4', i ? 'lego-72' : 'black', -5 + i, y, z, 3)
       b.place('slope-2x4', i ? 'lego-72' : 'black', 3 - i, y, z, 1)
@@ -106,10 +107,10 @@ function arcade(b: ArchitectureBuilder) {
         y0: y, courses: 1, color: i === 1 ? 'tan' : 'red' })
     }
   }
-  for (const z of [16, 22]) b.place('plate-2x6', 'black', -1, 14.4, z, 1)
+  for (const z of [16, 22]) b.place('plate-2x6', 'black', -1, 19.2, z, 1)
   for (const z of [16, 26]) {
-    b.place('brick-round-2x2-axle', 'red', -1, 14.8, z)
-    b.place('cone-2x2', 'yellow', -1, 16, z)
+    b.place('brick-round-2x2-axle', 'red', -1, 19.6, z)
+    b.place('cone-2x2', 'yellow', -1, 20.8, z)
   }
   return cap
 }
@@ -118,7 +119,7 @@ type Hall = typeof warehouse
 
 // Canal-side doors are flanked by open service shutters. Facing the high
 // street, a second door connects each workspace directly to its own yard.
-function hall(b: ArchitectureBuilder, p: Hall) {
+function hall(b: ArchitectureBuilder, p: Hall, extended: boolean) {
   const { x, z } = p
   const face = p === kitchen ? -1 : 1
   const half = p === bath ? 8 : 10
@@ -128,7 +129,7 @@ function hall(b: ArchitectureBuilder, p: Hall) {
   const top = .8 + courses * H
   const wall = (_: number, i: number): BrickColor => i === 0 ? 'gray' : i === courses - 1 ? timber : masonry
   const front = z + (face === 1 ? 4 : -5)
-  const back = z + (face === 1 ? -5 : 4)
+  const back = z + (face === 1 ? (extended ? -9 : -5) : (extended ? 8 : 4))
   b.plateFloor(x - half, x + half, z - 6, z + 6, P, p === bath ? 'gray' : 'tan')
   const door = { yStart: .8, yEnd: 6.8 }
   for (const fixed of [x - half + 1, x + half - 2]) {
@@ -319,7 +320,7 @@ function courts(b: ArchitectureBuilder) {
   }
 }
 
-export function buildCanalDistrict(zh = true) {
+export function buildCanalDistrict(zh = true, extended = false) {
   const b = new ArchitectureBuilder(prefix)
   const structures: BrickStructure[] = []
   const steps: BuildStep[] = []
@@ -337,10 +338,49 @@ export function buildCanalDistrict(zh = true) {
   group(point('channel', 0, 0, '济水埠', 'Watergate'), '青石岸沿运河两侧展开。', 'Dressed stone runs along both banks.', () => banks(b))
   group(bridge, '过三阶木板，在朱柱下听水声。', 'Climb three planks to the red arcade.', () => arcade(b))
   group(wicket, '西面低桥专运粮车。', 'A low cart bridge serves the grain store.', () => ferryBridge(b))
-  group(warehouse, '从侧门称粮，过正门装车。', 'Weigh grain at the side door and load carts out front.', () => hall(b, warehouse))
-  group(bath, '净水石池旁，白布晾在西院。', 'Cloth dries in the west yard beside two stone pools.', () => hall(b, bath))
-  group(kitchen, '顺着双烟囱找到桥南粥棚。', 'Twin chimneys mark the kitchen on the south bank.', () => hall(b, kitchen))
+  group(warehouse, '从侧门称粮，过正门装车。', 'Weigh grain at the side door and load carts out front.', () => hall(b, warehouse, extended))
+  group(bath, '净水石池旁，白布晾在西院。', 'Cloth dries in the west yard beside two stone pools.', () => hall(b, bath, extended))
+  group(kitchen, '顺着双烟囱找到桥南粥棚。', 'Twin chimneys mark the kitchen on the south bank.', () => hall(b, kitchen, extended))
   group(barge, '循北岸的栈板登船查看米粮。', 'Take the gangway on the north quay to inspect the rice.', () => lighter(b))
   group(cistern, '便桥下游，挑水人把水瓮放上架子。', 'Water carriers leave their jars on racks by the pool.', () => courts(b))
-  return { bricks: b.bricks, structures, steps, anchors, routes } satisfies LongRoadDistrict
+  districtAnnex(b, structures, steps, 'struct-' + wicket.id, () => {
+    // An open 4x4 passing bay on the west side, with the original rail on its outside edge.
+    b.place('plate-4x4', 'brown', -29, P, 20)
+    return b.bricks.length
+  })
+  districtAnnex(b, structures, steps, 'struct-' + bridge.id, () => {
+    for (const x of [-4, 3]) for (const z of [20, 22]) {
+      for (let i = 0; i < 4; i++) b.place('brick-1x2', 'red', x, 8.8 + H*i, z, 1)
+    }
+    return b.bricks.length
+  })
+  districtAnnex(b, structures, steps, 'struct-' + barge.id, () => {
+    // Open working deck and low bollards aft; retain both gangway and mast.
+    b.place('plate-2x4', 'brown', 30, P, 21, 1)
+    for (const z of [21, 24]) b.place('round-1x1-plate', 'black', 31, .8, z)
+    return b.bricks.length
+  })
+  // The compact layout abuts the market. Only the spaced catalogue has a spare outer strip.
+  for (const room of extended ? [warehouse, bath, kitchen] : []) districtAnnex(b, structures, steps, 'struct-' + room.id, () => {
+    const half = room === bath ? 8 : 10, rear = room.z + (room === kitchen ? 6 : -10)
+    const top = .8 + (room === warehouse ? 7 : 6) * H
+    for (const x of [room.x - half, room.x]) {
+      const plate = half === 8 ? 'plate-4x8' : 'plate-4x10'
+      b.place(plate, 'gray', x, 0, rear)
+      b.place(plate, room === bath ? 'gray' : 'tan', x, P, rear)
+    }
+    const cap = b.bricks.length
+    b.place('plate-2x4', 'brown', room.x, top - P, room.z + (room === kitchen ? 4 : -8), 1)
+    // The annex is only four studs deep. Cross-bond five large plates,
+    // rather than using the general deep-deck tiler for a shallow eave.
+    for (const x of [room.x - half, room.x]) b.place(half === 8 ? 'plate-4x8' : 'plate-4x10', 'brown', x, top, rear)
+    b.place('plate-4x8', 'brown', room.x - 4, top + P, rear)
+    for (const x of [room.x - half, room.x + 4]) b.place(half === 8 ? 'plate-4x4' : 'plate-4x6', 'brown', x, top + P, rear)
+    for (let x = room.x - half; x < room.x + half; x += 4) {
+      b.place('slope-2x4', room === warehouse ? 'brown' : 'lego-72', x, top + .8,
+        rear + (room === kitchen ? 2 : 0), room === kitchen ? 2 : 0)
+    }
+    return cap
+  })
+  return { bricks: groupedDistrictParts(b, structures), structures, steps, anchors, routes } satisfies LongRoadDistrict
 }

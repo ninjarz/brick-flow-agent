@@ -235,7 +235,7 @@ function reedDivideTail(zh: boolean) {
 /** Compose a new campaign from the authored base; never append regions to a saved world. */
 export function createJourneyWestLongRoadScenario(locale: Locale, builders: DistrictBuilders): WorldScenarioAsset {
   const zh = locale === 'zh-CN'
-  const base = createJourneyWestScenario(locale, 'expanded', 'expanded', { rainCourt: true, stageRidgeIntroductions: true })
+  const base = createJourneyWestScenario(locale, 'expanded', 'expanded', { rainCourt: true, stageRidgeIntroductions: true, shrineEscortPost: true })
   const title = zh ? '西游记：长路西行' : 'Journey to the West: The Long Road'
   const plan = { ...base.plan, id: LONG_ROAD_ID + '-plan', title, structures: base.plan.structures ?? [] }
   const descriptions: string[] = []
@@ -264,7 +264,7 @@ export function createJourneyWestLongRoadScenario(locale: Locale, builders: Dist
     plan.steps.push(...district.steps)
     plan.structures.push(...district.structures)
   }
-  const ridges = [mounted.scriptorium ? buildLongRoadRidge(zh) : undefined,
+  const ridges = [mounted.scriptorium ? buildLongRoadRidge(zh, plan.bricks.reduce((minZ, p) => Math.min(minZ, p.pose.zStud), -96)) : undefined,
     mounted.pilgrimageWetland ? buildLongRoadSouthRidge(zh) : undefined,
     mounted.reedFerry ? reedDivideTail(zh) : undefined]
   for (const ridge of ridges) {

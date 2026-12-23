@@ -1,3 +1,4 @@
+import { getFactionRelation } from '../lib/worldFactions'
 import { expect, it } from 'vitest'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -12,6 +13,7 @@ import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import { getWorldStoryActions, getWorldStoryEnding } from '../lib/worldStoryActions'
 import { createWorldVisibilityIndex } from '../lib/worldVisibility'
 import type { WorldScenarioRuntime } from '../types/world'
+import { longRoadCoreX } from './journeyWestTravelLayout'
 import { LONG_ROAD_ID } from './journeyWestLongRoad'
 import { createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS as E } from './worldScenarioJourneyWest'
 import { createDefaultWorldScenario } from './worldScenarios'
@@ -31,7 +33,7 @@ it.each(['nearby', 'distant', 'absent', 'hidden', 'defeated', 'downed'] as const
   world.entities = retained.filter(key => status !== 'absent' || key !== E.bajie).map(character)
   const place = (key: string, x: number, z: number) => {
     const actor = character(key)
-    actor.transform = { ...actor.transform, x: dx + x, y: .4, z: dz + z }
+    actor.transform = { ...actor.transform, x: dx + longRoadCoreX(x), y: .4, z: dz + z }
     actor.autonomy.holdPositionWhenIdle = true
   }
   place(E.wukong, 14, 10)
@@ -138,7 +140,8 @@ it.each(['nearby', 'distant', 'absent', 'hidden', 'defeated', 'downed'] as const
   }
   if (status !== 'absent') expect(actor(E.bajie)).toMatchObject({ id: realBajie.id, name: realBajie.name, definitionId: 'rake-warrior' })
   until('the impostor takes the fan', () => !clue() && actions().some(a => a.label === '降伏牛魔王'))
-  expect(actor(E.bullKing)).toMatchObject({ id: realBull.id, name: realBull.name, factionId: 'red' })
+  expect(actor(E.bullKing)).toMatchObject({ id: realBull.id, name: realBull.name, factionId: 'journey-moyun' })
+  expect(getFactionRelation(state, actor(E.bullKing).factionId, actor(E.wukong).factionId)).toBe('hostile')
   expect(actor(E.wukong).areaIds).toContain('xy-area-earth-god-temple')
   const bajieLines = lines.filter(line => line.speaker === character(E.bajie).id)
   expect(bajieLines, JSON.stringify(bajieLines)).toHaveLength(status === 'nearby' ? 1 : 0)

@@ -18,10 +18,22 @@ it('walks the double crossing and side access in both directions', () => {
       expect(walk(path, { width: 3, height: 5.5 }).failure, path[0].id).toBeUndefined()
     }
   }
+  const spur = district.routes.find(r => r.at(-1)?.id === 'xy-reed-lodge')!
+  expect(spur.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - spur[i].x, p.z - spur[i].z), 0)).toBe(58)
   expect(district.bricks.every(brick => {
     const b = getBrickBounds(brick)!
-    return b.minX >= -42 && b.maxX <= 42 && b.minZ >= 0 && b.maxZ <= 66
+    return b.minX >= -42 && b.maxX <= 42 && b.minZ >= 0 && b.maxZ <= 112 && (b.maxZ <= 66 || b.minX >= -35 && b.maxX <= -15)
   })).toBe(true)
+})
+
+it('moves the existing shelter as a unit, not by replacing its saved brick IDs', () => {
+  const d = buildReedFerry()
+  const hut = d.structures.find(s => s.id === 'struct-xy-reed-lodge')!
+  expect(hut.brickIds).toEqual(Array.from({ length: 193 }, (_, i) => 'xy-reed-' + (1610 + i)))
+  const anchor = d.anchors.find(p => p.id === 'xy-reed-lodge')!
+  expect(anchor).toMatchObject({ x: -28, z: 106 })
+  const moved = new Set(hut.brickIds)
+  expect(d.bricks.filter(b => moved.has(b.id)).every(b => b.pose.zStud >= 100 && b.pose.zStud <= 112)).toBe(true)
 })
 
 it('distinguishes all four crossings from either shore without pinching the deck', () => {
@@ -139,7 +151,8 @@ it('reaches each boat and shrine waypoint using the pilgrim AI movement step', (
     for (const p of [...legs, ...[origin, ...legs.slice(0, -1)].reverse()]) {
       const target = { kind: 'waypoint' as const, id: 'point:' + [p.x, p.y, p.z].join(',') }
       world = { ...world, entities: [{ ...world.entities[0], activeCommand: { type: 'move', target } }] }
-      for (let frame = 0; frame < 220 && world.entities[0].activeCommand; frame++) {
+      const frameBudget = 220 + Math.ceil(Math.hypot(world.entities[0].transform.x - p.x, world.entities[0].transform.z - p.z) * 15)
+      for (let frame = 0; frame < frameBudget && world.entities[0].activeCommand; frame++) {
         world = stepWorldSimulation(world, bricks, .1, structures, { suspendAutomaticControllers: true })
       }
       const { transform, navigation } = world.entities[0]

@@ -592,7 +592,12 @@
   outline: none;
 }
 
-.narrative-reference.entity { cursor: pointer; }
+.narrative-reference:is(.entity, .structure) { cursor: pointer; }
+.narrative-reference[aria-pressed="true"] {
+  border-bottom-style: solid;
+  color: #1d4ed8;
+  background: #dbeafe;
+}
 
 .narrative-reference:hover,
 .narrative-reference:focus-visible {
@@ -1656,3 +1661,7 @@
 .world-entity-roster-list button.world-roster-character-settings {
   display: grid; place-content: center; padding: 0; width: 32px;
 }
+
+.world-story-actions[data-rehearsal] { max-height: min(32vh, 185px); overflow-y: auto; }
+.world-story-actions .rehearsal-actions-title { flex-basis: 100%; color: #70451e; font-size: 12px; }
+.world-story-actions[data-rehearsal] > :is(span, button) { overflow-wrap: anywhere; }

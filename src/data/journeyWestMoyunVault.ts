@@ -24,6 +24,58 @@ function openPostern(plan: BuildPlan) {
 
 export function extendMoyunVault(plan: BuildPlan, zh: boolean) {
   openPostern(plan)
+  // Raise the carved ceiling and horned lintel intact. A double-height
+  // clerestory sits on the original piers; the entrance and postern stay open.
+  const chamber = plan.structures!.find(g => g.id === 'struct-moyun-cave')!
+  const cap = new Set(chamber.roofBrickIds)
+  for (const p of plan.bricks) if (cap.has(p.id)) p.pose.yStud = Math.round((p.pose.yStud + 9.6) * 10) / 10
+  const gallery = new ArchitectureBuilder('xy-moyun-clerestory')
+  for (let i = 0; i < 8; i++) {
+    const y = 7.2 + i * H
+    gallery.place('brick-2x8', i % 3 ? 'gray' : 'black', 12, y, -21)
+    gallery.place('hogwarts-ldraw-2456', i % 3 ? 'gray' : 'black', 20, y, -21)
+    for (const x of [12, 24]) for (const z of [-19, -15]) {
+      if (i >= 2 && i < 6 && z === -15) gallery.place('brick-2x2', 'black', x, y, z + 2)
+      else gallery.place('brick-2x4', 'gray', x, y, z, 1)
+    }
+    // Two courses cantilever at a time: the aperture keeps six clear
+    // studs at foot level and contracts high above the player's head.
+    if (i < 2) {
+      for (const x of [15,23]) gallery.place('brick-2x2', 'black', x, y, -11)
+    } else {
+      const left = i >= 5 ? 16 : 15
+      gallery.place('brick-2x4', i === 3 ? 'black' : 'gray', left, y, -11)
+      gallery.place(i >= 4 ? 'brick-2x4' : 'brick-2x2', i === 6 ? 'black' : 'gray', i >= 4 ? 21 : 23, y, -11)
+    }
+  }
+  // The escarpment breaks toward the spring, not symmetrically around
+  // the door. The larger western spur tapers to a low scree field; the
+  // eastern fin rises out of the side cut. Nothing touches the centre lane.
+  const rock = new ArchitectureBuilder('xy-moyun-mouth')
+  const fins = [
+    [4,-9,2,3], [6,-9,5,3], [8,-9,8,3], [10,-9,12,3],
+    [26,-19,10,1], [26,-17,13,1], [26,-15,11,1], [26,-13,7,1], [26,-11,3,1],
+  ] as const
+  for (const [x,z,n,facing] of fins) {
+    for (let i = 0; i < n; i++) {
+      rock.place(x === 10 && i >= 10 ? 'brick-2x4' : 'brick-2x2',
+        i < 2 || (i + x / 2) % 8 === 0 ? 'black' : 'gray', x, i * H, z)
+    }
+    rock.place(n < 5 ? 'slope-2x2' : 'slope-2x2x3', n === 5 || n === 7 ? 'black' : 'gray', x, n * H, z, facing)
+  }
+  rock.place('slope-2x2', 'gray', 12, 12 * H, -9, 1)
+  // Independent strip: a wider silhouette must not make the original
+  // audience area trigger larger or cause an outdoor player to hide its roof.
+  const rockIds = rock.bricks.map(p => p.id)
+  const rockName = zh ? '摩云洞 · 迎客岩肩' : 'Moyun Cave · Broken Spur'
+  plan.bricks.push(...rock.bricks)
+  plan.structures!.push({id:'struct-xy-moyun-mouth',name:rockName,description:rockName,brickIds:rockIds})
+  plan.steps.push({id:'step-xy-moyun-mouth',title:rockName,description:rockName,brickIds:rockIds})
+  const addedIds = gallery.bricks.map(p => p.id)
+  plan.bricks.push(...gallery.bricks)
+  chamber.brickIds.push(...addedIds)
+  const step = plan.steps.find(s => s.brickIds.includes(chamber.brickIds[0]))
+  if (step && step.brickIds !== chamber.brickIds) step.brickIds.push(...addedIds)
   const b = new ArchitectureBuilder('xy-jade-vault')
   // A pinched gorge opens onto the bright floor of a collapsed lava tube.
   // Lanterns alternate with green seams; the south-facing seam marks home.
@@ -94,6 +146,13 @@ export function extendMoyunVault(plan: BuildPlan, zh: boolean) {
   for (let i = 0; i < 3; i++) b.place('brick-2x2', 'black', 2, i * H, -52)
   b.place('brick-round-2x2-axle', 'trans-orange', 2, 3 * H, -52)
   b.place('slope-2x2', 'black', 2, 4 * H, -52, 3)
+  const ribs = new ArchitectureBuilder('xy-jade-rib-extension')
+  for (const [x, old, more] of [[6, 9, 4], [10, 14, 9], [14, 11, 7], [18, 7, 3]]) {
+    for (const q of b.bricks) if (q.pose.zStud === -56 && [x, x + 2].includes(q.pose.xStud) &&
+      Math.abs(q.pose.yStud - old * H) < .001 && q.brickId.startsWith('slope')) q.pose.yStud += more * H
+    for (let n = 0; n < more; n++) ribs.place('brick-2x4', n % 4 === 1 ? 'gray' : 'black', x, (old + n) * H, -56)
+  }
+  b.bricks.push(...ribs.bricks)
   const name = zh ? '摩云洞 · 玉髓天井' : 'Moyun Cave · Jade Skylight'
   const description = zh ? '沿火塘右侧的青灯进石廊，绕过玉池，从西侧石隙出山。' : 'Follow the green lamp by the hearth, circle the jade basin and leave through the western cleft.'
   const brickIds = b.bricks.map(part => part.id)

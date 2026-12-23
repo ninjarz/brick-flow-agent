@@ -21,6 +21,17 @@ it('supports every authored Courier Garden traversal both ways', () => {
   })).toBe(true)
 })
 
+it('keeps the expanded guest room usable across the rear hall and distinguishes the tall theatre from the stable', () => {
+  const d = buildCourierGarden()
+  const walk = createSceneRouteValidator([...d.bricks])
+  const hall = [{ id: 'west-bed-aisle', x: 14, y: .4, z: -14 }, { id: 'east-bed-aisle', x: 34, y: .4, z: -14 }]
+  for (const path of [hall, [...hall].reverse()]) expect(walk(path, { width: 3, height: 5.5 }).failure).toBeUndefined()
+  for (const [key, height] of [['guesthouse', 18], ['terrace', 20.8], ['orchard', 15.6]] as const) {
+    const ids = new Set(d.structures.find(s => s.id === 'struct-xy-courier-' + key)!.roofBrickIds)
+    expect(Math.max(...d.bricks.filter(b => ids.has(b.id)).map(b => getBrickBounds(b)!.maxY)), key).toBeCloseTo(height)
+  }
+})
+
 it('builds within previously loaded mould stock and grounds all floors, roofs and props', async () => {
   const d = buildCourierGarden()
   const stock = createJourneyWestScenario()
@@ -30,7 +41,7 @@ it('builds within previously loaded mould stock and grounds all floors, roofs an
   expect(parts.filter(p => !loaded.has(p))).toEqual([])
   expect(d.bricks.some(b => colorOpacity[b.color] < 1)).toBe(false)
   expect(d.bricks.length).toBeGreaterThan(2100)
-  expect(d.bricks.length).toBeLessThan(2600)
+  expect(d.bricks.length).toBeLessThan(3000)
   expect(new Set(d.bricks.map(b => b.id)).size).toBe(d.bricks.length)
   expect(d.structures.flatMap(s => s.brickIds)).toEqual(d.bricks.map(b => b.id))
   expect(d.steps.flatMap(s => s.brickIds)).toEqual(d.bricks.map(b => b.id))

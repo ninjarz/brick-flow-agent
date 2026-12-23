@@ -206,6 +206,39 @@ export function mountCuiyunRainCourt(plan: BuildPlan, zh: boolean) {
     b.place('cone-1x1-stop', 'black', x, P + 2 * H, 55)
   }
 
+  // Translate the rear buttresses and the original benches intact. The
+  // extension is usable walking space reached on either side of the basin.
+  for (const p of b.bricks) if (p.pose.zStud >= 65 || (p.pose.zStud === 64 && p.pose.yStud >= P)) p.pose.zStud += 12
+  const ext = new ArchitectureBuilder('xy-rain-expanded')
+  ext.plateFloor(2, 26, 65, 77, 0, (x) => x < 8 || x >= 20 ? stone : 'gray')
+  for (const x of [0, 26]) for (let i = 0; i < 7; i++) {
+    ext.place('brick-2x8', i === 0 ? basalt : 'gray', x, i * H, 65, 1)
+    ext.place('brick-2x4', i === 0 ? 'black' : 'gray', x, i * H, 73, 1)
+  }
+  // Rock steps uphill behind the enclosed rear wall, never across the route.
+  for (const [x, n, extra] of [[6, 6, 9], [10, 5, 4], [22, 5, 6]]) {
+    const crown = b.bricks.find(p => p.pose.xStud === x && p.pose.zStud === 79 && Math.abs(p.pose.yStud - n * H) < .001)
+    if (crown) crown.pose.yStud += extra * H
+    for (let i = 0; i < extra; i++) ext.place('brick-2x2', i % 3 === 0 ? stone : 'gray', x, (n + i) * H, 79)
+  }
+  // A low weathered island beyond the old catchment splits the view,
+  // while leaving the broad side walks open. Set the tallest moss tooth
+  // off-centre; its shadow and two flat shelves give depth to the rear wall.
+  for (const [x,z,n,facing] of [
+    [10,65,1,3], [12,65,3,2], [12,67,4,1], [14,67,2,1],
+    [13,69,3,0], [15,69,1,2],
+    [2,63,3,1], [2,65,5,1], [2,67,4,2], [24,69,3,3], [24,71,4,3], [24,73,2,0],
+  ] as const) {
+    for (let i = 0; i < n; i++) ext.place('brick-2x2', i === 0 ? 'black' : (i + z) % 3 ? 'gray' : stone, x, P + i * H, z)
+    ext.place(n > 3 ? 'slope-2x2x3' : 'slope-2x2',
+      n === 3 ? 'green' : 'gray', x, P + n * H, z, facing)
+  }
+  // Downstream a flat reed shelf connects the two stones instead of
+  // making the basin look like a row of isolated miniature towers.
+  ext.place('plate-2x4', 'gray', 14, P, 65)
+  ext.place('slope-2x2', 'green', 14, 2 * P, 65, 0)
+  ext.place('slope-2x2', 'gray', 16, 2 * P, 65, 1)
+  b.bricks.push(...ext.bricks)
   const id = 'struct-xy-cuiyun-rain-court'
   const name = zh ? '翠云山 · 承露庭' : 'Cuiyun Mountain · Rain Court'
   const description = zh ? '从洞中高台两侧穿过石穴，沿两条石道绕过接雨的岩槽。崖壁抱住一方天光，后山不另开门。'

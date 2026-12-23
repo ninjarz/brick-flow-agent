@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldPendingImpact, WorldScenarioRuntime } from '../types/world'
-import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome } from './worldBattleResult'
+import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome, usesTwoTeamResult } from './worldBattleResult'
 import { createWorldEntity } from './worldEntity'
 
 it('waits for projectiles already in flight before declaring a win or draw', () => {
@@ -37,4 +37,16 @@ it('suppresses faction results in an authored story without changing sandbox out
   expect(getWorldBattleResult(counts, entities, [], hasScriptedBattleOutcome([script]))).toBeUndefined()
   expect(getWorldBattleResult(counts, entities, [], hasScriptedBattleOutcome([{ ...script, enabled: true }]))).toBeUndefined()
   expect(getWorldBattleResult(counts, entities, [])).toBe('blue')
+})
+
+it('does not announce a red/blue result while a third team is involved', () => {
+  const actors = ['blue', 'red', 'neutral'].map(factionId => ({ factionId }))
+  expect(usesTwoTeamResult({}, actors)).toBe(true)
+  expect(usesTwoTeamResult({}, [...actors, { factionId: 'mountain' }])).toBe(false)
+  for (const relation of ['hostile', 'allied'] as const) {
+    const diplomacy = { factionRelations: [{ a: 'blue', b: 'neutral', relation }] }
+    expect(usesTwoTeamResult(diplomacy, actors)).toBe(false)
+    expect(usesTwoTeamResult(diplomacy, actors.slice(0, 2))).toBe(true)
+  }
+  expect(usesTwoTeamResult({ factionRelations: [{ a: 'red', b: 'blue', relation: 'allied' }] }, actors)).toBe(false)
 })

@@ -34,7 +34,7 @@ const commandName = (type: WorldEntityCommand['type'] | undefined, zh: boolean) 
   move: zh ? '移动' : 'move', patrol: zh ? '巡逻' : 'patrol', revive: zh ? '复活' : 'revive', wander: zh ? '闲逛' : 'wander', stop: zh ? '停止' : 'stop',
 }[type] ?? type) : (zh ? '任意命令' : 'any command')
 
-const factionName = (id: string, zh: boolean) => ({ blue: zh ? '蓝方' : 'blue', red: zh ? '红方' : 'red', neutral: zh ? '中立' : 'neutral' }[id] ?? id)
+const factionName = (id: string, zh: boolean, names?: Map<string,string>) => names?.get(id) ?? ({ blue: zh ? '蓝方' : 'blue', red: zh ? '红方' : 'red', neutral: zh ? '中立' : 'neutral' }[id] ?? id)
 
 const percent = (value: number) => `${Math.round(value * 100)}%`
 
@@ -70,7 +70,7 @@ const conditionText = (condition: WorldScenarioCondition, context: GraphTextCont
   switch (condition.type) {
     case 'affinity': return `${nameOf(context, condition.actorId)}→${nameOf(context, condition.targetId)} ${zh ? '好感' : 'affinity'} ${condition.comparison === 'gte' ? '≥' : '≤'} ${condition.value}`
     case 'health-ratio': return `${nameOf(context, condition.entityId)} ${zh ? '血量' : 'HP'} ${condition.comparison === 'gte' ? '≥' : '≤'} ${percent(condition.value)}`
-    case 'faction': return `${nameOf(context, condition.entityId)} ${zh ? '属于' : 'is'} ${factionName(condition.factionId, zh)}`
+    case 'faction': return `${nameOf(context, condition.entityId)} ${zh ? '属于' : 'is'} ${factionName(condition.factionId, zh, context.names)}`
     case 'party-member': return zh ? `${nameOf(context, condition.entityId)} 在队` : `${nameOf(context, condition.entityId)} in party`
     case 'clue': return zh ? `${nameOf(context, condition.entityId)} 知道 ${condition.clueId}` : `${nameOf(context, condition.entityId)} knows ${condition.clueId}`
     case 'entity-alive': return `${nameOf(context, condition.entityId)} ${condition.alive ? (zh ? '存活' : 'alive') : (zh ? '已倒下' : 'defeated')}`
@@ -84,6 +84,7 @@ const conditionText = (condition: WorldScenarioCondition, context: GraphTextCont
     }
     case 'near-entity': return zh ? `${nameOf(context, condition.entityId)} 距 ${nameOf(context, condition.targetId)} ≤ ${condition.maxDistanceStuds} 格` : `${nameOf(context, condition.entityId)} within ${condition.maxDistanceStuds} studs of ${nameOf(context, condition.targetId)}`
     case 'in-area': return zh ? `${nameOf(context, condition.entityId)} 在 ${nameOf(context, condition.areaId)}` : `${nameOf(context, condition.entityId)} in ${nameOf(context, condition.areaId)}`
+    case 'party-at-area': return zh ? `${nameOf(context, condition.leaderId)}的队伍抵达${condition.areaId}` : `${nameOf(context, condition.leaderId)}’s party reached ${condition.areaId}`
     case 'party-size': return zh ? `${nameOf(context, condition.leaderId)} 队伍人数` : `${nameOf(context, condition.leaderId)} party size`
     case 'alive-count': return zh ? `存活 ${condition.entityIds.length} 人中` : `alive of ${condition.entityIds.length}`
     case 'voyage-docked': return zh ? `${nameOf(context, condition.entityId)} 的船已靠岸` : `${nameOf(context, condition.entityId)}’s ship docked`
@@ -104,7 +105,8 @@ export const graphActionText = (action: WorldScenarioAction, context: GraphTextC
   const e = (id: string) => nameOf(context, id)
   let text: string
   switch (action.type) {
-    case 'set-faction': text = `${e(action.entityId)} → ${factionName(action.factionId, zh)}`; break
+    case 'set-faction': text = `${e(action.entityId)} → ${factionName(action.factionId, zh, context.names)}`; break
+    case 'set-faction-relation': text = `${factionName(action.a, zh, context.names)} ↔ ${factionName(action.b, zh, context.names)} · ${zh ? ({allied:'友好',hostile:'敌对',neutral:'中立'}[action.relation]) : action.relation}`; break
     case 'join-party': text = zh ? `${e(action.entityId)} 加入 ${e(action.leaderId)} 的队伍` : `${e(action.entityId)} joins ${e(action.leaderId)}`; break
     case 'leave-party': text = zh ? `${e(action.entityId)} 离队` : `${e(action.entityId)} leaves the party`; break
     case 'issue-command': text = `${e(action.entityId)}：${commandName(action.command.type, zh)}${'target' in action.command ? ` ${targetName(context, action.command.target)}` : ''}`; break

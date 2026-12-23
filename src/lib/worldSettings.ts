@@ -1,3 +1,4 @@
+import { allied, hostile, type Diplomacy } from './worldCombatDiplomacy'
 import {
   defaultWorldSettings,
   type WorldEntity,
@@ -136,11 +137,11 @@ export const canPlayerIssueOrderToWorldEntity = (
 export const canPlayerSquadCommandEntity = (
   leader: Pick<WorldEntity, 'id' | 'factionId' | 'partyId'>,
   entity: Pick<WorldEntity, 'id' | 'controller' | 'factionId' | 'health' | 'partyId'>,
-  world: Pick<WorldState, 'parties'>,
+  world: Pick<WorldState, 'parties'> & Diplomacy,
   settings: Pick<WorldSettings, 'playerControlScope' | 'controllableEntityIds'>,
 ): boolean => {
   if (entity.id === leader.id || entity.health <= 0) return false
-  if (leader.factionId !== 'neutral' && entity.factionId !== leader.factionId) return false
+  if (leader.factionId === 'neutral' ? hostile(world, leader, entity) : !allied(world, leader, entity)) return false
   if (settings.playerControlScope === 'all') return true
   if (settings.playerControlScope === 'whitelist') {
     return (settings.controllableEntityIds ?? []).includes(entity.id)

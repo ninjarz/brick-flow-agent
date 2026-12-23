@@ -11,7 +11,7 @@ import { buildCanalDistrict } from './journeyWestCanalDistrict'
 import { createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS } from './worldScenarioJourneyWest'
 
 describe('Watergate relief station south of Bell Market', () => {
-  const { bricks, structures, steps, routes, anchors } = buildCanalDistrict()
+  const { bricks, structures, steps, routes, anchors } = buildCanalDistrict(true, true)
   const { plan, world } = createJourneyWestScenario()
   const moulds = [...new Set(bricks.map(b => b.brickId))]
   beforeAll(async () => {
@@ -29,12 +29,12 @@ describe('Watergate relief station south of Bell Market', () => {
     expect(structures.flatMap(s => s.brickIds)).toEqual(ids)
     const outside = bricks.filter(b => {
       const box = getBrickBounds(b)!
-      return box.minX < -36 || box.maxX > 36 || box.minZ < 0 || box.maxZ > 44 || box.minY < 0
+      return box.minX < -36 || box.maxX > 36 || box.minZ < -4 || box.maxZ > 48 || box.minY < 0
     })
     expect(outside).toEqual([])
     expect(getBlockingBuildPlanIssues(validateBuildPlan({ ...plan, bricks, steps, structures }))).toEqual([])
     expect(createBuildGraph(bricks).groundedIds.size).toBe(bricks.length)
-    const en = buildCanalDistrict(false)
+    const en = buildCanalDistrict(false, true)
     expect(en.bricks).toEqual(bricks)
     expect(en.structures.every((s, i) => s.id === structures[i].id && s.name !== structures[i].name)).toBe(true)
   })

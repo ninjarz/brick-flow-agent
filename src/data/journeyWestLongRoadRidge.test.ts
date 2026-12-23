@@ -102,8 +102,10 @@ it('extends the southern divide only to the ferry edge, not across the sandbox',
   const collider = createThirdPersonCollider(bricks)
   for (const z of Array.from({ length: 68 }, (_, i) => 109.5 + i)) {
     for (const direction of [-1, 1]) {
-      const input = { forward: true, backward: false, left: false, right: false,
-        jump: false, sprint: false, cameraForwardX: direction, cameraForwardZ: 0 }
+      const input = {
+        forward: true, backward: false, left: false, right: false,
+        jump: false, sprint: false, cameraForwardX: direction, cameraForwardZ: 0
+      }
       let body = { x: -8 - direction * 6, y: 0, z, vy: 0, grounded: true, moving: false, rotationRadians: 0 }
       for (let i = 0; i < 96; i++) {
         body = stepThirdPersonPhysics(body, input, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), height)
@@ -128,3 +130,30 @@ it('uses legal neutral treads and wetland banks without stray red variants', () 
     expect(bricks.every(p => brickById.get(p.brickId)?.colors.includes(p.color))).toBe(true)
   }
 })
+
+it('joins the full catalogue’s northern travel ridge exactly once, with a solid walk barrier in both directions', async () => {
+  const { createDefaultWorldScenario } = await import('./worldScenarios')
+  const asset = createDefaultWorldScenario('zh-CN', 'scenario-journey-west-long-road')!
+  const native = asset.plan.bricks.filter(p => p.id.startsWith('xy-north-divide-'))
+  const extra = asset.plan.bricks.filter(p => p.id.startsWith('xy-interval-divide-') && p.pose.zStud < 0)
+  const rest = asset.plan.bricks.filter(p => !p.id.startsWith('xy-north-divide-') && !p.id.startsWith('xy-interval-divide-'))
+  const outer = rest.reduce((v, b) => Math.min(v, getBrickBounds(b)!.minZ), Infinity)
+  const seam = native.reduce((v, b) => Math.min(v, getBrickBounds(b)!.minZ), Infinity)
+  const boxes = extra.map(b => getBrickBounds(b)!)
+  expect(Math.min(...boxes.map(b => b.minZ))).toBe(outer)
+  expect(Math.max(...boxes.map(b => b.maxZ))).toBe(seam)
+  expect(outer).toBeLessThan(seam)
+  const collider = createThirdPersonCollider([...extra, ...native])
+  for (let z = outer + .5; z <= seam + .5; z++) {
+    for (const direction of [-1, 1]) {
+      let body = { x: -40 - direction * 6, y: 0, z, vy: 0, grounded: true, moving: false, rotationRadians: 0 }
+      for (let frame = 0; frame < 96; frame++) body = stepThirdPersonPhysics(body, {
+        forward: true, backward: false, left: false, right: false, jump: false, sprint: false, cameraForwardX: direction, cameraForwardZ: 0
+      }, collider, 1 / (8 * THIRD_PERSON_WALK_SPEED), 5.5)
+      expect((body.x + 40) * direction).toBeLessThan(-2)
+    }
+  }
+  expect(native.filter(p => p.color === 'red')).toHaveLength(4)
+  expect(native.filter(p => p.color === 'trans-orange')).toHaveLength(6)
+  expect(extra.every(p => p.color !== 'red' && p.color !== 'trans-orange')).toBe(true)
+}, 30_000)

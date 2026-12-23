@@ -120,6 +120,11 @@ describe('First Rain Refuge is a playable epilogue, not a second campaign ending
       state = advanceWorldScenarioDialogue(state, main.id, { plan, enableAi: false })
     }
     expect(state.hiddenTargets).toContainEqual({ id: wall.id, kind: 'structure' })
+    // The expanded route waits for the party to cross the pass after dialogue.
+    for (let i = 0; i < 1250 && !getWorldStoryEnding(state); i++) {
+      state = advanceWorldSimulationSteps(state, plan, 1, opts)
+    }
+    expect(state.entities.find(e => e.id === hero.id)?.areaIds).toContain('xy-area-west-road')
     expect(getWorldStoryEnding(state)?.outcomeId).toBe(expected)
     expect(state.scenarios.find(s => s.id !== main.id && s.campaignId === main.campaignId)?.haltedAtSeconds).toBeDefined()
     expect(seq(state).haltedAtSeconds).toBeUndefined()

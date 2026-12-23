@@ -120,13 +120,13 @@ const mergeColoredMeshes = (meshes: Mesh[], ghost: boolean, translucent = false)
 const moulds = new Map<string, BufferGeometry>()
 const distantModels = new Map<string, Mesh>()
 
-export function getDistantWorldEntityVisual(visualRole: string, faction: string) {
-  const key = `${visualRole}:${faction}`
+export function getDistantWorldEntityVisual(visualRole: string, faction: string, factionColor?: string) {
+  const key = `${visualRole}:${faction}:${factionColor ?? ''}`
   const cached = distantModels.get(key)
   if (cached) return cached
   const costume = getMinifigureCostume(visualRole)
   const role = costume?.base ?? visualRole
-  const palette = getWorldFactionPalette(faction)
+  const palette = getWorldFactionPalette(faction, factionColor)
   const parts: Mesh[] = []
   const piece = (geometry: BufferGeometry, color: string, x: number, y: number, z: number) => {
     const mesh = new Mesh(geometry, new MeshStandardMaterial({ color }))
@@ -501,7 +501,7 @@ export const loadMinifigureMoulds = () => {
 }
 
 /** Shared mould geometry and materials, independent articulated groups per actor. */
-export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', ghost = false, scale = 1) => {
+export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', ghost = false, scale = 1, factionColor?: string) => {
   const costume = getMinifigureCostume(visualRole)
   const definitionId = costume?.base ?? visualRole
   const crewReady = moulds.size === parts.length
@@ -511,7 +511,7 @@ export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', 
     if (scale !== 1) instance.scale.setScalar(scale)
     return instance
   }
-  const key = `${visualRole}:${factionId}:${ghost}:${crewReady}`
+  const key = `${visualRole}:${factionId}:${factionColor ?? ''}:${ghost}:${crewReady}`
   const cached = templates.get(key)
   if (cached) return finish(cached)
   const root = new Group()
@@ -545,7 +545,7 @@ export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', 
     const endGrain = '#c39156'
     const iron = '#29323c'
     const brass = '#d6a251'
-    const livery = getWorldFactionPalette(factionId).catapultHull
+    const livery = getWorldFactionPalette(factionId, factionColor).catapultHull
     const box = (parent: Group, color: string, size: [number, number, number], x: number, y: number, z: number) =>
       add(parent, new RoundedBoxGeometry(...size, 1, Math.min(.045, Math.min(...size) * .2)), color, x, y, z)
     const across = (parent: Group, color: string, radius: number, width: number, x: number, y: number, z: number, sides = 12) => {
@@ -644,7 +644,7 @@ export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', 
     handle.position.set(0, 2.32, 1.78)
     let handleWidth = 1.65
     if (crewReady) {
-      const crew = createWorldEntityVisual('engineer', factionId, ghost)
+      const crew = createWorldEntityVisual('engineer', factionId, ghost, 1, factionColor)
       crew.name = 'catapult-crew'
       crew.scale.setScalar(.9)
       crew.position.set(0, .08, .64)
@@ -677,7 +677,7 @@ export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', 
     return root.clone(true)
   }
   if (definitionId === 'golem') {
-    const palette = getWorldFactionPalette(factionId)
+    const palette = getWorldFactionPalette(factionId, factionColor)
     const stone = '#747d89'
     const stoneLight = '#9099a6'
     const stoneDark = '#4d5561'
@@ -1687,7 +1687,7 @@ export const createWorldEntityVisual = (visualRole: string, factionId = 'blue', 
   const potionsMaster = definitionId === 'potions-master'
   const darkWizard = definitionId === 'dark-wizard'
   const heavyBlack = heavyKnight && factionId === 'red'
-  const palette = getWorldFactionPalette(factionId)
+  const palette = getWorldFactionPalette(factionId, factionColor)
   const faction = palette.printAccent
   const shirt = costume ? costume.shirt : skeleton ? '#e8e4d8'
     : boneDemon ? '#e2e8f0'

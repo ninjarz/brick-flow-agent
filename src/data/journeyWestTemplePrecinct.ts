@@ -131,7 +131,7 @@ function hall(b: Builder) {
   // enough to let the procession turn into the cloister two abreast.
   posts(b, [30, 38, 54, 62], [-92, -74], 11, 'red')
   posts(b, [30, 62], [-84], 11, 'red')
-  b.wallSegment({ axis: 'x', fixed: -95, from: 30, to: 64, y0: P,
+  b.wallSegment({ axis: 'x', fixed: -103, from: 30, to: 64, y0: P,
     courses: 11, color: (_, i) => i < 2 ? 'gray' : i === 10 ? 'red' : 'tan',
     openings: [32, 38, 52, 58].map(from => ({
       from, to: from + 4, yStart: 4, yEnd: 10, glazeColor: 'trans-yellow',
@@ -152,32 +152,40 @@ function hall(b: Builder) {
   for (const x of [40, 52]) {
     b.place('brick-round-2x2-axle', 'gray', x, P, -79)
     b.place('cone-2x2', 'yellow', x, P + H, -79)
-    for (const z of [-89, -80, -73]) lantern(b, x === 40 ? 41 : 52, z, 13.6)
+    for (const z of [-89, -80, -73]) lantern(b, x === 40 ? 41 : 52, z, 19.6)
   }
   // A deep lower eave carrying a recessed lantern drum and slate upper
   // ridge. The continuous black lip reads in silhouette at panorama scale.
-  b.spanningDeck(28, 68, -96, -70, 13.6, 'brown')
+  b.spanningDeck(28, 68, -96, -70, 19.6, 'brown')
   for (let x = 28; x < 68; x += 4) {
-    b.place('slope-2x4', tile, x, 14.4, -96, 0, roof)
-    b.place('slope-2x4', tile, x, 14.4, -72, 2, roof)
+    b.place('slope-2x4', tile, x, 20.4, -96, 0, roof)
+    b.place('slope-2x4', tile, x, 20.4, -72, 2, roof)
   }
   for (const x of [28, 66]) for (let z = -94; z < -72; z += 2) {
-    b.place('slope-2x2', tile, x, 14.4, z, x === 28 ? 3 : 1, roof)
+    b.place('slope-2x2', tile, x, 20.4, z, x === 28 ? 3 : 1, roof)
   }
   for (const x of [28, 66]) for (const z of [-96, -72]) {
-    b.place('slope-2x2', 'yellow', x, 15.6, z, x === 28 ? 1 : 3, roof)
+    b.place('slope-2x2', 'yellow', x, 21.6, z, x === 28 ? 1 : 3, roof)
   }
   for (const z of [-92, -76]) {
-    b.wallSegment({ axis: 'x', fixed: z, from: 32, to: 64, y0: 14.4, courses: 3, tag: 'roof',
+    b.wallSegment({ axis: 'x', fixed: z, from: 32, to: 64, y0: 20.4, courses: 3, tag: 'roof',
       color: (_, layer) => layer === 1 ? 'tan' : 'red',
-      openings: [35, 41, 47, 53, 59].map(from => ({ from, to: from + 2, yStart: 15.6, yEnd: 16.8, glazeColor: 'trans-yellow' })) })
+      openings: [35, 41, 47, 53, 59].map(from => ({ from, to: from + 2, yStart: 21.6, yEnd: 22.8, glazeColor: 'trans-yellow' })) })
   }
   for (const fixed of [32, 62]) b.wallSegment({ axis: 'z', fixed, from: -90, to: -76,
-    y0: 14.4, courses: 3, color: 'brown', tag: 'roof' })
-  ridge(b, 30, -94, 36, 22, 18, 'red')
-  b.place('brick-round-2x2-axle', 'yellow', 47, 31.2, -84, 0, roof)
-  b.place('cone-2x2', 'yellow', 47, 32.4, -84, 0, roof)
+    y0: 20.4, courses: 3, color: 'brown', tag: 'roof' })
+  ridge(b, 30, -94, 36, 22, 24, 'red')
+  b.place('brick-round-2x2-axle', 'yellow', 47, 37.2, -84, 0, roof)
+  b.place('cone-2x2', 'yellow', 47, 38.4, -84, 0, roof)
   for (const x of [32, 58]) stoneLight(b, x, -66)
+  // Extend behind the altar, rather than stretching the doorway or moving its anchor.
+  b.plateFloor(28, 72, -104, -96, 0, 'tan')
+  posts(b, [30, 62], [-100], 16, 'red')
+  for (const x of [30, 38, 54, 62]) for (const z of [-92, -74, ...([30, 62].includes(x) ? [-84] : [])]) {
+    for (let i = 0; i < 5; i++) b.place('brick-round-2x2-axle', 'red', x, 13.6 + H*i, z)
+  }
+  b.spanningDeck(28, 68, -104, -96, 19.6, 'brown')
+  for (let x = 28; x < 68; x += 4) b.place('slope-2x4', tile, x, 20.4, -104, 0, roof)
 }
 
 function gallery(b: Builder) {
@@ -185,7 +193,7 @@ function gallery(b: Builder) {
   // rear shelf, with space at the front to read or continue east to tea.
   b.plateFloor(72, 104, -96, -86, 0, 'tan')
   posts(b, [74, 82, 92, 100], [-94, -90], 6, 'brown')
-  ridge(b, 72, -96, 32, 10, 7.6, tile)
+  ridge(b, 72, -96, 32, 10, 16, tile)
   for (const x of [76, 94]) {
     for (const y of [P, 2, 3.6]) {
       for (const end of [x, x + 5]) b.place('brick-1x2', 'brown', end, y, -94, 1)
@@ -193,6 +201,14 @@ function gallery(b: Builder) {
       for (const dx of [1, 2, 3, 4]) b.place('brick-round-1x1', dx === 3 ? 'red' : 'tan', x + dx, y, -93)
     }
   }
+  for (const x of [74, 82, 92, 100]) for (const z of [-94, -90]) {
+    for (let i = 0; i < 7; i++) b.place('brick-round-2x2-axle', 'brown', x, 7.6 + H*i, z)
+  }
+  b.plateFloor(72, 104, -104, -96, 0, 'tan')
+  posts(b, [74, 100], [-102], 13, 'brown')
+  b.spanningDeck(72, 104, -104, -96, 16, 'brown')
+  for (let x = 72; x < 104; x += 4) b.place('slope-2x4', tile, x, 16.8, -104, 0, roof)
+
 }
 
 function garden(b: Builder) {
@@ -214,7 +230,7 @@ function garden(b: Builder) {
 function tea(b: Builder) {
   b.plateFloor(104, 124, -96, -62, 0, 'tan')
   posts(b, [106, 119], [-90, -78], 7, 'red')
-  ridge(b, 104, -92, 20, 18, 8.8, tile)
+  ridge(b, 104, -92, 20, 18, 17.2, tile)
   b.wallSegment({ axis: 'z', fixed: 122, from: -90, to: -76, y0: P,
     courses: 7, color: (_, i) => i === 0 || i === 6 ? 'brown' : 'white',
     openings: [-88, -82].map(from => ({ from, to: from + 4, yStart: 2.8, yEnd: 7.6, glazeColor: 'trans-yellow' })) })
@@ -223,9 +239,16 @@ function tea(b: Builder) {
   b.place('plate-2x6', 'tan', 112, 1.6, -84)
   b.place('brick-round-2x2-axle', 'brown', 113, 2, -84)
   for (const x of [112, 116]) b.place('round-1x1-plate', 'white', x, 2, -83)
-  for (const x of [110, 118]) lantern(b, x, -76, 8.8)
+  for (const x of [110, 118]) lantern(b, x, -76, 17.2)
   pine(b, 116, -68, 6)
   stoneLight(b, 106, -66)
+  // A second tea court opens directly onto the rear gallery; its central lane stays clear.
+  for (const x of [106, 119]) for (const z of [-90, -78]) {
+    for (let i = 0; i < 7; i++) b.place('brick-round-2x2-axle', 'red', x, 8.8 + H*i, z)
+  }
+  b.plateFloor(104, 124, -104, -96, 0, 'tan')
+  posts(b, [106, 119], [-101, -95], 14, 'red')
+  ridge(b, 104, -104, 20, 12, 17.2, tile)
 }
 
 /** Only installed by the complete, newly authored Long Road scenario.

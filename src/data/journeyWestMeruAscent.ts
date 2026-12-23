@@ -277,6 +277,40 @@ export function mountMeruAscent(plan: BuildPlan, zh: boolean) {
   highTrail(b)
   summit(b)
   skyline(b)
+  // Keep every original roof ID and its cutaway membership. Infill the four
+  // shafts after the original assembly so saved part references stay stable.
+  const pavilionRoof = new Set(b.getRoofBrickIds())
+  for (const part of b.bricks) {
+    if (pavilionRoof.has(part.id) && part.pose.xStud >= -47 && part.pose.xStud <= -37 &&
+      part.pose.zStud >= -82 && part.pose.zStud <= -75 && part.pose.yStud >= 28.8) {
+      if (part.brickId === 'plate-2x8' && part.pose.zStud === -82 && part.pose.yStud === 30.4) {
+        // Lengthen the eave a stud at each end; the original five roof IDs
+        // continue to support the entire tile assembly and its cutaway.
+        part.brickId = 'plate-2x10'
+        part.pose.zStud -= 1
+      }
+      part.pose.yStud = Math.round((part.pose.yStud + 4.8) * 10) / 10
+    }
+  }
+  const ext = new ArchitectureBuilder('xy-meru-ascent-expanded')
+  for (const x of [-46, -39]) for (const z of [-81, -76]) {
+    for (let i = 0; i < 4; i++) ext.place('brick-round-1x1', i === 3 ? 'brown' : 'red', x, 29.2 + i * H, z)
+  }
+  // Serrated spine outside the traversable approach, descending to scree.
+  // Each rib overlaps its neighbour in the view, not in occupied volume.
+  for (const [x, z, tiers] of [[-66, -80, 5], [-70, -78, 8], [-74, -76, 11], [-78, -74, 7]]) {
+    let shelf = z
+    for (let i = 0; i < tiers; i++) {
+      // Let alternate ribs lean into and away from the saddle; no two
+      // profiles descend as a vertical sheer wall to the same toe.
+      shelf = z + (x === -70 || x === -78 ? -1 : 1) * Math.floor(i / 3)
+      ext.place(panel, moss, x, i * 7.2, shelf, 1)
+    }
+    ext.place('plate-4x10', 'gray', x, tiers * 7.2, shelf, 1)
+    ext.place('slope-2x2x3', tiers > 7 ? 'white' : 'gray', x, tiers * 7.2 + P, shelf + 2, 3)
+    ext.place('slope-2x4', tiers > 7 ? 'white' : 'gray', x, tiers * 7.2 + P, shelf + 4, 1)
+  }
+  b.bricks.push(...ext.bricks)
   const id = 'struct-xy-meru-ascent'
   const name = zh ? '小须弥山·天风亭' : 'Meru · Skywind Pavilion'
   const description = zh ? '灵吉禅院东侧的石阶穿出山隙。过松下木栈，折向雪岭，峰顶的天风亭能望见火焰山。'

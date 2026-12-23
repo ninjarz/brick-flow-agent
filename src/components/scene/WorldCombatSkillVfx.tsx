@@ -8,6 +8,7 @@ import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { getWorldProjectileProfile } from '../../data/worldProjectileProfiles'
 import {
   CATAPULT_BLAST_RADIUS,
+  MAX_STORY_COLLAPSE_PIECES,
   spawnDebrisFromBricks,
   stepDebrisFragments,
   type ActiveBoulder,
@@ -323,8 +324,12 @@ export const WorldCombatSkillVfx = ({
       cue.impact,
       () => nextDebrisIdRef.current++,
       cue.maxDebris,
+      cue.collapse ? 'support-loss' : 'blast',
     )
-    debrisRef.current = [...debrisRef.current.slice(-24), ...spawned]
+    // A combat spark during the fall must not evict most of the wall.
+    const all = [...debrisRef.current, ...spawned]
+    debrisRef.current = [...all.filter(f => f.collapseBrickId).slice(-MAX_STORY_COLLAPSE_PIECES),
+      ...all.filter(f => !f.collapseBrickId).slice(-48)]
     const masonry = cue.masonry ? getWorldMasonryDust(cue.bricks, cue.impact) : undefined
     if (masonry || (cue.collapse && cue.destroyedIds.size >= 4)) {
       const id = nextDebrisIdRef.current++
@@ -350,7 +355,8 @@ export const WorldCombatSkillVfx = ({
       lastPausedFrame.current = undefined
     }
     lastWorldTime.current = elapsedSeconds
-    if (paused) {
+    const showCollapse = debrisRef.current.some(f => f.collapseBrickId)
+    if (paused && !showCollapse) {
       const previous = lastPausedFrame.current
       if (previous?.events === events && previous.elapsedSeconds === elapsedSeconds && previous.debrisVersion === debrisVersion.current) return
       lastPausedFrame.current = { events, elapsedSeconds, debrisVersion: debrisVersion.current }
@@ -449,15 +455,20 @@ export const WorldCombatSkillVfx = ({
     debrisDust.current = debrisDust.current.filter(fx => tNow - fx.startTimeSeconds < fx.durationSeconds)
     for (const fx of debrisDust.current) nextEffects.push({ ...fx, age: Math.max(0, tNow - fx.startTimeSeconds) })
 
-    if (debrisRef.current.length > 0 && !paused) {
-      debrisRef.current = stepDebrisFragments(debrisRef.current, dt)
+    if (debrisRef.current.length > 0 && (!paused || showCollapse)) {
+      // Dialogue can pause the simulation on the very tick the wall is hidden.
+      // Let the already-triggered cosmetic fall finish; do not advance combat.
+      debrisRef.current = !paused ? stepDebrisFragments(debrisRef.current, dt) : [
+        ...debrisRef.current.filter(f => !f.collapseBrickId),
+        ...stepDebrisFragments(debrisRef.current.filter(f => f.collapseBrickId), dt),
+      ]
     }
 
     // Feed all 6 InstancedMesh batches directly via refs (0 React re-renders per frame!).
     projectilesRef.current = nextProjectiles
     effectsRef.current = nextEffects
 
-    if (!paused && (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0)) {
+    if (showCollapse || (!paused && (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0))) {
       invalidate()
     }
   }, -0.5)

@@ -90,6 +90,11 @@ describe('High Pass Relay', () => {
       state = advanceWorldScenarioDialogue(state, main.id, { plan, enableAi: false })
     }
     expect(state.hiddenTargets).toContainEqual({ id: wall.id, kind: 'structure' })
+    // The expanded route waits for the party to cross the pass after dialogue.
+    for (let i = 0; i < 1250 && !getWorldStoryEnding(state); i++) {
+      state = advanceWorldSimulationSteps(state, plan, 1, opts)
+    }
+    expect(state.entities.find(e => e.id === hero.id)?.areaIds).toContain('xy-area-west-road')
     expect(getWorldStoryEnding(state)?.outcomeId).toBe(ridge ? 'xy-ending-root-extinguished' : 'xy-ending-united')
     expect(relay(state).haltedAtSeconds).toBeUndefined()
     return state

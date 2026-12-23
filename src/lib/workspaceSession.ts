@@ -118,6 +118,24 @@ export const createWorkspaceSession = (initial: WorkspaceSnapshot) => {
     },
     undo: () => travel('undo'),
     redo: () => travel('redo'),
+    /** An editor node rehearsal may run INSIDE a linked preview or a live game.
+     * Its return point is the live outer run, not the persistent editor project. */
+    beginNodeRehearsal: (world: WorldState, plan?: WorkspaceSnapshot['plan']) => {
+      const prior = { snapshot, history, checkpoint }
+      const owner = checkpoint ??= { snapshot, history, disposablePlan: Boolean(plan) }
+      history = { past: [], future: [] }
+      invalidate()
+      commit({ ...snapshot, ...(plan ? { plan } : {}), world })
+      let active = true
+      return () => {
+        if (!active || checkpoint !== owner) return
+        active = false
+        checkpoint = prior.checkpoint
+        history = prior.history
+        invalidate()
+        commit(prior.snapshot)
+      }
+    },
     beginPlaytest: (world: WorldState, disposablePlan?: Pick<WorkspaceSnapshot, 'plan' | 'prompt'>) => {
       if (checkpoint) return
       checkpoint = { snapshot, history, disposablePlan: Boolean(disposablePlan) }

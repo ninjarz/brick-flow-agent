@@ -1,3 +1,4 @@
+import { longRoadCoreX } from './journeyWestTravelLayout'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import { createBuildGraph } from '../lib/planUtils'
@@ -35,7 +36,7 @@ describe('Long Road: Mount Meru summit walk', () => {
   it('opens the two roofs independently', () => {
     const player = world.entities.find(e => e.controller === 'player')!
     const cutaway = (x: number, y: number, z: number) => getAutoHiddenRoofBrickIds(plan.structures, plan.bricks, {
-      entities: [{ ...player, transform: { ...player.transform, x, y, z } }], hiddenTargets: [],
+      entities: [{ ...player, transform: { ...player.transform, x: longRoadCoreX(x), y, z } }], hiddenTargets: [],
     })
     expect(cutaway(-34, 6.8, -34)).toEqual(shrine.roofBrickIds)
     expect(cutaway(-42, 22, -78)).toEqual(ridge.roofBrickIds)
@@ -48,7 +49,7 @@ describe('Long Road: Mount Meru summit walk', () => {
       [-34,-34,6.8], [-28,-34,6.8], [-28,-40,6.8], [-28,-54,15],
       [-42,-54,14.8], [-42,-60,14.8], [-42,-73,22], [-42,-78,22],
       [-42,-82,22], [-49,-82,22], [-49,-73,22], [-42,-73,22],
-    ].map(([x,z,y]) => ({ id: [x,z].join(','), x, y, z }))
+    ].map(([x,z,y]) => ({ id: [x,z].join(','), x: longRoadCoreX(x), y, z }))
     const collider = createThirdPersonCollider(plan.bricks)
     const validate = createSceneRouteValidator(plan.bricks)
     for (const path of [trail, [...trail].reverse()]) {

@@ -1,3 +1,4 @@
+import { districtAnnex, groupedDistrictParts } from './journeyWestDistrictAnnex'
 import { ArchitectureBuilder, ARCH_BRICK_H as H, ARCH_PLATE_H as P, buildChineseGableRoof } from '../lib/brickArchitecture'
 import type { BrickColor, BrickStructure, BuildStep } from '../types/bricks'
 
@@ -78,13 +79,13 @@ function courtyard(b: ArchitectureBuilder) {
 function shelves(b: ArchitectureBuilder, x: number) {
   for (let shelf = 0; shelf < 4; shelf++) {
     const y = 2.4 + shelf * 1.6
-    for (const dx of [0, 7]) b.place('brick-1x2', 'brown', x + dx, y, -40, 1)
+    for (const dx of [0, 7]) b.place('brick-1x2', 'brown', x + dx, y, -48, 1)
     const colors: BrickColor[] = ['white', 'tan', 'gray', 'red', 'green']
     for (const dx of [1, 3, 5]) {
       const binding = colors[(x + 12 + dx + shelf) % colors.length]
-      b.place('brick-2x2', binding, x + dx, y, -40)
+      b.place('brick-2x2', binding, x + dx, y, -48)
     }
-    b.place('plate-2x8', 'brown', x, y + H, -40)
+    b.place('plate-2x8', 'brown', x, y + H, -48)
   }
 }
 
@@ -98,13 +99,13 @@ function archive(b: ArchitectureBuilder) {
   for (const x of [-19, 14]) b.stairs({
     x0: x, z0: -38, steps: 5, width: 6, y0: P, climbDirection: x < 0 ? '+x' : '-x', color: 'gray',
   })
-  b.wallSegment({ axis: 'x', fixed: -41, from: -13, to: 13, y0: 2.4, courses: 8, thickness: 1,
+  b.wallSegment({ axis: 'x', fixed: -49, from: -13, to: 13, y0: 2.4, courses: 8, thickness: 1,
     color: (_, i) => i === 0 || i > 5 ? 'brown' : 'tan',
     openings: [-10, -2, 6].map(x => ({ from: x, to: x + 4, yStart: 8.4, yEnd: 10.8, glazeColor: 'trans-yellow' })) })
   for (const x of [-12, -4, 4]) shelves(b, x)
   for (const x of [-14, 12]) {
     for (const z of [-40, -30]) b.pillar({ x, z, y0: 2.4, courses: 8, color: 'lego-70', round: true, baseColor: 'gray', capitalColor: 'brown' })
-    for (const y of [9.6, 10.8]) b.place('brick-2x8', 'brown', x, y, -38, 1)
+    for (const y of [21.6, 22.8]) b.place('brick-2x8', 'brown', x, y, -38, 1)
   }
   for (const x of [-6, 4]) {
     b.pillar({ x, z: -31, y0: 2.4, courses: 8, color: 'lego-70', round: true, baseColor: 'gray', capitalColor: 'brown' })
@@ -115,7 +116,7 @@ function archive(b: ArchitectureBuilder) {
     b.place('brick-round-1x1', 'black', desk, 4, -33)
   }
   const cap = b.bricks.length
-  buildChineseGableRoof(b, { x0: -16, x1: 16, z0: -43, z1: -27, yBase: 12, ridgeAxis: 'x',
+  buildChineseGableRoof(b, { x0: -16, x1: 16, z0: -43, z1: -27, yBase: 24, ridgeAxis: 'x',
     roofColor: 'lego-72', trimColor: 'yellow', gableColor: 'red', beamColor: 'brown',
     lanternPositions: [-11, -5, 4, 10].map(x => ({ x, z: -29 })) })
   return cap
@@ -171,7 +172,7 @@ function workshop(b: ArchitectureBuilder, x: number, z: number) {
     }
   }
   const cap = b.bricks.length
-  const { ridgeTopY } = buildChineseGableRoof(b, { x0: x - 10, x1: x + 10, z0: z - 8, z1: z + 8, yBase: .8 + courses * H,
+  const { ridgeTopY } = buildChineseGableRoof(b, { x0: x - 10, x1: x + 10, z0: z - 8, z1: z + 8, yBase: .8 + (courses + 4) * H,
     ridgeAxis: print ? 'x' : 'z', doubleEave: false, roofColor: print ? 'brown' : 'green', trimColor: 'black',
     gableColor: 'tan', maxTiers: print ? 5 : 6 })
   if (print) {
@@ -224,9 +225,9 @@ function wellHouse(b: ArchitectureBuilder) {
   b.place('plate-2x2', 'blue', -31, .8, -9)
   // The roof hips recede towards a short, unadorned clay ridge.
   const cap = b.bricks.length
-  b.spanningDeck(-37, -23, -13, -5, 7.6, 'brown')
+  b.spanningDeck(-37, -23, -13, -5, 11.2, 'brown')
   for (let i = 0; i < 3; i++) {
-    const y = 8.4 + H * i
+    const y = 12 + H * i
     for (let x = -37 + i; x < -23 - i; x += 2) {
       b.place('slope-2x2', i ? 'lego-72' : 'gray', x, y, -13 + i)
       b.place('slope-2x2', i ? 'lego-72' : 'gray', x, y, -7 - i, 2)
@@ -236,7 +237,7 @@ function wellHouse(b: ArchitectureBuilder) {
       b.place('slope-2x2', 'lego-72', -25 - i, y, z, 1)
     }
   }
-  b.place('plate-2x10', 'brown', -35, 12, -10)
+  b.place('plate-2x10', 'brown', -35, 15.6, -10)
   return cap
 }
 
@@ -327,5 +328,43 @@ export function buildScriptorium(zh = true) {
   add('lanterns', '引卷灯', 'Folio lamps', '双灯之间望见藏经楼的楼脊。', 'Look between the forked lanterns to see the archive roof.', () => lanterns(b))
   add('bank', '护经松坡', 'Pine bank', '院后的松林为经纸遮风。', 'Pines shield the court from the north wind.', () => pineBank(b))
   const anchors = [south, foot, ink, stage, library, press, bindery, well, garden, west, east, westStep, eastStep]
-  return { bricks: b.bricks, structures, steps, routes, anchors }
+  districtAnnex(b, structures, steps, 'struct-' + prefix + '-well', () => {
+    for (const x of [-36, -25]) for (const z of [-11, -7]) {
+      for (let i = 0; i < 3; i++) b.place('brick-round-2x2-axle', 'brown', x, 7.6 + H*i, z)
+    }
+    return b.bricks.length
+  })
+  for (const [key, x, z, courses] of [['press', -27, -25, 7], ['bindery', 27, -26, 6]] as const) {
+    districtAnnex(b, structures, steps, 'struct-' + prefix + '-' + key, () => {
+      // Clerestories draw more light over the workshops, with no change to desk or doorway height.
+      for (const dx of [-8, 6]) for (const dz of [-6, 4]) {
+        for (let i = 0; i < 4; i++) b.place('brick-2x2', i === 3 ? 'red' : 'brown', x + dx, .8 + H*(courses+i), z + dz)
+      }
+      if (key === 'bindery') for (const dx of [-8, 6]) {
+        for (let i = 0; i < 4; i++) b.place('brick-1x1', 'brown', x + dx, .8 + H*(courses+i), z - 2)
+      }
+      return b.bricks.length
+    })
+  }
+  districtAnnex(b, structures, steps, 'struct-' + prefix + '-library', () => {
+    // A north stacks wing. Access is around both ends of the existing shelves;
+    // the reading desk, stair locations and route to the proofreading terrace stay put.
+    b.plateFloor(-14, 14, -50, -44, 0, 'gray')
+    for (let z = -50; z < -42; z += 2) {
+      for (const x of [-14, -6, 2]) b.place('brick-2x8', 'gray', x, P, z)
+      b.place('brick-2x4', 'gray', 10, P, z)
+    }
+    b.spanningDeck(-14, 14, -50, -42, 1.6, 'tan')
+    for (const x of [-14, 12]) b.pillar({ x, z: -47, y0: 2.4, courses: 8,
+      color: 'lego-70', round: true, baseColor: 'gray', capitalColor: 'brown' })
+    for (const [x, z] of [[-14,-40],[-14,-30],[12,-40],[12,-30],[-6,-31],[4,-31],[-14,-47],[12,-47]]) {
+      for (let i = 0; i < 10; i++) b.place('brick-round-2x2-axle', i === 9 ? 'brown' : 'lego-70', x, 12 + H*i, z)
+    }
+    const cap = b.bricks.length
+    b.place('plate-2x4', 'brown', 0, 23.6, -45, 1)
+    b.spanningDeck(-16, 16, -51, -43, 24, 'brown')
+    for (let x = -16; x < 16; x += 4) b.place('slope-2x4', 'lego-72', x, 24.8, -51)
+    return cap
+  })
+  return { bricks: groupedDistrictParts(b, structures), structures, steps, routes, anchors }
 }

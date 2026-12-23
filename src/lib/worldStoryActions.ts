@@ -2,6 +2,9 @@ import { getJourneyWestTrailGuideAction } from '../data/journeyWestTrailGuide'
 import type { BrickStructure } from '../types/bricks'
 import type { WorldEntity, WorldEntityCommand, WorldScenarioArea, WorldScenarioCondition, WorldScenarioRuntime, WorldScenarioTrigger, WorldState, WorldTargetRef } from '../types/world'
 import { campaignHaltReason } from './worldScenarioExtensions'
+import { isDownedAt } from './worldCommandPolicy'
+import { canPlayerIssueOrderToWorldEntity, resolveWorldSettings } from './worldSettings'
+import { getFactionRelation } from './worldFactions'
 import { evaluateWorldScenarioConditions } from './worldScenarioRuntime'
 import { getWorldScenarioPerformanceKind, orderWorldScenariosForEvaluation } from './worldScenarioScheduler'
 import { getScenarioObjectives, isScenarioFinished } from './worldScenarioObjectives'
@@ -100,26 +103,31 @@ const resolveAreaMoveTarget = (
 }
 
 /** Suggest all currently available authored story actions (including area-enter, health-threshold, alternatives & escorted party members). */
-export const getWorldStoryActions = (world: WorldState, structures: readonly BrickStructure[] = []): WorldStoryAction[] => {
+export const getWorldStoryActions = (world: WorldState, structures: readonly BrickStructure[] = [], { rehearsal = false }: { rehearsal?: boolean } = {}): WorldStoryAction[] => {
   if (world.scenarios.some(scenario => scenario.enabled !== false && Boolean(getWorldScenarioPerformanceKind(scenario)))) return []
   const hiddenEntityIds = new Set(world.hiddenTargets.filter(target => target.kind === 'entity').map(target => target.id))
   const hiddenStructureIds = new Set(world.hiddenTargets.filter(target => target.kind === 'structure').map(target => target.id))
-  const playerActor = world.entities.find(entity => entity.controller === 'player' && entity.health > 0 && !hiddenEntityIds.has(entity.id))
-  if (!playerActor) return []
-
+  const availableActor = (entity: WorldEntity) => entity.health > 0 && !hiddenEntityIds.has(entity.id) && !isDownedAt(entity, world.elapsedSeconds)
+  const settings = rehearsal ? resolveWorldSettings(world) : undefined
+  const allowedActors = settings ? world.entities.filter(e => availableActor(e) && canPlayerIssueOrderToWorldEntity(e, settings)) : []
+  const lead = settings
+    ? allowedActors.find(e => e.controller === 'player') ?? allowedActors[0]
+    : world.entities.find(e => e.controller === 'player' && e.health > 0 && !hiddenEntityIds.has(e.id))
+  if (!lead || !availableActor(lead)) return []
   const entityById = new Map(world.entities.map(e => [e.id, e]))
-  const playerParty = playerActor.partyId
-    ? world.parties.find(party => party.id === playerActor.partyId)
-    : undefined
-  const activePartyMemberIds = new Set(
-    (playerParty?.members ?? [])
-      .filter(member => member.status === 'active')
-      .map(member => member.entityId)
-      .filter(entityId => {
-        const entity = entityById.get(entityId)
-        return Boolean(entity && entity.health > 0 && !hiddenEntityIds.has(entity.id))
-      }),
-  )
+  const partySets = new Map<string, Set<string>>()
+  const partyMembersOf = (actor: WorldEntity) => {
+    const key = actor.partyId ?? ''
+    const cached = partySets.get(key)
+    if (cached) return cached
+    const party = key ? world.parties.find(p => p.id === key) : undefined
+    const members = new Set((party?.members ?? []).filter(member => {
+      const entity = entityById.get(member.entityId)
+      return member.status === 'active' && entity && availableActor(entity)
+    }).map(member => member.entityId))
+    partySets.set(key, members)
+    return members
+  }
   const areaById = new Map<string, WorldScenarioArea>()
   const passiveTeleportStructureIds = new Set<string>()
   for (const scenario of world.scenarios) {
@@ -144,6 +152,10 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
     cand: WorldScenarioTrigger,
     activatedAtSeconds: number | undefined,
   ): Omit<WorldStoryAction, 'id' | 'label' | 'scenarioId' | 'nodeId'> | undefined => {
+    // In rehearsal the authored actor may be a second playable character or
+    // an explicitly whitelisted NPC. Never grant control of an arbitrary NPC.
+    const playerActor = (rehearsal && cand.actorId ? allowedActors.find(e => e.id === cand.actorId) : undefined) ?? lead
+    const activePartyMemberIds = partyMembersOf(playerActor)
     const type = cand.eventType === 'interaction' ? 'interact'
       : cand.eventType === 'defeated'
         || cand.eventType === 'health-threshold'
@@ -174,7 +186,8 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
           && candidate.id !== playerActor.id
           && candidate.health > 0
           && !hiddenEntityIds.has(candidate.id)
-          && candidate.factionId !== playerActor.factionId,
+          && candidate.factionId !== playerActor.factionId
+          && getFactionRelation(world, playerActor.factionId, candidate.factionId) !== 'allied',
         ))
       if (livingTargets.length <= aliveCountCond.value || livingTargets.length === 0) return undefined
       aliveCountTarget = livingTargets.reduce((nearest, candidate) => {
@@ -236,7 +249,7 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       if (!entity || playerActor.id === entity.id || entity.health <= 0 || hiddenEntityIds.has(entity.id)) return undefined
       if (companionId && companionId === entity.id) return undefined
       // Never suggest attacking an ally (a "defeated" or "health-threshold" case on an ally is a losing/retreat condition).
-      if (type === 'attack' && entity.factionId === playerActor.factionId) return undefined
+      if (type === 'attack' && (entity.factionId === playerActor.factionId || getFactionRelation(world, playerActor.factionId, entity.factionId) === 'allied')) return undefined
       const affinityActorId = cand.actorId ?? playerActor.id
       const affinity = world.narrative.relationshipsByEntityId[affinityActorId]?.[entity.id]?.affinity ?? 0
       if (cand.minimumAffinity !== undefined && affinity < cand.minimumAffinity) return undefined
@@ -290,8 +303,9 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
       || scenario.haltedAtSeconds !== undefined
       || scenario.graphState?.tokens.some((token) => token.status === 'queued')
     ) continue
-    for (const objective of getScenarioObjectives(scenario)) {
+    for (const objective of getScenarioObjectives(scenario, rehearsal)) {
       const token = scenario.graphState?.tokens.find(candidate => candidate.nodeId === objective.id && (candidate.status === 'waiting' || candidate.status === 'running'))
+      if (rehearsal && token?.queuedCaseId) continue // Already triggered: wait for the real eligibility guard.
       const activatedAtSeconds = token?.activatedAtSeconds
       for (const choice of objective.choices) {
         if (!choice.primary && choice.trigger.eventType !== 'command-complete') continue
@@ -310,11 +324,11 @@ export const getWorldStoryActions = (world: WorldState, structures: readonly Bri
     }
   }
   // A local trail hint never displaces an authored story choice.
-  if (actions.length < 6) {
-    const guide = getJourneyWestTrailGuideAction(world, playerActor, actions)
+  if (!rehearsal && actions.length < 6) {
+    const guide = getJourneyWestTrailGuideAction(world, lead, actions)
     if (guide) actions.push(guide)
   }
-  return actions.slice(0, 6)
+  return rehearsal ? actions : actions.slice(0, 6)
 }
 
 /** Show a deadline beside its choices, but not an unrelated background timer from a parallel branch. */

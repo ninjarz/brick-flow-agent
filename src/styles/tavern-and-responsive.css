@@ -3075,6 +3075,21 @@
 
 .scenario-single-action > * { min-width: 0; max-width: 100%; }
 
+/* There is no remove icon in the single-node editor. Keep the whole
+   label/control pair on one row, so a native select cannot squeeze the
+   label into individual characters as the properties panel narrows. */
+.scenario-studio-inspector .scenario-single-action { padding-inline-end: 7px; }
+.scenario-studio-inspector .scenario-single-action > label:has(> select) {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  flex: 1 1 100%;
+  width: 100%;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+
 .scenario-graph-inspector-actions {
   display: flex;
   flex-wrap: wrap;

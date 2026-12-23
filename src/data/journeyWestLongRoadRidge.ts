@@ -4,7 +4,7 @@ import { JOURNEY_WEST_MAP_BOUNDS } from './worldScenarioJourneyWest'
 // The north annex increases the authored Z extent. Close that strip
 // with real rock; do not change the sandbox's implicit floor or the removable
 // fire wall. The latter belongs to M12, not to this permanent escarpment.
-export function buildLongRoadRidge(zh: boolean) {
+export function buildLongRoadRidge(zh: boolean, northernEdge = -96) {
   const b = new ArchitectureBuilder('xy-north-divide')
   const start = -96
   const end = JOURNEY_WEST_MAP_BOUNDS.minZ
@@ -24,7 +24,11 @@ export function buildLongRoadRidge(zh: boolean) {
     for (let z = start + lead; z < end - 2 + lead; z += 8) {
       b.place('brick-2x8', 'lego-72', x, 0, z, 1)
     }
-    b.place('brick-2x2', 'gray', x, 0, lead ? start : end - 2)
+    // A longer first foundation brick ties the old summit to its northern
+    // continuation. It keeps the same ID and occupies the old socket.
+    if (lead && northernEdge <= start - 2) b.place('brick-2x4', 'gray', x, 0, start - 2, 1)
+    else if (lead && northernEdge === start - 1) b.place('brick-2x3', 'gray', x, 0, start - 1, 1)
+    else b.place('brick-2x2', 'gray', x, 0, lead ? start : end - 2)
   }
   for (const [i, [west, westPeak, eastPeak, east]] of profile.entries()) {
     const z = start + 2 * i
@@ -55,6 +59,9 @@ export function buildLongRoadRidge(zh: boolean) {
       b.place(h >= 4 ? 'slope-2x2x3' : 'slope-2x2', h >= 4 ? 'black' : 'gray', x, (6 + h) * H, z, rot)
     }
   }
+  // The historic hot ridge and its IDs stay intact. New terrain north of
+  // the original -96 seam is a cold rock tongue, not another lava gate.
+  appendColdRidgeKeel(b, -10, northernEdge, start, true)
   const id = 'struct-xy-north-divide'
   const name = zh ? '断烬岭' : 'Cinder Divide'
   const description = zh ? '北峰背阴处已冷，靠山口的岩缝还透着火。' : 'The northern summit has cooled, but embers still glow in the cracks towards the pass.'
@@ -130,4 +137,30 @@ export function buildLongRoadSouthRidge(zh: boolean) {
     structure: { id, name, description, brickIds },
     step: { id: 'step-' + id, title: zh ? '搭建赤脊南麓' : 'Build the South Ash Bluffs', description, brickIds },
   }
+}
+
+/** Four studs wide and six courses high; even an odd final stud has a
+ * physical cross-section. Keep the neutral, stocked mould palette. */
+export function appendColdRidgeKeel(b: ArchitectureBuilder, x: number, start: number, end: number, keyedSeam = false) {
+  if (start >= end) return
+  // Stagger the two foundation rows across adjoining transverse strata;
+  // otherwise each 2-stud slice is an isolated stack beside its neighbours.
+  for (const [lane, lead] of [[x, 0], [x + 2, 2]]) {
+    const limit = keyedSeam && lane === x ? Math.max(start, end - 2) : end
+    for (let z = start; z < limit;) {
+      const piece = Math.min(z === start && lead ? lead : 4, limit - z)
+      const run = piece >= 4 ? 4 : piece >= 2 ? 2 : 1
+      b.place(run === 4 ? 'brick-2x4' : run === 2 ? 'brick-2x2' : 'brick-1x2', 'black', lane, 0, z, run === 4 ? 1 : 0)
+      z += run
+    }
+  }
+  for (let z = start; z < end;) {
+    const width = Math.min(2, end - z)
+    for (let course = 1; course < 6; course++)
+      b.place(width === 2 ? 'brick-2x4' : 'brick-1x4', course < 3 ? 'black' : 'gray', x, course * H, z)
+    z += width
+  }
+  // Cross-bond the top skin as well: truncated end bays must not split
+  // into independent towers when both foundation rows meet the end joint.
+  b.spanningDeck(x, x + 4, start, end, 6 * H, 'gray', { tag: 'floor' })
 }
