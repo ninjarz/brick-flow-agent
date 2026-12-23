@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldEvent, WorldScenarioRuntime } from '../types/world'
-import { createEmptyWorldState, createWorldEntity } from './worldEntity'
+import { createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, parseStoredWorldState } from './worldEntity'
 import { applyScenarioSimulationPass, getDownedWorldEntityIds, recoverDownedWorldEntities } from './worldScenarioSimulation'
 import { stepWorldSimulation } from './worldSimulation'
 
@@ -158,5 +158,36 @@ describe('downed entities', () => {
     expect(revived.health).toBeGreaterThan(1)
     expect(revived.combat.downedUntilSeconds).toBeUndefined()
     expect(world.events.some((event) => event.type === 'revive' && event.targetId === 'ally')).toBe(true)
+  })
+})
+
+describe('story duel recovery', () => {
+  const snapshot = () => {
+    const player = entity('player', { controller: 'player', essential: true, health: 1 })
+    player.combat = { ...player.combat, downedUntilSeconds: 1.1,
+      interruptedDuel: { actionId: 'scenario:stage:c1', targetId: 'hero' } }
+    return { ...createEmptyWorldState('duel'), paused: false, elapsedSeconds: 1,
+      entities: [player, entity('hero', { factionId: 'red' })], scenarios: [scenarioWith({castEntityIds: ["player", "hero"]})] }
+  }
+  it('restores a still-valid duel once after a mid-downed save, not while down', () => {
+    const saved = snapshot()
+    const parsed = parseStoredWorldState(JSON.parse(JSON.stringify(saved)), saved.planId)!
+    const asleep = stepWorldSimulation(parsed, [], .05)
+    expect(asleep.entities[0].commandQueue).toHaveLength(0)
+    const awake = stepWorldSimulation(asleep, [], .1)
+    expect(awake.entities[0].combat.interruptedDuel).toBeUndefined()
+    expect(awake.entities[0].commandQueue).toEqual([{ type: 'attack', target: { kind: 'entity', id: 'hero' } }])
+  })
+  it.each(['stop', 'neutral', 'inactive', 'hidden', 'reserve'])('drops an invalidated duel (%s)', reason => {
+    let saved = snapshot()
+    if (reason === 'stop') saved = { ...saved, entities: issueWorldEntityCommand(saved, 'player', { type: 'stop' }).world.entities }
+    if (reason === 'neutral') saved.entities[1].factionId = 'neutral'
+    if (reason === 'inactive') saved.scenarios[0].enabled = false
+    if (reason === 'hidden') saved.hiddenTargets.push({ kind: 'entity', id: 'hero' })
+    if (reason === 'reserve') saved.parties.push({ id: 'party', name: 'team', leaderId: 'hero',
+      members: [{ entityId: 'player', status: 'reserve', joinedAtSeconds: 0 }] })
+    const awake = stepWorldSimulation(saved, [], .2)
+    expect(awake.entities[0].combat.interruptedDuel).toBeUndefined()
+    expect(awake.entities[0].commandQueue.filter(c => c.type === 'attack')).toHaveLength(0)
   })
 })

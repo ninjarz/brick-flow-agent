@@ -1,3 +1,4 @@
+import { useWorldFactionOptions } from './WorldFactionContext'
 import { graphHistoryKey, useScenarioSplit, type GraphHistory } from './ScenarioStudioControls'
 import { PanelRightClose, Settings2, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -164,16 +165,18 @@ export const WorldScenarioEditor = ({
     return map
   }, [bricks, entities, scenarios, structures])
 
+  const factions = useWorldFactionOptions(zh ? 'zh-CN' : 'en-US')
   const graphTextContext: GraphTextContext = useMemo(() => ({
     zh,
     names: new Map<string, string>([
+      ...factions.map(f => [f.id, f.name] as [string, string]),
       ...scenarios.map((item) => [item.id, item.title] as [string, string]),
       ...scenarios.flatMap((item) => (item.areas ?? []).map((area) => [area.id, area.name] as [string, string])),
       ...structures.map((structure) => [structure.id, structure.name] as [string, string]),
       ...scenarios.flatMap((item) => item.graph.nodes.flatMap((node) => node.title ? [[node.id, node.title] as [string, string]] : [])),
       ...entities.map((entity) => [entity.id, entity.name] as [string, string]),
     ]),
-  }), [entities, scenarios, structures, zh])
+  }), [entities, factions, scenarios, structures, zh])
 
   const validationIssues = scenario ? (issuesByScenarioId[scenario.id] ?? []) : []
   const validationErrorCount = validationIssues.filter((issue) => issue.severity === 'error').length

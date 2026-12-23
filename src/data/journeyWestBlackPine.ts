@@ -41,6 +41,12 @@ export function mountBlackPineGlade(plan: BuildPlan, zh: boolean) {
     }
     for (let i = 3; i < 3 + rise; i++) b.place('brick-2x2', 'brown', trunkX, +(i * H).toFixed(2), trunkZ)
   }
+  // Lift the original two canopies without renumbering the path that
+  // follows. The extra trunk courses are appended after all legacy IDs.
+  for (const id of transplanted) {
+    const p = roadParts.get(id)!
+    if (p.pose.yStud > 6.7) p.pose = { ...p.pose, yStud: +(p.pose.yStud + 6).toFixed(1) }
+  }
   road.brickIds = road.brickIds.filter(id => !transplanted.has(id))
 
   // A level, two-turn path joins the existing road at either end. The broad
@@ -67,6 +73,9 @@ export function mountBlackPineGlade(plan: BuildPlan, zh: boolean) {
   b.place('plate-2x4', 'dark-green', 31, 7.6, 13, 1)
   b.place('slope-2x2', 'lego-330', 31, 8, 14, 2)
 
+  for (const [x, z, base] of [[18, 11, 7.2], [24, 8, 8.4]]) {
+    for (let i = 0; i < 5; i++) b.place('brick-2x2', 'brown', x, base + H*i, z)
+  }
   const id = 'struct-xy-black-pine'
   const name = zh ? '黑松林 · 松根石径' : 'Black Pine Forest · Rooted Path'
   const description = zh ? '白虎岭脚下，石径绕过松根斜向南，穿出岩隙便能望见波月洞。北行仍循铜灯往摩云洞，西行直达土地庙。'

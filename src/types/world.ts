@@ -21,7 +21,7 @@ export type WorldTargetRef =
 export type WorldEntityCommand =
   | { type: 'stop' }
   | { type: 'wander'; seed?: number }
-  | { type: 'move'; target: WorldTargetRef; engage?: boolean; autonomous?: boolean }
+  | { type: 'move'; target: WorldTargetRef; procession?: boolean; engage?: boolean; autonomous?: boolean }
   | { type: 'attack'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; autonomous?: boolean }
   | { type: 'revive'; target: WorldTargetRef & { kind: 'entity' }; autonomous?: boolean }
   | { type: 'guard'; target: WorldTargetRef }
@@ -115,6 +115,8 @@ export type WorldEntity = {
     cooldownRemainingSeconds: number
     /** Set while an essential entity is downed (extension E1). */
     downedUntilSeconds?: number
+    /** Only the manually chosen, still-active story duel can resume after recovery. */
+    interruptedDuel?: { actionId: string; targetId: string }
     /** Story damage can defer automatic aid without disabling explicit actions. */
     deferSupportUntilSeconds?: number
     attackTargetId?: string
@@ -143,6 +145,8 @@ export type WorldEntity = {
     holdPositionWhenIdle?: boolean
     /** Allow direct player orders to search across crowded, multi-level districts. */
     longPlayerRoutes?: boolean
+    /** Authored, expanded pilgrimage roads: party shoulder and long-route recovery. */
+    raisedRoadRoutes?: boolean
     nextDecisionAtSeconds: number
     reviveRetryAfter?: Record<string, number>
     rangedRetryAfter?: Record<string, number>
@@ -381,6 +385,7 @@ export type WorldScenarioCondition =
   | { type: 'near-entity'; entityId: string; targetId: string; maxDistanceStuds: number }
   | { type: 'relationship'; fromId: string; toId: string; metric: WorldRelationshipMetric; comparison: 'gte' | 'lte'; value: number }
   | { type: 'stage-status'; scenarioId: string; stageId: string; status?: 'locked' | 'active' | 'completed'; minRuns?: number }
+  | { type: 'party-at-area'; leaderId: string; areaId: string }
   | { type: 'party-size'; leaderId: string; comparison: 'gte' | 'lte'; value: number; aliveOnly?: boolean; status?: 'active' | 'reserve' }
   | { type: 'definition'; entityId: string; definitionId: string }
   | { type: 'stage-elapsed'; comparison: 'gte' | 'lte'; seconds: number }
@@ -413,6 +418,7 @@ export type WorldTeleportAnimation = {
 
 export type WorldScenarioAction = (
   { type: 'start-voyage'; entityId: string; landing?: boolean }
+  | ({ type: 'set-faction-relation' } & WorldFactionRelation)
   | { type: 'set-faction'; entityId: string; factionId: string; ceasefire?: boolean }
   | { type: 'join-party'; entityId: string; leaderId: string; partyName?: string; status?: 'active' | 'reserve' }
   | { type: 'leave-party'; entityId: string }
@@ -423,7 +429,7 @@ export type WorldScenarioAction = (
       entityId: string
       clue: Pick<WorldClue, 'id' | 'text' | 'kind' | 'confidence' | 'tags'>
     }
-  | { type: 'set-visibility'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; visible: boolean }
+  | { type: 'set-visibility'; target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>; visible: boolean; hideEffect?: 'collapse' }
   | { type: 'world-object'; brickId: string; action: WorldObjectActionKind; actorId?: string }
   // Scenario extensions v2.
   | {
@@ -817,7 +823,12 @@ export type WorldVoyage = {
   displacement: { x: number; z: number }
 }
 
+export type WorldFactionDefinition = { id: string; name: string; color: string }
+export type WorldFactionRelation = { a: string; b: string; relation: 'allied' | 'hostile' | 'neutral' }
 export type WorldState = {
+  /** Custom factions only. The three historical factions are implicit. */
+  factions?: WorldFactionDefinition[]
+  factionRelations?: WorldFactionRelation[]
   voyage?: WorldVoyage
   id: string
   planId: string
@@ -839,6 +850,8 @@ export type WorldState = {
   settings?: WorldSettings
   /** Transient camera focus request emitted by scenario actions (not persisted). */
   cameraFocusRequest?: WorldCameraFocusRequest
+  /** Transient visual cues; never damage authored bricks or replay on restore. */
+  structureCollapseCues?: Array<{ sequence: number; structureId: string }>
   /** Presentation only: successful story jumps never enter the story event queue. */
   teleportCue?: WorldTeleportCue
 }

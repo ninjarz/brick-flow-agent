@@ -90,7 +90,7 @@ export const validateWorldScenario = (
     if (condition.type === 'in-area' || condition.type === 'definition' || condition.type === 'entity-downed' || condition.type === 'voyage-docked') {
       addMissingEntity(condition.entityId, stageIndex, branchIndex, nodeId)
     }
-    if (condition.type === 'in-area' && !areaIds.has(condition.areaId)) {
+    if ((condition.type === 'in-area' || condition.type === 'party-at-area') && !areaIds.has(condition.areaId)) {
       issues.push({ code: 'missing-area', severity: 'error', stageIndex, branchIndex, nodeId, referenceId: condition.areaId })
     }
     if (condition.type === 'definition' && !worldEntityDefinitionById.has(condition.definitionId)) {
@@ -104,7 +104,7 @@ export const validateWorldScenario = (
       addMissingEntity(condition.fromId, stageIndex, branchIndex, nodeId)
       addMissingEntity(condition.toId, stageIndex, branchIndex, nodeId)
     }
-    if (condition.type === 'party-size') addMissingEntity(condition.leaderId, stageIndex, branchIndex, nodeId)
+    if (condition.type === 'party-size' || condition.type === 'party-at-area') addMissingEntity(condition.leaderId, stageIndex, branchIndex, nodeId)
     if (condition.type === 'alive-count') for (const id of condition.entityIds) addMissingEntity(id, stageIndex, branchIndex, nodeId)
     if (condition.type === 'stage-status' && condition.scenarioId === scenario.id
       && !graph.nodes.some((node) => node.id === condition.stageId)) {

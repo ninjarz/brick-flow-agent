@@ -12,7 +12,11 @@ import type { WorldScenarioAsset } from '../types/worldScenario'
 import { worldEntityDefinitionById } from './worldEntityDefinitions'
 import { createArthurScenario } from './worldScenarioArthur'
 import { createHarryPotterScenario } from './worldScenarioHarryPotter'
-import { createJourneyWestLongRoadScenario, LONG_ROAD_EXTENSION_APPROACHES, LONG_ROAD_ID, placeLongRoadDistrict } from './journeyWestLongRoad'
+import { createJourneyWestLongRoadScenario, LONG_ROAD_ID } from './journeyWestLongRoad'
+import { expandLongRoadCore } from './journeyWestCoreReconstruction'
+import { deepenLongRoadMountains } from './journeyWestLongRoadMountainScale'
+import { routeCaptiveRescue, spaceLongRoadCore } from './journeyWestCoreSpacing'
+import { mountTravelIntervals, placedTravelDistrict, travelApproach } from './journeyWestTravelLayout'
 import { mountMeruAscent } from './journeyWestMeruAscent'
 import { mountBlackPineGlade } from './journeyWestBlackPine'
 import { buildJourneyWestCanalStory } from './journeyWestCanalStory'
@@ -34,6 +38,7 @@ import { buildPilgrimageWetland } from './journeyWestPilgrimageWetland'
 import { buildJourneyWestWetlandStory } from './journeyWestWetlandStory'
 import { buildHighPass } from './journeyWestHighPass'
 import { buildJourneyWestHighPassStory } from './journeyWestHighPassStory'
+import { expandWesternDistrict } from './journeyWestWesternExpansion'
 import { buildStoneMarket } from './journeyWestStoneMarket'
 import { buildJourneyWestStoneMarketStory } from './journeyWestStoneMarketStory'
 import { buildJourneyWestMarketStory } from './journeyWestMarketStory'
@@ -1657,20 +1662,21 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
 
 const buildLongRoad = (locale: Locale): WorldScenarioAsset => {
   const market = buildPilgrimMarket(locale === 'zh-CN')
-  const refuge = buildJourneyWestRefuge(locale === 'zh-CN')
-  const canal = buildCanalDistrict(locale === 'zh-CN')
+  const refuge = expandWesternDistrict('refuge', buildJourneyWestRefuge(locale === 'zh-CN'))
+  const canal = buildCanalDistrict(locale === 'zh-CN', true)
   const scriptorium = buildScriptorium(locale === 'zh-CN')
-  const stoneMarket = buildStoneMarket(locale === 'zh-CN')
-  const highPass = buildHighPass(locale === 'zh-CN')
+  const stoneMarket = expandWesternDistrict('stone', buildStoneMarket(locale === 'zh-CN'))
+  const highPass = expandWesternDistrict('pass', buildHighPass(locale === 'zh-CN'))
   const courier = buildCourierGarden(locale === 'zh-CN')
   const wetland = buildPilgrimageWetland(locale === 'zh-CN')
-  const sunset = buildSunsetGorge(locale === 'zh-CN')
+  const sunset = expandWesternDistrict('sunset', buildSunsetGorge(locale === 'zh-CN'))
   const reedFerry = buildReedFerry(locale === 'zh-CN')
-  const terminus = buildTerminus(locale === 'zh-CN')
-  const cloud = buildCloudPost(locale === 'zh-CN')
+  const terminus = expandWesternDistrict('terminus', buildTerminus(locale === 'zh-CN'))
+  const cloud = expandWesternDistrict('cloud', buildCloudPost(locale === 'zh-CN'))
+  const lanternForest = buildLanternForest(locale === 'zh-CN')
   const asset = createJourneyWestLongRoadScenario(locale, {
     market: () => market, refuge: () => refuge, canal: () => canal,
-    scriptorium: () => scriptorium, stoneMarket: () => stoneMarket, highPass: () => highPass, courierGarden: () => courier, pilgrimageWetland: () => wetland, sunsetGorge: () => sunset, reedFerry: () => reedFerry, cloudPost: () => cloud, lanternForest: buildLanternForest, terminus: () => terminus,
+    scriptorium: () => scriptorium, stoneMarket: () => stoneMarket, highPass: () => highPass, courierGarden: () => courier, pilgrimageWetland: () => wetland, sunsetGorge: () => sunset, reedFerry: () => reedFerry, cloudPost: () => cloud, lanternForest: () => lanternForest, terminus: () => terminus,
   })
   installTemplePrecinct(asset.plan, locale === 'zh-CN')
   mountMeruAscent(asset.plan, locale === 'zh-CN')
@@ -1681,28 +1687,38 @@ const buildLongRoad = (locale: Locale): WorldScenarioAsset => {
   if (ambushArea) ambushArea.shape = { kind: 'box', minX: 20, maxX: 25, minZ: 10, maxZ: 15 }
   // The high-street story waypoints
   // must be in authoring space so import can remap them with the cast.
-  const story = buildJourneyWestMarketStory(locale, placeLongRoadDistrict('market', market).anchors)
-  const canalStory = buildJourneyWestCanalStory(locale, placeLongRoadDistrict('canal', canal).anchors)
-  const printStory = buildJourneyWestScriptoriumStory(locale, placeLongRoadDistrict('scriptorium', scriptorium).anchors)
-  const stoneStory = buildJourneyWestStoneMarketStory(locale, placeLongRoadDistrict('stoneMarket', stoneMarket).anchors)
-  const pass = placeLongRoadDistrict('highPass', highPass)
-  const gorge = placeLongRoadDistrict('sunsetGorge', sunset)
-  const finalCourt = placeLongRoadDistrict('terminus', terminus)
+  const story = buildJourneyWestMarketStory(locale, placedTravelDistrict('market', market).anchors)
+  const canalStory = buildJourneyWestCanalStory(locale, placedTravelDistrict('canal', canal).anchors)
+  const printStory = buildJourneyWestScriptoriumStory(locale, placedTravelDistrict('scriptorium', scriptorium).anchors)
+  const stoneStory = buildJourneyWestStoneMarketStory(locale, placedTravelDistrict('stoneMarket', stoneMarket).anchors)
+  const stoneApproach = stoneStory.areas?.find(a => a.id === 'xy-stone-story-approach')?.shape
+  if (stoneApproach?.kind === 'box') stoneApproach.maxX = travelApproach('stoneMarket')[1].x + 2
+  const pass = placedTravelDistrict('highPass', highPass)
+  const gorge = placedTravelDistrict('sunsetGorge', sunset)
+  const finalCourt = placedTravelDistrict('terminus', terminus)
   const passStory = buildJourneyWestHighPassStory(locale, pass)
   passStory.areas = [...(passStory.areas ?? []), ...buildJourneyWestTrailGuideAreas(locale, {
-    highPass: pass, sunsetGorge: gorge, cloudPost: placeLongRoadDistrict('cloudPost', cloud), terminus: finalCourt,
+    highPass: pass, sunsetGorge: gorge, cloudPost: placedTravelDistrict('cloudPost', cloud), terminus: finalCourt,
   }, [
-    LONG_ROAD_EXTENSION_APPROACHES.highPass[0],
-    { ...LONG_ROAD_EXTENSION_APPROACHES.highPass[2], nameZh: '高岭驿道东口', nameEn: 'High Pass east entrance' },
-    LONG_ROAD_EXTENSION_APPROACHES.sunsetGorge[2], LONG_ROAD_EXTENSION_APPROACHES.terminus[2],
+    travelApproach('highPass')[0],
+    { ...travelApproach('highPass')[3], nameZh: '高岭驿道东口', nameEn: 'High Pass east entrance' },
+    travelApproach('sunsetGorge')[3], travelApproach('terminus')[3],
   ])]
-  const courierStory = buildJourneyWestCourierGardenStory(locale, placeLongRoadDistrict('courierGarden', courier).anchors)
-  const wetlandStory = buildJourneyWestWetlandStory(locale, placeLongRoadDistrict('pilgrimageWetland', wetland).anchors)
+  const courierStory = buildJourneyWestCourierGardenStory(locale, placedTravelDistrict('courierGarden', courier).anchors)
+  const wetlandStory = buildJourneyWestWetlandStory(locale, placedTravelDistrict('pilgrimageWetland', wetland).anchors)
   const sunsetStory = buildJourneyWestSunsetGorgeStory(locale, gorge.anchors)
-  const ferryStory = buildJourneyWestReedFerryStory(locale, placeLongRoadDistrict('reedFerry', reedFerry).anchors)
-  const epilogue = buildJourneyWestRefugeStory(locale, placeLongRoadDistrict('refuge', refuge).anchors)
+  const ferryStory = buildJourneyWestReedFerryStory(locale, placedTravelDistrict('reedFerry', reedFerry).anchors)
+  const epilogue = buildJourneyWestRefugeStory(locale, placedTravelDistrict('refuge', refuge).anchors)
   const finale = buildJourneyWestTerminusStory(locale, finalCourt)
   extendMoyunVault(asset.plan, locale === 'zh-CN')
+  for (const actor of asset.world.entities) if (actor.kind === 'actor') actor.autonomy = { ...actor.autonomy, raisedRoadRoutes: true }
+  const pilgrim = asset.world.entities.find(e => e.id === 'xy-wukong')
+  if (pilgrim) pilgrim.autonomy = { ...pilgrim.autonomy, longPlayerRoutes: true }
+  expandLongRoadCore(asset.plan)
+  deepenLongRoadMountains(asset.plan)
+  spaceLongRoadCore(asset, [market,refuge,canal,scriptorium,stoneMarket,highPass,courier,wetland,sunset,reedFerry,cloud,lanternForest,terminus], locale === 'zh-CN')
+  routeCaptiveRescue(asset, locale === 'zh-CN')
+  mountTravelIntervals(asset.plan, {market,refuge,canal,scriptorium,stoneMarket,highPass,courierGarden:courier,pilgrimageWetland:wetland,sunsetGorge:sunset,reedFerry,cloudPost:cloud,lanternForest,terminus}, locale === 'zh-CN')
   return { ...asset, additionalScenarios: [...(asset.additionalScenarios ?? []), story, canalStory, printStory, courierStory, wetlandStory, ferryStory, epilogue, stoneStory, passStory, sunsetStory, finale] }
 }
 

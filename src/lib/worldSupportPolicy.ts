@@ -1,3 +1,4 @@
+import { allied, hostile, type Diplomacy } from './worldCombatDiplomacy'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldEntitySupportSpec, WorldParty } from '../types/world'
 import { isDownedAt, sharesAutonomousStoryline, type CommandLocks } from './worldCommandPolicy'
@@ -15,11 +16,10 @@ export const isSupportDeferred = (target: WorldEntity, timeSeconds: number) =>
 
 // Neutral is not an alliance. A neutral companion must actually belong to
 // the healer's party. Never apply this restriction to an explicit order.
-export const canAutoRevive = (healer: WorldEntity, target: WorldEntity, timeSeconds: number) =>
+export const canAutoRevive = (healer: WorldEntity, target: WorldEntity, timeSeconds: number, world: Diplomacy = {}) =>
   sharesAutonomousStoryline(healer, target) && !isSupportDeferred(target, timeSeconds)
-  && (healer.factionId === 'neutral' || target.factionId === 'neutral'
-    ? Boolean(healer.partyId && healer.partyId === target.partyId)
-    : healer.factionId === target.factionId)
+  && (allied(world, healer, target) || ((healer.factionId === 'neutral' || target.factionId === 'neutral')
+    && !hostile(world, healer, target) && Boolean(healer.partyId && healer.partyId === target.partyId)))
 
 // This short-range alarm only interrupts attacks. Actual treatment has its
 // own range, storyline, and per-tick assignment rules below.
@@ -29,10 +29,11 @@ export const hasUrgentHealingNeed = (
   hiddenEntityIds: ReadonlySet<string>,
   heal: HealingSpec,
   timeSeconds: number,
+  world: Diplomacy = {},
 ) => entities.some(ally => (
   ally.id !== entity.id
   && ally.health > 0
-  && ally.factionId === entity.factionId
+  && allied(world, ally, entity)
   && !hiddenEntityIds.has(ally.id)
   && !isSupportDeferred(ally, timeSeconds)
   && ally.health < ally.maxHealth * (heal.interruptAttackRatio ?? 0.75)
@@ -40,6 +41,7 @@ export const hasUrgentHealingNeed = (
 ))
 
 type SupportContext = {
+  world?: Diplomacy
   entity: WorldEntity
   index: number
   entities: readonly WorldEntity[]
@@ -67,7 +69,7 @@ type SupportIntent =
  * Never mutate the shared assignment ledger or run movement/turning here.
  */
 export const chooseSupportIntent = (supportHeal: HealingSpec, {
-  entity, index, entities, parties, locks, hiddenEntityIds, healingAssignments, previousEscortId,
+  world = {}, entity, index, entities, parties, locks, hiddenEntityIds, healingAssignments, previousEscortId,
   enemy, detectionRangeStuds, attackRangeStuds, timeSeconds, downedAtSeconds,
 }: SupportContext): SupportIntent | undefined => {
   const healRange = supportHeal.rangeStuds
@@ -95,7 +97,7 @@ export const chooseSupportIntent = (supportHeal: HealingSpec, {
   for (let allyIdx = 0; allyIdx < entities.length; allyIdx += 1) {
     if (allyIdx === index) continue
     const ally = entities[allyIdx]
-    if (ally.health <= 0 || ally.factionId !== entity.factionId || hiddenEntityIds.has(ally.id)) continue
+    if (ally.health <= 0 || !allied(world, ally, entity) || hiddenEntityIds.has(ally.id)) continue
     if (!sharesAutonomousStoryline(entity, ally)) continue
     const allyDef = worldEntityDefinitionById.get(ally.definitionId)
     const d = groundDistance(entity, ally)

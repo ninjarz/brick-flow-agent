@@ -61,6 +61,18 @@ export function mountMoyunWindCourt(plan: BuildPlan, zh: boolean) {
   b.place('brick-1x1', 'brown', 21, 8.4, -81)
   b.place('brick-round-1x1', 'yellow', 21, 9.6, -81)
   b.place('cone-1x1-stop', 'black', 21, 10.8, -81)
+  // Continue the covered walk another bay to the north. Beams span the
+  // lower aisle; the upper terrace meets the old deck without a step.
+  for (const p of b.bricks) if (p.pose.zStud === -81 && p.pose.yStud >= 8.4) p.pose.zStud -= 8
+  b.plateFloor(10, 22, -89, -81, 0, 'gray')
+  for (const x of [10, 20]) {
+    for (let n = 0; n < 6; n++) b.place('brick-2x4', n === 5 ? 'brown' : 'gray', x, P + n * H, -89, 1)
+  }
+  for (const z of [-89, -87]) {
+    b.place('plate-2x8', 'brown', 10, 7.6, z)
+    b.place('plate-2x4', 'brown', 18, 7.6, z)
+  }
+  for (const x of [10, 12, 14, 16, 18, 20]) b.place('plate-2x8', x % 4 === 0 ? weatheredStone : 'brown', x, 8, -89, 1)
   const id = 'struct-xy-moyun-wind-court'
   const name = zh ? '摩云洞 · 听风客坪' : 'Moyun Cave · Windward Guest Court'
   const description = zh ? '从玉髓天井的西隙北折，暖灯下的木架晾着药草。石阶通风廊，透光口下还有一条回廊。'

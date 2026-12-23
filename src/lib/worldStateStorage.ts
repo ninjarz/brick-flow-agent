@@ -1,6 +1,8 @@
+import { normalizeWorldFactions, normalizeFactionRelations } from './worldFactions'
 import { ceasefire } from './worldCeasefire'
 import { isJourneyWestAsset, migrateJourneyWestExile } from './journeyWestExile'
 import { migrateJourneyWestSupport } from './journeyWestSupport'
+import { resumeJourneyWestShrineEscort } from './journeyWestShrineResume'
 import { parseStoredVoyage } from './worldVoyageStorage'
 import { isWorldCoordinate } from './worldCoordinates'
 import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldEntityGoal, WorldDirectorEntry, WorldDirectorEvent, WorldDirectorCheckpoint, WorldPlayerControlScope, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioTrigger, WorldSettings, WorldState, WorldTargetRef } from '../types/world'
@@ -126,7 +128,7 @@ const parseStoredCommand = (value: unknown): WorldEntityCommand | undefined => {
       : undefined
   }
   if (value.type === 'move') return {
-    type: 'move', target, ...(value.engage === true ? { engage: true } : {}),
+    type: 'move', target, ...(value.procession === true ? { procession: true } : {}), ...(value.engage === true ? { engage: true } : {}),
     ...(value.autonomous === true ? { autonomous: true } : {}),
   }
   if (value.type === 'interact') {
@@ -234,6 +236,10 @@ const parseStoredEntity = (value: unknown, elapsedSeconds: number): WorldEntity 
       ...(isRecord(value.combat) && isFiniteNumber(value.combat.deferSupportUntilSeconds)
         ? { deferSupportUntilSeconds: Math.min(elapsedSeconds + 30, Math.max(0, value.combat.deferSupportUntilSeconds)) }
         : {}),
+      ...(isRecord(value.combat) && isRecord(value.combat.interruptedDuel)
+        && typeof value.combat.interruptedDuel.actionId === 'string' && typeof value.combat.interruptedDuel.targetId === 'string'
+        && isFiniteNumber(value.combat.downedUntilSeconds) && health > 0
+        ? { interruptedDuel: { actionId: value.combat.interruptedDuel.actionId, targetId: value.combat.interruptedDuel.targetId } } : {}),
       ...(isRecord(value.combat) && isFiniteNumber(value.combat.downedUntilSeconds) && health > 0
         ? { downedUntilSeconds: Math.max(0, value.combat.downedUntilSeconds) }
         : {}),
@@ -245,6 +251,7 @@ const parseStoredEntity = (value: unknown, elapsedSeconds: number): WorldEntity 
     autonomy: {
       ...entity.autonomy,
       ...(isRecord(value.autonomy) && value.autonomy.holdPositionWhenIdle === true ? { holdPositionWhenIdle: true } : {}),
+      ...(isRecord(value.autonomy) && value.autonomy.raisedRoadRoutes === true ? { raisedRoadRoutes: true } : {}),
       ...(isRecord(value.autonomy) && value.autonomy.longPlayerRoutes === true ? { longPlayerRoutes: true } : {}),
       nextDecisionAtSeconds: isRecord(value.autonomy) && isFiniteNumber(value.autonomy.nextDecisionAtSeconds)
         ? Math.max(0, value.autonomy.nextDecisionAtSeconds)
@@ -542,6 +549,10 @@ const parseStoredDirectorTurns = (value: unknown, planId: string): WorldState['n
 
 const parseStoredScenarioAction = (action: unknown): WorldScenarioAction[] => {
   if (!isRecord(action) || typeof action.type !== 'string') return []
+  if (action.type === 'set-faction-relation') {
+    const [pair] = normalizeFactionRelations([action])
+    return pair ? [{ type: 'set-faction-relation', ...pair, ...parseStoredScenarioActionTiming(action) }] : []
+  }
   if (action.type === 'set-faction' && typeof action.entityId === 'string' && typeof action.factionId === 'string') {
     return [{
       type: 'set-faction' as const, entityId: action.entityId, factionId: action.factionId,
@@ -587,7 +598,7 @@ const parseStoredScenarioAction = (action: unknown): WorldScenarioAction[] => {
   }
   if (action.type === 'set-visibility' && typeof action.visible === 'boolean') {
     const target = parseTargetRef(action.target)
-    return target && target.kind !== 'waypoint' ? [{ type: 'set-visibility' as const, target, visible: action.visible, ...parseStoredScenarioActionTiming(action) }] : []
+    return target && target.kind !== 'waypoint' ? [{ type: 'set-visibility' as const, target, visible: action.visible, ...(!action.visible && target.kind === 'structure' && action.hideEffect === 'collapse' ? { hideEffect: 'collapse' as const } : {}), ...parseStoredScenarioActionTiming(action) }] : []
   }
   if (action.type === 'world-object' && typeof action.brickId === 'string' && ['open', 'close', 'toggle', 'power-on', 'power-off', 'inspect'].includes(String(action.action))) {
     return [{ type: 'world-object' as const, brickId: action.brickId, action: action.action as 'open' | 'close' | 'toggle' | 'power-on' | 'power-off' | 'inspect', ...(typeof action.actorId === 'string' ? { actorId: action.actorId } : {}), ...parseStoredScenarioActionTiming(action) }]
@@ -881,7 +892,11 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
           : [],
       }
     : undefined
+  const factions = normalizeWorldFactions(value.factions)
+  const factionRelations = normalizeFactionRelations(value.factionRelations)
   let restored: WorldState = {
+    ...(factions.length ? { factions } : {}),
+    ...(factionRelations.length ? { factionRelations } : {}),
     id: typeof value.id === 'string' && value.id.trim() ? value.id.trim() : `world-${planId}`,
     planId,
     randomSeed: isFiniteNumber(value.randomSeed) ? Math.floor(value.randomSeed) : 1,
@@ -928,7 +943,7 @@ export const parseStoredWorldState = (value: unknown, planId: string) => {
     if (fan.factionId === 'neutral' && main.graphState?.nodeRunCounts[peace.id] &&
         !main.graphState.nodeRunCounts['xy-m9']) restored = ceasefire(restored, id)
   }
-  return restored
+  return resumeJourneyWestShrineEscort(restored)
 }
 
 const parseStoredDirectorCheckpoint = (

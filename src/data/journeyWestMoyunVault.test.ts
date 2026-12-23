@@ -1,3 +1,4 @@
+import { longRoadCoreX } from './journeyWestTravelLayout'
 import { expect, it } from 'vitest'
 import { createDefaultWorldScenario } from './worldScenarios'
 import { createSceneRouteValidator } from '../lib/sceneArchitectureRoutes'
@@ -21,7 +22,8 @@ it('keeps the audience walk and both sides of the jade basin accessible from the
         id: 'vault-' + i, x, z, y: x === 0 ? 0 : .4,
       })),
     ]
-    for (const path of [route, [...route].reverse()]) {
+    const mounted = route.map(p => ({ ...p, x: longRoadCoreX(p.x) }))
+    for (const path of [mounted, [...mounted].reverse()]) {
       const report = walk(path)
       expect(report.failure).toBeUndefined()
       const { x, y, z } = path[0]

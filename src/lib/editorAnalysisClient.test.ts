@@ -137,6 +137,29 @@ describe('shared editor analysis requests',()=>{
     expect(await latest).toEqual(source)
   })
 
+  it('returns the same exact anchor result across an A-B-A reversal and a later click, never across snapshots', async () => {
+    const { getEditorDrop } = await import('./editorAnalysisClient')
+    const plan = bricks(), source = plan.slice(0, 100)
+    const a = { x: 15, z: 22, surfaceY: 6 }, b = { ...a, x: 16 }
+    const drop = (point: typeof a) => getEditorDrop(plan, source, source[0].id, point)
+    const first = drop(a), superseded = drop(b), reversal = drop(a)
+    expect(reversal).toBe(first)
+    expect(await superseded).toBeUndefined()
+    await flush()
+    const worker = FakeWorker.instances[0]
+    const reply = () => worker.reply({ requestId: worker.messages.at(-1)!.requestId, type: 'result',
+      result: { supported: new Map(), dropBricks: source } })
+    reply()
+    expect(await first).toBe(source)
+    await flush()
+    expect(await drop({ ...a })).toBe(source)
+    expect(worker.messages).toHaveLength(1)
+    const changedPlan = getEditorDrop([...plan], source, source[0].id, a)
+    await flush()
+    expect(worker.messages).toHaveLength(2)
+    reply(); await changedPlan
+  })
+
   it('resends drop sources when the pose changes, a revision is evicted, or the worker restarts', async () => {
     const { getEditorDrop } = await import('./editorAnalysisClient')
     const a = bricks(), b = bricks(), c = bricks()

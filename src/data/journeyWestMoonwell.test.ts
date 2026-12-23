@@ -17,9 +17,11 @@ import { createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS as E } from './world
 const core = createJourneyWestScenario()
 const wellId = 'struct-xy-moonwell'
 const areaId = 'xy-area-moonwell'
-const island = core.plan.structures!.find(s => s.id === wellId)!
-const wellBricks = core.plan.bricks.filter(b => island.brickIds.includes(b.id))
-const relevant = core.plan.bricks.filter(b => b.pose.xStud >= 16 && b.pose.xStud <= 81 && b.pose.zStud >= 14 && b.pose.zStud <= 70)
+const asset = createDefaultWorldScenario('zh-CN', LONG_ROAD_ID)!
+const wellSouth = 32 // The cave and the well travel together; the brook entrance does not.
+const island = asset.plan.structures!.find(s => s.id === wellId)!
+const wellBricks = asset.plan.bricks.filter(b => island.brickIds.includes(b.id))
+const relevant = asset.plan.bricks.filter(b => b.pose.xStud >= 16 && b.pose.xStud <= 81 && b.pose.zStud >= 14 && b.pose.zStud <= 70 + wellSouth)
 const point = (id: string, x: number, z: number) => ({ id, x, y: .4, z })
 
 beforeAll(async () => {
@@ -29,12 +31,12 @@ beforeAll(async () => {
 
 describe('The Long Road: reading the Moonwell', () => {
   it('keeps the dry landing and the full eastern detour walkable at 60 Hz', () => {
-    const path = [point('brook', 58, 15), point('bend', 58, 42), point('gaze', 41, 42), point('landing', 41, 43)]
-    const collider = createThirdPersonCollider(core.plan.bricks)
-    const verify = createSceneRouteValidator(core.plan.bricks)
+    const path = [point('brook', 58, 15), point('bend', 58, 42 + wellSouth), point('gaze', 41, 42 + wellSouth), point('landing', 41, 43 + wellSouth)]
+    const collider = createThirdPersonCollider(asset.plan.bricks)
+    const verify = createSceneRouteValidator(asset.plan.bricks)
     for (const way of [path, [...path].reverse()]) {
       const report = verify(way, { width: 2, height: 5.5 })
-      expect(report).toMatchObject({ valid: true, maxStepStuds: 0, lengthStuds: 45 })
+      expect(report).toMatchObject({ valid: true, maxStepStuds: 0, lengthStuds: 77 })
       const { x, y, z } = way[0]
       let body = { x, y, z, vy: 0, grounded: true, moving: false, rotationRadians: 0 }
       for (const stop of way.slice(1)) {
@@ -51,7 +53,6 @@ describe('The Long Road: reading the Moonwell', () => {
   })
 
   it('remaps the existing area, emits one eastern entry and one exit, and keeps the clue gate', () => {
-    const asset = createDefaultWorldScenario('zh-CN', LONG_ROAD_ID)!
     let index = 0
     const scene = startWorldScenario(asset, tag => `${tag}-${++index}`)!
     const side = scene.world.scenarios.find(sc => sc.graph.nodes.some(n => n.id === 'xy-s2-2-reflection'))!
@@ -72,7 +73,7 @@ describe('The Long Road: reading the Moonwell', () => {
     const bajie = scene.world.entities.find(e => e.autonomy.decisionKey === E.bajie)!
     const at = (x: number, z: number) => ({
       ...bajie,
-      transform: { ...bajie.transform, x: imported.xStud - original.xStud + x, z: imported.zStud - original.zStud + z, y: .4 },
+      transform: { ...bajie.transform, x: imported.xStud - original.xStud + x, z: imported.zStud - original.zStud + wellSouth + z, y: .4 },
     })
     let current = { ...at(58, 42), areaIds: [] as string[] | undefined }
     const events: WorldEvent[] = []
@@ -95,12 +96,12 @@ describe('The Long Road: reading the Moonwell', () => {
       return { brick, box: new Box3(new Vector3(b.minX, b.minY, b.minZ), new Vector3(b.maxX, b.maxY, b.maxZ)) }
     })
     const inWater = boxes.filter(({ brick, box }) => wellIds.has(brick.id)
-      && box.min.x >= 38 && box.max.x <= 45 && box.min.z >= 44 && box.max.z <= 48 && brick.pose.yStud === .4)
+      && box.min.x >= 38 && box.max.x <= 45 && box.min.z >= 44 + wellSouth && box.max.z <= 48 + wellSouth && brick.pose.yStud === .4)
     expect(inWater).toHaveLength(28)
     expect(inWater.filter(({ brick }) => brick.brickId === 'round-1x1-plate')).toHaveLength(27)
     const blank = inWater.find(({ brick }) => brick.brickId === 'tile-1x1')!
-    expect(blank.brick).toMatchObject({ color: 'black', pose: { xStud: 44, zStud: 44 } })
-    const moon = boxes.filter(({ brick, box }) => wellIds.has(brick.id) && box.min.z >= 48 && box.min.y >= 6
+    expect(blank.brick).toMatchObject({ color: 'black', pose: { xStud: 44, zStud: 44 + wellSouth } })
+    const moon = boxes.filter(({ brick, box }) => wellIds.has(brick.id) && box.min.z >= 48 + wellSouth && box.min.y >= 6
       && ['white', 'trans-cyan'].includes(brick.color))
     const visible = (eye: Vector3, piece: (typeof boxes)[number], camera?: PerspectiveCamera, face?: 'north') => {
       const target = piece.box.getCenter(new Vector3())
@@ -115,11 +116,10 @@ describe('The Long Road: reading the Moonwell', () => {
       const first = eye.distanceTo(ray.intersectBox(piece.box, hit)!)
       return !boxes.some(other => other !== piece && ray.intersectBox(other.box, hit) && eye.distanceTo(hit) < first - .02)
     }
-    const dryEye = new Vector3(41, 4.8, 43)
+    const dryEye = new Vector3(41, 4.8, 43 + wellSouth)
     expect(inWater.filter(piece => visible(dryEye, piece))).toHaveLength(28)
 
-    const original = frameSceneLandmark(core.plan, wellId, new Set())!
-    const asset = createDefaultWorldScenario('zh-CN', LONG_ROAD_ID)!
+    const original = frameSceneLandmark(asset.plan, wellId, new Set())!
     let next = 0
     const scene = startWorldScenario(asset, tag => `${tag}-${++next}`)!
     const guide = getSceneLandmarks(asset.id, scene.plan.structures, asset.plan.structures, new Set())

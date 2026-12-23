@@ -2331,8 +2331,10 @@ const buildJourneyWestCast = (locale: Locale): WorldEntity[] => {
   ]
 }
 
+const MOYUN_FACTION = 'journey-moyun'
+
 const buildJourneyWestStorylines = (
-  locale: Locale, edition: JourneyWestEdition, cast: readonly WorldEntity[], stagedRidge = false,
+  locale: Locale, edition: JourneyWestEdition, cast: readonly WorldEntity[], stagedRidge = false, shrineEscortPost = false,
 ): WorldScenarioRuntime[] => {
   const zh = locale === 'zh-CN'
   const E = JOURNEY_WEST_ENTITY_IDS
@@ -2865,7 +2867,13 @@ const buildJourneyWestStorylines = (
         haltCampaign: true,
       }),
     )
-    g.link(g.port(m7Check, 'else'), m8)
+    if (shrineEscortPost) {
+      // The next three borrowings are Wukong's solo errand. Like the peach
+      // errand, a reserve post survives dialogue clearing commands and reload.
+      g.chain(g.port(m7Check, 'else'), g.act('xy-m7-wait-at-shrine', {
+        type: 'join-party', entityId: E.tang, leaderId: E.wukong, partyName, status: 'reserve',
+      }), m8)
+    } else g.link(g.port(m7Check, 'else'), m8)
 
     // The first borrowing is a scripted setback, not an open-ended duel.
     g.chain(
@@ -2976,20 +2984,47 @@ const buildJourneyWestStorylines = (
     // Dialogue clears commands for the whole cast. Start the walk only after
     // the last line of each ending. Send Wukong ahead to a separate patch of
     // road, or Tang's party-follow rule turns him straight back at the pass.
-    const crossPass = (id: string) => [
-      g.act(id, {
-        type: 'issue-command', entityId: E.tang,
-        command: { type: 'move', target: { kind: 'waypoint', id: 'point:-35,0.4,5' } },
-      }),
-      g.act(`${id}-escort`, {
-        type: 'issue-command', entityId: E.wukong,
-        command: { type: 'move', target: { kind: 'waypoint', id: 'point:-32,0.4,2' } },
-      }),
-    ]
+    const crossPass = (id: string) => {
+      const march = (key: string, actor: string, x: number, z: number) => g.act(key, {
+        type: 'issue-command', entityId: actor,
+        command: { type: 'move', ...(shrineEscortPost ? { procession: true } : {}), target: { kind: 'waypoint', id: `point:${x},0.4,${z}` } },
+      })
+      const first = march(id, E.tang, -35, 5)
+      const second = march(`${id}-escort`, E.wukong, -32, 2)
+      if (!shrineEscortPost) return [first, second]
+      // Each live companion has a different patch of the road. Fan out the
+      // orders before waiting: a slow horse must not hold up the whole party.
+      const destinations = [[E.bajie, -33, -2], [E.wujing, -37, 1], [E.whiteHorse, -38, -3]] as const
+      const eligible = (actor: string): WorldScenarioCondition[] => [
+        { type: 'party-member', entityId: actor, leaderId: E.wukong, status: 'active' },
+        { type: 'entity-alive', entityId: actor, alive: true },
+        { type: 'entity-downed', entityId: actor, downed: false },
+        { type: 'visibility', target: { kind: 'entity', id: actor }, visible: true },
+      ]
+      const joined = g.join(`${id}-orders-ready`, 'all')
+      for (const [actor, x, z] of destinations) {
+        const check = g.check(`${id}-able-${actor}`, { walks: eligible(actor) })
+        g.link(second, check)
+        const issued = g.join(`${id}-issued-${actor}`, 'any')
+        g.chain(g.port(check, 'walks'), march(`${id}-walk-${actor}`, actor, x, z), issued)
+        g.link(g.port(check, 'else'), issued)
+        g.link(issued, joined)
+      }
+      const ready = g.wait(`${id}-party-arrives`, { gathered: {
+        ...afterSeconds(0), readyWhen: { mode: 'all', conditions: [{
+          type: 'party-at-area', leaderId: E.wukong, areaId: 'xy-area-west-road',
+        }] },
+      } }, { title: zh ? '等同行众人越过山口' : 'Wait for the pilgrims to cross' })
+      g.link(joined, ready)
+      const done = g.delay(`${id}-gathered`, 0)
+      g.link(g.port(ready, 'gathered'), done)
+      g.link(first, second)
+      return [[first, done]]
+    }
 
     g.chain(
       g.port(m12, 'extinguish'),
-      g.act('xy-m12-hide-fire', hide({ kind: 'structure', id: 'struct-fire-wall' })),
+      g.act('xy-m12-hide-fire', { type: 'set-visibility', target: { kind: 'structure', id: 'struct-fire-wall' }, visible: false, hideEffect: 'collapse' }),
       g.say('xy-m12-say', [
         [E.wukong, zh ? '一扇熄火，二扇生风，三扇下雨——火焰山通了！' : 'One wave quenches the blaze, two raise the wind, three summon rain—Flaming Mountain is open!'],
         [E.tang, zh ? '善哉善哉，多亏悟空与众徒弟齐心协力，咱们踏上西去大道吧！' : 'Praise be—thanks to Wukong and all my disciples, the road west lies clear!'],
@@ -3594,14 +3629,21 @@ const buildJourneyWestStorylines = (
       { type: 'stage-status', scenarioId: 'xy-main-journey', stageId: 'xy-m11', status: 'completed' },
       hasClue(E.tang, 'xy-clue-true-fan'),
     ]
+    const reunionAtShrine: WorldScenarioCondition[] = [E.wukong, E.tang].map(entityId =>
+      ({ type: 'in-area', entityId, areaId: 'xy-area-earth-god-temple' }))
+    const reunionConditions = shrineEscortPost ? [...s54Cond, ...reunionAtShrine] : s54Cond
     const s54 = g.wait('xy-s5-4', {
       ambush: {
         label: zh ? '携扇回土地庙会合' : 'Bring the fan back to the shrine',
         value: enters(E.wukong, 'xy-area-earth-god-temple', {
           conditions: { mode: 'all', conditions: s54Cond },
+          ...(shrineEscortPost ? {
+            readyWhen: { mode: 'all' as const, conditions: reunionAtShrine },
+            cancelWhen: { mode: 'all' as const, negate: true, conditions: [reunionAtShrine[0]] },
+          } : {}),
           alternatives: [
-            talkTo(E.wukong, E.tang, { conditions: { mode: 'all', conditions: s54Cond } }),
-            talkTo(E.wukong, E.bajie, { conditions: { mode: 'all', conditions: s54Cond } }),
+            talkTo(E.wukong, E.tang, { conditions: { mode: 'all', conditions: reunionConditions } }),
+            talkTo(E.wukong, E.bajie, { conditions: { mode: 'all', conditions: reunionConditions } }),
           ],
         }),
       },
@@ -3636,12 +3678,17 @@ const buildJourneyWestStorylines = (
       s52,
     )
 
+    // In the long road the Bull King and Jade share one persistent household.
+    // Move the feud between factions rather than turning a single family member red.
+    const bullFeud = (hostile: boolean): WorldScenarioAction => shrineEscortPost
+      ? { type: 'set-faction-relation', a: MOYUN_FACTION, b: 'blue', relation: hostile ? 'hostile' : 'neutral' }
+      : setFaction(E.bullKing, hostile ? 'red' : 'neutral')
     // s5-2: declining to answer has an explicit interaction as well as the idle fallback.
     const duel = g.delay('xy-s5-2-delay', 3, { title: zh ? '牛王走下石阶' : 'The Bull King descends the steps' })
     g.chain(
       duel,
       g.acts('xy-s5-2-hostile', [
-        setFaction(E.bullKing, 'red'),
+        bullFeud(true),
         { type: 'issue-command', entityId: E.bullKing, command: { type: 'attack', target: { kind: 'entity', id: E.wukong } } },
       ]),
       s53,
@@ -3673,7 +3720,7 @@ const buildJourneyWestStorylines = (
 
     // s5-3 (v1.3 exact order): neutral -> stop -> dialogue -> delay 3s -> hide -> teleport & heal -> grant bull-away -> s5-4
     const cease = g.acts('xy-s5-3-cease', [
-      setFaction(E.bullKing, 'neutral'),
+      bullFeud(false),
       { type: 'issue-command', entityId: E.bullKing, command: { type: 'stop' } },
     ])
     g.link(g.port(s53, 'invitation'), cease[0])
@@ -3719,6 +3766,9 @@ const buildJourneyWestStorylines = (
     }
     g.chain(
       g.port(s54, 'ambush'),
+      ...(shrineEscortPost ? [g.act('xy-s5-4-rejoin-master', {
+        type: 'join-party', entityId: E.tang, leaderId: E.wukong, partyName, status: 'active',
+      })] : []),
       g.acts('xy-s5-4-disguise', [
         teleportEntity(E.bullKing, E.wukong),
         {
@@ -3767,7 +3817,8 @@ const buildJourneyWestStorylines = (
       taken,
       g.act('xy-s5-4-revoke', revokeTangClue('xy-clue-true-fan')),
       g.delay('xy-s5-4-reveal-delay', 3),
-      g.act('xy-s5-4-reveal-2', setFaction(E.bullKing, 'red')),
+      ...(shrineEscortPost ? [g.act('xy-s5-4-restore-household', setFaction(E.bullKing, MOYUN_FACTION))] : []),
+      g.act('xy-s5-4-reveal-2', bullFeud(true)),
       g.act('xy-s5-4-reveal-3', {
         type: 'issue-command', entityId: E.bullKing, command: { type: 'attack', target: { kind: 'entity', id: E.wukong } },
       }),
@@ -3785,7 +3836,7 @@ const buildJourneyWestStorylines = (
     g.chain(
       g.port(s55, 'subdue'),
       g.acts('xy-s5-5-stop', [
-        setFaction(E.bullKing, 'neutral'),
+        bullFeud(false),
         { type: 'issue-command', entityId: E.bullKing, command: { type: 'stop' } },
         teleportEntity(E.ironFan, E.bullKing, { animation: mistCut(1.6) }),
         grantTangClue('xy-clue-true-fan', '罗刹女献出真芭蕉扇，火焰山山口已可一扇熄灭。', 'Princess Iron Fan surrendered the true Banana Fan.', ['真芭蕉扇']),
@@ -3949,7 +4000,7 @@ const groundEntitiesOnFloorPlates = (entities: WorldEntity[], bricks: PlacedBric
 
 export const createJourneyWestScenario = (
   locale: Locale = 'zh-CN', edition: JourneyWestEdition = 'expanded', moyun: JourneyWestEdition = edition,
-  options: { rainCourt?: boolean; stageRidgeIntroductions?: boolean } = {},
+  options: { rainCourt?: boolean; stageRidgeIntroductions?: boolean; shrineEscortPost?: boolean } = {},
 ): WorldScenarioAsset => {
   const zh = locale === 'zh-CN'
   const plan = buildJourneyWestMapPlan(locale, edition, moyun, options.rainCourt)
@@ -3959,12 +4010,16 @@ export const createJourneyWestScenario = (
   // Keep his landing spot available for Bajie's visit. This only suppresses
   // idle wandering, never explicit commands, scripted movement or combat.
   entities.find(entity => entity.id === E.wukong)!.autonomy.holdPositionWhenIdle = true
-  const [mainScenario, ...additionalScenarios] = buildJourneyWestStorylines(locale, edition, entities, options.stageRidgeIntroductions)
+  if (options.shrineEscortPost) for (const entity of entities) {
+    if (entity.id === E.bullKing || entity.id === E.yumian) entity.factionId = MOYUN_FACTION
+  }
+  const [mainScenario, ...additionalScenarios] = buildJourneyWestStorylines(locale, edition, entities, options.stageRidgeIntroductions, options.shrineEscortPost)
 
   const world: WorldState = {
     ...createEmptyWorldState(plan.id),
     paused: true,
     randomSeed: 59610,
+    ...(options.shrineEscortPost ? { factions: [{ id: MOYUN_FACTION, name: zh ? '积雷山摩云洞' : 'Cloud-Touching Cave', color: '#b7791f' }], factionRelations: [{ a: 'blue', b: MOYUN_FACTION, relation: 'neutral' as const }] } : {}),
     entities,
     hiddenTargets: [
       ...(edition === 'expanded' ? [JOURNEY_WEST_CELL_DOOR] : []),

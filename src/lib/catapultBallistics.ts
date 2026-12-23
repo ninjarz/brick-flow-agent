@@ -1,5 +1,6 @@
 import { Euler } from 'three'
-import { colorHex } from '../data/basicBricks'
+import { getLDrawSceneMatrix } from './ldrawSceneMatrix'
+import { brickById, colorHex } from '../data/basicBricks'
 import type { PlacedBrick } from '../types/bricks'
 import type { WorldProjectileKind } from '../types/world'
 import { getBrickRotationMatrix } from './brickOrientation'
@@ -28,6 +29,7 @@ export type ActiveBoulder = {
   age: number
 }
 
+export const MAX_STORY_COLLAPSE_PIECES = 96
 export const DEBRIS_FALL_SUBLIMATION_DELAY = 1.05
 export const DEBRIS_LANDED_SUBLIMATION_DELAY = 0.14
 export const DEBRIS_SUBLIMATION_DURATION = 0.85
@@ -35,6 +37,9 @@ export const DEBRIS_SUBLIMATION_DURATION = 0.85
 export type DebrisFragment = {
   id: number
   brickId?: string
+  /** Falling original, not an explosion fragment. */
+  collapseBrickId?: string
+  floorOffset?: number
   x: number
   y: number
   z: number
@@ -284,6 +289,7 @@ export const spawnDebrisFromBricks = (
   impact: CatapultVec3,
   nextId: () => number,
   maxFragments = 48,
+  motion: 'blast' | 'support-loss' = 'blast',
 ): DebrisFragment[] => {
   const candidates: PlacedBrick[] = []
   for (let i = 0; i < bricks.length; i++) {
@@ -299,6 +305,24 @@ export const spawnDebrisFromBricks = (
     const cx = (b.minX + b.maxX) * 0.5
     const cy = (b.minY + b.maxY) * 0.5
     const cz = (b.minZ + b.maxZ) * 0.5
+    if (motion === 'support-loss') {
+      const definition = brickById.get(brick.brickId)!
+      const matrix = getLDrawSceneMatrix(definition, brick)
+      const rotation = new Euler().setFromRotationMatrix(matrix)
+      const [x, y, z] = matrix.elements.slice(12, 15)
+      const fp = definition.footprint
+      fragments.push({
+        id: nextId(), collapseBrickId: brick.id, brickId: brick.brickId, x, y, z,
+        // The support disappeared: pieces start at rest vertically. The same
+        // gravity, floor contact and dissolve below do the rest, without a blast.
+        vx: Math.sin(i * 2.4) * .32, vy: 0, vz: Math.cos(i * 2.4) * .32,
+        rx: rotation.x, ry: rotation.y, rz: rotation.z,
+        vrx: Math.sin(i + .3) * .45, vry: Math.cos(i) * .3, vrz: Math.cos(i + .7) * .45,
+        sx: fp.widthStuds, sy: fp.heightStuds, sz: fp.depthStuds,
+        floorOffset: Math.max(0, y - b.minY), color: colorHex[brick.color] ?? '#94a3b8', age: 0,
+      })
+      continue
+    }
     const dx = cx - impact.x
     const dy = cy - impact.y
     const dz = cz - impact.z
@@ -359,7 +383,7 @@ export const stepDebrisFragments = (
     let x = f.x
     let y = f.y
     let z = f.z
-    const floorY = f.sy * 0.5
+    const floorY = f.floorOffset ?? f.sy * 0.5
 
     if (isSublimating) {
       sublimationProgress += dt / DEBRIS_SUBLIMATION_DURATION

@@ -10,6 +10,30 @@ const overlaps = (
 ) => left.left < right.right && left.right > right.left && left.top < right.bottom && left.bottom > right.top
 
 describe('world speech bubble layout', () => {
+  it.each([320, 390, 1200])('reserves the entire measured multi-line box in both camera modes at %dpx', width => {
+    const viewport = { width, height: 640 }
+    const metric = { width: Math.min(360, width - 20), height: 92 }
+    const dock = { dock: true, left: 0, right: width, top: 410, bottom: 640 }
+    const actor = { left: width / 2 - 22, right: width / 2 + 22, top: 290, bottom: 385 }
+    const third = layoutStorySpeech(width / 2, 330, viewport, [actor, dock], metric)
+    const first = layoutFirstPersonSpeech(viewport, [dock], metric)
+    for (const slot of [third, first]) {
+      expect(slot?.width).toBe(metric.width)
+      const rect = { ...slot!, right: slot!.left + metric.width, bottom: slot!.top + metric.height }
+      expect(rect.left).toBeGreaterThanOrEqual(10)
+      expect(rect.right).toBeLessThanOrEqual(width - 10)
+      expect(rect.top).toBeGreaterThanOrEqual(0)
+      expect(rect.bottom).toBeLessThanOrEqual(640)
+      expect(overlaps(rect, dock)).toBe(false)
+    }
+    expect(third!.top + metric.height).toBeLessThan(actor.top)
+  })
+  it('does not narrow a measured box and accidentally wrap text over another panel', () => {
+    const viewport = { width: 390, height: 300 }
+    const dock = { dock: true, left: 0, right: 285, top: 0, bottom: 300 }
+    expect(layoutFirstPersonSpeech(viewport, [dock], { width: 184, height: 76 })).toBeUndefined()
+    expect(layoutFirstPersonSpeech(viewport, [dock], { width: 88, height: 140 })?.width).toBe(88)
+  })
   it.each([320, 390, 1080])('keeps a first-person line readable around controls and a dragged dock at %dpx', width => {
     const viewport = { width, height: 600 }
     const toolbar = { left: 0, right: width, top: 0, bottom: 68 }

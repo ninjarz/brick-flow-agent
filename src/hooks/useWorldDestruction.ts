@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
+import { MAX_STORY_COLLAPSE_PIECES } from '../lib/catapultBallistics'
+import { createStoryCollapsePlayback } from '../lib/storyCollapsePlayback'
 import { pruneBrickStructures } from '../lib/brickStructures'
 import { applyWeakStructuralDamage, resolveStructuralHitDestruction, WEAK_BRICK_BREAK_DAMAGE } from '../lib/worldDestruction'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
@@ -24,6 +26,7 @@ export const useWorldDestruction = ({
 }: UseWorldDestructionParams) => {
   const destroyedBricksHistoryRef = useRef<PlacedBrick[][]>([])
   const processedDestructionEventIdsRef = useRef(new Set<string>())
+  const collapsePlayback = useRef(createStoryCollapsePlayback())
   const weakDamageRef = useRef(new WeakMap<PlacedBrick, number>())
 
   const destroyBricks = useCallback((destroyedIds: Set<string>, automated = false) => {
@@ -71,6 +74,7 @@ export const useWorldDestruction = ({
   }, [setPlan])
 
   const clearDestructionHistory = useCallback(() => {
+    collapsePlayback.current.reset()
     destroyedBricksHistoryRef.current = []
     processedDestructionEventIdsRef.current.clear()
     weakDamageRef.current = new WeakMap()
@@ -92,6 +96,24 @@ export const useWorldDestruction = ({
     destroyBricks(destroyedIds)
     firstPersonHudStore.triggerHitmarker(false)
   }, [destroyBricks, planRef])
+
+  // The graph emits these only on visible -> hidden. The same debris renderer
+  // as gravity collapse animates the originals without removing authored bricks.
+  useEffect(() => {
+    collapsePlayback.current.consume(world.structureCollapseCues, id => {
+      const group = planRef.current.structures?.find(group => group.id === id)
+      if (!group) return
+      const destroyedIds = new Set(group.brickIds)
+      const bricks = planRef.current.bricks.filter(brick => destroyedIds.has(brick.id))
+      if (!bricks.length) return
+      const impact = bricks.reduce((p, b) => ({
+        x: p.x + b.pose.xStud / bricks.length,
+        y: Math.min(p.y, b.pose.yStud),
+        z: p.z + b.pose.zStud / bricks.length,
+      }), { x: 0, y: Infinity, z: 0 })
+      firstPersonHudStore.emitDebrisBurst({ bricks, destroyedIds, impact, collapse: true, maxDebris: MAX_STORY_COLLAPSE_PIECES })
+    })
+  }, [planRef, world.structureCollapseCues])
 
   // Authoritative structural destruction from simulation events (decoupled from 3D VFX rendering)
   useEffect(() => {

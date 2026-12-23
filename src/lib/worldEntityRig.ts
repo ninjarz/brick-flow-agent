@@ -3,7 +3,7 @@ import type { WorldEntity } from '../types/world'
 
 type RigPart = { mesh: Mesh; parent: Matrix4; local?: Matrix4 }
 type RigJoint = { object: Object3D; parent: Matrix4; offset?: Matrix4; matrix: Matrix4 }
-type RigVisual = { role: string; faction: string; height: number; visibilityRadius: number }
+type RigVisual = { role: string; faction: string; factionColor?: string; height: number; visibilityRadius: number }
 type RigPose = { root: Group; pivot: Group; offset: Matrix4 }
 
 export type WorldEntityRig = {

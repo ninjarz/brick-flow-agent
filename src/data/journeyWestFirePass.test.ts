@@ -1,3 +1,7 @@
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
+import { brickById } from './basicBricks'
+import { getLDrawSceneMatrix } from '../lib/ldrawSceneMatrix'
+import { MAX_STORY_COLLAPSE_PIECES, spawnDebrisFromBricks, stepDebrisFragments } from '../lib/catapultBallistics'
 import { describe, expect, it } from 'vitest'
 import { getBrickBounds } from '../lib/planUtils'
 import { validateSceneRoute } from '../lib/sceneArchitectureRoutes'
@@ -8,6 +12,8 @@ import { startWorldScenario } from '../lib/worldScenarioImport'
 import { advanceWorldScenarioDialogue } from '../lib/worldScenarioRuntime'
 import { advanceWorldSimulationSteps } from '../lib/worldSimulationRuntime'
 import { getWorldStoryActions } from '../lib/worldStoryActions'
+import { withoutPresentationCues } from '../lib/workspaceSerialization'
+import { parseStoredWorldState } from '../lib/worldStateStorage'
 import { createWorldVisibilityIndex } from '../lib/worldVisibility'
 import type { WorldState } from '../types/world'
 import {
@@ -30,7 +36,7 @@ describe('Flaming Mountain: overlook, pass and first rain', () => {
     expect(classic.structures!.find(s => s.id === wall.id)).toEqual(wall)
     expect(plan.bricks.filter(b => wallIds.has(b.id))).toEqual(classic.bricks.filter(b => wallIds.has(b.id)))
     expect(asset.scenario!.graph.nodes.find(n => n.id === 'xy-m12-hide-fire')).toMatchObject({
-      kind: 'action', action: { type: 'set-visibility', visible: false, target },
+      kind: 'action', action: { type: 'set-visibility', visible: false, target, hideEffect: 'collapse' },
     })
     expect(open).toEqual(closed.filter(b => !wallIds.has(b.id)))
     // Sample every cell of the sealed root: a mere row of decorative flames
@@ -45,6 +51,36 @@ describe('Flaming Mountain: overlook, pass and first rain', () => {
         }
       }
     }
+  })
+
+  it('replaces every one of the original 55 fire-wall moulds at its exact rendered pose, then drops and dissolves it', () => {
+    const source = plan.bricks.filter(b => wallIds.has(b.id))
+    const byId = new Map(source.map(b => [b.id, b]))
+    let index = 0
+    const initial = spawnDebrisFromBricks(source, wallIds, {x: 0,y: 0,z: 0}, () => ++index,
+      MAX_STORY_COLLAPSE_PIECES, 'support-loss')
+    expect(initial).toHaveLength(55)
+    expect(initial).toHaveLength(wallIds.size)
+    for (const f of initial) {
+      const brick = byId.get(f.collapseBrickId!)!
+      expect(f.brickId).toBe(brick.brickId)
+      const rendered = new Matrix4().compose(new Vector3(f.x, f.y, f.z),
+        new Quaternion().setFromEuler(new Euler(f.rx, f.ry, f.rz)), new Vector3(1,1,1))
+      const original = getLDrawSceneMatrix(brickById.get(brick.brickId)!, brick)
+      expect(Math.max(...rendered.elements.map((n, i) => Math.abs(n - original.elements[i])))).toBeLessThan(1e-8)
+      expect(f.vy).toBe(0)
+    }
+    const crest = initial.reduce((p, f) => f.y > p.y ? f : p)
+    let pieces = initial
+    const tick = (count: number) => { for (let i=0;i<count;i++) pieces=stepDebrisFragments(pieces,1/60) }
+    tick(24)
+    const falling = pieces.find(f => f.id === crest.id)!
+    expect(falling.y).toBeLessThan(crest.y-1.8)
+    expect(falling.sublimationProgress).toBe(0)
+    tick(60)
+    expect(pieces.some(f => (f.sublimationProgress ?? 0)>0)).toBe(true)
+    tick(110)
+    expect(pieces).toHaveLength(0)
   })
 
   it('walks the lookout before the gate, then crosses in both directions only when the fire is out', () => {
@@ -133,6 +169,14 @@ describe('Flaming Mountain: overlook, pass and first rain', () => {
       if (monk().transform.x < dx - 22 && !monk().activeCommand) break
     }
     expect(state.scenarios[0].graphState?.nodeRunCounts).toMatchObject({ 'xy-m12-hide-fire': 1, 'xy-m12-march': 1 })
+    expect(state.structureCollapseCues).toEqual([{ sequence: 1, structureId: wallId }])
+    const stored = withoutPresentationCues(state)
+    expect(stored.structureCollapseCues).toBeUndefined()
+    const restored = parseStoredWorldState(JSON.parse(JSON.stringify(stored)), state.planId)!
+    expect(restored.scenarios[0].graph.nodes.find(n => n.id === 'xy-m12-hide-fire')).toMatchObject({
+      action: { target: { kind: 'structure', id: wallId }, hideEffect: 'collapse' },
+    })
+    expect(advanceWorldSimulationSteps({ ...restored, paused: false }, plan, 1, options).structureCollapseCues).toBeUndefined()
     expect(state.scenarios[0].outcomeId).toBe('xy-ending-united')
     expect(monk().navigation.status).toBe('idle')
     expect(monk().transform).toMatchObject({ x: dx - 35, y: 0.4, z: dz + 5 })

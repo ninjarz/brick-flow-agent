@@ -1,3 +1,5 @@
+import { WorldFactionManager } from './WorldFactionManager'
+import { useWorldFactionOptions } from './WorldFactionContext'
 import { type GraphHistory } from './ScenarioStudioControls'
 import { Activity, Beer, BookOpen, RotateCcw, Settings, Trash2, Users, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
@@ -16,6 +18,7 @@ import type { BrickStructure, PlacedBrick } from '../types/bricks'
 type WorldTavernProps = {
   history?: GraphHistory
   initialCharacterId?: string
+  onEditFactions?: (update: (world: WorldState) => WorldState) => void
   onUpdateCharacter?: (entity: WorldState['entities'][number]) => void
   playMode?: boolean
   world: WorldState
@@ -29,14 +32,14 @@ type WorldTavernProps = {
   structures: BrickStructure[]
   bricks: PlacedBrick[]
   onSetTargetVisibility: (target: WorldState['hiddenTargets'][number], visible: boolean) => void
-  onPlaytestStage: (scenario: WorldScenarioRuntime, stageId: string) => void
+  onPlaytestStage?: (scenario: WorldScenarioRuntime, stageId: string) => void
   onRestartStory?: () => void
   onContinueStory: () => void
   onClose: () => void
 }
 
 type TavernTab = 'story' | 'character' | 'settings'
-type FactionFilter = 'all' | 'blue' | 'red' | 'neutral'
+type FactionFilter = string
 type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 type WindowRect = { x: number; y: number; width: number; height: number }
 
@@ -97,6 +100,7 @@ export const WorldTavern = ({
   playMode,
   initialCharacterId,
   onUpdateCharacter,
+  onEditFactions,
   world,
   llmConfigured,
   worldSettings,
@@ -114,6 +118,8 @@ export const WorldTavern = ({
   onClose,
 }: WorldTavernProps) => {
   const { locale, t } = useI18n()
+  const factionOptions = useWorldFactionOptions()
+  const factionName = (id: string) => factionOptions.find(f => f.id === id)?.name ?? id
   const zh = locale === 'zh-CN'
   const resolvedStory = getWorldStoryEnding(world)
   const ending = resolvedStory?.outcomeId ? resolvedStory : undefined
@@ -125,7 +131,7 @@ export const WorldTavern = ({
   const [tab, setTab] = useState<TavernTab>(initialCharacterId ? 'character' : 'story')
   const [selectedEntityId, setSelectedEntityId] = useState(initialCharacterId ?? world.entities[0]?.id ?? '')
   const [characterQuery, setCharacterQuery] = useState('')
-  const [factionFilter, setFactionFilter] = useState<FactionFilter>('all')
+  const [factionFilter, setFactionFilter] = useState<FactionFilter>('')
   const [characterPane, setCharacterPane] = useState<'profile' | 'events' | 'advanced'>(initialCharacterId && onUpdateCharacter ? 'advanced' : 'profile')
   const [chronicleScope, setChronicleScope] = useState<'world' | 'character'>('world')
   const [confirmClear, setConfirmClear] = useState(false)
@@ -241,7 +247,7 @@ export const WorldTavern = ({
   const filteredEntities = useMemo(() => {
     const query = characterQuery.trim().toLocaleLowerCase()
     return world.entities.filter((entity) => {
-      if (factionFilter !== 'all' && entity.factionId !== factionFilter) return false
+      if (factionFilter !== '' && entity.factionId !== factionFilter) return false
       if (!query) return true
       return entity.name.toLocaleLowerCase().includes(query)
         || entity.definitionId.toLocaleLowerCase().includes(query)
@@ -349,10 +355,8 @@ export const WorldTavern = ({
               />
               <div className="tavern-faction-filters" role="group" aria-label={zh ? '阵营筛选' : 'Filter faction'}>
                 {([
-                  ['all', zh ? '全部' : 'All'],
-                  ['blue', t('worldEntity.faction.blue')],
-                  ['red', t('worldEntity.faction.red')],
-                  ['neutral', t('worldEntity.faction.neutral')],
+                  ['', zh ? '全部' : 'All'],
+                  ...factionOptions.map(f => [f.id, f.name] as const),
                 ] as const).map(([value, label]) => (
                   <button
                     key={value}
@@ -380,7 +384,7 @@ export const WorldTavern = ({
                       <strong>{entity.name}</strong>
                       <small>
                         {hiddenEntityIds.has(entity.id) ? `${zh ? '隐藏' : 'Hidden'} · ` : ''}
-                        {t(`worldEntity.faction.${entity.factionId}`)} · {entity.health}/{entity.maxHealth}
+                        {factionName(entity.factionId)} · {entity.health}/{entity.maxHealth}
                       </small>
                     </div>
                   </button>
@@ -486,7 +490,7 @@ export const WorldTavern = ({
                     {selectedEntity && (
                       <div className="tavern-character-summary">
                         <Activity size={14} />
-                        <span>{t(`worldEntity.faction.${selectedEntity.factionId}`)}</span>
+                        <span>{factionName(selectedEntity.factionId)}</span>
                         <span>{selectedEntity.health}/{selectedEntity.maxHealth} HP</span>
                         <span>{t(`worldEntity.behavior.${selectedEntity.behaviorState}`)}</span>
                       </div>
@@ -576,6 +580,7 @@ export const WorldTavern = ({
                     </button>
                   </div>
                 </header>
+                <WorldFactionManager world={world} onEdit={playMode ? undefined : onEditFactions} />
                 <div className="tavern-settings-list">
                   <label className="tavern-setting-row">
                     <div>

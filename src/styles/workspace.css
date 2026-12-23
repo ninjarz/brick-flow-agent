@@ -676,3 +676,16 @@ button.status-pill:hover {
   max-width: min(20rem, 78vw);
   max-height: min(18rem, 55vh);
 }
+
+.node-rehearsal-backdrop { z-index: 80; }
+.node-rehearsal-dialog { width: min(520px, 100%); max-height: calc(100dvh - 36px); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: white; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
+.node-rehearsal-dialog > header { display: flex; padding: 16px; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 1px solid var(--line); }
+.node-rehearsal-dialog h2 { margin: 0; font-size: 17px; }.node-rehearsal-dialog h3 { margin: 6px 0; font-size: 14px; }
+.node-rehearsal-dialog header p { margin: 4px 0 0; font-size: 12px; color: #64748b; overflow-wrap: anywhere; }
+.node-rehearsal-content { padding: 14px 16px; overflow: auto; display: grid; gap: 9px; font-size: 13px; }
+.node-rehearsal-content p { margin: 0; line-height: 1.5; }.node-rehearsal-options { display: grid; gap: 8px; }
+.node-rehearsal-options button { text-align: left; min-height: 36px; white-space: normal; overflow-wrap: anywhere; }
+.node-rehearsal-warnings { padding-left: 20px; margin: 0; display: grid; gap: 7px; color: #92400e; line-height: 1.5; }
+.node-rehearsal-warning { color: #92400e; padding: 10px; background: #fffbeb; border-radius: 6px; }
+.node-rehearsal-dialog > footer { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; padding: 12px 16px; border-top: 1px solid var(--line); }
+.node-rehearsal-dialog .node-rehearsal-primary { background: #0f766e; color: #fff; border-color: #0f766e; }

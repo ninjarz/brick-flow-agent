@@ -1,4 +1,4 @@
-import { ceasefire } from './worldCeasefire'
+import { ceasefire, setFactionDiplomacy } from './worldCeasefire'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldEvent, WorldScenarioAction, WorldScenarioDialogueLine, WorldScenarioRuntime, WorldScenarioTrigger, WorldState } from '../types/world'
 import { issueWorldEntityCommand, joinWorldParty, leaveWorldParty } from './worldEntity'
@@ -145,7 +145,7 @@ const withStageTimerEvents = (world: WorldState): WorldState => {
 }
 
 
-const applyScenarioAction = (
+export const applyScenarioAction = (
   world: WorldState,
   scenario: WorldScenarioRuntime,
   action: WorldScenarioAction,
@@ -154,6 +154,7 @@ const applyScenarioAction = (
   effects: ScenarioEffect[],
 ): WorldState => {
   if (isScenarioExtensionAction(action)) return applyScenarioExtensionAction(world, scenario, action, event, plan, effects)
+  if (action.type === 'set-faction-relation') return setFactionDiplomacy(world, action.a, action.b, action.relation)
   if (action.type === 'set-faction') {
     // A scripted truce ends retaliation in both directions. Merely becoming
     // neutral must not erase recent attacks (e.g. an ordinary disguise).
@@ -222,6 +223,9 @@ const applyScenarioAction = (
     return {
       ...world,
       hiddenTargets,
+      ...(!action.visible && action.target.kind === 'structure' && action.hideEffect === 'collapse'
+        ? { structureCollapseCues: [...(world.structureCollapseCues ?? []).slice(-31), { sequence: (world.structureCollapseCues?.at(-1)?.sequence ?? 0) + 1, structureId: action.target.id }] }
+        : {}),
       entities: !action.visible && action.target.kind === 'entity'
         ? world.entities.map((entity) => entity.id === action.target.id ? {
             ...entity,

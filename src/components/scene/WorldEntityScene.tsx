@@ -11,7 +11,7 @@ import { firstPersonNameplate } from '../../lib/firstPersonNameplate'
 import { getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
 import { createIdlePose, updateIdlePose } from '../../lib/worldEntityIdlePose'
 import { createWorldIndicatorWriter, maxEntityIndicators } from '../../lib/worldEntityIndicators'
-import { getWorldFactionPalette } from '../../lib/worldFactionStyle'
+import { buildSceneFactionColors, getWorldFactionPalette, type SceneFaction } from '../../lib/worldFactionStyle'
 import { crowdedBattleEntityThreshold } from '../../lib/scenePerformance'
 import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeech, isWorldActionSpeechClose, layoutFirstPersonSpeech, layoutStorySpeech, layoutWorldSpeechBubbles, selectWorldSpeechEntities, type SpeechExclusion, type VisibleBattleSpeaker } from '../../lib/worldSpeechLayout'
 import type { WorldEntity, WorldEvent, WorldScenarioDialogueLine } from '../../types/world'
@@ -34,8 +34,9 @@ const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; col
   </mesh>
 )
 
-const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, teleport, ghost = false, revealSelectable = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
+const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, factionColor, teleport, ghost = false, revealSelectable = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
   entity: WorldEntity
+  factionColor?: string
   teleport?: TeleportPlayback
   ghost?: boolean
   revealSelectable?: boolean
@@ -159,7 +160,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
     if (!teleport) groupRef.current.position.y += (targetY - groupRef.current.position.y) * Math.min(1, interpolation * 1.35)
   }, -3)
   if (!definition) return null
-  const faction = getWorldFactionPalette(entity.factionId)
+  const faction = getWorldFactionPalette(entity.factionId, factionColor)
   const { attackRangeStuds, minimumRangeStuds = 0 } = definition.combat
   const rangeColor = faction.groundRing ?? '#0e7490'
   return (
@@ -168,7 +169,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
       name={teleport ? 'world-teleport-subject' : undefined}
       position={ghost ? [entity.transform.x, entity.transform.y, entity.transform.z] : undefined}
       rotation={ghost ? [0, entity.transform.rotationRadians, 0] : undefined}
-      userData={ghost ? { placementGhost: true } : undefined}
+      userData={{ worldActorId: entity.id, placementGhost: ghost }}
       onClick={(ghost && !revealSelectable) || !onSelect ? undefined : (event) => {
         if (placementActive) return
         event.stopPropagation()
@@ -193,7 +194,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
       )}
       <group ref={bodyPivotRef} position={[0, pivotHeight, 0]}>
         <group position={[0, -pivotHeight, 0]}>
-          <WorldEntityModel
+          <WorldEntityModel factionColor={factionColor}
             teleportFade={teleport?.hasFade ? teleport : undefined}
             entity={entity}
             elapsedSeconds={elapsedSeconds}
@@ -218,7 +219,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
     </group>
   )
 }, (before, after) => {
-  if (before.teleport !== after.teleport || before.sprites !== after.sprites || before.readFrame !== after.readFrame || before.registry !== after.registry
+  if (before.factionColor !== after.factionColor || before.teleport !== after.teleport || before.sprites !== after.sprites || before.readFrame !== after.readFrame || before.registry !== after.registry
     || before.revealSelectable !== after.revealSelectable || before.ghost !== after.ghost || before.selected !== after.selected || before.hovered !== after.hovered
     || before.showNameplate !== after.showNameplate || before.placementActive !== after.placementActive
     || before.onSelect !== after.onSelect || before.onHover !== after.onHover) return false
@@ -237,7 +238,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, t
  * Batches ALL world-entity health bars (background + fill) and faction ground rings
  * into 3 single InstancedMesh draw calls total (instead of 3*N meshes + N Billboards).
  */
-const WorldEntityIndicatorsBatch = ({ entities, selectedId, teleport }: { entities: WorldEntity[]; selectedId?: string; teleport?: TeleportPlayback }) => {
+const WorldEntityIndicatorsBatch = ({ colors, entities, selectedId, teleport }: { colors: ReadonlyMap<string,string>; entities: WorldEntity[]; selectedId?: string; teleport?: TeleportPlayback }) => {
   const bgRef = useRef<InstancedMesh>(null)
   const fillRef = useRef<InstancedMesh>(null)
   const ringRef = useRef<InstancedMesh>(null)
@@ -245,7 +246,7 @@ const WorldEntityIndicatorsBatch = ({ entities, selectedId, teleport }: { entiti
 
   useFrame(({ camera }, deltaSeconds) => {
     if (bgRef.current && fillRef.current && ringRef.current) {
-      writeIndicators(entities, selectedId, camera.quaternion, deltaSeconds, bgRef.current, fillRef.current, ringRef.current, teleport)
+      writeIndicators(entities, selectedId, camera.quaternion, deltaSeconds, bgRef.current, fillRef.current, ringRef.current, teleport, colors)
     }
   })
 
@@ -284,7 +285,8 @@ const calculateSpeechOverlayPosition = (
 // camera even when a speaker is in front; we handle projection ourselves.
 const handleSpeechOcclusion = () => undefined
 
-const StoryFocusOverlay = ({ entities, line, speaker, viewerId, names, selectedId, hoveredId, sprites, teleport }: {
+const StoryFocusOverlay = ({ colors, entities, line, speaker, viewerId, names, selectedId, hoveredId, sprites, teleport }: {
+  colors: ReadonlyMap<string,string>
   teleport?: TeleportPlayback
   sprites: Map<string, Sprite>
   entities: WorldEntity[]
@@ -295,7 +297,11 @@ const StoryFocusOverlay = ({ entities, line, speaker, viewerId, names, selectedI
   speaker?: WorldEntity
   viewerId?: string
 }) => {
-  const fallback = useRef<ReturnType<typeof layoutFirstPersonSpeech>>()
+  type Candidate = { width: number; height: number; scrollable: boolean }
+  const metrics = useRef<Candidate[]>([])
+  const fallback = useRef<{ slot: NonNullable<ReturnType<typeof layoutFirstPersonSpeech>>; metric: Candidate }>()
+  const textObserver = useRef<MutationObserver>()
+  const measureKey = useRef('')
   const nameChip = useRef<HTMLDivElement | null>(null)
   const speechRect = useRef<SpeechExclusion>()
   const bubble = useRef<HTMLDivElement | null>(null)
@@ -304,12 +310,54 @@ const StoryFocusOverlay = ({ entities, line, speaker, viewerId, names, selectedI
   const point = useMemo(() => new Vector3(), [])
   const canvas = useThree(state => state.gl.domElement)
   const invalidate = useThree(state => state.invalidate)
+  const prepareSpeech = useCallback(() => {
+    const node = bubble.current
+    if (!node) return
+    const width = canvas.clientWidth, height = canvas.clientHeight
+    const text = node.textContent ?? ''
+    const key = `${width}:${height}:${text}`
+    if (measureKey.current !== key) {
+      measureKey.current = key
+      lastPlacement.current = ''
+      const previousWidth = node.style.width
+      node.removeAttribute('data-scrollable')
+      // Measure real glyphs and browser line breaking only on a new line or
+      // canvas resize, never in the render loop. The narrow candidate is for
+      // portrait side lanes. Keep exceptionally long custom lines scrollable.
+      const widths = [...new Set([text.length > 35 ? 360 : 256, 184, 88, 52]
+        .map(w => Math.min(w, width - 20)).filter(w => w >= 48))]
+      const limit = Math.max(44, Math.min(172, Math.floor(height * .34)))
+      metrics.current = widths.map(w => {
+        node.style.width = `${w}px`
+        node.toggleAttribute('data-compact', w < 96)
+        const natural = node.offsetHeight
+        return { width: w, height: Math.min(natural, limit), scrollable: natural > limit }
+      })
+      // Only use a short scrollable slot if the full-height candidates cannot fit.
+      for (const candidate of metrics.current.slice()) {
+        if (candidate.height > 60) metrics.current.push({ ...candidate, height: 60, scrollable: true })
+      }
+      node.style.width = previousWidth
+      if (node.firstElementChild) node.firstElementChild.scrollTop = 0
+    }
+    fallback.current = undefined
+    for (const metric of metrics.current) {
+      const slot = layoutFirstPersonSpeech({ width, height }, hud.current, metric)
+      if (slot) { fallback.current = { slot, metric }; break }
+    }
+    invalidate()
+  }, [canvas, invalidate])
   const attachBubble = useCallback((node: HTMLDivElement | null) => {
+    textObserver.current?.disconnect()
     bubble.current = node
     speechRect.current = undefined
+    measureKey.current = ''
     lastPlacement.current = ''
-    if (node) invalidate()
-  }, [invalidate])
+    if (!node) return
+    textObserver.current = new MutationObserver(prepareSpeech)
+    textObserver.current.observe(node, { childList: true, characterData: true, subtree: true })
+    prepareSpeech()
+  }, [prepareSpeech])
   useLayoutEffect(() => {
     const viewer = canvas.closest('.viewer')
     if (!viewer) return
@@ -324,7 +372,7 @@ const StoryFocusOverlay = ({ entities, line, speaker, viewerId, names, selectedI
           left: rect.left - origin.left, right: rect.right - origin.left,
           top: rect.top - origin.top, bottom: rect.bottom - origin.top }
       }).filter(rect => rect.right > rect.left && rect.bottom > rect.top)
-      fallback.current = viewerId ? layoutFirstPersonSpeech(origin, hud.current) : undefined
+      prepareSpeech()
       invalidate()
     }
     const observer = new ResizeObserver(measure)
@@ -348,7 +396,7 @@ const StoryFocusOverlay = ({ entities, line, speaker, viewerId, names, selectedI
     panels.observe(viewer, { childList: true })
     watch()
     return () => { observer.disconnect(); panels.disconnect(); moved.disconnect() }
-  }, [canvas, invalidate, viewerId])
+  }, [canvas, invalidate, prepareSpeech])
 
   useFrame(({ camera, size }) => {
     const node = bubble.current
@@ -375,25 +423,38 @@ const StoryFocusOverlay = ({ entities, line, speaker, viewerId, names, selectedI
       blocked.push({ left: cx - radius, right: cx + radius,
         top: cy - Math.min(56, 8 + pixels * 2), bottom: cy + pixels * 2.9 })
     }
-    const anchored = anchor && layoutStorySpeech(anchor.x, anchor.y, size, blocked)
-    const slot = viewerId && (!anchored || anchored.width < 140) ? fallback.current ?? anchored : anchored
-    if (!slot) {
+    let placement: typeof fallback.current
+    if (anchor) {
+      for (const metric of metrics.current) {
+        const slot = layoutStorySpeech(anchor.x, anchor.y, size, blocked, metric)
+        if (slot) { placement = { slot, metric }; break }
+      }
+    }
+    // A close camera can crop the speaker away. Keep the line in a safe HUD
+    // slot in first person; in third person only if its speaker is on screen.
+    if ((!placement || placement.metric.scrollable || placement.metric.width < 96)
+      && (viewerId || anchor && anchor.x >= 0 && anchor.x <= size.width && anchor.y >= 0 && anchor.y <= size.height)
+      && fallback.current && (!placement || !fallback.current.metric.scrollable)) placement = fallback.current
+    if (!placement) {
       speechRect.current = undefined
       lastPlacement.current = ''
       node.style.visibility = 'hidden'
       return
     }
+    const { slot, metric } = placement
     const left = slot.left.toFixed(1)
     const top = slot.top.toFixed(1)
     const width = slot.width.toFixed(1)
     const pointer = slot.pointer.toFixed(1)
-    const key = `${left}:${top}:${width}:${pointer}:${slot.tail}`
+    const key = `${left}:${top}:${width}:${pointer}:${slot.tail}:${metric.height}:${metric.scrollable}`
     if (key === lastPlacement.current) return
     lastPlacement.current = key
-    speechRect.current = { left: slot.left, top: slot.top, right: slot.left + slot.width, bottom: slot.top + 44 }
+    speechRect.current = { left: slot.left, top: slot.top, right: slot.left + slot.width, bottom: slot.top + metric.height }
     node.style.transform = `translate3d(${left}px,${top}px,0)`
     node.dataset.tailSide = slot.tail
     node.toggleAttribute('data-compact', slot.width < 96)
+    node.toggleAttribute('data-scrollable', metric.scrollable)
+    node.style.setProperty('--speech-content-height', `${metric.height - 12}px`)
     node.style.setProperty('--speech-pointer', `${pointer}px`)
     node.style.width = `${width}px`
     node.style.visibility = 'visible'
@@ -417,8 +478,9 @@ const StoryFocusOverlay = ({ entities, line, speaker, viewerId, names, selectedI
     if (node.dataset.entityId !== entity.id || node.textContent !== entity.name) {
       node.dataset.entityId = entity.id
       node.textContent = entity.name
-      node.style.color = getWorldFactionPalette(entity.factionId).nameplate
     }
+    const ink = getWorldFactionPalette(entity.factionId, colors.get(entity.factionId)).nameplate
+    if (node.dataset.factionInk !== ink) { node.dataset.factionInk = ink; node.style.color = ink }
     const transform = `translate3d(${left}px, ${top}px, 0px)`
     if (node.style.transform !== transform) node.style.transform = transform
     if (node.style.width !== `${width}px`) node.style.width = `${width}px`
@@ -667,8 +729,9 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused, teleport }: { en
   )
 }
 
-export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, preview, teleport, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, storyDialogueLine, showNameplates = true, forceNameplates = false, renderScale, cullOffscreenModels, onSelect }: {
+export const WorldEntityScene = ({ factions, entities, events, elapsedSeconds, paused, preview, teleport, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, storyDialogueLine, showNameplates = true, forceNameplates = false, renderScale, cullOffscreenModels, onSelect }: {
   entities: WorldEntity[]
+  factions?: readonly SceneFaction[]
   events: WorldEvent[]
   elapsedSeconds: number
   paused: boolean
@@ -687,6 +750,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
   cullOffscreenModels: boolean
   onSelect?: (id: string) => void
 }) => {
+  const colors = useMemo(() => buildSceneFactionColors(factions), [factions])
   // First-person hides the watched body, not the actor's skill identity.
   const effectActors = useMemo(
     () => showHiddenObjects || !hiddenEntityIdSet.size ? entities : entities.filter(entity => !hiddenEntityIdSet.has(entity.id)),
@@ -731,6 +795,7 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
       <WorldNameplates>{renderedEntities.map((entity) => (
         <WorldEntityMesh
           key={entity.id}
+          factionColor={colors.get(entity.factionId)}
           teleport={teleport?.entityId === entity.id ? teleport : undefined}
           entity={entity}
           paused={paused}
@@ -751,10 +816,10 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
       {batchModels && <WorldEntityModelBatch registry={registry.current} renderScale={renderScale} cullOffscreen={cullOffscreenModels} selectedId={selectedId}
         onSelect={placementActive ? undefined : onSelect}
         onHover={hoverNameplateEnabled ? handleEntityHover : undefined} />}
-      <WorldEntityIndicatorsBatch teleport={teleport} entities={solidRenderedEntities} selectedId={selectedId} />
+      <WorldEntityIndicatorsBatch colors={colors} teleport={teleport} entities={solidRenderedEntities} selectedId={selectedId} />
       <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
       {(storySpeaker || (controlledEntityId && showNameplates)) && (
-        <StoryFocusOverlay teleport={teleport} sprites={sprites} line={storyDialogueLine} speaker={storySpeaker} viewerId={controlledEntityId}
+        <StoryFocusOverlay colors={colors} teleport={teleport} sprites={sprites} line={storyDialogueLine} speaker={storySpeaker} viewerId={controlledEntityId}
           names={controlledEntityId && showNameplates ? (showAllNameplates ? 'all' : 'auto') : undefined}
           selectedId={selectedId} hoveredId={activeHoveredEntityId} entities={solidRenderedEntities} />
       )}
@@ -762,8 +827,8 @@ export const WorldEntityScene = ({ entities, events, elapsedSeconds, paused, pre
         <WorldEntitySpeechLayer teleport={teleport} selectedId={selectedId} entities={solidRenderedEntities} paused={paused} />
       )}
       {preview && (Array.isArray(preview)
-        ? preview.map((item) => <WorldEntityMesh key={item.id} entity={item} ghost />)
-        : <WorldEntityMesh entity={preview} ghost />)}
+        ? preview.map((item) => <WorldEntityMesh key={item.id} entity={item} factionColor={colors.get(item.factionId)} ghost />)
+        : <WorldEntityMesh entity={preview} factionColor={colors.get(preview.factionId)} ghost />)}
       <WorldCombatSkillVfx
         events={events}
         entities={effectActors}

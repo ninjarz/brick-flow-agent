@@ -2,6 +2,7 @@ import { Bot, CircleStop, Eye, Gamepad2, Send, Sparkles, Trash2, X } from 'lucid
 import { useEffect, useState } from 'react'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { useI18n } from '../lib/i18n'
+import { useWorldFactionOptions } from './WorldFactionContext'
 import type { WorldEntity, WorldEntityCommand, WorldTargetRef } from '../types/world'
 
 export type WorldCommandTargetOption = WorldTargetRef & { label: string; health?: number; downed?: boolean }
@@ -23,6 +24,7 @@ type WorldEntityEditorPanelProps = {
 
 export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', canControlEntity = true, canIssueOrders, onUpdate, onIssueCommand, onEnterThirdPerson, onWatchFirstPerson, onOpenAdvanced, onDelete, onClose }: WorldEntityEditorPanelProps) => {
   const { t, locale } = useI18n()
+  const factions = useWorldFactionOptions()
   const [draftName, setDraftName] = useState(entity?.name ?? '')
   const [commandType, setCommandType] = useState<'wander' | 'move' | 'advance' | 'attack' | 'revive' | 'guard' | 'follow' | 'interact'>('move')
   const [targetKey, setTargetKey] = useState('')
@@ -126,9 +128,8 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', 
           <label>
             {t('worldEntity.faction')}
             <select value={entity.factionId} onChange={(event) => onUpdate({ ...entity, factionId: event.target.value })}>
-              <option value="neutral">{t('worldEntity.faction.neutral')}</option>
-              <option value="blue">{t('worldEntity.faction.blue')}</option>
-              <option value="red">{t('worldEntity.faction.red')}</option>
+              {!factions.some(faction => faction.id === entity.factionId) && <option value={entity.factionId}>{entity.factionId}</option>}
+              {factions.map(faction => <option key={faction.id} value={faction.id}>{faction.name}</option>)}
             </select>
           </label>
         </div>

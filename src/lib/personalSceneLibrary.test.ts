@@ -66,3 +66,17 @@ it('retains three prior snapshots and preserves unrelated malformed index rows',
   expect(skipped).toBe(2)
   expect(rows.get(key)).toEqual([entry, null, { id: 'broken' }])
 })
+
+it('reopens editable custom factions from the authored personal scene, not its temporary playtest', async () => {
+  const {library,work}=fixture()
+  work.world.factions=[{id:'gate',name:'守门人',color:'#118866'}]
+  work.world.factionRelations=[{a:'blue',b:'gate',relation:'allied'}]
+  work.world.entities[0].factionId='gate'
+  const session=createWorkspaceSession(work)
+  session.beginPlaytest({...work.world,factions:[],factionRelations:[]})
+  const entry=await library.save(session.getPersistentSnapshot(),'阵营场景')
+  const reopened=(await library.read(entry.id)).snapshot.world
+  expect(reopened.factions).toEqual(work.world.factions)
+  expect(reopened.factionRelations).toEqual(work.world.factionRelations)
+  expect(reopened.entities[0].factionId).toBe('gate')
+})

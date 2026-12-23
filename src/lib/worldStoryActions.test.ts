@@ -228,6 +228,32 @@ describe('player-facing story actions', () => {
   it('offers the current investigation without leaking locked objectives or recruitment', () => {
     expect(getWorldStoryActions(setup()).map(action => action.label)).toEqual(['询问北路斥候'])
   })
+  it('waits out a downed story actor across reload without consuming the pending action', () => {
+    const world = setup()
+    const [before] = getWorldStoryActions(world)
+    const expires = world.elapsedSeconds + 8
+    const downed: WorldState = { ...world, entities: world.entities.map(entity => entity.id === before.actorId
+      ? { ...entity, health: 1, essential: true, combat: { ...entity.combat, downedUntilSeconds: expires } }
+      : entity) }
+    const restored = parseStoredWorldState(JSON.parse(JSON.stringify(downed)), downed.planId)!
+    expect(getWorldStoryActions(restored)).toEqual([])
+    expect(getWorldStoryActions({ ...restored, elapsedSeconds: expires - .01 })).toEqual([])
+    expect(getWorldStoryActions({ ...restored, elapsedSeconds: expires })).toEqual([before])
+  })
+  it('requires the named escort to be able to walk before offering the paired story order', () => {
+    const { started, settle, actionsOf, clickAction } = createOneClickStoryDriver('scenario-journey-west-flaming-mountain')
+    const world = clickAction(settle(started.world, 0), '古寺启程')
+    const [before] = actionsOf(world)
+    expect(before.label).toBe('步入白虎岭')
+    const tang = world.entities.find(entity => entity.autonomy.decisionKey === 'xy-tang')!
+    expect(before.companionCommands?.[0]?.entityId).toBe(tang.id)
+    const expires = world.elapsedSeconds + 8
+    const downed = { ...world, entities: world.entities.map(entity => entity.id === tang.id
+      ? { ...entity, essential: true, health: 1, combat: { ...entity.combat, downedUntilSeconds: expires } }
+      : entity) }
+    expect(actionsOf(downed)).toEqual([])
+    expect(actionsOf({ ...downed, elapsedSeconds: expires })).toEqual([before])
+  })
   it('hides actions for paused authoring flows, hidden targets and unavailable actors', () => {
     const world = setup()
     expect(getWorldStoryActions({ ...world, scenarios: world.scenarios.map(scenario => ({ ...scenario, enabled: false })) })).toEqual([])

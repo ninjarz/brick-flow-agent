@@ -1,8 +1,12 @@
+import { AnnotatedText } from './NarrativeText'
+import { buildNarrativeReferences, type NarrativeReference, type NarrativeTarget } from '../lib/narrativeReference'
 import { StoryDockMoveHandle } from './StoryDockMoveHandle'
+import { isDownedAt } from '../lib/worldCommandPolicy'
+import { getRehearsalWaitHint } from '../lib/worldRehearsalWaitHint'
 import { getWorldStoryActions, getWorldStoryDelay, getWorldStoryPendingTimer } from '../lib/worldStoryActions'
 import { type getStoryDockDialogue, graphPendingAi } from '../lib/worldScenarioGraph'
 import { BookOpen, Bot, Bug, ChevronDown, Database, Dice5, Gamepad2, Gauge, GlassWater, MessageCircle, RefreshCw, Send, Sparkles, Square, Timer, TrendingUp, Video, X } from 'lucide-react'
-import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { resizeBottomDockHeight, resizeBottomDockWidth } from '../lib/bottomDockResize'
 import { isDebugModeEnabled } from '../lib/debugMode'
 import { useI18n } from '../lib/i18n'
@@ -34,6 +38,7 @@ import { getPlayerControlledWorldEntities } from '../lib/worldSettings'
 
 type WorldStoryDockProps = {
   dialogueEntry: ReturnType<typeof getStoryDockDialogue>
+  rehearsal?: boolean
   storyActions?: ReturnType<typeof getWorldStoryActions>
   firstPersonWatching?: boolean
   openRequest: number
@@ -69,6 +74,8 @@ type WorldStoryDockProps = {
   onReplayDirectorTurn: (turn: WorldDirectorTurn) => Promise<void>
   onReplayDirectorEntry: (turn: WorldDirectorTurn, entryId: string) => Promise<void>
   onSelectEntity: (entityId: string) => void
+  selectedReference?: NarrativeTarget
+  onSelectReference: (target: NarrativeTarget) => void
   onStoryAction: (actionId: string) => boolean
   onAdvanceDialogue: (scenarioId: string) => void
   onRetryPath?: (actor: string, target: string) => void
@@ -94,47 +101,6 @@ const minimumStoryPanelWidth = 420
 const initialStoryPanelHeight = () => Math.min(360, Math.max(minimumStoryPanelHeight, window.innerHeight * .34))
 const initialStoryPanelWidth = () => Math.min(760, Math.max(0, window.innerWidth - 24))
 
-type NarrativeReference = {
-  name: string
-  details: string
-  entityId?: string
-}
-
-const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-const AnnotatedText = ({
-  text,
-  references,
-  onSelectEntity,
-}: {
-  text: string
-  references: NarrativeReference[]
-  onSelectEntity?: (entityId: string) => void
-}) => {
-  if (references.length === 0) return text
-  const referenceByName = new Map(references.map((reference) => [reference.name, reference]))
-  const pattern = new RegExp(`(${references.map((reference) => escapeRegExp(reference.name)).join('|')})`, 'g')
-  return text.split(pattern).map((part, index): ReactNode => {
-    const reference = referenceByName.get(part)
-    if (!reference) return part
-    return reference.entityId && onSelectEntity
-      ? (
-          <button
-            type="button"
-            className="narrative-reference entity"
-            title={`${reference.details}\n${localeSelectionHint}`}
-            onClick={() => onSelectEntity(reference.entityId!)}
-            key={`${part}-${index}`}
-          >
-            {part}
-          </button>
-        )
-      : <span className="narrative-reference" title={reference.details} tabIndex={0} key={`${part}-${index}`}>{part}</span>
-  })
-}
-
-const localeSelectionHint = '点击选中角色 / Click to select'
-
 const FeedBlock = ({
   block,
   world,
@@ -143,7 +109,7 @@ const FeedBlock = ({
   locale,
   disabled,
   onChoose,
-  onSelectEntity,
+  onSelectReference,
 }: {
   block: WorldNarrativeFeedBlock
   world: WorldState
@@ -152,11 +118,11 @@ const FeedBlock = ({
   locale: 'zh-CN' | 'en-US'
   disabled: boolean
   onChoose: (input: string) => void
-  onSelectEntity: (entityId: string) => void
+  onSelectReference: (target: NarrativeTarget) => void
 }) => {
   const execution = 'execution' in block ? getWorldDirectorExecutionPresentation(block) : undefined
   const executionLabel = execution?.label[locale === 'zh-CN' ? 'zh' : 'en']
-  if (block.type === 'narration') return <p className="narration"><AnnotatedText text={block.text} references={references} onSelectEntity={onSelectEntity} /></p>
+  if (block.type === 'narration') return <p className="narration"><AnnotatedText text={block.text} references={references} onSelectReference={onSelectReference} /></p>
   if (block.type === 'dialogue') {
     const speaker = world.entities.find((entity) => entity.id === block.speakerId)
     const speakerName = speaker?.name ?? block.speakerId
@@ -185,7 +151,7 @@ const FeedBlock = ({
         : detail?.startsWith('PLAYBACK_') || detail === 'BLOCKED_BY_PREVIOUS_EVENT'
           ? ' interrupted'
           : ''
-    return <p className={`dialogue${playbackClass}${'status' in block && block.status === 'rejected' ? ' rejected' : ''}`}><strong><AnnotatedText text={speakerName} references={references} onSelectEntity={onSelectEntity} /></strong><span>{playbackBadge && <em>{playbackBadge}</em>}“<AnnotatedText text={block.text} references={references} onSelectEntity={onSelectEntity} />”</span></p>
+    return <p className={`dialogue${playbackClass}${'status' in block && block.status === 'rejected' ? ' rejected' : ''}`}><strong><AnnotatedText text={speakerName} references={references} onSelectReference={onSelectReference} /></strong><span>{playbackBadge && <em>{playbackBadge}</em>}“<AnnotatedText text={block.text} references={references} onSelectReference={onSelectReference} />”</span></p>
   }
   if (block.type === 'command') {
     const actor = world.entities.find((entity) => entity.id === block.entityId)
@@ -213,12 +179,12 @@ const FeedBlock = ({
               : block.detail === 'BLOCKED_BY_PREVIOUS_EVENT'
                 ? (locale === 'zh-CN' ? '前序动作失败，已跳过' : 'skipped after a failed action')
                 : block.detail)
-    return <p className={`stage-direction ${block.status ?? ''}`}>〔<AnnotatedText text={actor?.name ?? block.entityId} references={references} onSelectEntity={onSelectEntity} /> · {commandLabel}{target ? <> → <AnnotatedText text={target} references={references} onSelectEntity={onSelectEntity} /></> : ''}{detailLabel ? ` · ${detailLabel}` : ''}〕</p>
+    return <p className={`stage-direction ${block.status ?? ''}`}>〔<AnnotatedText text={actor?.name ?? block.entityId} references={references} onSelectReference={onSelectReference} /> · {commandLabel}{target ? <> → <AnnotatedText text={target} references={references} onSelectReference={onSelectReference} /></> : ''}{detailLabel ? ` · ${detailLabel}` : ''}〕</p>
   }
   if (block.type === 'relationship') {
     const from = world.entities.find((entity) => entity.id === block.fromId)?.name ?? block.fromId
     const to = world.entities.find((entity) => entity.id === block.toId)?.name ?? block.toId
-    return <p className={`stage-direction ${block.status ?? ''}`}>〔<AnnotatedText text={from} references={references} onSelectEntity={onSelectEntity} />与<AnnotatedText text={to} references={references} onSelectEntity={onSelectEntity} />的关系：{block.before ?? 0} → {block.after ?? 0} · <AnnotatedText text={block.reason} references={references} onSelectEntity={onSelectEntity} />〕</p>
+    return <p className={`stage-direction ${block.status ?? ''}`}>〔<AnnotatedText text={from} references={references} onSelectReference={onSelectReference} />与<AnnotatedText text={to} references={references} onSelectReference={onSelectReference} />的关系：{block.before ?? 0} → {block.after ?? 0} · <AnnotatedText text={block.reason} references={references} onSelectReference={onSelectReference} />〕</p>
   }
   if (block.type === 'choice') {
     return <button type="button" className="choice" disabled={disabled} onClick={() => onChoose(block.suggestedInput)}>{block.label}</button>
@@ -306,6 +272,7 @@ const DirectorDebugPanel = ({
 export const WorldStoryDock = ({
   dialogueEntry,
   storyActions: suppliedStoryActions,
+  rehearsal = false,
   firstPersonWatching,
   openRequest,
   world,
@@ -330,6 +297,8 @@ export const WorldStoryDock = ({
   onReplayDirectorTurn,
   onReplayDirectorEntry,
   onSelectEntity,
+  selectedReference,
+  onSelectReference,
   onStoryAction,
   onAdvanceDialogue,
   onRetryPath,
@@ -403,28 +372,8 @@ export const WorldStoryDock = ({
       ?? world.entities.find((entity) => entity.controller === 'player' && entity.health > 0)
       ?? world.entities.find((entity) => entity.health > 0)
   ), [world.entities, world.scenarios])
-  const references = useMemo(() => {
-    const hidden = new Set(world.hiddenTargets.map((target) => `${target.kind}:${target.id}`))
-    return [
-      ...world.entities
-        .filter((entity) => entity.name && !hidden.has(`entity:${entity.id}`))
-        .map((entity): NarrativeReference => ({
-          name: entity.name,
-          entityId: entity.id,
-          details: locale === 'zh-CN'
-            ? `${entity.description}\n阵营：${entity.factionId} · 生命：${entity.health}/${entity.maxHealth}`
-            : `${entity.description}\nFaction: ${entity.factionId} · Health: ${entity.health}/${entity.maxHealth}`,
-        })),
-      ...structures
-        .filter((structure) => structure.name && !hidden.has(`structure:${structure.id}`))
-        .map((structure): NarrativeReference => ({
-          name: structure.name,
-          details: locale === 'zh-CN'
-            ? `${structure.description}\n${structure.brickIds.length} 个零件`
-            : `${structure.description}\n${structure.brickIds.length} bricks`,
-        })),
-    ].sort((a, b) => b.name.length - a.name.length)
-  }, [locale, structures, world.entities, world.hiddenTargets])
+  const references = useMemo(() => buildNarrativeReferences({ entities: world.entities, hiddenTargets: world.hiddenTargets }, structures, locale, selectedReference),
+    [locale, structures, world.entities, world.hiddenTargets, selectedReference])
   const latestContextStats = useMemo(() => (
     [...world.narrative.directorTurns].reverse().find((turn) => turn.contextStats)?.contextStats
   ), [world.narrative.directorTurns])
@@ -433,7 +382,7 @@ export const WorldStoryDock = ({
   const isScenarioPlaying = world.scenarios.some(scenario => scenario.enabled !== false && Boolean(
     scenario.graphState?.tokens.some((token) => token.status === 'dialogue' || token.status === 'delay' || token.status === 'ai'),
   ))
-  const storyActions = suppliedStoryActions ?? getWorldStoryActions(world, structures)
+  const storyActions = suppliedStoryActions ?? getWorldStoryActions(world, structures, { rehearsal })
   const dialogueScenario = dialogueEntry?.scenario
   const dialogueLines = dialogueEntry?.active?.generatedDialogue ?? []
   const pendingScenario = !dialogueScenario && world.scenarios.find(scenario => scenario.enabled !== false && Boolean(
@@ -446,6 +395,8 @@ export const WorldStoryDock = ({
     ? getWorldStoryPendingTimer(world, storyActions)
     : undefined
   const dialogueIndex = dialogueEntry?.active?.lineIndex ?? 0
+  const rehearsalHint = rehearsal && !storyActions.length && !dialogueScenario && !pendingScenario && !pendingTimer
+    ? getRehearsalWaitHint(world, locale === 'zh-CN') : undefined
   const [actionError, setActionError] = useState('')
   const feedVersion = feed.reduce((total, item) => total + item.blocks.length, 0)
   const streamVersion = activeTurn
@@ -456,6 +407,8 @@ export const WorldStoryDock = ({
     () => getPlayerControlledWorldEntities(world, activeControlledEntityId),
     [activeControlledEntityId, world],
   )
+  const recoveringHero = playerEntities[0] && isDownedAt(playerEntities[0], world.elapsedSeconds) ? playerEntities[0] : undefined
+  const recoverySeconds = recoveringHero ? Math.max(1, Math.ceil((recoveringHero.combat.downedUntilSeconds ?? 0) - world.elapsedSeconds)) : 0
   const leadPartyCompanionCount = useMemo(() => {
     const lead = thirdPersonEntity ?? playerEntities[0]
     if (!lead?.partyId) return 0
@@ -953,7 +906,7 @@ export const WorldStoryDock = ({
             {protagonist && (
               <aside className="world-story-identity">
                 {locale === 'zh-CN' ? '你将扮演 ' : 'You are '}
-                <AnnotatedText text={protagonist.name} references={references} onSelectEntity={onSelectEntity} />
+                <AnnotatedText text={protagonist.name} references={references} onSelectReference={onSelectReference} />
                 {protagonist.health <= 0 && <strong>{locale === 'zh-CN' ? '（已倒下）' : ' (fallen)'}</strong>}
                 {locale === 'zh-CN' ? `。${protagonist.description}` : `. ${protagonist.description}`}
               </aside>
@@ -1128,7 +1081,7 @@ export const WorldStoryDock = ({
                         {locale === 'zh-CN' ? 'AI 世界导演观察并编排角色' : 'AI world director observes and directs the cast'}
                       </p>
                     )
-                  : item.playerText && <p className="player"><strong>{locale === 'zh-CN' ? `你（${protagonist?.name ?? '玩家'}）` : `You (${protagonist?.name ?? 'Player'})`}</strong><AnnotatedText text={item.playerText} references={references} onSelectEntity={onSelectEntity} /></p>}
+                  : item.playerText && <p className="player"><strong>{locale === 'zh-CN' ? `你（${protagonist?.name ?? '玩家'}）` : `You (${protagonist?.name ?? 'Player'})`}</strong><AnnotatedText text={item.playerText} references={references} onSelectReference={onSelectReference} /></p>}
                 {item.reasoning && (
                   <ReasoningPanel text={item.reasoning} streaming={item.status === 'streaming'} locale={locale} />
                 )}
@@ -1137,7 +1090,7 @@ export const WorldStoryDock = ({
                 )}
                 {item.blocks.map((block) => (
                   <div className={`world-story-block-row${'execution' in block && block.execution ? ` execution-${block.execution.phase}` : ''}`} key={block.id}>
-                    <FeedBlock block={block} world={world} structures={structures} references={references} locale={locale} disabled={false} onChoose={chooseInput} onSelectEntity={onSelectEntity} />
+                    <FeedBlock block={block} world={world} structures={structures} references={references} locale={locale} disabled={false} onChoose={chooseInput} onSelectReference={onSelectReference} />
                     {item.kind === 'director-turn' && world.narrative.directorTurns.some((turn) => turn.id === item.id && turn.checkpoint) && (
                       <button
                         type="button"
@@ -1217,13 +1170,18 @@ export const WorldStoryDock = ({
             </div>
           )}
 
-          {(storyActions.length > 0 || dialogueScenario || pendingScenario || pendingTimer) && <section className="world-story-actions" aria-label={locale === 'zh-CN' ? '当前可做' : 'Available actions'}>
+          {(rehearsal || storyActions.length > 0 || dialogueScenario || pendingScenario || pendingTimer || recoveringHero) && <section className="world-story-actions" data-rehearsal={rehearsal || undefined} aria-label={rehearsal ? (locale === 'zh-CN' ? '试演快捷行动' : 'Rehearsal actions') : (locale === 'zh-CN' ? '当前可做' : 'Available actions')}>
+            {rehearsal && <strong className="rehearsal-actions-title">{locale === 'zh-CN' ? '试演快捷行动' : 'Rehearsal actions'}</strong>}
+            {rehearsalHint && <span role="status">{rehearsalHint}</span>}
             {pendingScenario && !pendingDelay && <span role="status">{graphPendingAi(pendingScenario)
               ? (locale === 'zh-CN' ? '正在构思回应…' : 'Preparing a response…')
               : (locale === 'zh-CN' ? '剧情行动执行中…' : 'Story actions are playing…')}</span>}
             {pendingDelay && <span role="timer">
               {pendingDelay.label ?? (locale === 'zh-CN' ? '剧情进行中' : 'Story in progress')} · {pendingDelay.remainingSeconds}s
             </span>}
+            {recoveringHero && <span role="timer">{locale === 'zh-CN'
+              ? `${recoveringHero.name}倒地，${recoverySeconds} 秒后恢复行动`
+              : `${recoveringHero.name} is downed; recovers in ${recoverySeconds}s`}</span>}
             {pendingTimer && <span role="timer">{locale === 'zh-CN'
               ? `${pendingTimer.remainingSeconds} 秒后 · ${pendingTimer.label}`
               : `${pendingTimer.label} in ${pendingTimer.remainingSeconds}s`}</span>}
@@ -1250,7 +1208,7 @@ export const WorldStoryDock = ({
                   ? (locale === 'zh-CN' ? `${actorName}正前往${action.targetName}…` : `${actorName} is heading to ${action.targetName}…`)
                   : (locale === 'zh-CN' ? `${actorName}正在行动…` : `${actorName} is acting…`)}</button>
             })}
-            {world.paused && (storyActions.some(action => action.running) || Boolean(pendingScenario) || Boolean(pendingTimer)) && <button type="button" onClick={onResumeWorld}>{locale === 'zh-CN' ? '继续行动' : 'Resume action'}</button>}
+            {world.paused && (storyActions.some(action => action.running) || Boolean(pendingScenario) || Boolean(pendingTimer) || Boolean(recoveringHero)) && <button type="button" onClick={onResumeWorld}>{locale === 'zh-CN' ? '继续行动' : 'Resume action'}</button>}
             {actionError && <span role="status">{actionError}</span>}
           </section>}
           <div className="world-story-composer">

@@ -20,7 +20,7 @@ import { buildStoneMarket } from './journeyWestStoneMarket'
 import { buildHighPass } from './journeyWestHighPass'
 import { buildSunsetGorge } from './journeyWestSunsetGorge'
 import { buildCloudPost } from './journeyWestCloudPost'
-import { LONG_ROAD_EXTENSION_APPROACHES, placeLongRoadDistrict } from './journeyWestLongRoad'
+import { travelApproach, placedTravelDistrict, longRoadCoreX } from './journeyWestTravelLayout'
 import { LONG_ROAD_BLACK_PINE_PATH } from './journeyWestBlackPine'
 import { createDefaultWorldScenario } from './worldScenarios'
 import { createJourneyWestScenario, JOURNEY_WEST_ENTITY_IDS as E } from './worldScenarioJourneyWest'
@@ -66,8 +66,8 @@ function startJourney(speechTicks: number, clickTicks: number, longRoad = false)
     console.log('JOURNEY_NATIVE ' + JSON.stringify({ outcome, bricks: plan.bricks.length, ticks: profile.ticks,
       terrainViews: profile.terrainViews, elapsedMs: Math.round(profile.elapsedMs), peakMs: Math.round(profile.peakMs), digest }))
   }
-  const until = (label: string, ready: () => boolean) => {
-    const deadline = state.elapsedSeconds + 60
+  const until = (label: string, ready: () => boolean, budgetSeconds = 60) => {
+    const deadline = state.elapsedSeconds + budgetSeconds
     while (!ready() && state.elapsedSeconds < deadline) {
       const dialogue = talking()
       tick(dialogue ? speechTicks : 1)
@@ -346,6 +346,7 @@ function beforeExileFix(game: ReturnType<typeof startJourney>) {
   return { saved, hero }
 }
 
+const placedPinePath = LONG_ROAD_BLACK_PINE_PATH.map(p => ({ ...p, x: longRoadCoreX(p.x) }))
 const BLACK_PINE_AREA = 'xy-area-black-pine'
 const BLACK_PINE_LINE = 'xy-s2-1'
 
@@ -358,16 +359,16 @@ function walkBajieIntoBlackPine(game: ReturnType<typeof startJourney>, needsRall
   const metDemon = () => game.state.scenarios.some(s => s.graphState?.tokens.some(t =>
     t.nodeId === 'xy-s2-1-say' && t.status === 'dialogue'))
   if (game.asset.id === 'scenario-journey-west-long-road') {
-    game.walk(LONG_ROAD_BLACK_PINE_PATH[0], E.bajie)
+    game.walk(placedPinePath[0], E.bajie)
     if (needsRally) {
       // A pre-fix save already past the handoff has no authored follow order.
       // The ordinary follow command at the crossroads works on those saves.
       game.rally()
       checkFollower()
     }
-    game.walk(LONG_ROAD_BLACK_PINE_PATH[1], E.bajie)
+    game.walk(placedPinePath[1], E.bajie)
     expect(game.actor(E.tang).areaIds).not.toContain(BLACK_PINE_AREA)
-    game.walk({ id: 'far side of the glade', x: 22, y: .4, z: 14 }, E.bajie, metDemon)
+    game.walk({ id: 'far side of the glade', x: longRoadCoreX(22), y: .4, z: 14 }, E.bajie, metDemon)
   } else {
     game.walk({ id: 'through the forest crossroads', x: 22.5, y: .4, z: 0 }, E.bajie, metDemon)
   }
@@ -382,10 +383,12 @@ it('lets the party cross the deeper Black Pine glade without an ambush if Tang h
   // A direct move to the ordinary road is not entering the woods. The
   // subsequent move orders trace the glade without a story button.
   expect(game.actor(E.wukong).controller).toBe('player')
-  game.walk({ id: 'beside the crossroads', x: 20, y: .4, z: 0 })
-  game.walk(LONG_ROAD_BLACK_PINE_PATH[0], E.tang)
+  game.rally()
+  game.walk({ id: 'beside the crossroads', x: longRoadCoreX(20), y: .4, z: 0 })
   expect(tang().areaIds).not.toContain(BLACK_PINE_AREA)
-  for (const stop of LONG_ROAD_BLACK_PINE_PATH.slice(1, 3)) game.walk(stop, E.tang)
+  for (const stop of placedPinePath.slice(1, 3)) game.walk(stop)
+  game.walk({ id: 'far side of the clearing', x: longRoadCoreX(23), y: .4, z: 14 }, E.wukong, () => !!tang().areaIds?.includes(BLACK_PINE_AREA))
+  game.until('Tang follows Wukong into the clearing', () => !!tang().areaIds?.includes(BLACK_PINE_AREA))
   expect(tang().areaIds).toContain(BLACK_PINE_AREA)
   expect(game.state.events.find(e => e.timeSeconds >= start && e.type === 'area-enter'
     && e.actorId === tang().id && e.targetId === BLACK_PINE_AREA)).toBeDefined()
@@ -440,16 +443,17 @@ it('stages the Long Road ambush inside the glade but preserves the shrine branch
   expect(Math.hypot(speaker.transform.x - tang().transform.x, speaker.transform.z - tang().transform.z)).toBeLessThan(6)
   game.ready('绕到后洞照月井')
   expect(tang().areaIds).toContain('xy-area-bowl-cell')
-  expect(tang().transform).toMatchObject({ x: game.dx + 43, z: game.dz + 29 })
+  expect(tang().transform).toMatchObject({ x: game.dx + 43, z: game.dz + 61 })
   game.reload()
   expect(tang().areaIds).toContain('xy-area-bowl-cell')
 
   game.click('八戒败阵·小白龙劝请大圣')
   game.click('腾云赴花果山')
   game.click('义激美猴王')
-  game.until('Wukong arrives back at the old crossroads', () => game.actor(E.wukong).controller === 'player')
-  expect(game.actor(E.wukong).transform).toMatchObject({ x: game.dx + 22, z: game.dz })
-  expect(Math.hypot(bajie().transform.x - game.dx - 23, bajie().transform.z - game.dz - 1)).toBeLessThanOrEqual(.6)
+  game.until('Wukong arrives on the approach to the captive', () => game.actor(E.wukong).controller === 'player')
+  expect(game.actor(E.wukong).transform).toMatchObject({ x: game.dx + 40, z: game.dz + 40 })
+  expect(Math.hypot(bajie().transform.x - game.dx - 40, bajie().transform.z - game.dz - 37)).toBeLessThanOrEqual(.6)
+  expect(Math.hypot(speaker.transform.x - game.dx - 40, speaker.transform.z - game.dz - 40)).toBeGreaterThan(10)
   game.click('重创黄袍怪救出师父')
   game.ready('师徒和好')
   expect(game.state.events.some(e => e.actorId === game.actor(E.wukong).id &&
@@ -582,7 +586,7 @@ it('lands both Meru transfers before the next speaker opens the encounter (Long 
     return cue?.entityId === wukong().id && cue.animation?.path === 'arc' && cue.animation.durationSeconds === 5
   })
   const wind = game.state.teleportCue!
-  expect(wind.to).toMatchObject({ x: game.dx - 34, y: .4, z: game.dz - 29 })
+  expect(wind.to).toMatchObject({ x: game.dx + longRoadCoreX(-34), y: .4, z: game.dz - 29 })
   expect(Math.hypot(wind.to.x - wind.from.x, wind.to.z - wind.from.z)).toBeGreaterThan(55)
   expect(getStoryCameraCue(game.state).leadId).toBe(wukong().id)
   afterMotion('xy-s4-1-say', wind)
@@ -594,7 +598,7 @@ it('lands both Meru transfers before the next speaker opens the encounter (Long 
     return cue?.entityId === wukong().id && cue.animation?.path === 'instant' && cue.animation.durationSeconds === 2.2
   })
   const mist = game.state.teleportCue!
-  expect(mist.to).toMatchObject({ x: game.dx + 12, y: .4, z: game.dz + 13 })
+  expect(mist.to).toMatchObject({ x: game.dx + longRoadCoreX(12), y: .4, z: game.dz + 37 })
   const gate = game.plan.structures!.find(s => s.name === '芭蕉洞门')!
   const clues = () => game.state.narrative.cluesByEntityId[actor(E.tang).id]?.map(item => item.id) ?? []
   expect(clues()).toContain('xy-clue-wind-pearl')
@@ -627,16 +631,28 @@ it.each([
 
   expect(open()).toBe(false)
   click('三扇熄火过山')
-  until(outcome, () => Boolean(getWorldStoryEnding(game.state)))
+  // The expanded map includes a real walk from the eastern temple for the
+  // rear of the formation; keep all five physical arrival assertions below.
+  until(outcome, () => Boolean(getWorldStoryEnding(game.state)), longRoad ? 90 : 60)
   expect(getWorldStoryEnding(game.state)?.outcomeId).toBe(outcome)
+  if (longRoad) {
+    for (const who of [E.wukong, E.tang, E.bajie, E.wujing, E.whiteHorse]) {
+      expect(actor(who).areaIds, who).toContain('xy-area-west-road')
+    }
+  }
   expect(getWorldStoryPendingTimer(game.state)).toBeUndefined()
   expect(open()).toBe(true)
-  const reachedWest = () => actor(E.tang).transform.x < dx - 34 && actor(E.wukong).transform.x < dx - 31
+  const reachedWest = () => actor(E.tang).transform.x < dx + (longRoad ? longRoadCoreX(-34) : -34) && actor(E.wukong).transform.x < dx + (longRoad ? longRoadCoreX(-31) : -31)
   until('the west road', reachedWest)
   // Party-follow must not pull Tang back into the shrine after he arrives.
   tick(100)
   expect(reachedWest()).toBe(true)
-  expect(actor(E.tang).transform).toMatchObject({ x: dx - 35, y: 0.4, z: dz + 5 })
+  const westStop = actor(E.tang).transform
+  if (longRoad) {
+    // Path endpoints are accepted within the ordinary movement arrival radius.
+    expect(Math.hypot(westStop.x - dx - longRoadCoreX(-35), westStop.z - dz - 5)).toBeLessThan(.36)
+    expect(westStop.y).toBeCloseTo(.4)
+  } else expect(westStop).toMatchObject({ x: dx - 35, y: 0.4, z: dz + 5 })
   expect(actor(E.wukong).areaIds).toContain('xy-area-west-road')
   if (longRoad) {
     expect(plan.bricks.length).toBeGreaterThan(15_000)
@@ -664,9 +680,9 @@ function finishLongRoad(game: ReturnType<typeof startJourney>, canonical: string
     until('a meal left at the farewell stone', () => done('xy-refuge-meal-left'))
   } else {
     until('arrival at the tea fork', () => !actor(E.wukong).activeCommand)
-    for (const p of placeLongRoadDistrict('refuge', buildJourneyWestRefuge()).routes[0].slice(2)) walk(p)
+    for (const p of placedTravelDistrict('refuge', buildJourneyWestRefuge()).routes[0].slice(2)) walk(p)
   }
-  const stone = placeLongRoadDistrict('stoneMarket', buildStoneMarket())
+  const stone = placedTravelDistrict('stoneMarket', buildStoneMarket())
   const stoneEntry = stone.routes[0][0]
   if (shade) {
     // The Farewell Stone is on the join between the two districts. Arriving
@@ -691,7 +707,7 @@ function finishLongRoad(game: ReturnType<typeof startJourney>, canonical: string
   // without a manual coordinate command or skipping the next choice.
   const waymark = '路标 · 出鼓楼，沿驿道上高岭'
   ready(waymark)
-  const apron = LONG_ROAD_EXTENSION_APPROACHES.highPass[2]
+  const apron = travelApproach('highPass')[3]
   const exitActions = game.actions().filter(a => a.id.includes(':guide:'))
   expect(exitActions).toHaveLength(1)
   expect(exitActions[0].command).toEqual({ type: 'move', target: {
@@ -703,13 +719,13 @@ function finishLongRoad(game: ReturnType<typeof startJourney>, canonical: string
     return !hero.activeCommand && !hero.commandQueue.length &&
       Math.hypot(hero.transform.x - game.dx - apron.x, hero.transform.z - game.dz - apron.z) < .36
   })
-  expect(actor(E.wukong).transform.y).toBeCloseTo(apron.y)
+  expect(actor(E.wukong).transform.y).toBeCloseTo(apron.y!)
   ready('支线 · 看岔路木牌')
   expect(game.actions().some(a => a.id.includes(':guide:'))).toBe(false)
   expect(getWorldStoryEnding(game.state)?.outcomeId).toBe(canonical)
-  const hills = placeLongRoadDistrict('highPass', buildHighPass())
-  const sunset = placeLongRoadDistrict('sunsetGorge', buildSunsetGorge())
-  const cloud = placeLongRoadDistrict('cloudPost', buildCloudPost())
+  const hills = placedTravelDistrict('highPass', buildHighPass())
+  const sunset = placedTravelDistrict('sunsetGorge', buildSunsetGorge())
+  const cloud = placedTravelDistrict('cloudPost', buildCloudPost())
   for (const district of [hills, sunset, cloud]) {
     for (const p of district.routes[0].slice(1)) {
       walk(p)
@@ -717,8 +733,7 @@ function finishLongRoad(game: ReturnType<typeof startJourney>, canonical: string
     }
   }
   // Cross the final seam before the invitation becomes actionable.
-  const [entry] = cloud.routes[0].slice(-1)
-  walk({ ...entry, id: 'walk-into-return-terrace', x: entry.x - 2 })
+  walk(travelApproach('terminus')[3])
   for (const label of ['尾声 · 到归坪路口', '走上听雨桥', '过桥，到庭前岔路']) click(label)
   const choice = shade ? '走北折廊，给行路人留一席' : '上题名坪，为后来人留路线'
   ready(choice)

@@ -205,3 +205,20 @@ it('stops an oversized body instead of filling a queue slot with an ever-growing
   expect(cancel).toHaveBeenCalledOnce()
   expect(post).toHaveBeenCalledExactlyOnceWith({ requestId: 14, error: 'LDRAW_BINARY_SIZE_LIMIT' })
 })
+
+it('can fetch the real mould pack again after a terminal 503 without restarting the worker', async () => {
+  const { getLDrawGeneratedVisualValues } = await import('../lib/ldrawGeneratedVisualChunks/chunk-00')
+  // Build this small fixture from checked-in mould coordinates, even on a fresh checkout.
+  const values = getLDrawGeneratedVisualValues('11477')
+  const bytes = gzipSync(new Uint8Array(packLDrawBinary(encodeLDrawBinary({ '11477': values }, {}))))
+  const fetcher = vi.fn().mockResolvedValueOnce(new Response('', { status: 503, headers: { 'Retry-After': '120' } }))
+    .mockResolvedValueOnce(new Response(new Uint8Array(bytes)))
+  const { send, post } = await startWorker(fetcher)
+  const url = 'https://example.test/chunk-00.bin.gz'
+  await send(1, url)
+  expect(post.mock.calls[0][0]).toEqual({ requestId: 1, error: 'LDRAW_BINARY_HTTP_503' })
+  await send(2, url)
+  const { buffer } = post.mock.calls[1][0]
+  expect(Array.from(decodeLDrawBinary(buffer).getLDrawGeneratedVisualValues!('11477')!)).toEqual(values)
+  expect(fetcher.mock.calls.map(([resource]) => resource)).toEqual([url, url])
+})

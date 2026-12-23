@@ -1,3 +1,4 @@
+import { normalizeWorldFactions, normalizeFactionRelations } from './worldFactions'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { BuildPlan } from '../types/bricks'
 import type { WorldEntity, WorldEntityCommand, WorldRelationship, WorldScenarioAction, WorldScenarioAiConfig, WorldScenarioConditionGroup, WorldScenarioDialogueLine, WorldScenarioGraph, WorldScenarioGraphNode, WorldScenarioRuntime, WorldScenarioTrigger, WorldState, WorldStoryBlock, WorldTargetRef } from '../types/world'
@@ -188,6 +189,7 @@ const remapScenarioWorld = (
       autonomy: {
         ...entity.autonomy,
         ...(template.autonomy.holdPositionWhenIdle ? { holdPositionWhenIdle: true } : {}),
+        ...(template.autonomy.raisedRoadRoutes ? { raisedRoadRoutes: true } : {}),
         ...(template.autonomy.longPlayerRoutes ? { longPlayerRoutes: true } : {}),
         home: {
           x: template.autonomy.home.x + maps.placementOffset.x,
@@ -274,6 +276,7 @@ const remapScenarioWorld = (
     offset: maps.placementOffset,
   }
   const remapAction = (action: WorldScenarioAction): WorldScenarioAction[] => {
+      if (action.type === 'set-faction-relation') return [{ ...action }] // Faction IDs are world-global, unlike entity/structure IDs.
       if (action.type === 'set-faction') {
         const entityId = entityIdMap[action.entityId]
         return entityId ? [{ ...action, entityId }] : []
@@ -434,9 +437,13 @@ const remapScenarioWorld = (
     return importedScenario.graph.nodes.length ? [importedScenario] : []
   })
 
+  const factions = normalizeWorldFactions([...(currentWorld.factions ?? []), ...(asset.world.factions ?? [])])
+  const factionRelations = normalizeFactionRelations([...(currentWorld.factionRelations ?? []), ...(asset.world.factionRelations ?? [])])
   const voyage = asset.world.voyage && remapVoyage(asset.world.voyage, importRefs, importedEntityIdSet)
   return {
     ...currentWorld,
+    ...(factions.length ? { factions } : {}),
+    ...(factionRelations.length ? { factionRelations } : {}),
     ...(voyage ? { voyage } : {}),
     planId: nextPlan.id,
     entities: [...currentWorld.entities, ...safeImportedEntities],

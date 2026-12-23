@@ -27,7 +27,8 @@ const eastBridge = point('east-bridge', 30, 46, '东滩栈桥', 'East bank cross
 const frame = point('fish-racks', -17, 34, '晒鱼架', 'Fish racks')
 const shrine = point('shrine', 19, 34, '柳水祠', 'Willow-water shrine', 2)
 const tea = point('tea', 18, 58, '渡客茶棚', 'Ferry tea house')
-const lodge = point('lodge', -28, 58, '背篓草舍', 'Carriers’ shelter')
+const lodge = point('lodge', -28, 106, '背篓草舍', 'Carriers’ shelter')
+const leveeTurn = point('levee-turn', -18, 106, '南堤折柳', 'South levee bend')
 const islandWest = point('island-west', -29, 34, '西堤', 'Western levee')
 const islandEast = point('island-east', 30, 34, '东堤', 'Eastern levee')
 const lowerEast = point('east-quay', 30, 58, '东仓埠', 'East warehouse quay')
@@ -35,7 +36,7 @@ const routes: readonly (readonly SceneCheckpoint[])[] = [
   [north, customs, northBridge, island, southBridge, lower, south],
   [customs, fish, fishGate, westBridge, islandWest, frame, island],
   [island, shrine, islandEast, eastBridge, lowerEast, tea, lower],
-  [lower, slip, mooring, ferry], [slip, lodge], [customs, toll],
+  [lower, slip, mooring, ferry], [slip, leveeTurn, lodge], [customs, toll],
 ]
 const anchors = [...new Set(routes.flat())]
 
@@ -126,7 +127,7 @@ function timberCrossing(b: ArchitectureBuilder, x: number, z: number, crossing: 
 
 type Hall = {
   x: number; z: number; width: number; depth: number; y?: number; tall: boolean;
-  plaster: BrickColor; cap: BrickColor; trim: BrickColor;
+  plaster: BrickColor; cap: BrickColor; trim: BrickColor; loftCourses?: number;
 }
 
 /** Corners and dressed beam lines are tied to a double plate cap. Sleeves,
@@ -137,7 +138,7 @@ function ferryHall(b: ArchitectureBuilder, h: Hall) {
   const x0 = x - width / 2, x1 = x + width / 2
   const z0 = z - depth / 2, z1 = z + depth / 2
   const courses = tall ? 7 : 6
-  const spring = y + H * courses
+  const spring = y + H * (courses + (h.loftCourses ?? 0))
   const door = { from: z - 2, to: z + 2, yStart: y, yEnd: y + H * 5 } as const
   const siding = (_pos: number, k: number) => k === 0 || k === courses - 1 ? 'brown' : k === 3 ? trim : plaster
   for (const fixed of [x0, x1 - 1]) {
@@ -189,7 +190,7 @@ function willowShrine(b: ArchitectureBuilder) {
   b.stairs({ x0: 7, z0: 31, width: 6, steps: 4, y0: P, color: 'gray', climbDirection: '+x' })
   b.stairs({ x0: 24, z0: 31, width: 6, steps: 4, y0: P, color: 'gray', climbDirection: '-x' })
   for (let k = 1; k <= 4; k++) b.plateFloor(11, 24, 29, 39, k * P, k % 2 ? 'gray' : 'lego-71')
-  ferryHall(b, { x: 18, z: 34, width: 10, depth: 10, y: 2, tall: true, plaster: 'tan', cap: 'lego-72', trim: 'red' })
+  ferryHall(b, { x: 18, z: 34, width: 10, depth: 10, y: 2, tall: true, loftCourses: 7, plaster: 'tan', cap: 'lego-72', trim: 'red' })
 }
 
 function dryingYard(b: ArchitectureBuilder) {
@@ -293,16 +294,70 @@ export function buildReedFerry(zh = true): LongRoadDistrict {
   group('south-bridge', '双桩桥', 'Twin-pile bridge', '并列的粗木缆桩标出南埠方向。', 'Two stout mooring heads mark the way to the south quay.', () => timberCrossing(b, 0, 42, 'mooring'))
   group('east-bridge', '东滩栈桥', 'East bank crossing', '白顶蓝标立在石栏旁，东仓埠可望见柳水祠。', 'White-topped blue beacons and a stone kerb mark the route from the east quay to the shrine.', () => timberCrossing(b, 30, 42, 'shrine-bank'))
   group('fish', '干鱼栈', 'Dried fish hall', '背街可转去西汊桥，正门两侧摆着过秤的鱼篓。', 'Baskets flank the front door; the back lane leads to the west branch bridge.',
-    () => ferryHall(b, { x: -20, z: 8, width: 14, depth: 10, tall: false, plaster: 'brown', trim: 'tan', cap: 'gray' }))
+    () => ferryHall(b, { x: -20, z: 8, width: 14, depth: 10, tall: false, loftCourses: 4, plaster: 'brown', trim: 'tan', cap: 'gray' }))
   group('toll', '签筹房', 'Tally house', '宽窗后，渡工把竹签分装入蓝坛。', 'Behind the wide windows, ferry hands sort bamboo tallies into blue jars.',
-    () => ferryHall(b, { x: 20, z: 8, width: 18, depth: 10, tall: true, plaster: 'tan', trim: 'blue', cap: 'lego-72' }))
+    () => ferryHall(b, { x: 20, z: 8, width: 18, depth: 10, tall: true, loftCourses: 6, plaster: 'tan', trim: 'blue', cap: 'lego-72' }))
   group('racks', '晒鱼庭', 'Drying yard', '从架间穿过，出庭便见柳水祠。', 'The aisle between the racks leads out towards the willow shrine.', () => dryingYard(b))
   group('shrine', '柳水祠', 'Willow-water shrine', '两面拾级而上，祠中明窗朝向晒鱼庭。', 'Stone approaches rise on either side to a shrine facing the drying yard.', () => willowShrine(b))
   group('boat', '鱼篓船', 'Fish creel boat', '南埠低栈通向停泊的篓船，舱内可步行。', 'A low boardwalk connects the south quay to the walkable moored boat.', () => berthedBoat(b))
   group('tea', '渡客茶棚', 'Ferry tea house', '靠水的窗下搁满小盏，可以从东埠穿过去。', 'Tea cups line the near window. The passage leads through to the east quay.',
-    () => ferryHall(b, { x: 18, z: 58, width: 16, depth: 10, tall: false, plaster: 'tan', trim: 'green', cap: 'brown' }))
+    () => ferryHall(b, { x: 18, z: 58, width: 16, depth: 10, tall: false, loftCourses: 4, plaster: 'tan', trim: 'green', cap: 'brown' }))
   group('lodge', '背篓草舍', 'Carriers’ shelter', '卸篓后从侧门回缆桩。', 'Unload here before taking the side door to the mooring posts.',
-    () => ferryHall(b, { x: -28, z: 58, width: 12, depth: 10, tall: false, plaster: 'brown', trim: 'orange', cap: 'tan' }))
+    () => ferryHall(b, { x: -28, z: 106, width: 12, depth: 10, tall: false, plaster: 'brown', trim: 'orange', cap: 'tan' }))
   group('trees', '南北护堤柳', 'Boundary willows', '柳垂于双岸，近水则由芦杆标出浅滩。', 'Willows shade both banks and reeds mark the shallows.', () => willowGrove(b))
+  group('levee', '柳堤归舍道', 'Willow levee lane', '沿南堤行到三根路桩，折西才见草舍门。', 'Three wayposts lead south before the lane turns west to the carriers’ house.', () => {
+    b.plateFloor(-21, -15, 66, 104, 0, 'tan')
+    b.plateFloor(-35, -15, 104, 110, 0, 'tan')
+    b.plateFloor(-35, -21, 100, 104, 0, 'gray')
+    b.plateFloor(-35, -21, 110, 112, 0, 'gray')
+    for (const z of [71, 85, 99]) {
+      b.place('brick-1x1', 'brown', -21, P, z)
+      b.place('round-1x1-plate', 'tan', -21, P + H, z)
+    }
+  })
+  group('fish-porch', '卸筐檐', 'Fish landing porch', '担筐人穿檐进栈，空筐靠北码放。', 'The fish hall opens onto a covered unloading apron.', () => {
+    for (const x of [-12, -7]) for (const z of [4, 11]) {
+      for (let n = 0; n < 8; n++) b.place('brick-1x1', n === 0 ? 'gray' : 'brown', x, P + n * H, z)
+    }
+    b.spanningDeck(-12, -6, 4, 12, 10, 'brown', roof)
+  })
+  // The newer timberwork is authored after the village. This preserves original
+  // brick identifiers (including moved lodge pieces) rather than shifting every later ID.
+  group('clerestories', '渡埠高窗木构', 'Quayside clerestories', '干鱼栈开长风窗，柳水祠上层收成密柱；茶棚和签筹房各留一圈高侧窗。', 'Drying racks need cross-breezes; paired shrine posts and tally-house clerestories have narrower openings.', () => {
+    for (const [x, z, width, y, courses, lift] of [
+      [-20, 8, 14, P, 6, 4], [20, 8, 18, P, 7, 6],
+      [18, 34, 10, 2, 7, 7], [18, 58, 16, P, 6, 4],
+    ]) {
+      const base = y + courses * H
+      const x0 = x - width / 2, x1 = x + width / 2
+      for (const zz of [z - 5, z + 4]) {
+        b.wallSegment({ axis: 'x', from: x0, to: x1, fixed: zz, thickness: 1, y0: base, courses: lift,
+          color: (_, n) => n === 0 || n === lift - 1 ? 'brown' : z === 34 ? 'red' : 'tan',
+          openings: [x0 + 2, x + 1].map(from => ({ from, to: from + (z === 34 ? 2 : 3),
+            yStart: base + H, yEnd: base + (lift - 1) * H })) })
+      }
+      for (const xx of [x0, x1 - 1]) for (const zz of [z - 3, z + 2]) {
+        for (let n = 0; n < lift; n++) b.place('brick-1x1', z === 34 ? 'red' : 'brown', xx, base + n * H, zz)
+      }
+    }
+  })
+  // Three distinct silhouettes on the old levee: mooring gear, a pollarded
+  // willow, then a west-pointing lantern arm. No interaction or extra stops.
+  group('levee-signs', '系舟石·堤柳·归舍灯', 'Mooring stone, bank willow and homeward lamp',
+    '离渡口先过系舟石，半途有一株修枝柳，末段灯臂向西指着草舍。', 'Pass the mooring stone and the pollarded willow; the lamp arm points west to the cottage.', () => {
+      b.place('brick-2x2', 'gray', -24, 0, 73)
+      b.place('brick-round-2x2-axle', 'brown', -24, H, 73)
+      b.place('plate-2x2', 'tan', -24, 2 * H, 73)
+      b.place('plate-4x6', 'dark-green', -27, 0, 84)
+      for (let i = 0; i < 3; i++) b.place('brick-round-2x2-axle', 'brown', -25, P + i * H, 85)
+      b.place('plate-2x4', 'green', -26, 4, 85)
+      b.place('plate-2x4', 'green', -25, 4.4, 84, 1)
+      b.place('slope-2x2', 'green', -25, 4.8, 85)
+      for (let i = 0; i < 4; i++) b.place('brick-1x1', i ? 'brown' : 'gray', -16, P + i * H, 103)
+      b.place('brick-1x1', 'brown', -16, 5.2, 103)
+      b.place('plate-1x4', 'brown', -19, 6.4, 103)
+      b.place('round-1x1-plate', 'red', -19, 6.8, 103)
+      b.place('brick-round-1x1', 'yellow', -19, 7.2, 103)
+    })
   return { bricks: b.bricks, structures, steps, routes, anchors }
 }

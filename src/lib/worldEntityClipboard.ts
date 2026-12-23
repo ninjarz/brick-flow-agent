@@ -3,7 +3,7 @@ import { clampWorldCoordinate } from './worldCoordinates'
 import { findNearestAvailableWorldEntityPoint, getWorldEntityCollisionRadius } from './worldEntityCollision'
 import { stableEntityNumber } from './worldEntityCore'
 
-export type WorldEntityFactionOption = 'blue' | 'red' | 'neutral'
+export type WorldEntityFactionOption = string
 export const WORLD_ENTITY_FACTION_ORDER: readonly WorldEntityFactionOption[] = ['blue', 'red', 'neutral']
 export const WORLD_ENTITY_BATCH_COUNTS = [1, 3, 5, 10] as const
 export type WorldEntityBatchCount = (typeof WORLD_ENTITY_BATCH_COUNTS)[number]
@@ -40,9 +40,9 @@ const makeUniqueEntityName = (baseName: string, usedNames: Set<string>) => {
   return fallback
 }
 
-export const cycleWorldEntityFaction = (factionId: string): WorldEntityFactionOption => {
-  const index = WORLD_ENTITY_FACTION_ORDER.indexOf(factionId as WorldEntityFactionOption)
-  return WORLD_ENTITY_FACTION_ORDER[(index + 1) % WORLD_ENTITY_FACTION_ORDER.length]
+export const cycleWorldEntityFaction = (factionId: string, order: readonly string[] = WORLD_ENTITY_FACTION_ORDER): WorldEntityFactionOption => {
+  const index = order.indexOf(factionId)
+  return order[(index + 1) % order.length] ?? 'blue'
 }
 
 /**

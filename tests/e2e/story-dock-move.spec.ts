@@ -41,6 +41,7 @@ test('dragging the story title keeps the actual dialogue, controls and reset usa
         dialogueEntry: step ? { scenario: asset.scenario, active: {
           generatedDialogue: [{ text: '一' }, { text: '二' }], lineIndex: step - 1,
         } } : undefined,
+        onSelectReference: () => {},
         onStoryAction: () => { render(1); return true },
         onAdvanceDialogue: () => render(2),
       }),

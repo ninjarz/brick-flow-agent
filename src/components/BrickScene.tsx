@@ -136,6 +136,8 @@ export type BrickSceneProps = {
   onUnsupportedBricksChange?: (unsupportedIds: string[]) => void
   displayColorByBrickId?: Map<string, string>
   transformsByBrickId?: Map<string, BrickSceneTransform>
+  worldFactions?: import('../types/world').WorldState['factions']
+  worldFactionRelations?: import('../types/world').WorldState['factionRelations']
   worldEntities?: WorldEntity[]
   worldStructures?: BrickStructure[]
   worldEvents?: WorldEvent[]
@@ -2650,6 +2652,8 @@ export const BrickScene = ({
   onUnsupportedBricksChange,
   displayColorByBrickId,
   transformsByBrickId,
+  worldFactions,
+  worldFactionRelations,
   worldEntities = emptySceneEntities,
   worldEvents = emptySceneEvents,
   worldTeleportCue,
@@ -2721,6 +2725,7 @@ export const BrickScene = ({
   const xrayDebug = viewMode === 'xray'
   // Inspecting a character (or a read-only structure in Play) keeps WASD
   // on the camera. Only an editable brick or group owns the nudge keys.
+  const diplomacy = useMemo(() => ({ factions: worldFactions, factionRelations: worldFactionRelations }), [worldFactions, worldFactionRelations])
   const firstPersonTarget = controlledWorldEntityId ? worldEntities.find(entity => entity.id === controlledWorldEntityId) : undefined
   const sceneKeyboardEnabled = keyboardEnabled && !placementActive && !controlledWorldEntityId
   const editingBricks = brickShortcutsEnabled && Boolean(selectedId)
@@ -2948,7 +2953,6 @@ export const BrickScene = ({
       if (cancelled) return
       console.warn('Could not prepare detailed brick geometry', error)
       setSceneUpload(current => current === upload?.request ? undefined : current)
-      setPreparedResources(undefined)
       setFailedDefinitionIdsKey(renderLDrawDefinitionIdsKey)
     })
 
@@ -3215,6 +3219,15 @@ export const BrickScene = ({
         <div className="scene-loading-progress-label"><span>{progressLabel}</span>{!building && <span>{loadingPercent}%</span>}</div>
         <div className="scene-loading-progress-track"><div className={building ? 'scene-building-indeterminate' : undefined} style={building ? undefined : { width: `${loadingPercent}%` }} /></div>
       </div></Html>}
+      {!building && !lightweightGeometry && ldrawPreparationFailed && <Html fullscreen calculatePosition={(_object, _camera, size) => [size.width / 2, size.height / 2]} style={{ pointerEvents: 'none' }}>
+        <div className="scene-loading-progress" data-refining="true" role="status">
+          <div className="scene-loading-progress-label">
+            <span>{t('scene.detailFailure')}</span>
+            <button type="button" style={{ pointerEvents: 'auto' }} onPointerDown={event => event.stopPropagation()}
+              onClick={event => { event.stopPropagation(); setFailedDefinitionIdsKey(undefined) }}>{t('scene.retryDetails')}</button>
+          </div>
+        </div>
+      </Html>}
       {frameMeter && <SceneRenderProbe meter={frameMeter} />}
       <PreparedSceneUpload request={sceneUpload} />
       {onPreviewReady && !building && !scenePreparationBricks && (lightweightGeometry || ldrawDefinitionsPrepared || ldrawPreparationFailed)
@@ -3288,6 +3301,7 @@ export const BrickScene = ({
           elapsedSeconds={worldElapsedSeconds} onComplete={setFinishedPlayback} />}
         <WorldEntityScene
           teleport={teleport}
+          factions={worldFactions}
           entities={worldEntities}
           events={worldEvents}
           elapsedSeconds={worldElapsedSeconds}
@@ -3320,6 +3334,7 @@ export const BrickScene = ({
       )}
       {sceneKeyboardEnabled && <CameraKeyboardNavigation enabled={!editingBricks} bounds={localOrbitBounds} manualInput={manualCameraInput} />}
       <ThirdPersonCharacterController
+        diplomacy={diplomacy}
         teleport={teleport}
         voyage={voyage}
         sceneFrameKey={cameraFrameRequestKey}

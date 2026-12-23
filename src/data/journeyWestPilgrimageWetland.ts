@@ -113,13 +113,13 @@ function gauge(b: ArchitectureBuilder) {
   }
   b.place('cone-2x2', 'yellow', -20, 10, 23)
   for (const x of [-16, -10]) for (const z of [26, 32]) {
-    b.pillar({ x, z, y0: 2, courses: 6, baseColor: 'gray', color: 'red', capitalColor: 'brown' })
+    b.pillar({ x, z, y0: 2, courses: 13, baseColor: 'gray', color: 'red', capitalColor: 'brown' })
   }
   const cap = b.bricks.length
   // Square hip-and-lantern: four low eaves, open air under the upper cap.
-  b.spanningDeck(-18, -6, 24, 36, 9.2, 'brown')
+  b.spanningDeck(-18, -6, 24, 36, 17.6, 'brown')
   for (const [i, color] of (['black', 'lego-72'] as const).entries()) {
-    const y = 10 + i * H
+    const y = 18.4 + i * H
     for (const x of [-18, -14, -10]) {
       b.place('slope-2x4', color, x, y, 24 + i)
       b.place('slope-2x4', color, x, y, 34 - i, 2)
@@ -131,11 +131,11 @@ function gauge(b: ArchitectureBuilder) {
       b.place(i ? 'slope-2x2' : 'slope-2x4', color, side, y, start + 4, rot)
     }
   }
-  b.spanningDeck(-16, -8, 26, 34, 12.4, 'red')
-  for (const x of [-15, -10]) for (const z of [27, 32]) b.place('brick-1x1', 'brown', x, 13.2, z)
-  b.spanningDeck(-16, -8, 26, 34, 14.4, 'brown')
+  b.spanningDeck(-16, -8, 26, 34, 20.8, 'red')
+  for (const x of [-15, -10]) for (const z of [27, 32]) b.place('brick-1x1', 'brown', x, 21.6, z)
+  b.spanningDeck(-16, -8, 26, 34, 22.8, 'brown')
   for (let i = 0; i < 3; i++) {
-    const row = 15.2 + H * i
+    const row = 23.6 + H * i
     for (const x of [-16, -12]) {
       b.place('slope-2x4', 'lego-72', x, row, 26 + i)
       b.place('slope-2x4', 'lego-72', x, row, 32 - i, 2)
@@ -144,9 +144,9 @@ function gauge(b: ArchitectureBuilder) {
       b.place(i ? 'slope-2x2' : 'slope-2x4', 'lego-72', x, row, 28 + i, x === -16 ? 3 : 1)
     }
   }
-  b.place('plate-2x8', 'black', -16, 18.8, 29)
-  b.place('brick-round-2x2-axle', 'red', -13, 19.2, 29)
-  b.place('cone-2x2', 'yellow', -13, 20.4, 29)
+  b.place('plate-2x8', 'black', -16, 27.2, 29)
+  b.place('brick-round-2x2-axle', 'red', -13, 27.6, 29)
+  b.place('cone-2x2', 'yellow', -13, 28.8, 29)
   return cap
 }
 
@@ -249,7 +249,7 @@ function shelter(b: ArchitectureBuilder) {
   b.place('brick-1x4', 'brown', 15, 2, 24, 1)
   b.place('brick-1x6', 'brown', 16, 2, 28)
   for (const x of [20, 30]) for (const z of [30, 40]) {
-    b.pillar({ x, z, y0: 2, courses: 6, color: 'brown', baseColor: 'gray', capitalColor: 'tan' })
+    b.pillar({ x, z, y0: 2, courses: 11, color: 'brown', baseColor: 'gray', capitalColor: 'tan' })
   }
   const screen = (_: number, i: number): BrickColor => i === 0 || i === 4 ? 'brown' : 'tan'
   b.wallSegment({ axis: 'x', fixed: 41, from: 22, to: 30, courses: 5, thickness: 1, color: screen,
@@ -265,9 +265,9 @@ function shelter(b: ArchitectureBuilder) {
   b.place('round-1x1-plate', 'white', 23, 3.6, 40)
   b.place('brick-round-1x1', 'black', 24, 3.6, 39)
   const cap = b.bricks.length
-  b.spanningDeck(18, 34, 29, 43, 9.2, 'brown')
+  b.spanningDeck(18, 34, 29, 43, 15.2, 'brown')
   for (let i = 0; i < 6; i++) {
-    const y = 10 + H * i
+    const y = 16 + H * i
     for (const x of [18, 22, 26, 30]) {
       const straw = (x === 22 && i === 4) || i === 0 ? 'brown' : 'tan'
       b.place('slope-2x4', straw, x, y, 29 + i)
@@ -278,14 +278,14 @@ function shelter(b: ArchitectureBuilder) {
         courses: 1, y0: y, color: i % 2 ? 'tan' : 'brown' })
     }
   }
-  for (const x of [18, 26]) b.place('plate-2x8', 'brown', x, 17.2, 35)
+  for (const x of [18, 26]) b.place('plate-2x8', 'brown', x, 23.2, 35)
   for (const x of [19, 31]) {
-    b.place('brick-round-2x2-axle', 'tan', x, 17.6, 35)
-    b.place('cone-2x2', 'brown', x, 18.8, 35)
+    b.place('brick-round-2x2-axle', 'tan', x, 23.6, 35)
+    b.place('cone-2x2', 'brown', x, 24.8, 35)
   }
   for (const x of [22, 29]) {
-    b.place('brick-round-1x1', 'orange', x, 8, 29)
-    b.place('round-1x1-plate', 'brown', x, 7.6, 29)
+    b.place('brick-round-1x1', 'orange', x, 14, 29)
+    b.place('round-1x1-plate', 'brown', x, 13.6, 29)
   }
   return cap
 }

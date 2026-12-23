@@ -2,7 +2,7 @@ import type { BuildManual, ManualLocale } from './manualSerializer'
 import { prepareBuildManual } from './prepareBuildManual'
 import { upgradeLegacyHogwartsConstruction } from './legacyConstructionMigration'
 import { loadPrecomputedStructuralCells } from './ldrawStructuralCache'
-import { getBrickStructuralCells } from './structuralGrid'
+import { getBrickStructuralCells, getStructuralCacheVersion } from './structuralGrid'
 import type { HorizontalDropPoint } from './brickGroupPlacement'
 import { brickById } from '../data/basicBricks'
 import { loadLDrawGeneratedVisual } from './ldrawGeneratedVisualLoader'
@@ -224,6 +224,7 @@ let dropSourceVersion = 0
 type DropQueue = {
   version: number
   sourceGeometry?: Promise<EditorAnalysisRequest['geometry']>
+  completed?: Pick<DropJob, 'key' | 'promise'>
   active?: DropJob
   next?: DropJob
 }
@@ -252,9 +253,17 @@ export const getEditorDrop = (bricks: PlacedBrick[], source: PlacedBrick[], anch
     if (bySource.size >= 4) bySource.delete(bySource.keys().next().value!)
     queue = { version: ++dropSourceVersion }; bySource.set(source, queue)
   }
-  const key = `${anchorId}:${point.x}:${point.z}:${point.surfaceY ?? ''}`
+  const key = `${getStructuralCacheVersion()}:${anchorId}:${point.x}:${point.z}:${point.surfaceY ?? ''}`
   if (queue.next?.key === key) return queue.next.promise
-  if (!queue.next && queue.active?.key === key) return queue.active.promise
+  // A → B → A while A is still running must not schedule a second A.
+  // A click confirming an already-painted ghost can use the exact result:
+  // queue identity includes both immutable plan and immutable moving source.
+  const reusable = queue.active?.key === key ? queue.active : queue.completed?.key === key ? queue.completed : undefined
+  if (reusable) {
+    queue.next?.resolve(undefined)
+    queue.next = undefined
+    return reusable.promise
+  }
   const state = queue
   const job = { key, run: async () => {
     state.sourceGeometry ??= getDropSourceGeometry(bricks, source).catch(error => {
@@ -267,7 +276,12 @@ export const getEditorDrop = (bricks: PlacedBrick[], source: PlacedBrick[], anch
   job.promise = new Promise((resolve, reject) => { job.resolve = resolve; job.reject = reject })
   const start = (current: DropJob) => {
     state.active = current
-    void current.run().then(current.resolve, current.reject).finally(() => {
+    void current.run().then(value => {
+      // Only a completed collision calculation is reusable; never cache
+      // an exception or the synthetic "superseded" queued response.
+      state.completed = { key: current.key, promise: current.promise }
+      current.resolve(value)
+    }, current.reject).finally(() => {
       state.active = undefined
       const next = state.next
       state.next = undefined

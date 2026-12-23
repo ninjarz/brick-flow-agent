@@ -1,3 +1,4 @@
+import { districtAnnex, groupedDistrictParts } from './journeyWestDistrictAnnex'
 import { ArchitectureBuilder, ARCH_BRICK_H as H, ARCH_PLATE_H as P } from '../lib/brickArchitecture'
 import type { SceneCheckpoint } from '../lib/sceneArchitectureRoutes'
 import type { BrickColor, BrickStructure, BuildStep } from '../types/bricks'
@@ -126,10 +127,10 @@ function bench(b: ArchitectureBuilder, x: number, z: number) {
 
 function medicineShop(b: ArchitectureBuilder, x: number, z: number) {
   for (const y of [.8, 2.4, 4]) {
-    for (const dx of [-5, 0, 4]) b.place('brick-1x2', 'brown', x + dx, y, z - 4, 1)
-    b.place('plate-2x10', 'brown', x - 5, y + H, z - 4)
+    for (const dx of [-5, 0, 4]) b.place('brick-1x2', 'brown', x + dx, y, z - 8, 1)
+    b.place('plate-2x10', 'brown', x - 5, y + H, z - 8)
     for (const dx of [-4, -3, -1, 1, 2, 3]) {
-      b.place('brick-round-1x1', dx < 0 ? 'trans-orange' : 'trans-green', x + dx, y, z - 3)
+      b.place('brick-round-1x1', dx < 0 ? 'trans-orange' : 'trans-green', x + dx, y, z - 7)
     }
   }
   for (const dx of [-5, -2]) b.place('brick-1x2', 'brown', x + dx, .8, z + 2, 1)
@@ -248,7 +249,7 @@ function hostelRoof(b: ArchitectureBuilder, x: number, z: number, base: number) 
 function buildHouse(b: ArchitectureBuilder, h: House) {
   const { x, z, plaster, timber, courses } = h
   const front = z < 0 ? z + 4 : z - 5
-  const back = z < 0 ? z - 5 : z + 4
+  const back = z < 0 ? z - 9 : z + 8
   b.plateFloor(x - 8, x + 8, z - 6, z + 6, P, 'tan')
   const top = .8 + H * courses
   const frame = (j: number) => j === 0 ? 'gray' : j === courses - 1 ? timber : plaster
@@ -316,28 +317,28 @@ function stall(b: ArchitectureBuilder, x: number, z: number, goods: 'silk' | 'fr
     }
   }
   const cap = b.bricks.length
-  for (const dz of [-2, 1]) b.place('plate-1x4', 'brown', x - 4, 6.4, z + dz)
-  for (const dz of [-2, 1]) b.place('plate-1x4', 'brown', x, 6.4, z + dz)
+  for (const dz of [-2, 1]) b.place('plate-1x4', 'brown', x - 4, 8.8, z + dz)
+  for (const dz of [-2, 1]) b.place('plate-1x4', 'brown', x, 8.8, z + dz)
   for (const dx of [-4, -2, 0, 2]) {
     const stripe = goods === 'fruit' ? dye : dx % 4 ? dye : goods === 'silk' ? 'white' : 'tan'
-    b.place('plate-2x6', stripe, x + dx, 6.8, z - 3, 1)
-    if (goods !== 'lights') b.place('slope-2x2', stripe, x + dx, 7.2, z - 3)
-    if (goods === 'silk') b.place('slope-2x2', stripe, x + dx, 7.2, z + 1, 2)
+    b.place('plate-2x6', stripe, x + dx, 9.2, z - 3, 1)
+    if (goods !== 'lights') b.place('slope-2x2', stripe, x + dx, 9.6, z - 3)
+    if (goods === 'silk') b.place('slope-2x2', stripe, x + dx, 9.6, z + 1, 2)
   }
   if (goods === 'silk') {
-    b.place('brick-2x8', 'tan', x - 4, 7.2, z - 1)
-    b.place('plate-2x8', dye, x - 4, 8.4, z - 1)
+    b.place('brick-2x8', 'tan', x - 4, 9.6, z - 1)
+    b.place('plate-2x8', dye, x - 4, 10.8, z - 1)
   } else if (goods === 'fruit') {
     // The higher rear cord pulls the orange rain cover to one side.
-    b.place('brick-2x8', 'orange', x - 4, 7.2, z - 1)
-    b.place('brick-2x8', 'tan', x - 4, 7.2, z + 1)
-    b.place('plate-2x8', 'orange', x - 4, 8.4, z)
+    b.place('brick-2x8', 'orange', x - 4, 9.6, z - 1)
+    b.place('brick-2x8', 'tan', x - 4, 9.6, z + 1)
+    b.place('plate-2x8', 'orange', x - 4, 10.8, z)
   } else {
     // Two pendants attach to the streetward edge, entirely outside the
     // centre aisle. They remain part of the canopy's removable unit.
-    for (const dx of [-3, 2]) lantern(b, x + dx, 4.8, z - 3, 'trans-orange')
-    b.place('plate-2x8', 'red', x - 4, 7.2, z - 3)
-    b.place('plate-2x8', 'red', x - 4, 7.2, z + 1)
+    for (const dx of [-3, 2]) lantern(b, x + dx, 7.2, z - 3, 'trans-orange')
+    b.place('plate-2x8', 'red', x - 4, 9.6, z - 3)
+    b.place('plate-2x8', 'red', x - 4, 9.6, z + 1)
   }
   return cap
 }
@@ -362,35 +363,35 @@ function belfry(b: ArchitectureBuilder) {
     b.place('plate-2x4', 'brown', x + dx, 3.2, -18, 1)
   }
   const cap = b.bricks.length
-  b.spanningDeck(43, 57, -22, -10, 10.4, 'brown')
+  b.spanningDeck(43, 57, -22, -10, 17.6, 'brown')
   for (const dx of [-6, -2, 2]) {
-    b.place('slope-2x4', 'lego-72', x + dx, 11.2, -22)
-    b.place('slope-2x4', 'lego-72', x + dx, 11.2, -12, 2)
+    b.place('slope-2x4', 'lego-72', x + dx, 18.4, -22)
+    b.place('slope-2x4', 'lego-72', x + dx, 18.4, -12, 2)
   }
   for (const dx of [-7, 5]) {
-    for (const dz of [-4, 0]) b.place('slope-2x4', 'lego-72', x + dx, 11.2, z + dz, dx < 0 ? 3 : 1)
+    for (const dz of [-4, 0]) b.place('slope-2x4', 'lego-72', x + dx, 18.4, z + dz, dx < 0 ? 3 : 1)
   }
-  b.plateFloor(45, 55, -20, -12, 11.2, 'tan')
+  b.plateFloor(45, 55, -20, -12, 18.4, 'tan')
   for (const dx of [-5, 3]) for (const dz of [-4, 2]) {
-    b.pillar({ x: x + dx, z: z + dz, y0: 11.6, courses: 5, color: 'lego-70', round: true,
+    b.pillar({ x: x + dx, z: z + dz, y0: 18.8, courses: 5, color: 'lego-70', round: true,
       baseColor: 'red', capitalColor: 'red' })
   }
   for (const dz of [-4, 3]) {
-    for (const dx of [-3, 2]) b.place('brick-1x1', 'red', x + dx, 11.6, z + dz)
-    b.place('brick-1x6', 'brown', x - 3, 12.8, z + dz)
-    b.place('plate-1x4', 'tan', x - 2, 14, z + dz)
+    for (const dx of [-3, 2]) b.place('brick-1x1', 'red', x + dx, 18.8, z + dz)
+    b.place('brick-1x6', 'brown', x - 3, 20, z + dz)
+    b.place('plate-1x4', 'tan', x - 2, 21.2, z + dz)
   }
   for (const dx of [-6, 5]) for (const dz of [-4, 3]) {
-    lantern(b, x + dx, 8.4, z + dz, 'trans-orange')
+    lantern(b, x + dx, 15.6, z + dz, 'trans-orange')
   }
   // Axle, shoulder, body, then the projecting square sound bow.
-  b.place('brick-round-2x2-axle', 'black', 49, 16.4, -17)
-  for (const y of [14, 15.2]) b.place('brick-round-2x2-axle', 'yellow', 49, y, -17)
-  b.place('plate-4x4', 'yellow', 48, 13.6, -18)
-  b.place('brick-round-2x2-axle', 'brown', 49, 12.4, -17)
-  b.spanningDeck(44, 56, -21, -11, 17.6, 'brown')
+  b.place('brick-round-2x2-axle', 'black', 49, 23.6, -17)
+  for (const y of [21.2, 22.4]) b.place('brick-round-2x2-axle', 'yellow', 49, y, -17)
+  b.place('plate-4x4', 'yellow', 48, 20.8, -18)
+  b.place('brick-round-2x2-axle', 'brown', 49, 19.6, -17)
+  b.spanningDeck(44, 56, -21, -11, 24.8, 'brown')
   for (let j = 0; j < 4; j++) {
-    const y = 18.4 + j * H
+    const y = 25.6 + j * H
     const extent = 6 - j
     for (const edge of [-5 + j, 3 - j]) {
       for (let dx = -extent; dx < extent; dx += 2) {
@@ -401,10 +402,10 @@ function belfry(b: ArchitectureBuilder) {
       for (let dz = j - 3; dz < 3 - j; dz += 2) b.place('slope-2x2', 'lego-72', x + dx, y, z + dz, dx < 0 ? 3 : 1)
     }
   }
-  b.place('plate-2x6', 'black', 47, 23.2, -17)
-  b.place('brick-round-2x2-axle', 'yellow', 49, 23.6, -17)
-  b.place('cone-2x2', 'yellow', 49, 24.8, -17)
-  for (const dx of [-3, 1]) b.place('slope-2x2', 'black', x + dx, 23.6, -17, dx < 0 ? 1 : 3)
+  b.place('plate-2x6', 'black', 47, 30.4, -17)
+  b.place('brick-round-2x2-axle', 'yellow', 49, 30.8, -17)
+  b.place('cone-2x2', 'yellow', 49, 32, -17)
+  for (const dx of [-3, 1]) b.place('slope-2x2', 'black', x + dx, 30.8, -17, dx < 0 ? 1 : 3)
   return cap
 }
 
@@ -413,20 +414,20 @@ function belfry(b: ArchitectureBuilder) {
 function incenseArch(b: ArchitectureBuilder) {
   for (const z of [-6, 4]) {
     b.pillar({ x: 3, z, y0: P, courses: 8, color: 'red', baseColor: 'gray', capitalColor: 'brown' })
-    b.place('plate-2x4', 'tan', 3, 10, z - 1, 1)
+    b.place('plate-2x4', 'tan', 3, 13.6, z - 1, 1)
     for (const x of [2, 5]) b.place('brick-1x2', 'gray', x, P, z, 1)
   }
-  for (const z of [-8, 0]) b.place('plate-2x8', 'brown', 3, 10.4, z, 1)
+  for (const z of [-8, 0]) b.place('plate-2x8', 'brown', 3, 14, z, 1)
   for (const x of [2, 4]) {
-    b.place('plate-2x8', 'brown', x, 10.8, -4, 1)
-    for (const z of [-8, 4]) b.place('plate-2x4', 'brown', x, 10.8, z, 1)
-    for (const z of [-8, -4, 0, 4]) b.place('slope-2x4', 'lego-72', x, 11.2, z, x === 2 ? 3 : 1)
+    b.place('plate-2x8', 'brown', x, 14.4, -4, 1)
+    for (const z of [-8, 4]) b.place('plate-2x4', 'brown', x, 14.4, z, 1)
+    for (const z of [-8, -4, 0, 4]) b.place('slope-2x4', 'lego-72', x, 14.8, z, x === 2 ? 3 : 1)
   }
-  for (const z of [-8, 0]) b.place('plate-2x8', 'black', 3, 12.4, z, 1)
-  for (const z of [-8, 6]) b.place('slope-2x2', 'black', 3, 12.8, z, z < 0 ? 2 : 0)
-  for (const z of [-3, 2]) lantern(b, 3, 8.4, z, 'trans-orange')
-  b.place('brick-2x4', 'brown', 3, 9.2, -2, 1)
-  b.place('plate-2x4', 'yellow', 3, 8.8, -2, 1)
+  for (const z of [-8, 0]) b.place('plate-2x8', 'black', 3, 16, z, 1)
+  for (const z of [-8, 6]) b.place('slope-2x2', 'black', 3, 16.4, z, z < 0 ? 2 : 0)
+  for (const z of [-3, 2]) lantern(b, 3, 12, z, 'trans-orange')
+  b.place('brick-2x4', 'brown', 3, 12.8, -2, 1)
+  b.place('plate-2x4', 'yellow', 3, 12.4, -2, 1)
 }
 
 function yards(b: ArchitectureBuilder) {
@@ -511,5 +512,37 @@ export function buildPilgrimMarket(zh = true) {
   group('yards', ['汲水院与晒场', 'Well and Drying Yard'], ['晒架、石井与客舍饮马槽。', 'Herb racks, stone well and hostel trough.'], () => yards(b))
   group('arch', ['迎香坊', 'Incense Arch'], ['沿双灯下的石道入市。', 'Pass beneath the twin lamps to enter the market.'], () => incenseArch(b))
   const anchors = [...PILGRIM_MARKET_SEAMS, crossing, bell, spring, ...homeRoutes.flatMap(r => r.slice(1, 5)), ...routes.slice(-3).map(r => r[1]), bellFoot]
-  return { bricks: b.bricks, structures, steps, routes, anchors }
+  districtAnnex(b, structures, steps, 'struct-' + prefix + '-arch', () => {
+    for (const z of [-6, 4]) for (let i = 0; i < 3; i++) b.place('brick-2x2', 'red', 3, 10 + H*i, z)
+    return b.bricks.length
+  })
+  for (const [key, x, z] of [['silk', 28, -8], ['fruit', 30, 8], ['lights', 74, 8]] as const) {
+    districtAnnex(b, structures, steps, 'struct-' + prefix + '-' + key, () => {
+      for (const dx of [-3, 2]) for (const dz of [-2, 1]) {
+        for (let i = 0; i < 2; i++) b.place('brick-1x1', 'brown', x + dx, 6.4 + H*i, z + dz)
+      }
+      return b.bricks.length
+    })
+  }
+  districtAnnex(b, structures, steps, 'struct-' + prefix + '-bell', () => {
+    // Tall open ground storey: preserve the actual bell, axle and revealable roof.
+    for (const x of [45, 53]) for (const z of [-20, -14]) {
+      for (let i = 0; i < 6; i++) b.place('brick-round-2x2-axle', i === 5 ? 'red' : 'lego-70', x, 10.4 + H*i, z)
+    }
+    return b.bricks.length
+  })
+  for (const h of houses) districtAnnex(b, structures, steps, 'struct-' + prefix + '-' + h.key, () => {
+    // Give shops a usable room behind the counter, under a lower delivery eave.
+    const rear = h.z < 0 ? h.z - 10 : h.z + 6
+    b.plateFloor(h.x - 8, h.x + 8, rear, rear + 4, P, 'tan')
+    const cap = b.bricks.length
+    const y = .8 + h.courses * H
+    b.place('plate-2x4', 'brown', h.x, y - P, h.z + (h.z < 0 ? -8 : 4), 1)
+    b.spanningDeck(h.x - 8, h.x + 8, rear, rear + 4, y, 'brown')
+    for (let x = h.x - 8; x < h.x + 8; x += 4) {
+      b.place('slope-2x4', h.tile, x, y + .8, rear + (h.z < 0 ? 0 : 2), h.z < 0 ? 0 : 2)
+    }
+    return cap
+  })
+  return { bricks: groupedDistrictParts(b, structures), structures, steps, routes, anchors }
 }

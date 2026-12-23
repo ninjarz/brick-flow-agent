@@ -354,6 +354,7 @@ export const issueWorldEntityCommand = (
         ? queueMode === 'replace'
           ? updateWorldEntityGoals({
               ...candidate,
+              ...(candidate.combat.interruptedDuel ? { combat: { ...candidate.combat, interruptedDuel: undefined } } : {}),
               activeCommand: undefined,
               commandQueue: [command],
               behaviorState: candidate.health > 0 ? 'idle' : 'dead',
@@ -361,6 +362,7 @@ export const issueWorldEntityCommand = (
             }, goal ? [goal] : [])
           : updateWorldEntityGoals({
               ...candidate,
+              ...(candidate.combat.interruptedDuel ? { combat: { ...candidate.combat, interruptedDuel: undefined } } : {}),
               commandQueue: [...candidate.commandQueue, command],
             }, command.type === 'stop'
               ? []

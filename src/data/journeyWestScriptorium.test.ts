@@ -29,11 +29,17 @@ describe('Book court north of Bell Market', () => {
     const base = new Set(plan.bricks.map(b => b.brickId))
     expect(moulds.filter(id => !base.has(id))).toEqual([])
     const bounds = bricks.map(b => getBrickBounds(b)!)
-    expect(bounds.every(p => p.minX >= -40 && p.maxX <= 40 && p.minZ >= -44 && p.maxZ <= 0 && p.minY >= 0)).toBe(true)
+    expect(bounds.every(p => p.minX >= -40 && p.maxX <= 40 && p.minZ >= -51 && p.maxZ <= 0 && p.minY >= 0)).toBe(true)
     const en = buildScriptorium(false)
     expect(en.bricks).toEqual(bricks)
     expect(en.structures.map(s => s.id)).toEqual(structures.map(s => s.id))
     expect(en.structures.every((s, i) => s.name !== structures[i].name)).toBe(true)
+  })
+
+  it('can walk from the old reading aisle to the new north stacks and back', () => {
+    const check = createSceneRouteValidator(bricks)
+    const aisle = [{ id: 'reading', x: 0, z: -35, y: 2.4 }, { id: 'stacks', x: 0, z: -45, y: 2.4 }]
+    for (const path of [aisle, [...aisle].reverse()]) expect(check(path, { width: 3, height: 6 }).failure).toBeUndefined()
   })
 
   it('supports even the hanging pieces, desk furniture and ridge caps', () => {
