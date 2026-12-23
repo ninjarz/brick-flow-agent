@@ -37,7 +37,7 @@ test('dragging the story title keeps the actual dialogue, controls and reset usa
         world: asset.world, bricks: [], structures: [], openRequest: 0,
         activeControlledEntityId: mode ? asset.world.entities[0].id : undefined,
         firstPersonWatching: mode === 'watch',
-        storyActions: step ? [] : [{ id: 'start', label: '古寺启程' }],
+        storyActions: step ? [] : [{ id: 'start', label: '古寺启程', actorId: asset.world.entities[0].id, targetName: '唐三藏', command: { type: 'interact', target: { kind: 'entity', id: asset.world.entities[1].id } } }],
         dialogueEntry: step ? { scenario: asset.scenario, active: {
           generatedDialogue: [{ text: '一' }, { text: '二' }], lineIndex: step - 1,
         } } : undefined,

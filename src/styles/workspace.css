@@ -677,7 +677,7 @@ button.status-pill:hover {
   max-height: min(18rem, 55vh);
 }
 
-.node-rehearsal-backdrop { z-index: 80; }
+.modal-backdrop.node-rehearsal-backdrop { z-index: 80; }
 .node-rehearsal-dialog { width: min(520px, 100%); max-height: calc(100dvh - 36px); display: grid; grid-template-rows: auto minmax(0, 1fr) auto; background: white; border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
 .node-rehearsal-dialog > header { display: flex; padding: 16px; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 1px solid var(--line); }
 .node-rehearsal-dialog h2 { margin: 0; font-size: 17px; }.node-rehearsal-dialog h3 { margin: 6px 0; font-size: 14px; }

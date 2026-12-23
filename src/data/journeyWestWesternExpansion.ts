@@ -11,7 +11,7 @@ const rounded = (n: number) => Math.round(n * 10) / 10
 export function expandWesternDistrict<T extends LongRoadDistrict>(slot: West, district: T): T {
   const bricks = district.bricks.map(p => ({ ...p, pose: { ...p.pose } }))
   const lookup = new Map(bricks.map(p => [p.id, p]))
-  const structures = district.structures.map(s => ({ ...s, brickIds: [...s.brickIds], roofBrickIds: [...(s.roofBrickIds ?? [])] }))
+  const structures = district.structures.map(s => ({ ...s, brickIds: [...s.brickIds], roofBrickIds: s.roofBrickIds?.slice() }))
   const steps = district.steps.map(s => ({ ...s, brickIds: [...s.brickIds] }))
   const prefix = ['sunset', 'terminus'].includes(slot) ? 'xy-atlas-' + slot : 'xy-' + slot
   function remodel(key: string, edit: (b: ArchitectureBuilder, original: PlacedBrick[], lid: Set<string>) => void) {
@@ -22,7 +22,8 @@ export function expandWesternDistrict<T extends LongRoadDistrict>(slot: West, di
     bricks.push(...b.bricks)
     const ids = b.bricks.map(p => p.id)
     s.brickIds.push(...ids); step.brickIds.push(...ids)
-    s.roofBrickIds.push(...b.getRoofBrickIds())
+    const addedRoof = b.getRoofBrickIds()
+    if (addedRoof.length) s.roofBrickIds = [...(s.roofBrickIds ?? []), ...addedRoof]
   }
   function lift(b: ArchitectureBuilder, parts: PlacedBrick[], lid: Set<string>, xs: number[], zs: number[], y: number, courses: number) {
     for (const p of parts) if (lid.has(p.id)) p.pose.yStud = rounded(p.pose.yStud + courses * 1.2)

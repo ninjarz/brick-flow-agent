@@ -61,6 +61,8 @@ describe('Western travel waymarks in the real Long Road campaign', () => {
     }, longRoadCoreX(5), .4, 0)
     s = advanceWorldSimulationSteps(issue(s, { type: 'move', target: to(longRoadCoreX(0), .4, 0) }), plan, 30, opts)
     for (let i = 0; !ending(s) && i < 6; i++) s = advanceWorldScenarioDialogue(s, main.id, { plan, enableAi: false })
+    // The expanded route waits for the party to cross the pass after dialogue.
+    for (let i = 0; i < 420 && !ending(s); i++) s = step(s)
     expect(ending(s)).toBe('xy-ending-united')
     // Its escort order must settle before isolating the route portions.
     for (let i = 0; (active(s) || actor(s).commandQueue.length) && i < 420; i++) s = step(s)

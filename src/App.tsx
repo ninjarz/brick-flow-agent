@@ -1,9 +1,9 @@
-import { WorldFactionContext } from './components/WorldFactionContext'
-import { getFactionRelation, getWorldFactions } from './lib/worldFactions'
-import { resolveNarrativeSelection, type NarrativeTarget } from './lib/narrativeReference'
 import { deletionImpact, retryStoryPath } from './lib/storySafety'
 import sceneCatalog from './data/sceneCatalog.generated.json'
 import { readSceneLightingPreference, writeSceneLightingPreference, type SceneLightingLevel } from './lib/sceneLighting'
+import { WorldFactionContext } from './components/WorldFactionContext'
+import { getWorldFactions } from './lib/worldFactions'
+import { resolveNarrativeSelection, type NarrativeTarget } from './lib/narrativeReference'
 import type { SceneGroundMode } from './lib/sceneGround'
 import { ScenePerformanceHud } from './components/ScenePerformanceHud'
 import { createSceneFrameMeter } from './lib/sceneFrameMeter'
@@ -13,7 +13,7 @@ import { WorldVoyageStatus } from './components/WorldVoyageStatus'
 import { RenovationPlaytestBar } from './components/RenovationPlaytestBar'
 import type { RenovationPlaytestRoute } from './lib/renovationPlaytest'
 import { findWorldBattleFocus, sampleBattleFocus, type BattleFocusFrame, type BattleFocusPoint, type BattleFocusShot, type PendingBattleFocus } from './lib/worldBattleFocus'
-import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome } from './lib/worldBattleResult'
+import { countBattleFactions, getWorldBattleResult, hasScriptedBattleOutcome, usesTwoTeamResult } from './lib/worldBattleResult'
 import { getWorldStoryActions } from './lib/worldStoryActions'
 import { getStoryCameraCue, type StoryCameraCue } from './lib/storyCameraCue'
 import { createCumulativeManualView } from './lib/manualPresentation'
@@ -912,15 +912,13 @@ function App() {
     [revealActive, world.entities, worldHiddenTargets],
   )
   const scriptedBattleOutcome = useMemo(() => hasScriptedBattleOutcome(world.scenarios), [world.scenarios])
-  const battleResult = useMemo(() => {
-    const combatants = worldHiddenTargets.hiddenEntityIds.size > 0
-      ? world.entities.filter(entity => !worldHiddenTargets.hiddenEntityIds.has(entity.id))
-      : world.entities
-    // The old red-vs-blue ending is not a valid global result in a diplomatic world.
-    const twoTeamBattle = combatants.every(entity => ['red', 'blue', 'neutral'].includes(entity.factionId))
-      && getFactionRelation(world, 'red', 'blue') === 'hostile'
-    return getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts, scriptedBattleOutcome || !twoTeamBattle)
-  }, [world.entities, world.pendingImpacts, world.factionRelations, world.factions, scriptedBattleOutcome, worldHiddenTargets.hiddenEntityIds])
+  const combatants = useMemo(() => worldHiddenTargets.hiddenEntityIds.size > 0
+    ? world.entities.filter(entity => !worldHiddenTargets.hiddenEntityIds.has(entity.id))
+    : world.entities, [world.entities, worldHiddenTargets.hiddenEntityIds])
+  const showTeamResult = !scriptedBattleOutcome && usesTwoTeamResult(world, combatants)
+  const battleResult = useMemo(() => showTeamResult
+    ? getWorldBattleResult(countBattleFactions(combatants), combatants, world.pendingImpacts)
+    : undefined, [combatants, world.pendingImpacts, showTeamResult])
   const battleResultLabel = battleResult === 'draw' ? t('worldEntity.rosterDraw')
     : battleResult ? t('worldEntity.rosterVictory', { faction: t(`worldEntity.faction.${battleResult}`) }) : undefined
   const replaySnapshot = worldResetSnapshotRef.current
@@ -4905,7 +4903,7 @@ function App() {
                     </button>
                   </header>
                   <WorldUnitRoster
-                    showBattleResult={!scriptedBattleOutcome}
+                    showBattleResult={showTeamResult}
                     resultLabel={battleResultLabel}
                     onReplay={canReplayBattle ? resetWorldScene : undefined}
                     entities={visibleWorldEntities}
