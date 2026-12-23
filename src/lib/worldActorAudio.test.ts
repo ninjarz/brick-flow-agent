@@ -1,7 +1,7 @@
 import { PerspectiveCamera } from 'three'
 import { expect, it, vi } from 'vitest'
 import type { WorldEntity } from '../types/world'
-import { createActorAudio, locateSound, voicePitch } from './worldActorAudio'
+import { createActorAudio, locateSound, voicePitch, voiceProfile, weaponContact } from './worldActorAudio'
 
 const camera = new PerspectiveCamera()
 const actor = (x: number, id = 'a') => ({
@@ -28,7 +28,7 @@ it('stops a syllable on skip and retains character pitch', () => {
   const audio = createActorAudio(play)
   const line = { speakerId: 'a', text: '去哪儿？', id: '1', durationSeconds: 2 }
   audio.update(camera, 1, [actor(0)], [], line)
-  expect(play).toHaveBeenCalledWith('voice', expect.any(Number), 0, voicePitch('xy-bajie'))
+  expect(play).toHaveBeenCalledWith('voice', expect.any(Number), 0, voicePitch('xy-bajie'), voiceProfile('xy-bajie'))
   audio.update(camera, 1.1, [actor(0)], [])
   expect(stop).toHaveBeenCalledOnce()
   expect(voicePitch('xy-wukong')).toBeGreaterThan(voicePitch('xy-bajie'))
@@ -53,4 +53,25 @@ it('plays one contact per group of simultaneous hits', () => {
   audio.update(camera, .3, [], hits)
   expect(play).toHaveBeenCalledOnce()
   expect(play.mock.calls[0][0]).toBe('crack')
+})
+
+it('varies cadence and timbre independently of localized names', () => {
+  expect(voiceProfile('xy-wukong').interval).toBeLessThan(voiceProfile('xy-tang').interval)
+  expect(voiceProfile('xy-bajie').wave).not.toBe(voiceProfile('xy-wukong').wave)
+  expect(voiceProfile('xy-iron-fan').vowel).toBeGreaterThan(voiceProfile('xy-bull-king').vowel)
+})
+
+it('uses the attacking form for unblocked melee and keeps one contact per volley', () => {
+  expect(['monkey-king', 'rake-warrior', 'knight', 'pikeman', 'golem', 'other'].map(weaponContact))
+    .toEqual(['staff', 'rake', 'blade', 'pike', 'heavy', 'hit'])
+  const play = vi.fn()
+  const audio = createActorAudio(play)
+  const actors = [{ ...actor(0), definitionId: 'rake-warrior' }, actor(3, 'b')]
+  audio.update(camera, 0, actors, [])
+  const hit = { id: 'hit', type: 'damage' as const, actorId: 'a', targetId: 'b', timeSeconds: .1 }
+  audio.update(camera, .1, actors, [hit, { ...hit, id: 'second' }])
+  audio.update(camera, .4, actors, [{ ...hit, timeSeconds: .4, blocked: true }])
+  expect(play).toHaveBeenCalledOnce()
+  expect(play.mock.calls[0][0]).toBe('rake')
+  expect(play.mock.calls[0][2]).toBeGreaterThan(0)
 })

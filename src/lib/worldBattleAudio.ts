@@ -1,5 +1,5 @@
 export type BattleSound = 'arrow' | 'catapult' | 'explosion' | 'heal' | 'shield' | 'spell' | 'sword' | 'slam'
-export type BattleSoundCue = { id: string; kind: BattleSound; gain: number }
+export type BattleSoundCue = { id: string; kind: BattleSound; gain: number; pan?: number }
 
 const soundRules: Record<BattleSound, { interval: number; priority: number; level: number }> = {
   arrow: { interval: .38, priority: .85, level: .76 },

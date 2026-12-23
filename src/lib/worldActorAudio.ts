@@ -4,11 +4,24 @@ import type { TeleportPlayback } from './teleportPlayback'
 import { getSpatialSoundGain, playActorTone } from './soundEffects'
 
 type Point = { x: number; y: number; z: number }
-type Sound = 'step' | 'click' | 'jump' | 'land' | 'rush' | 'arrive' | 'hit' | 'crack' | 'fall' | 'voice'
+export type Strike = 'staff' | 'rake' | 'blade' | 'pike' | 'heavy' | 'hit'
+export function weaponContact(id?: string): Strike {
+  switch (id) {
+    case 'monkey-king': return 'staff'
+    case 'rake-warrior': return 'rake'
+    case 'pikeman': return 'pike'
+    case 'bull-demon-king':
+    case 'golem': return 'heavy'
+    default: return id?.endsWith('knight') ? 'blade' : 'hit'
+  }
+}
+type Sound = Strike | 'step' | 'click' | 'jump' | 'land' | 'rush' | 'arrive' | 'crack' | 'fall' | 'voice'
 type Cue = { sound: Sound; gain: number; pan: number; pitch: number }
 
 export function voicePitch(key: string) {
   switch (key) {
+    case 'xy-wujing': return 127
+    case 'xy-bull-king': return 87
     case 'xy-bajie': return 111
     case 'xy-tang': return 153
     case 'xy-wukong': return 205
@@ -17,6 +30,19 @@ export function voicePitch(key: string) {
   let hash = 0
   for (const c of key) hash = (Math.imul(hash, 31) + c.charCodeAt(0)) >>> 0
   return 118 + hash % 100
+}
+
+// Vowel resonance, tone and syllable spacing stay recognizable across languages.
+export function voiceProfile(key: string): { vowel: number; wave: OscillatorType; interval: number } {
+  switch (key) {
+    case 'xy-wukong': return { vowel: 1080, wave: 'sawtooth', interval: .115 }
+    case 'xy-bajie': return { vowel: 610, wave: 'square', interval: .21 }
+    case 'xy-tang': return { vowel: 760, wave: 'triangle', interval: .23 }
+    case 'xy-wujing': return { vowel: 520, wave: 'triangle', interval: .18 }
+    case 'xy-iron-fan': return { vowel: 1250, wave: 'sawtooth', interval: .15 }
+    case 'xy-bull-king': return { vowel: 410, wave: 'square', interval: .25 }
+    default: return { vowel: 320 + voicePitch(key) * 2.4, wave: 'sawtooth', interval: .17 }
+  }
 }
 
 export function locateSound(camera: Camera, p: Point, range = 110) {
@@ -63,12 +89,17 @@ export function createActorAudio(play: typeof playActorTone = playActorTone) {
     if (speaker && line && time >= next && syllable < Math.min(9, Math.ceil(line.text.length / 3) + 1)) {
       const strong = /[！!]/.test(line.text)
       const rising = /[？?]/.test(line.text)
-      const pitch = voicePitch(speaker.autonomy.decisionKey || speaker.name)
+      const identity = speaker.autonomy.decisionKey || speaker.name
+      const pitch = voicePitch(identity)
+      const profile = voiceProfile(identity)
       const pos = locateSound(camera, speaker.transform)
+      silence?.()
       silence = play('voice', Math.max(.19, pos.gain), pos.pan,
-        pitch * (strong ? 1.13 : 1) * (rising ? 1 + syllable * .04 : 1))
+        pitch * (strong ? 1.13 : 1) * (rising ? 1 + syllable * .04 : 1), profile)
       syllable++
-      next = time + (syllable % 3 === 0 ? .36 : strong ? .1 : .16)
+      const pause = /…|\.\.\./.test(line.text) ? .56 : .33
+      next += syllable % 3 === 0 ? pause : profile.interval * (strong ? .8 : 1)
+      next = Math.max(time + .085, next)
     }
     if (teleport && actors.some(a => a.id === teleport.entityId)) {
       if (travel !== teleport.cue.id) {
@@ -81,7 +112,9 @@ export function createActorAudio(play: typeof playActorTone = playActorTone) {
         queue('arrive', teleport.cue.to)
       }
     }
+    const byId = new Map<string, WorldEntity>()
     for (const a of actors) {
+      byId.set(a.id, a)
       if (a.kind !== 'actor' || a.health <= 0 || a.id === controlled || a.id === teleport?.entityId) continue
       const p = a.transform
       const old = tracks.get(a.id)
@@ -109,9 +142,10 @@ export function createActorAudio(play: typeof playActorTone = playActorTone) {
         const e = events[i]
         if (e.timeSeconds <= previous) break
         const kind = e.type === 'defeated' ? 'fall' : e.type === 'brick-hit' || e.type === 'structure-hit'
-          ? 'crack' : e.type === 'damage' && !e.blocked && !e.projectileKind ? 'hit' : undefined
+          ? 'crack' : e.type === 'damage' && !e.blocked && !e.projectileKind
+            ? weaponContact(byId.get(e.actorId)?.definitionId) : undefined
         if (!kind) continue
-        const point = e.impactPoint ?? actors.find(a => a.id === e.targetId)?.transform ?? e.origin
+        const point = e.impactPoint ?? (e.targetId ? byId.get(e.targetId)?.transform : undefined) ?? e.origin
         if (point) queue(kind, point)
       }
     }
@@ -119,10 +153,12 @@ export function createActorAudio(play: typeof playActorTone = playActorTone) {
     for (const cue of cues.sort((a, b) => b.gain - a.gain)) {
       if (cue.sound === 'step' || cue.sound === 'click') {
         if (time - lastStep < .145 || ++steps > 2) continue
-      } else if (cue.sound === 'hit' || cue.sound === 'crack' || cue.sound === 'fall') {
+      } else if (cue.sound === 'jump' || cue.sound === 'land' || cue.sound === 'rush' || cue.sound === 'arrive') {
+        if (++moves > 1) continue
+      } else {
         if (++impacts > 1) continue
         lastHit = time
-      } else if (++moves > 1) continue
+      }
       play(cue.sound, cue.gain * (speaker ? .45 : 1), cue.pan, cue.pitch)
     }
     if (steps) lastStep = time

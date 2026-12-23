@@ -189,12 +189,22 @@ const loadSampleBank = (ctx: AudioContext) => {
     .catch(() => { /* Graceful fallback to procedural synth when no manifest is served. */ })
 }
 
+function spatialOutput(ctx: AudioContext, pan: number) {
+  const output = getMasterOutput(ctx)
+  if (!pan) return output
+  const panner = ctx.createStereoPanner()
+  panner.pan.value = pan
+  panner.connect(output)
+  return panner
+}
+
 const playSampleIfAvailable = (
   ctx: AudioContext,
   category: SfxCategory,
   gainScale: number,
   baseVolume = 0.65,
   pitchSpread = 0.07,
+  pan = 0,
 ): boolean => {
   const bank = sampleBanks.get(category)
   if (!bank || bank.buffers.length === 0) return false
@@ -228,7 +238,7 @@ const playSampleIfAvailable = (
     source.connect(gain)
   }
 
-  gain.connect(getMasterOutput(ctx))
+  gain.connect(spatialOutput(ctx, pan))
   // Micro-stagger spatial attacks by 0-35ms so same-frame triggers never phase-lock into a sharp spike
   const stagger = isPlayerDirect ? 0 : Math.random() * 0.035
   source.start(ctx.currentTime + stagger)
@@ -438,12 +448,12 @@ export const getSpatialSoundGain = (distanceStuds: number, maxDistance = 135) =>
 }
 
 /** Wooden catapult arm launch twang. */
-export const playCatapultLaunchSound = (gainScale = 1) => {
+export const playCatapultLaunchSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= 0.01 || !allowDirectSound('catapult', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'catapult', gainScale, 0.72, 0.06)) return
-  const out = getMasterOutput(ctx)
+  if (playSampleIfAvailable(ctx, 'catapult', gainScale, 0.72, 0.06, pan)) return
+  const out = spatialOutput(ctx, pan)
   const pitch = jitterPitch(0.06)
   const t0 = ctx.currentTime
   const osc = ctx.createOscillator()
@@ -461,12 +471,12 @@ export const playCatapultLaunchSound = (gainScale = 1) => {
 }
 
 /** Deep boulder impact boom + gentle brick clatter. */
-export const playExplosionSound = (gainScale = 1) => {
+export const playExplosionSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= 0.01 || !allowDirectSound('explosion', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'explosion', gainScale, 0.85, 0.07)) return
-  const out = getMasterOutput(ctx)
+  if (playSampleIfAvailable(ctx, 'explosion', gainScale, 0.85, 0.07, pan)) return
+  const out = spatialOutput(ctx, pan)
   const pitch = jitterPitch(0.07)
   const t0 = ctx.currentTime
   const osc = ctx.createOscillator()
@@ -485,12 +495,12 @@ export const playExplosionSound = (gainScale = 1) => {
 }
 
 /** Soft bowstring release for archer. */
-export const playArrowShotSound = (gainScale = 1) => {
+export const playArrowShotSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= 0.01 || !allowDirectSound('arrow', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'arrow', gainScale, 0.62, 0.08)) return
-  const out = getMasterOutput(ctx)
+  if (playSampleIfAvailable(ctx, 'arrow', gainScale, 0.62, 0.08, pan)) return
+  const out = spatialOutput(ctx, pan)
   const pitch = jitterPitch(0.08)
   const t0 = ctx.currentTime
   const osc = ctx.createOscillator()
@@ -507,12 +517,12 @@ export const playArrowShotSound = (gainScale = 1) => {
   playNoiseBurst(ctx, 0.045, 0.055 * gainScale, 1350 * pitch, 'bandpass')
 }
 
-export const playSpellCastSound = (gainScale = 1) => {
+export const playSpellCastSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= 0.01 || !allowDirectSound('spell', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'spell', gainScale, 0.68, 0.06)) return
-  const out = getMasterOutput(ctx)
+  if (playSampleIfAvailable(ctx, 'spell', gainScale, 0.68, 0.06, pan)) return
+  const out = spatialOutput(ctx, pan)
   const pitch = jitterPitch(0.05)
   const start = ctx.currentTime
   const gain = ctx.createGain()
@@ -532,7 +542,7 @@ export const playSpellCastSound = (gainScale = 1) => {
 }
 
 // Brief low wooden knock, without the long rumble or priority of an explosion.
-export const playHeavyContactSound = (gainScale = 1) => {
+export const playHeavyContactSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= .01 || !allowDirectSound('sword', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
@@ -546,18 +556,18 @@ export const playHeavyContactSound = (gainScale = 1) => {
   envelope.gain.setValueAtTime(.128 * gainScale, start)
   envelope.gain.exponentialRampToValueAtTime(.001, start + .188)
   tone.connect(envelope)
-  envelope.connect(getMasterOutput(ctx))
+  envelope.connect(spatialOutput(ctx, pan))
   tone.start(start)
   tone.stop(start + .19)
 }
 
 /** Soft low-mid sword whoosh for knight. */
-export const playSwordSwingSound = (gainScale = 1) => {
+export const playSwordSwingSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= 0.01 || !allowDirectSound('sword', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'sword', gainScale, 0.64, 0.08)) return
-  const out = getMasterOutput(ctx)
+  if (playSampleIfAvailable(ctx, 'sword', gainScale, 0.64, 0.08, pan)) return
+  const out = spatialOutput(ctx, pan)
   const pitch = jitterPitch(0.08)
   playNoiseBurst(ctx, 0.09, 0.085 * gainScale, 1150 * pitch, 'bandpass')
   const t0 = ctx.currentTime
@@ -575,12 +585,12 @@ export const playSwordSwingSound = (gainScale = 1) => {
 }
 
 /** Gentle warm chime for priest repair & healing. */
-export const playHealRepairSound = (gainScale = 1) => {
+export const playHealRepairSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= 0.01 || !allowDirectSound('heal', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'heal', gainScale, 0.6, 0.04)) return
-  const out = getMasterOutput(ctx)
+  if (playSampleIfAvailable(ctx, 'heal', gainScale, 0.6, 0.04, pan)) return
+  const out = spatialOutput(ctx, pan)
   const notes = [392, 493.88, 587.33]
   notes.forEach((freq, index) => {
     const t0 = ctx.currentTime + index * 0.055
@@ -598,12 +608,12 @@ export const playHealRepairSound = (gainScale = 1) => {
 }
 
 /** Muted wooden/iron shield thud when blocking an incoming hit. */
-export const playShieldBlockSound = (gainScale = 1) => {
+export const playShieldBlockSound = (gainScale = 1, pan = 0) => {
   if (gainScale <= 0.01 || !allowDirectSound('shield', gainScale)) return
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'shield', gainScale, 0.66, 0.08)) return
-  const out = getMasterOutput(ctx)
+  if (playSampleIfAvailable(ctx, 'shield', gainScale, 0.66, 0.08, pan)) return
+  const out = spatialOutput(ctx, pan)
   const pitch = jitterPitch(0.08)
   const t0 = ctx.currentTime
   const osc1 = ctx.createOscillator()
@@ -652,12 +662,15 @@ const actorSounds = {
   step: [138, 76, .085, .19], click: [520, 175, .056, .14],
   land: [185, 50, .19, .36], jump: [145, 430, .125, .18],
   rush: [370, 95, .31, .13], arrive: [370, 860, .22, .12],
+  staff: [320, 86, .158, .32], rake: [570, 138, .144, .22],
+  blade: [1120, 620, .092, .15], pike: [750, 128, .078, .22],
+  heavy: [140, 43, .23, .42],
   hit: [240, 52, .12, .36], crack: [930, 173, .09, .22],
   fall: [302, 64, .33, .23], voice: [1, .91, .136, .38],
 } as const
 let textureNoise: AudioBuffer | undefined
 const activeTones = new Set<() => void>()
-export function playActorTone(kind: keyof typeof actorSounds, level: number, pan: number, pitch: number) {
+export function playActorTone(kind: keyof typeof actorSounds, level: number, pan: number, pitch: number, profile?: { vowel: number; wave: OscillatorType }) {
   if (level <= 0 || activeTones.size >= 12 || typeof document === 'undefined' || document.hidden) return
   const ctx = getAudioContext()
   if (!ctx) return
@@ -671,16 +684,33 @@ export function playActorTone(kind: keyof typeof actorSounds, level: number, pan
   const env = ctx.createGain()
   const stereo = ctx.createStereoPanner()
   stereo.pan.value = pan
-  osc.type = voice ? 'sawtooth' : 'triangle'
+  osc.type = voice ? (profile?.wave ?? 'sawtooth') : 'triangle'
   osc.frequency.setValueAtTime(from * scale, start)
   osc.frequency.exponentialRampToValueAtTime(to * scale * (voice ? .92 + Math.random() * .32 : 1), end)
-  filter.frequency.value = voice ? 420 + Math.random() * 660 : 2200
+  const vowel = profile?.vowel ?? 750
+  if (voice) {
+    filter.frequency.setValueAtTime(vowel * (.8 + Math.random() * .4), start)
+    filter.frequency.exponentialRampToValueAtTime(vowel * (.6 + Math.random() * .6), end)
+  } else filter.frequency.value = 780 + 1420 * Math.min(1, level / .25)
   filter.Q.value = voice ? 5 : .5
   env.gain.setValueAtTime(0, start)
   env.gain.linearRampToValueAtTime(level * volume, start + (voice ? .024 : .004))
   env.gain.exponentialRampToValueAtTime(.0001, end)
-  const group = voice ? 'voice' : kind === 'hit' || kind === 'crack' || kind === 'fall' ? 'combat' : 'movement'
+  const movement = ['step', 'click', 'jump', 'land', 'rush', 'arrive'].includes(kind)
+  const group = voice ? 'voice' : movement ? 'movement' : 'combat'
   osc.connect(filter).connect(env).connect(stereo).connect(getMasterOutput(ctx, group))
+  // Short inharmonic overtones share the contact envelope and stereo position.
+  if (kind === 'staff' || kind === 'rake' || kind === 'blade') {
+    const partials = kind === 'rake' ? [786, 1031, 1420] : [kind === 'staff' ? 940 : 1580]
+    partials.forEach((hz, index) => {
+      const ring = ctx.createOscillator(), accent = ctx.createGain()
+      ring.frequency.value = hz * scale
+      accent.gain.value = .38
+      ring.connect(accent).connect(filter)
+      ring.start(start + index * .011)
+      ring.stop(end)
+    })
+  }
   if (!voice && kind !== 'arrive' && kind !== 'jump') {
     if (!textureNoise) {
       textureNoise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .4), ctx.sampleRate)

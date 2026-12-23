@@ -1,3 +1,4 @@
+import { locateSound } from '../../lib/worldActorAudio'
 import { getWorldImpactAge, type WorldImpactPlayback } from '../../lib/worldCombatPresentation'
 import { getMeleeContact } from '../../lib/worldMeleePresentation'
 import { getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
@@ -14,7 +15,6 @@ import {
 } from '../../lib/catapultBallistics'
 import { getWorldAttackVisualProfile, getWorldProjectileFlightSeconds, getWorldProjectileVisuals, sampleWorldProjectilePosition, worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import {
-  getSpatialSoundGain,
   playArrowShotSound,
   playCatapultLaunchSound,
   playExplosionSound,
@@ -31,7 +31,7 @@ import type { WorldEntity, WorldEvent } from '../../types/world'
 import { getRangedSigil, rangedWindup, releaseSeconds } from './rangedSigils'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
 
-const playBattleSound: Record<BattleSound, (gain: number) => void> = {
+const playBattleSound: Record<BattleSound, (gain: number, pan?: number) => void> = {
   arrow: playArrowShotSound,
   catapult: playCatapultLaunchSound,
   explosion: playExplosionSound,
@@ -366,10 +366,9 @@ export const WorldCombatSkillVfx = ({
     const tNow = visualTimeRef.current
     const audioCues: BattleSoundCue[] = []
     const queueAudio = (id: string, kind: BattleSound, point: { x: number; y: number; z: number }) => {
-      const gain = getSpatialSoundGain(Math.hypot(
-        point.x - camera.position.x, point.y - camera.position.y, point.z - camera.position.z,
-      ))
-      audioCues.push({ id, kind, gain })
+      const { gain, pan } = locateSound(camera, point, kind === 'explosion' ? 285 : 210)
+      // Broad, distant volleys should be less hard-panned than close strikes.
+      audioCues.push({ id, kind, gain, pan: pan * Math.min(1, gain / .18) })
     }
 
     const nextProjectiles: ActiveBoulder[] = []
@@ -443,7 +442,7 @@ export const WorldCombatSkillVfx = ({
     if (audioCues.length) {
       battleAudioRef.current ??= createBattleAudioMixer()
       const audio = battleAudioRef.current(tNow, audioCues)
-      if (audio?.selected) playBattleSound[audio.selected.kind](audio.selected.gain)
+      if (audio?.selected) playBattleSound[audio.selected.kind](audio.selected.gain, audio.selected.pan)
       if (audio) updateBattleAmbience(audio.density)
     }
 
