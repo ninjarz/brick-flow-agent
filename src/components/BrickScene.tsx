@@ -35,7 +35,7 @@ import { SceneGround } from './scene/SceneGround'
 import { SceneMeadow } from './scene/SceneMeadow'
 import { SceneTeleportCue } from './scene/SceneTeleportCue'
 import { createTeleportPlayback, type TeleportPlayback } from '../lib/teleportPlayback'
-import type { MeadowProjectedShade, SceneGroundMode } from '../lib/sceneGround'
+import { createMeadowEnvironmentUniforms, syncMeadowEnvironmentTimeOfDay, type MeadowProjectedShade, type SceneGroundMode } from '../lib/sceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
 import { NightLanternHalos } from './scene/NightLanternHalos'
 import { isWarmLamp } from '../lib/brickLightField'
@@ -2866,7 +2866,10 @@ export const BrickScene = ({
   const ldrawDefinitionsPrepared = !renderLDrawDefinitionIdsKey || renderLDrawDefinitionIdsKey.split('|').every(id => preparedDefinitionIds.has(id))
   const performanceSettings = getScenePerformanceSettings(visibleBricks.length, viewMode)
   const worldAnimationFps = getWorldAnimationFps(worldEntities.length)
-  const battleRenderScale = useBattleRenderScale(worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
+  const battleRenderScale = useBattleRenderScale(
+    (worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
+    || (groundMode === 'meadow' && visibleBricks.length >= 20_000),
+  )
   const { lightMode, activeLightingLevel, softModelShadows } = getLightingPlan(
     lightingLevel, viewMode, visibleBricks.length, stageView, worldEntities.length,
   )
@@ -2875,9 +2878,13 @@ export const BrickScene = ({
     uMeadowShadeFrame: { value: new Vector3(0, 0, 1) },
     uMeadowShadeActive: { value: 0 },
   } : undefined, [groundMode])
+  const meadowEnv = useMemo(() => createMeadowEnvironmentUniforms('noon'), [])
   const buildingShadows = lightMode === 'surface'
   const enableRealtimeShadows = buildingShadows || performanceSettings.enableRealtimeShadows
   const sunlit = lightMode !== 'studio'
+  useLayoutEffect(() => {
+    syncMeadowEnvironmentTimeOfDay(meadowEnv, timeOfDay, sunlit)
+  }, [meadowEnv, timeOfDay, sunlit])
   const detailSource = { sourceBricks: bricks, frameKey: cameraFrameKey, tourIds: tourBrickIds, landmarkIds: landmarkBrickIds }
   const stageChange = shouldStageSceneDetail(detailSource, displayedSceneRef.current.source, visibleBricks.length)
   const scenePreparationBricks = !lightweightGeometry && !ldrawPreparationFailed && placementSourceBrickIds.length === 0
@@ -3285,16 +3292,16 @@ export const BrickScene = ({
           sceneCallbacks.onCancelPlacement?.()
         } : undefined}
       >
-        <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} mode={groundMode}
-          meadowBricks={groundMode === 'meadow' ? settledLayers.terrain : undefined} meadowShadows={meadowShadows}
+        <LanternGlow.Provider value={lanternRig}>
+        <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} timeOfDay={timeOfDay} mode={groundMode}
+          meadowBricks={groundMode === 'meadow' ? settledLayers.terrain : undefined} meadowShadows={meadowShadows} meadowEnv={meadowEnv}
           shadowBricks={lightMode === 'projected' ? visibleLayers.terrain : undefined}
           vesselShadow={lightMode === 'projected' ? visibleLayers.vessel : undefined} vesselOffset={voyageOffset}
           onBackgroundClick={clearBackgroundSelection} />
         {groundMode === 'meadow' && !structuralDebug && !xrayDebug && <SceneMeadow
-          fade={sceneGridFade} bricks={settledLayers.terrain} meadowShadows={meadowShadows} openWater={channel}
+          fade={sceneGridFade} bricks={settledLayers.terrain} meadowShadows={meadowShadows} meadowEnv={meadowEnv} worldEntities={worldEntities} openWater={channel}
           detail={performanceSettings.useSimplifiedView || battleRenderScale < 1 ? 'low' : visibleBricks.length < 800 ? 'high' : 'medium'} />}
         {voyage && channel && <VoyageWater bricks={renderLayers.vessel} channel={channel} voyage={voyage} offset={voyageOffset} />}
-        <LanternGlow.Provider value={lanternRig}>
         <BuildingShadows.Provider value={buildingShadows}>
           <BrickLighting.Provider value={brickLighting}>
             {tour && !structuralDebug ? <>

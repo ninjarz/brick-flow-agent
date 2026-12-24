@@ -103,6 +103,51 @@ export type LanternGlowOptions = {
   isCharacter?: boolean
 }
 
+export const TILED_NIGHT_LAMP_GLSL = `
+  uniform float uLanternGlow;
+  uniform int uLampCount;
+  uniform highp sampler2D uLampDataTex;
+  uniform highp sampler2D uLampGridTex;
+  uniform vec2 uLampGridOrigin;
+  uniform vec2 uLampGridSize;
+  uniform float uLampGridInvCell;
+
+  vec3 sampleOneNightLamp(float rawIdx, vec3 fragPos, vec3 worldNormal, float wrapMin) {
+    int idx = int(rawIdx + 0.5) - 1;
+    vec4 lp = texelFetch(uLampDataTex, ivec2(idx, 0), 0);
+    vec3 toLamp = lp.xyz - fragPos;
+    float distSq = dot(toLamp, toLamp);
+    float radius = lp.w;
+    if (distSq >= radius * radius || radius <= 0.1) return vec3(0.0);
+    float dist = sqrt(distSq);
+    float falloff = 1.0 - dist / radius;
+    float att = falloff * falloff * (1.0 + 0.35 * falloff);
+    vec3 dir = toLamp / max(dist, 0.001);
+    float ndotl = wrapMin + (1.0 - wrapMin) * max(0.0, dot(worldNormal, dir));
+    return vec3(1.0, 0.58, 0.22) * (att * ndotl);
+  }
+
+  vec3 evalTiledNightLamps(vec3 fragPos, vec3 worldNormal, float wrapMin) {
+    vec2 gf = floor((fragPos.xz - uLampGridOrigin) * uLampGridInvCell);
+    if (gf.x < 0.0 || gf.y < 0.0 || gf.x >= uLampGridSize.x || gf.y >= uLampGridSize.y) return vec3(0.0);
+    ivec2 cell = ivec2(gf);
+    vec4 t0 = texelFetch(uLampGridTex, ivec2(cell.x * 2, cell.y), 0);
+    if (t0.x < 0.5) return vec3(0.0);
+    vec3 acc = sampleOneNightLamp(t0.x, fragPos, worldNormal, wrapMin);
+    if (t0.y >= 0.5) acc += sampleOneNightLamp(t0.y, fragPos, worldNormal, wrapMin);
+    if (t0.z >= 0.5) acc += sampleOneNightLamp(t0.z, fragPos, worldNormal, wrapMin);
+    if (t0.w >= 0.5) {
+      acc += sampleOneNightLamp(t0.w, fragPos, worldNormal, wrapMin);
+      vec4 t1 = texelFetch(uLampGridTex, ivec2(cell.x * 2 + 1, cell.y), 0);
+      if (t1.x >= 0.5) acc += sampleOneNightLamp(t1.x, fragPos, worldNormal, wrapMin);
+      if (t1.y >= 0.5) acc += sampleOneNightLamp(t1.y, fragPos, worldNormal, wrapMin);
+      if (t1.z >= 0.5) acc += sampleOneNightLamp(t1.z, fragPos, worldNormal, wrapMin);
+      if (t1.w >= 0.5) acc += sampleOneNightLamp(t1.w, fragPos, worldNormal, wrapMin);
+    }
+    return acc;
+  }
+`
+
 export const applyLanternGlow = (
   shader: WebGLProgramParametersWithUniforms,
   rig: LanternLightRigUniforms,
@@ -119,50 +164,7 @@ export const applyLanternGlow = (
   shader.uniforms.uLampGridInvCell = rig.uLampGridInvCell
   if (shader.fragmentShader.includes('evalTiledNightLamps')) return
 
-  const header = `
-    uniform float uLanternGlow;
-    uniform int uLampCount;
-    uniform highp sampler2D uLampDataTex;
-    uniform highp sampler2D uLampGridTex;
-    uniform vec2 uLampGridOrigin;
-    uniform vec2 uLampGridSize;
-    uniform float uLampGridInvCell;
-
-    vec3 sampleOneNightLamp(float rawIdx, vec3 fragPos, vec3 worldNormal, float wrapMin) {
-      int idx = int(rawIdx + 0.5) - 1;
-      vec4 lp = texelFetch(uLampDataTex, ivec2(idx, 0), 0);
-      vec3 toLamp = lp.xyz - fragPos;
-      float distSq = dot(toLamp, toLamp);
-      float radius = lp.w;
-      if (distSq >= radius * radius || radius <= 0.1) return vec3(0.0);
-      float dist = sqrt(distSq);
-      float falloff = 1.0 - dist / radius;
-      float att = falloff * falloff * (1.0 + 0.35 * falloff);
-      vec3 dir = toLamp / max(dist, 0.001);
-      float ndotl = wrapMin + (1.0 - wrapMin) * max(0.0, dot(worldNormal, dir));
-      return vec3(1.0, 0.58, 0.22) * (att * ndotl);
-    }
-
-    vec3 evalTiledNightLamps(vec3 fragPos, vec3 worldNormal, float wrapMin) {
-      vec2 gf = floor((fragPos.xz - uLampGridOrigin) * uLampGridInvCell);
-      if (gf.x < 0.0 || gf.y < 0.0 || gf.x >= uLampGridSize.x || gf.y >= uLampGridSize.y) return vec3(0.0);
-      ivec2 cell = ivec2(gf);
-      vec4 t0 = texelFetch(uLampGridTex, ivec2(cell.x * 2, cell.y), 0);
-      if (t0.x < 0.5) return vec3(0.0);
-      vec3 acc = sampleOneNightLamp(t0.x, fragPos, worldNormal, wrapMin);
-      if (t0.y >= 0.5) acc += sampleOneNightLamp(t0.y, fragPos, worldNormal, wrapMin);
-      if (t0.z >= 0.5) acc += sampleOneNightLamp(t0.z, fragPos, worldNormal, wrapMin);
-      if (t0.w >= 0.5) {
-        acc += sampleOneNightLamp(t0.w, fragPos, worldNormal, wrapMin);
-        vec4 t1 = texelFetch(uLampGridTex, ivec2(cell.x * 2 + 1, cell.y), 0);
-        if (t1.x >= 0.5) acc += sampleOneNightLamp(t1.x, fragPos, worldNormal, wrapMin);
-        if (t1.y >= 0.5) acc += sampleOneNightLamp(t1.y, fragPos, worldNormal, wrapMin);
-        if (t1.z >= 0.5) acc += sampleOneNightLamp(t1.z, fragPos, worldNormal, wrapMin);
-        if (t1.w >= 0.5) acc += sampleOneNightLamp(t1.w, fragPos, worldNormal, wrapMin);
-      }
-      return acc;
-    }
-  `
+  const header = TILED_NIGHT_LAMP_GLSL
 
   const emissivePatch = `
     #include <emissivemap_fragment>

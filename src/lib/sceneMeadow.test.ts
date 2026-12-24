@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { type InstancedMesh, Raycaster, ShaderLib, Vector3 } from 'three'
 import { getBrickBounds, makeBrick } from './planUtils'
+import { buildGpuMeadowClipmap } from './gpuMeadowClipmap'
+import { createMeadowEnvironmentUniforms, syncMeadowEnvironmentTimeOfDay } from './sceneGround'
 import { buildSceneMeadow, isMeadowCloseView, type SceneMeadowProps } from './sceneMeadow'
 import { getSceneGridFade } from './sceneGridFade'
+import { createLanternLightRigUniforms } from '../components/scene/useBrickLighting'
 
 const fade = getSceneGridFade({ minX: -15, maxX: 15, minZ: -15, maxZ: 15 })
 const models: ReturnType<typeof buildSceneMeadow>[] = []
@@ -186,5 +189,70 @@ describe('static meadow dressing', () => {
     const patch = roots(model.grass).slice(original)
     expect(patch.some(p => p.x >= 352 && p.x <= 362 && p.z >= 368 && p.z <= 372)).toBe(false)
     expect(patch.some(p => p.x >= 352 && p.x <= 362 && p.z >= 374 && p.z <= 378)).toBe(true)
+  })
+
+  it('enables near-camera lush grass enrichment for medium detail on large worlds and populates multi-color wildflowers', () => {
+    const wide = getSceneGridFade({ minX: -120, maxX: 120, minZ: -90, maxZ: 90 })
+    const model = lawn({ fade: wide, detail: 'medium' })
+    expect(model.focus).toBeDefined()
+    const baseCount = model.grass.count
+    expect(model.focus!(0, 0, true)).toBe(true)
+    expect(model.grass.count - baseCount).toBeGreaterThan(1500)
+    expect(model.flowers.count).toBeGreaterThan(0)
+    expect(model.flowers.instanceColor).not.toBeNull()
+  })
+
+  it('injects GPU wind waves, cursor/actor parting, backlit SSS, time-of-day grading and tiled night lamps', () => {
+    const meadowEnv = createMeadowEnvironmentUniforms('noon')
+    const lanternRig = createLanternLightRigUniforms()
+    const model = lawn({ meadowEnv, lanternRig })
+    const material = model.grass.material
+    const shader = { ...ShaderLib.basic, uniforms: {} } as Parameters<typeof material.onBeforeCompile>[0]
+    material.onBeforeCompile(shader, {} as Parameters<typeof material.onBeforeCompile>[1])
+
+    expect(shader.vertexShader).toContain('meadowWindSample')
+    expect(shader.vertexShader).toContain('uMeadowLiveFocus')
+    expect(shader.vertexShader).toContain('uMeadowGlobalCount')
+    expect(shader.vertexShader).toContain('uMeadowCursor')
+    expect(shader.vertexShader).toContain('uMeadowActors')
+    expect(shader.fragmentShader).toContain('uMeadowBacklight')
+    expect(shader.fragmentShader).toContain('evalTiledNightLamps')
+    expect(shader.uniforms.uMeadowTime).toBe(meadowEnv.uMeadowTime)
+    expect(shader.uniforms.uMeadowLiveFocus).toBe(meadowEnv.uMeadowLiveFocus)
+    expect(shader.uniforms.uLampGridTex).toBe(lanternRig.uLampGridTex)
+
+    const wide = getSceneGridFade({ minX: -120, maxX: 120, minZ: -90, maxZ: 90 })
+    const rich = lawn({ fade: wide, detail: 'medium', meadowEnv, lanternRig })
+    expect(rich.nearFlowers).toBeDefined()
+    expect(rich.focus!(0, 0, true)).toBe(true)
+    expect(rich.nearFlowers!.count).toBeGreaterThan(0)
+    expect(rich.focus!(0, 0, false)).toBe(true)
+    expect(rich.nearFlowers!.count).toBe(0)
+
+    syncMeadowEnvironmentTimeOfDay(meadowEnv, 'night', true)
+    expect(meadowEnv.uMeadowGroundBrightness.value).toBeLessThan(0.4)
+    syncMeadowEnvironmentTimeOfDay(meadowEnv, 'night', false)
+    expect(meadowEnv.uMeadowGroundBrightness.value).toBe(1)
+  })
+
+  it('builds a 2-tier GPU toroidal clipmap with 7-triangle tufts, frustum culling, and zero-pop wrap', () => {
+    const meadowEnv = createMeadowEnvironmentUniforms('noon')
+    const lanternRig = createLanternLightRigUniforms()
+    const clipmap = buildGpuMeadowClipmap({
+      centerX: 0,
+      centerZ: 0,
+      radius: 300,
+      bricks: [],
+      meadowEnv,
+      lanternRig,
+    })
+    expect(clipmap.grass.geometry.index!.count / 3).toBe(7)
+    expect(clipmap.grass.geometry.instanceCount).toBeGreaterThan(14000)
+    expect(clipmap.flowers.geometry.instanceCount).toBeGreaterThan(500)
+    expect(clipmap.grass.material.vertexShader).toContain('uClipTier1')
+    expect(clipmap.grass.material.vertexShader).toContain('uClipTier2')
+    expect(clipmap.grass.material.vertexShader).toContain('clipRoot.w <= 0.0')
+    expect(clipmap.grass.material.fragmentShader).toContain('evalTiledNightLamps')
+    clipmap.dispose()
   })
 })

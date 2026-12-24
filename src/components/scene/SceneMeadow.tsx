@@ -1,44 +1,218 @@
-import { memo, useLayoutEffect, useRef } from 'react'
+import { memo, useContext, useLayoutEffect, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Vector3, type Group } from 'three'
 import type { OrbitControls } from 'three-stdlib'
+import { buildGpuMeadowClipmap } from '../../lib/gpuMeadowClipmap'
+import { MAX_MEADOW_ACTORS } from '../../lib/sceneGround'
 import { buildSceneMeadow, isMeadowCloseView, type SceneMeadowProps } from '../../lib/sceneMeadow'
+import { LanternGlow } from './useBrickLighting'
 
-export const SceneMeadow = memo(function SceneMeadow({ fade, bricks, detail, meadowShadows, openWater }: SceneMeadowProps) {
+const smoothFade = (lo: number, hi: number, value: number) => {
+  const t = Math.min(1, Math.max(0, (value - lo) / (hi - lo)))
+  return t * t * (3 - 2 * t)
+}
+
+const FADE_OUT_HOLD_SECONDS = 3.0
+
+export const SceneMeadow = memo(function SceneMeadow({
+  fade, bricks, detail, meadowShadows, meadowEnv, worldEntities, openWater,
+}: SceneMeadowProps) {
   const group = useRef<Group>(null)
   const focus = useRef<ReturnType<typeof buildSceneMeadow>['focus']>()
+  const usingClipmapRef = useRef(false)
+  const nearFadeRadiusRef = useRef(22)
+  const nearFadeRef = useRef(0)
+  const fadeOutHoldRef = useRef(0)
+  const smoothFocusRef = useRef({ x: NaN, z: NaN })
   const forward = useRef(new Vector3())
   const close = useRef(false)
   const invalidate = useThree(state => state.invalidate)
+  const lanternRig = useContext(LanternGlow)
+  const entitiesRef = useRef(worldEntities)
+  entitiesRef.current = worldEntities
   const { centerX, centerZ, start, end } = fade
   // Depend on the actual channel, never a freshly copied simulation frame.
   const { minX, maxX, minZ, maxZ } = openWater ?? { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }
   useLayoutEffect(() => {
     if (!group.current) return
-    const meadow = buildSceneMeadow({ fade: { centerX, centerZ, start, end }, bricks, detail, meadowShadows,
-      openWater: maxX > minX ? { minX, maxX, minZ, maxZ } : undefined })
+    const waterBounds = maxX > minX ? { minX, maxX, minZ, maxZ } : undefined
+    // On large worlds, mount the pure-GPU 2-tier toroidal clipmap (120×120 + 260×260 studs)
+    // so the entire viewport from foreground feet to far valley is carpeted in swaying grass
+    // with 0ms CPU pan cost, vertex-shader frustum culling, and zero capacity cutoffs.
+    if (start >= 48 && meadowEnv) {
+      const radius = start + (end - start) * 0.72
+      const clipmap = buildGpuMeadowClipmap({
+        centerX,
+        centerZ,
+        radius,
+        bricks,
+        meadowEnv,
+        meadowShadows,
+        lanternRig,
+        openWater: waterBounds,
+      })
+      group.current.add(clipmap.grass, clipmap.flowers)
+      focus.current = undefined
+      usingClipmapRef.current = true
+      nearFadeRadiusRef.current = 120
+      nearFadeRef.current = 1
+      fadeOutHoldRef.current = FADE_OUT_HOLD_SECONDS
+      smoothFocusRef.current = { x: NaN, z: NaN }
+      invalidate()
+      return () => {
+        usingClipmapRef.current = false
+        clipmap.dispose()
+      }
+    }
+
+    const meadow = buildSceneMeadow({
+      fade: { centerX, centerZ, start, end },
+      bricks,
+      detail,
+      meadowShadows,
+      meadowEnv,
+      lanternRig,
+      openWater: waterBounds,
+    })
     group.current.add(meadow.grass, meadow.flowers)
+    if (meadow.nearFlowers) group.current.add(meadow.nearFlowers)
     focus.current = meadow.focus
+    usingClipmapRef.current = false
+    nearFadeRadiusRef.current = meadow.nearFadeRadius
+    nearFadeRef.current = 0
+    fadeOutHoldRef.current = FADE_OUT_HOLD_SECONDS
+    smoothFocusRef.current = { x: NaN, z: NaN }
     invalidate()
     return () => {
       focus.current = undefined
       meadow.dispose()
     }
-  }, [centerX, centerZ, start, end, bricks, detail, meadowShadows, invalidate, minX, maxX, minZ, maxZ])
-  // Observe already scheduled draws only; never animate or invalidate here.
-  useFrame(({ controls, camera }) => {
-    if (!focus.current) return
+  }, [centerX, centerZ, start, end, bricks, detail, meadowShadows, meadowEnv, lanternRig, invalidate, minX, maxX, minZ, maxZ])
+
+  useFrame(({ controls, camera }, delta) => {
+    const dt = Math.min(delta, 0.05)
+    camera.getWorldDirection(forward.current)
+    const horizLen = Math.hypot(forward.current.x, forward.current.z)
+    const dirX = horizLen > 0.001 ? forward.current.x / horizLen : 0
+    const dirZ = horizLen > 0.001 ? forward.current.z / horizLen : -1
+    const camHeight = Math.max(0, camera.position.y)
+    const patchRadius = nearFadeRadiusRef.current
+
+    let targetFocusX = camera.position.x
+    let targetFocusZ = camera.position.z
+    let effectiveDistance = 0
     const orbit = controls as OrbitControls | undefined
     if (orbit?.enabled) {
-      close.current = isMeadowCloseView(camera.position.distanceTo(orbit.target), close.current)
-      focus.current(orbit.target.x, orbit.target.z, close.current)
-      return
+      const orbitDist = camera.position.distanceTo(orbit.target)
+      close.current = isMeadowCloseView(orbitDist, close.current)
+      const maxAhead = Math.min(orbitDist, Math.max(18, Math.min(patchRadius * 0.92, camHeight * 1.45 + patchRadius * 0.32)))
+      if (orbitDist <= patchRadius * 0.65) {
+        targetFocusX = orbit.target.x
+        targetFocusZ = orbit.target.z
+      } else {
+        targetFocusX = camera.position.x + dirX * maxAhead
+        targetFocusZ = camera.position.z + dirZ * maxAhead
+      }
+      effectiveDistance = Math.min(orbitDist, camHeight * 1.65 + 14)
+    } else {
+      const ahead = Math.min(patchRadius * 0.62, Math.max(12, camHeight * 1.25 + 10))
+      targetFocusX = camera.position.x + dirX * ahead
+      targetFocusZ = camera.position.z + dirZ * ahead
+      effectiveDistance = camHeight * 1.35
+      close.current = isMeadowCloseView(Math.abs(camera.position.y), close.current)
     }
-    // In player view plant ahead of the eye, not under the camera or behind it.
-    camera.getWorldDirection(forward.current)
-    const { x, z } = camera.position
-    close.current = isMeadowCloseView(Math.abs(camera.position.y), close.current)
-    focus.current(x + forward.current.x * 8, z + forward.current.z * 8, close.current)
+
+    if (meadowEnv) {
+      if (!Number.isFinite(smoothFocusRef.current.x) || !Number.isFinite(smoothFocusRef.current.z)) {
+        smoothFocusRef.current.x = targetFocusX
+        smoothFocusRef.current.z = targetFocusZ
+      } else {
+        const focusLerp = 1 - Math.exp(-dt * 5.2)
+        smoothFocusRef.current.x += (targetFocusX - smoothFocusRef.current.x) * focusLerp
+        smoothFocusRef.current.z += (targetFocusZ - smoothFocusRef.current.z) * focusLerp
+      }
+      const focusX = smoothFocusRef.current.x
+      const focusZ = smoothFocusRef.current.z
+
+      // Position GPU toroidal clipmap tiers ahead of the camera so foreground feet
+      // through distant valley courtyards stay 100% blanketed in swaying grass.
+      if (usingClipmapRef.current) {
+        const t1Ahead = Math.min(54, Math.max(24, camHeight * 0.95 + 22))
+        const t2Ahead = Math.min(125, Math.max(76, camHeight * 1.45 + 68))
+        meadowEnv.uClipTier1.value.set(camera.position.x + dirX * t1Ahead, camera.position.z + dirZ * t1Ahead, 120, 0)
+        meadowEnv.uClipTier2.value.set(camera.position.x + dirX * t2Ahead, camera.position.z + dirZ * t2Ahead, 260, 0)
+      }
+
+      // Responsive fade-in (~0.35s) + 3.0s lingering hold delay + slow silky fade-out (~2.5s)
+      // so rendered grass persists gracefully during zoom-outs and never vanishes abruptly.
+      const fadeStartDist = usingClipmapRef.current ? 175 : 145
+      const fadeEndDist = usingClipmapRef.current ? 310 : 275
+      const targetNearFade = Number.isFinite(effectiveDistance) ? 1 - smoothFade(fadeStartDist, fadeEndDist, effectiveDistance) : 0
+      if (targetNearFade >= nearFadeRef.current - 0.002) {
+        fadeOutHoldRef.current = FADE_OUT_HOLD_SECONDS
+        const fadeInEase = 1 - Math.exp(-dt * 5.2)
+        nearFadeRef.current += (targetNearFade - nearFadeRef.current) * fadeInEase
+      } else if (fadeOutHoldRef.current > 0) {
+        fadeOutHoldRef.current = Math.max(0, fadeOutHoldRef.current - dt)
+      } else {
+        const fadeOutEase = 1 - Math.exp(-dt * 0.95)
+        nearFadeRef.current += (targetNearFade - nearFadeRef.current) * fadeOutEase
+      }
+      if (nearFadeRef.current < 0.004 && targetNearFade === 0 && fadeOutHoldRef.current <= 0) {
+        nearFadeRef.current = 0
+      }
+
+      const nearActive = nearFadeRef.current > 0.004 || targetNearFade > 0.004
+      meadowEnv.uMeadowLiveFocus.value.set(focusX, focusZ, nearFadeRef.current, nearFadeRadiusRef.current)
+      focus.current?.(focusX, focusZ, nearActive)
+
+      meadowEnv.uMeadowTime.value += dt
+
+      // Spring-smooth cursor grass parting so blades bend away and gently bounce back.
+      const cursor = meadowEnv.uMeadowCursor.value
+      const target = meadowEnv.cursorTarget
+      if (target.active) {
+        const posLerp = cursor.w < 0.05 ? 1 : 1 - Math.exp(-dt * 20)
+        cursor.x += (target.x - cursor.x) * posLerp
+        cursor.y += (target.y - cursor.y) * posLerp
+        cursor.z += (target.z - cursor.z) * posLerp
+        cursor.w += (1 - cursor.w) * (1 - Math.exp(-dt * 14))
+      } else if (cursor.w > 0) {
+        cursor.w *= Math.exp(-dt * 6.5)
+        if (cursor.w < 0.004) cursor.w = 0
+      }
+
+      // Feed up to 8 nearest standing/walking world characters for live grass parting.
+      const entities = entitiesRef.current
+      if (entities && entities.length > 0) {
+        const slots = meadowEnv.uMeadowActors.value
+        let count = 0
+        const maxRangeSq = 64 * 64
+        for (let i = 0; i < entities.length && count < MAX_MEADOW_ACTORS; i += 1) {
+          const entity = entities[i]
+          if (entity.health <= 0) continue
+          const { x, y, z } = entity.transform
+          if (y > 2.5) continue
+          const dx = x - focusX
+          const dz = z - focusZ
+          if (dx * dx + dz * dz > maxRangeSq) continue
+          const scale = entity.visualScale ?? 1
+          slots[count].set(x, y, z, 2.0 * scale)
+          count += 1
+        }
+        meadowEnv.uMeadowActorCount.value = count
+      } else {
+        meadowEnv.uMeadowActorCount.value = 0
+      }
+
+      // Drive continuous smooth wind waves while meadow is active and tab is visible.
+      if (typeof document === 'undefined' || !document.hidden) {
+        invalidate()
+      }
+    } else {
+      focus.current?.(targetFocusX, targetFocusZ, close.current)
+    }
   })
+
   return <group ref={group} name="scene-meadow" />
 })
