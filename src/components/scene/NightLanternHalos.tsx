@@ -15,10 +15,18 @@ import {
   Vector3,
 } from 'three'
 import { buildNightLightGrid, type NightLightSource } from '../../lib/sceneNightLights'
+import type { SceneTimeOfDay } from '../../lib/sceneLighting'
 import { resetLanternLightRigGrid, type LanternLightRigUniforms } from './useBrickLighting'
 
 const MAX_HALO_INSTANCES = 2048
-const FIREFLY_COUNT = 56
+const AMBIENT_PARTICLE_COUNT = 64
+
+const particleStyleByTime: Record<SceneTimeOfDay, { color: [number, number, number]; opacity: number; blinkMix: number; sizeScale: number }> = {
+  dawn:  { color: [0.88, 0.95, 1.00], opacity: 0.46, blinkMix: 0.35, sizeScale: 0.90 },
+  noon:  { color: [1.00, 0.97, 0.80], opacity: 0.42, blinkMix: 0.25, sizeScale: 0.82 },
+  dusk:  { color: [1.00, 0.76, 0.40], opacity: 0.62, blinkMix: 0.55, sizeScale: 1.00 },
+  night: { color: [1.00, 0.86, 0.42], opacity: 0.82, blinkMix: 1.00, sizeScale: 1.12 },
+}
 
 const haloVertex = `
   attribute vec3 aCenter;
@@ -63,33 +71,40 @@ const fireflyVertex = `
   attribute vec3 aSeed;
   uniform vec3 uFocus;
   uniform float uTime;
-  uniform float uStrength;
+  uniform float uOpacity;
+  uniform float uBlinkMix;
+  uniform float uSizeScale;
   varying float vAlpha;
   void main() {
-    float t = uTime * (0.28 + aSeed.z * 0.24) + aSeed.x * 19.3;
+    float t = uTime * (0.24 + aSeed.z * 0.22) + aSeed.x * 19.3;
+    // Gentle diagonal breeze drift matching the meadow wind direction (0.84, 0.54).
+    float breezeX = mod(uTime * (0.75 + aSeed.z * 0.55) + aSeed.x * 48.0, 48.0) - 24.0;
+    float breezeZ = mod(uTime * (0.48 + aSeed.y * 0.36) + aSeed.y * 48.0, 48.0) - 24.0;
     vec3 offset = vec3(
-      sin(t + aSeed.y * 6.28) * 18.0 + (aSeed.x - 0.5) * 32.0,
-      1.6 + (0.5 + 0.5 * sin(t * 1.3 + aSeed.z * 9.1)) * 7.5,
-      cos(t * 0.85 + aSeed.x * 6.28) * 18.0 + (aSeed.y - 0.5) * 32.0
+      breezeX + sin(t + aSeed.y * 6.28) * 6.5,
+      1.6 + (0.5 + 0.5 * sin(t * 1.15 + aSeed.z * 9.1)) * 9.5,
+      breezeZ + cos(t * 0.85 + aSeed.x * 6.28) * 6.5
     );
     vec3 worldPos = vec3(uFocus.x + offset.x, max(1.2, offset.y), uFocus.z + offset.z);
     vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
     gl_Position = projectionMatrix * mvPos;
+    float edgeFade = 1.0 - smoothstep(16.0, 26.0, length(offset.xz));
     float blink = pow(0.5 + 0.5 * sin(uTime * (1.1 + aSeed.y * 1.4) + aSeed.x * 41.0), 3.0);
-    vAlpha = blink * smoothstep(0.55, 1.3, uStrength) * 0.78;
-    gl_PointSize = clamp(34.0 / max(4.0, -mvPos.z), 2.0, 6.5);
+    float shimmer = mix(0.65 + 0.35 * sin(uTime * 1.6 + aSeed.x * 23.0), blink, uBlinkMix);
+    vAlpha = shimmer * edgeFade * uOpacity;
+    gl_PointSize = clamp((34.0 * uSizeScale) / max(4.0, -mvPos.z), 1.8, 6.8);
   }
 `
 
 const fireflyFragment = `
+  uniform vec3 uColor;
   varying float vAlpha;
   void main() {
     vec2 p = gl_PointCoord * 2.0 - 1.0;
     float r2 = dot(p, p);
     if (r2 > 1.0) discard;
     float glow = exp(-r2 * 4.5);
-    vec3 col = vec3(1.0, 0.86, 0.42);
-    gl_FragColor = vec4(col * glow * vAlpha, glow * vAlpha);
+    gl_FragColor = vec4(uColor * glow * vAlpha, glow * vAlpha);
   }
 `
 
@@ -100,10 +115,14 @@ export function NightLanternHalos({
   lamps,
   glowStrength,
   rig,
+  timeOfDay = 'noon',
+  sunlit = true,
 }: {
   lamps: readonly NightLightSource[]
   glowStrength: number
   rig: LanternLightRigUniforms
+  timeOfDay?: SceneTimeOfDay
+  sunlit?: boolean
 }) {
   const { camera, invalidate } = useThree()
 
@@ -171,9 +190,9 @@ export function NightLanternHalos({
 
   const fireflyGeometry = useMemo(() => {
     const geo = new BufferGeometry()
-    const positions = new Float32Array(FIREFLY_COUNT * 3)
-    const seeds = new Float32Array(FIREFLY_COUNT * 3)
-    for (let i = 0; i < FIREFLY_COUNT; i += 1) {
+    const positions = new Float32Array(AMBIENT_PARTICLE_COUNT * 3)
+    const seeds = new Float32Array(AMBIENT_PARTICLE_COUNT * 3)
+    for (let i = 0; i < AMBIENT_PARTICLE_COUNT; i += 1) {
       // Deterministic Halton-like spread so particles feel organic without jitter across re-mounts
       seeds[i * 3] = ((i * 0.6180339) % 1)
       seeds[i * 3 + 1] = ((i * 0.3819660 + 0.17) % 1)
@@ -190,7 +209,10 @@ export function NightLanternHalos({
     uniforms: {
       uFocus: { value: new Vector3() },
       uTime: { value: 0 },
-      uStrength: { value: 0 },
+      uOpacity: { value: 0.42 },
+      uBlinkMix: { value: 0.25 },
+      uSizeScale: { value: 0.82 },
+      uColor: { value: new Vector3(1.0, 0.97, 0.80) },
     },
     transparent: true,
     depthWrite: false,
@@ -211,20 +233,22 @@ export function NightLanternHalos({
 
   useLayoutEffect(() => {
     haloMaterial.uniforms.uStrength.value = Math.min(1.0, glowStrength * 0.72)
-    fireflyMaterial.uniforms.uStrength.value = glowStrength
+    const style = particleStyleByTime[timeOfDay]
+    fireflyMaterial.uniforms.uOpacity.value = sunlit ? style.opacity : 0
+    fireflyMaterial.uniforms.uBlinkMix.value = style.blinkMix
+    fireflyMaterial.uniforms.uSizeScale.value = style.sizeScale
+    ;(fireflyMaterial.uniforms.uColor.value as Vector3).set(...style.color)
     if (glowStrength <= 0.001 || !tiledGrid || tiledGrid.grid.lampCount === 0) {
       resetLanternLightRigGrid(rig)
-      invalidate()
-      return
+    } else {
+      const { grid, lampDataTex, lampGridTex } = tiledGrid
+      rig.uLampCount.value = grid.lampCount
+      rig.uLampDataTex.value = lampDataTex
+      rig.uLampGridTex.value = lampGridTex
+      rig.uLampGridOrigin.value.set(grid.originX, grid.originZ)
+      rig.uLampGridSize.value.set(grid.gridWidth, grid.gridHeight)
+      rig.uLampGridInvCell.value = 1 / grid.cellSize
     }
-    const { grid, lampDataTex, lampGridTex } = tiledGrid
-    rig.uLampCount.value = grid.lampCount
-    rig.uLampDataTex.value = lampDataTex
-    rig.uLampGridTex.value = lampGridTex
-    rig.uLampGridOrigin.value.set(grid.originX, grid.originZ)
-    rig.uLampGridSize.value.set(grid.gridWidth, grid.gridHeight)
-    rig.uLampGridInvCell.value = 1 / grid.cellSize
-
     camera.getWorldDirection(tempForward)
     const dropT = tempForward.y < -0.05
       ? Math.min(85, Math.max(8, (4 - camera.position.y) / tempForward.y))
@@ -232,16 +256,16 @@ export function NightLanternHalos({
     tempFocus.copy(camera.position).addScaledVector(tempForward, dropT)
     fireflyMaterial.uniforms.uFocus.value.copy(tempFocus)
     invalidate()
-  }, [camera, fireflyMaterial, glowStrength, haloMaterial, invalidate, rig, tiledGrid])
+  }, [camera, fireflyMaterial, glowStrength, haloMaterial, invalidate, rig, sunlit, tiledGrid, timeOfDay])
 
   useFrame(({ camera: activeCamera, clock }) => {
     const t = clock.getElapsedTime()
+    rig.uSceneTime.value = t
     haloMaterial.uniforms.uTime.value = t
     haloMaterial.uniforms.uStrength.value = Math.min(1.0, glowStrength * 0.72)
     fireflyMaterial.uniforms.uTime.value = t
-    fireflyMaterial.uniforms.uStrength.value = glowStrength
 
-    if (glowStrength <= 0.001 || lamps.length === 0) return
+    if (!sunlit) return
 
     activeCamera.getWorldDirection(tempForward)
     const dropT = tempForward.y < -0.05
@@ -251,16 +275,14 @@ export function NightLanternHalos({
     fireflyMaterial.uniforms.uFocus.value.copy(tempFocus)
   })
 
-  if (glowStrength <= 0.001) return null
+  if (!sunlit) return null
 
   return (
     <group renderOrder={4}>
-      {lamps.length > 0 && (
+      {glowStrength > 0.001 && lamps.length > 0 && (
         <mesh geometry={haloGeometry} material={haloMaterial} frustumCulled={false} raycast={() => null} />
       )}
-      {glowStrength >= 0.55 && (
-        <points geometry={fireflyGeometry} material={fireflyMaterial} frustumCulled={false} raycast={() => null} />
-      )}
+      <points geometry={fireflyGeometry} material={fireflyMaterial} frustumCulled={false} raycast={() => null} />
     </group>
   )
 }

@@ -152,13 +152,21 @@ const fragmentShader = `
         nap += midMark * (midSeed * .10 - .050) * mix(.52, 1.0, moss) * smoothstep(.04, .18, pixel) * (1. - smoothstep(.42, 1.05, pixel));
       }
 
-      // Lush storybook palette: rich emerald-moss hollows -> juicy sunlit meadow chartreuse.
+      // Macro-landscape biomes + slow-drifting cloud shadows so far & ultra-far
+      // overviews read like painted rolling countryside instead of uniform green.
+      float macro = fieldNoise(p * .0075 + vec2(3.1, 12.7));
+      float macroSwell = smoothstep(.18, .84, macro * .62 + banks * .38);
       float turfBlend = smoothstep(.10, .86, broad * .44 + banks * .32 + moss * .24);
-      vec3 shadedTurf = vec3(.215, .420, .275);
-      vec3 brightTurf = vec3(.520, .685, .310);
+      vec3 shadedTurf = mix(vec3(.185, .385, .265), vec3(.245, .455, .285), macroSwell);
+      vec3 brightTurf = mix(vec3(.455, .645, .315), vec3(.585, .715, .310), macroSwell);
       vec3 surface = mix(shadedTurf, brightTurf, turfBlend);
       surface *= 0.89 + 0.22 * hillSun;
       surface += (tufts - .5) * vec3(.036, .042, .022) + nap * 1.25;
+
+      // Soft drifting cloud-shadow dappling across the sunlit meadow valley.
+      float cloudField = fieldNoise(p * .0088 + vec2(uMeadowTime * 0.022, uMeadowTime * 0.011));
+      float cloudDapple = smoothstep(0.46, 0.82, cloudField) * smoothstep(0.35, 0.90, uMeadowGroundBrightness);
+      surface = mix(surface, surface * vec3(0.76, 0.86, 0.88), cloudDapple * 0.34);
 
       // Subtle warm earth flecks where grass cover thins.
       float dry = smoothstep(.62, .86, fieldNoise(p * .14 + vec2(37., 11.)) * .71 + moss * .29);

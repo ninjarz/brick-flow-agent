@@ -25,17 +25,28 @@ export type LanternLightRigUniforms = {
   uLampGridOrigin: { value: Vector2 }
   uLampGridSize: { value: Vector2 }
   uLampGridInvCell: { value: number }
+  uSceneTime: { value: number }
+  uWaterActive: { value: number }
+  uWaterSunDir: { value: Vector3 }
+  uWaterSunColor: { value: Vector3 }
 }
 
-export const createLanternLightRigUniforms = (): LanternLightRigUniforms => ({
-  uLanternGlow: { value: 0 },
-  uLampCount: { value: 0 },
-  uLampDataTex: { value: emptyLampDataTex },
-  uLampGridTex: { value: emptyLampGridTex },
-  uLampGridOrigin: { value: new Vector2(0, 0) },
-  uLampGridSize: { value: new Vector2(1, 1) },
-  uLampGridInvCell: { value: 1 / 12 },
-})
+export const createLanternLightRigUniforms = (): LanternLightRigUniforms => {
+  const noon = sceneAtmospherePresets.noon
+  return {
+    uLanternGlow: { value: 0 },
+    uLampCount: { value: 0 },
+    uLampDataTex: { value: emptyLampDataTex },
+    uLampGridTex: { value: emptyLampGridTex },
+    uLampGridOrigin: { value: new Vector2(0, 0) },
+    uLampGridSize: { value: new Vector2(1, 1) },
+    uLampGridInvCell: { value: 1 / 12 },
+    uSceneTime: { value: 0 },
+    uWaterActive: { value: 0 },
+    uWaterSunDir: { value: new Vector3(noon.sunDirection.x, noon.sunDirection.y, noon.sunDirection.z).normalize() },
+    uWaterSunColor: { value: new Vector3(1.0, 0.92, 0.74) },
+  }
+}
 
 export const resetLanternLightRigGrid = (rig: LanternLightRigUniforms) => {
   rig.uLampCount.value = 0
@@ -162,9 +173,18 @@ export const applyLanternGlow = (
   shader.uniforms.uLampGridOrigin = rig.uLampGridOrigin
   shader.uniforms.uLampGridSize = rig.uLampGridSize
   shader.uniforms.uLampGridInvCell = rig.uLampGridInvCell
+  shader.uniforms.uSceneTime = rig.uSceneTime
+  shader.uniforms.uWaterActive = rig.uWaterActive
+  shader.uniforms.uWaterSunDir = rig.uWaterSunDir
+  shader.uniforms.uWaterSunColor = rig.uWaterSunColor
   if (shader.fragmentShader.includes('evalTiledNightLamps')) return
 
-  const header = TILED_NIGHT_LAMP_GLSL
+  const header = TILED_NIGHT_LAMP_GLSL + `
+    uniform float uSceneTime;
+    uniform float uWaterActive;
+    uniform vec3 uWaterSunDir;
+    uniform vec3 uWaterSunColor;
+  `
 
   const emissivePatch = `
     #include <emissivemap_fragment>
@@ -193,9 +213,31 @@ export const applyLanternGlow = (
     }
   ` : `
     #include <lights_fragment_end>
+    float waterMask = smoothstep(.32, .62, diffuseColor.b - max(diffuseColor.r, diffuseColor.g * 0.85));
+    float waterWaveMod = 1.0;
+    if (uWaterActive > 0.5 && waterMask > 0.02) {
+      vec3 wFragPos = cameraPosition - vViewPosition * mat3(viewMatrix);
+      vec3 wNormal = normalize(normal * mat3(viewMatrix));
+      // Restrict animated ripples strictly to low horizontal water tiles (ponds/canals/rivers)
+      // so blue roofs or elevated decorative bricks stay crisp LEGO plastic.
+      float pondSurface = smoothstep(0.72, 0.90, wNormal.y) * (1.0 - smoothstep(2.6, 4.2, wFragPos.y));
+      if (pondSurface > 0.01) {
+        float t = uSceneTime;
+        float r1 = sin(wFragPos.x * 2.15 + wFragPos.z * 1.45 - t * 2.25);
+        float r2 = cos(wFragPos.x * 1.35 - wFragPos.z * 2.45 + t * 1.65);
+        vec3 rippleN = normalize(vec3((r1 - r2) * 0.085, 1.0, (r1 + r2) * 0.085));
+        vec3 viewW = normalize(cameraPosition - wFragPos);
+        float fresnel = pow(1.0 - max(0.0, dot(rippleN, viewW)), 2.5);
+        vec3 reflSun = reflect(-uWaterSunDir, rippleN);
+        float sparkle = pow(max(0.0, dot(reflSun, viewW)), 26.0);
+        float caustic = (r1 * r2) * 0.5 + 0.5;
+        float wStr = waterMask * pondSurface;
+        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.06, 0.14, 0.16) * (caustic * wStr);
+        reflectedLight.indirectSpecular += uWaterSunColor * ((fresnel * 0.24 + sparkle * 0.62) * wStr);
+        waterWaveMod = 0.72 + 0.52 * caustic;
+      }
+    }
     if (uLanternGlow > 0.001) {
-      // Subtle cool-moon water sheen on dark blue/cyan tiles at night.
-      float waterMask = smoothstep(.35, .65, diffuseColor.b - max(diffuseColor.r, diffuseColor.g * 0.85));
       float waterRim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.5);
       reflectedLight.indirectSpecular += vec3(0.32, 0.48, 0.72) * (waterMask * waterRim * 0.22 * min(1.0, uLanternGlow));
       if (uLampCount > 0) {
@@ -205,7 +247,7 @@ export const applyLanternGlow = (
         vec3 warmAccum = evalTiledNightLamps(lanternFragPos, lanternNormal, 0.32);
         vec3 cappedWarm = warmAccum / (vec3(1.0) + warmAccum * 0.28);
         reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.08)) * cappedWarm * (1.55 * min(1.5, uLanternGlow));
-        reflectedLight.indirectSpecular += vec3(1.0, 0.70, 0.34) * cappedWarm * ((0.12 + waterMask * 0.28) * min(1.4, uLanternGlow));
+        reflectedLight.indirectSpecular += vec3(1.0, 0.70, 0.34) * cappedWarm * ((0.12 + waterMask * 0.32 * waterWaveMod) * min(1.4, uLanternGlow));
       }
     }
   `
@@ -290,7 +332,7 @@ export const useLitBrickBatch = (mesh: InstancedMesh, print: boolean) => {
       applyLanternGlow(shader, lanternRig)
     }
     lit.customProgramCacheKey = () => studio.customProgramCacheKey()
-      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane' : '') + '-lamp-v3'
+      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane' : '') + '-lamp-v4'
     mesh.material = lit
     return () => { mesh.material = studio; lit.dispose() }
   }, [mesh, print, lighting, building, lanternRig])

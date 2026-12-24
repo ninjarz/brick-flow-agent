@@ -58,7 +58,7 @@ import { Edges, Html, Line, OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import { memo, type MutableRefObject, type ReactNode, useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Box3, BufferGeometry, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
+import { Box3, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Matrix4, Object3D, PerspectiveCamera, Vector3, type DirectionalLight, type Group, type InstancedMesh } from 'three'
 import { brickById, colorHex, colorOpacity } from '../data/basicBricks'
 import { createRound2x2AxleBodyGeometry, createRound2x2AxleGrilleBodyGeometry } from '../lib/csgBrickGeometry'
 import { getBrickLocalBounds } from '../lib/ldrawBounds'
@@ -2906,8 +2906,13 @@ export const BrickScene = ({
   const lanternRig = useMemo(createLanternLightRigUniforms, [])
   useLayoutEffect(() => {
     lanternRig.uLanternGlow.value = lanternGlowStrength
+    lanternRig.uWaterActive.value = sunlit ? 1 : 0
+    const preset = sceneAtmospherePresets[timeOfDay]
+    lanternRig.uWaterSunDir.value.set(preset.sunDirection.x, preset.sunDirection.y, preset.sunDirection.z).normalize()
+    const sunCol = new Color(preset.sunColor)
+    lanternRig.uWaterSunColor.value.set(sunCol.r, sunCol.g, sunCol.b)
     if (!hasNightGlow) resetLanternLightRigGrid(lanternRig)
-  }, [lanternRig, lanternGlowStrength, hasNightGlow])
+  }, [lanternRig, lanternGlowStrength, hasNightGlow, sunlit, timeOfDay])
   const nightLights = useMemo(
     () => (hasNightGlow ? extractNightLights(visibleBricks) : []),
     [hasNightGlow, visibleBricks],
@@ -3261,7 +3266,7 @@ export const BrickScene = ({
         && (!previewNeedsMoulds || previewMouldsSettled) && deferredCameraFrameKey === cameraFrameKey
         && <PreviewFirstFrame onReady={onPreviewReady} />}
       <color attach="background" args={['#eef2f5']} />
-      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} timeOfDay={timeOfDay} />}
+      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} timeOfDay={timeOfDay} showLandscape={groundMode === 'meadow' || groundMode === 'clay'} />}
       <SceneLighting
         centerX={gridFrame.centerX}
         centerY={gridFrame.centerY}
@@ -3311,7 +3316,7 @@ export const BrickScene = ({
             </> : renderBrickLayer(renderLayers.terrain, preparedResources)}
           </BrickLighting.Provider>
         </BuildingShadows.Provider>
-        <NightLanternHalos lamps={nightLights} glowStrength={lanternGlowStrength} rig={lanternRig} />
+        <NightLanternHalos lamps={nightLights} glowStrength={lanternGlowStrength} rig={lanternRig} timeOfDay={timeOfDay} sunlit={sunlit} />
         {voyage && renderLayers.vessel.length > 0 && (
           <VoyageGroup voyage={voyage} bricks={renderLayers.vessel} offset={voyageOffset}
             moveBounds={orbitBoxes.move} snap={worldPaused || Boolean(controlledWorldEntityId && !firstPersonWatching)}
