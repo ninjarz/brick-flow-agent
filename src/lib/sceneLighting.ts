@@ -62,9 +62,10 @@ export const fitBuildingShadow = <T>(bricks: readonly T[], boundsFor: (brick: T)
   }
 }
 
-// Recenter the haze on distant overviews; zooming out must not erase the map.
+// Recenter the haze on distant overviews; zooming out must not erase the map,
+// while close-up architectural inspection on wide corridor maps stays crisp.
 export const getHazeRange = (distance: number, span: number) => ({
-  near: Math.max(3, distance - span * .22),
+  near: Math.max(3, distance * .35, distance - span * .22),
   far: Math.max(20, distance + span * 1.65),
 })
 

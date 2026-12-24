@@ -1,11 +1,14 @@
 .sound-controls {
-  width: min(350px, 90vw);
+  width: min(350px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   margin: auto;
   padding: 20px;
   background: #fffaf0;
   color: #233447;
   border: 1px solid #cbbd9c;
   border-radius: 18px;
+  box-shadow: 0 20px 50px rgba(17, 36, 59, 0.26);
   font-size: 14px;
   pointer-events: auto;
 }
@@ -14,9 +17,26 @@
   display: grid;
   grid-template-columns: 6em minmax(0, 1fr) 3em;
   align-items: center;
-  margin: 16px 0;
-  gap: 6px;
+  min-height: 36px;
+  margin: 12px 0;
+  gap: 8px;
 }
 .sound-controls input { width: 100%; accent-color: #087e79; }
 .sound-controls span { text-align: right; font-variant-numeric: tabular-nums; }
-.sound-controls footer { display: flex; justify-content: space-between; }
+.sound-controls footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+@media (max-width: 480px) {
+  .sound-controls {
+    padding: 16px;
+    border-radius: 14px;
+  }
+  .sound-controls label {
+    grid-template-columns: 5.2em minmax(0, 1fr) 2.8em;
+    margin: 8px 0;
+  }
+}

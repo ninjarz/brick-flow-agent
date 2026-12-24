@@ -36,6 +36,44 @@ jobs:
           npm run build
           # Full LDraw geometry audits exceed the runner's default 2 GiB V8 heap.
           NODE_OPTIONS=--max-old-space-size=4096 npm test
+          npm run verify:visual-assets
           npm run verify:replicas
           npm run audit:ldraw
           npm run audit:obj-connectivity
+
+  e2e-smoke:
+    name: Browser smoke regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run core browser smoke tests
+        run: |
+          NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost npx playwright test \
+            tests/e2e/scene-renovation.spec.ts \
+            tests/e2e/story-node-rehearsal.spec.ts \
+            tests/e2e/narrative-reference.spec.ts \
+            tests/e2e/scenario-preview.spec.ts \
+            tests/e2e/play-run-tabs.spec.ts
+
+      - name: Upload Playwright failure traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-smoke-results
+          path: test-results/
+          retention-days: 7

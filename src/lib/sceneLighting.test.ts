@@ -70,5 +70,7 @@ describe('optional scene lighting', () => {
       expect(near).toBeLessThan(distance)
       expect(far).toBeGreaterThan(distance + 100)
     }
+    // Wide corridor maps (e.g. Long Road) keep foreground architecture crisp when zoomed in
+    expect(getHazeRange(40, 900).near).toBeGreaterThanOrEqual(14)
   })
 })

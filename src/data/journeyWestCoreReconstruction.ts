@@ -1,15 +1,22 @@
-import { ArchitectureBuilder, ARCH_PLATE_H as P } from '../lib/brickArchitecture'
+import {
+  ArchitectureBuilder,
+  ARCH_PLATE_H as P,
+  buildLanternPost,
+  buildScreenWall,
+  buildStiltPavilion,
+} from '../lib/brickArchitecture'
 import type { BuildPlan, PlacedBrick } from '../types/bricks'
 
 /** Long Road only. Leave the compact stories, their IDs and encounter controls alone. */
 export function expandLongRoadCore(plan: BuildPlan) {
-  function append(id: string, parts: PlacedBrick[]) {
+  function append(id: string, parts: PlacedBrick[], roofIds: readonly string[] = []) {
     const group = plan.structures!.find(s => s.id === id)!
     const step = plan.steps.find(s => s.id === 'step-' + id)!
     const ids = parts.map(p => p.id)
     plan.bricks.push(...parts)
     group.brickIds.push(...ids)
     if (step.brickIds !== group.brickIds) step.brickIds.push(...ids)
+    if (roofIds.length) group.roofBrickIds = [...(group.roofBrickIds ?? []), ...roofIds]
   }
 
   // The three original arches remain at their exact x/z positions, four
@@ -49,4 +56,53 @@ export function expandLongRoadCore(plan: BuildPlan) {
   b.place('brick-round-1x1', 'yellow', 120, 1.6, 16)
   b.place('cone-2x2', 'lego-72', 120, 2.8, 16)
   append('struct-xy-peach-trail', b.bricks)
+
+  // Asymmetric bronze & basalt lantern markers guiding pilgrims from the
+  // Earth-God Shrine toward the Flaming Mountain pass without encroaching on
+  // the z=0 main road or the fan-trial trigger zone.
+  const passMarkers = new ArchitectureBuilder('xy-core-pass-markers')
+  passMarkers.plateFloor(16, 18, 8, 10, 0, 'gray', { tag: 'floor' })
+  buildLanternPost(passMarkers, { x: 16, z: 8, y0: P, style: 'timber', heightCourses: 3, glowColor: 'yellow' })
+  passMarkers.plateFloor(2, 4, 5, 7, 0, 'lego-72', { tag: 'floor' })
+  buildLanternPost(passMarkers, { x: 2, z: 5, y0: P, style: 'stone', heightCourses: 2, glowColor: 'orange', capColor: 'black' })
+  append(shrineId, passMarkers.bricks)
+
+  // First Rain Rest Pavilion (甘霖亭): immediately west of the basalt cutting
+  // (x=-28..-22, z=-14..-10), clear of the west-road paving and offering cool
+  // slate-and-timber visual relief after extinguishing Flaming Mountain.
+  const rainRest = new ArchitectureBuilder('xy-core-rain-pavilion')
+  rainRest.plateFloor(-30, -22, -14, -10, 0, 'gray', { tag: 'floor' })
+  buildStiltPavilion(rainRest, {
+    x0: -28,
+    z0: -14,
+    width: 6,
+    depth: 4,
+    y0: P,
+    pillarCourses: 5,
+    deckColor: 'tan',
+    pillarColor: 'brown',
+    tileColor: 'lego-72',
+    backRailSide: 'north',
+    singleSlopeFacing: 2,
+  })
+  buildLanternPost(rainRest, { x: -30, z: -12, y0: P, style: 'stone', heightCourses: 2 })
+  append('struct-west-road', rainRest.bricks, rainRest.getRoofBrickIds())
+
+  // Banana Cave forecourt screen wall: frames the approach from the main road
+  // to Cuiyun Mountain while staying well clear of the x=10..14 cave gate.
+  const caveForecourt = new ArchitectureBuilder('xy-core-banana-forecourt')
+  caveForecourt.plateFloor(2, 8, 13, 15, 0, 'gray', { tag: 'floor' })
+  buildScreenWall(caveForecourt, {
+    axis: 'x',
+    fixed: 13,
+    from: 2,
+    to: 8,
+    y0: P,
+    courses: 3,
+    baseColor: 'lego-72',
+    wallColor: 'tan',
+    copingColor: 'lego-72',
+    window: { from: 4, to: 6, yOffset: 1, heightCourses: 1 },
+  })
+  append('struct-banana-cave', caveForecourt.bricks)
 }

@@ -894,7 +894,7 @@
 }
 
 .architecture-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.architecture-controls select { font-size: 14px; font-weight: 600; }
+.architecture-controls select { font-size: 14px; font-weight: 600; height: auto; min-height: 36px; padding-block: 7px; line-height: 1.25; }
 .architecture-controls p { margin: 0; line-height: 1.5; }
 .architecture-controls summary { cursor: pointer; font-size: 13px; font-weight: 700; }
 .architecture-controls details p { margin: 8px 0; }

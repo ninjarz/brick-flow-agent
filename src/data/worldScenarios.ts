@@ -38,6 +38,7 @@ import { buildPilgrimageWetland } from './journeyWestPilgrimageWetland'
 import { buildJourneyWestWetlandStory } from './journeyWestWetlandStory'
 import { buildHighPass } from './journeyWestHighPass'
 import { buildJourneyWestHighPassStory } from './journeyWestHighPassStory'
+import { expandEasternDistrict } from './journeyWestEasternExpansion'
 import { expandWesternDistrict } from './journeyWestWesternExpansion'
 import { buildStoneMarket } from './journeyWestStoneMarket'
 import { buildJourneyWestStoneMarketStory } from './journeyWestStoneMarketStory'
@@ -1661,19 +1662,19 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
 }
 
 const buildLongRoad = (locale: Locale): WorldScenarioAsset => {
-  const market = buildPilgrimMarket(locale === 'zh-CN')
+  const market = expandEasternDistrict('market', buildPilgrimMarket(locale === 'zh-CN'))
   const refuge = expandWesternDistrict('refuge', buildJourneyWestRefuge(locale === 'zh-CN'))
-  const canal = buildCanalDistrict(locale === 'zh-CN', true)
-  const scriptorium = buildScriptorium(locale === 'zh-CN')
+  const canal = expandEasternDistrict('canal', buildCanalDistrict(locale === 'zh-CN', true))
+  const scriptorium = expandEasternDistrict('scriptorium', buildScriptorium(locale === 'zh-CN'))
   const stoneMarket = expandWesternDistrict('stone', buildStoneMarket(locale === 'zh-CN'))
   const highPass = expandWesternDistrict('pass', buildHighPass(locale === 'zh-CN'))
-  const courier = buildCourierGarden(locale === 'zh-CN')
-  const wetland = buildPilgrimageWetland(locale === 'zh-CN')
+  const courier = expandEasternDistrict('courierGarden', buildCourierGarden(locale === 'zh-CN'))
+  const wetland = expandEasternDistrict('pilgrimageWetland', buildPilgrimageWetland(locale === 'zh-CN'))
   const sunset = expandWesternDistrict('sunset', buildSunsetGorge(locale === 'zh-CN'))
-  const reedFerry = buildReedFerry(locale === 'zh-CN')
+  const reedFerry = expandEasternDistrict('reedFerry', buildReedFerry(locale === 'zh-CN'))
   const terminus = expandWesternDistrict('terminus', buildTerminus(locale === 'zh-CN'))
   const cloud = expandWesternDistrict('cloud', buildCloudPost(locale === 'zh-CN'))
-  const lanternForest = buildLanternForest(locale === 'zh-CN')
+  const lanternForest = expandEasternDistrict('lanternForest', buildLanternForest(locale === 'zh-CN'))
   const asset = createJourneyWestLongRoadScenario(locale, {
     market: () => market, refuge: () => refuge, canal: () => canal,
     scriptorium: () => scriptorium, stoneMarket: () => stoneMarket, highPass: () => highPass, courierGarden: () => courier, pilgrimageWetland: () => wetland, sunsetGorge: () => sunset, reedFerry: () => reedFerry, cloudPost: () => cloud, lanternForest: () => lanternForest, terminus: () => terminus,
