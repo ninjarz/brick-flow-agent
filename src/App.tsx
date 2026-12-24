@@ -1,7 +1,7 @@
 import { SoundControls, WorldSoundscape } from './components/SoundControls'
 import { deletionImpact, retryStoryPath } from './lib/storySafety'
 import sceneCatalog from './data/sceneCatalog.generated.json'
-import { readSceneLightingPreference, writeSceneLightingPreference, type SceneLightingLevel } from './lib/sceneLighting'
+import { readSceneLightingPreference, readSceneTimeOfDayPreference, writeSceneLightingPreference, writeSceneTimeOfDayPreference, type SceneLightingLevel, type SceneTimeOfDay } from './lib/sceneLighting'
 import { WorldFactionContext } from './components/WorldFactionContext'
 import { getWorldFactions } from './lib/worldFactions'
 import { resolveNarrativeSelection, type NarrativeTarget } from './lib/narrativeReference'
@@ -85,7 +85,7 @@ import { isWorldScenarioFile, parseImportedProject, type ImportText } from './li
 import { isSceneProject } from './lib/sceneProject'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
-import { playBrickPlaceSound, setSoundMuted } from './lib/soundEffects'
+import { playBrickAssembleChord, playBrickPlaceSound, playBrickRemoveSound, playBrickRotateSound, playBrickUndoSound, setSoundMuted } from './lib/soundEffects'
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
 import { getWorldGroundBounds, isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
@@ -585,6 +585,11 @@ function App() {
     setSceneLightingLevel(level)
     writeSceneLightingPreference(level)
   }, [])
+  const [sceneTimeOfDay, setSceneTimeOfDay] = useState<SceneTimeOfDay>(() => readSceneTimeOfDayPreference())
+  const changeSceneTimeOfDayPreference = useCallback((value: SceneTimeOfDay) => {
+    setSceneTimeOfDay(value)
+    writeSceneTimeOfDayPreference(value)
+  }, [])
   const [sceneGroundMode, setSceneGroundMode] = useState<SceneGroundMode>('grid')
   const diagnosticView = sceneViewMode === 'voxel' || sceneViewMode === 'xray'
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
@@ -798,10 +803,16 @@ function App() {
   }, [setPlacementSession])
   useEffect(() => { setScenarioPlaytest(undefined); clearWorkspaceSelection(); closeManual() }, [workspaceStorage.current?.id, clearWorkspaceSelection, closeManual])
   const undoPlan = useCallback(() => {
-    if (workspaceSession.undo()) clearWorkspaceSelection()
+    if (workspaceSession.undo()) {
+      clearWorkspaceSelection()
+      playBrickUndoSound('undo')
+    }
   }, [workspaceSession, clearWorkspaceSelection])
   const redoPlan = useCallback(() => {
-    if (workspaceSession.redo()) clearWorkspaceSelection()
+    if (workspaceSession.redo()) {
+      clearWorkspaceSelection()
+      playBrickUndoSound('redo')
+    }
   }, [workspaceSession, clearWorkspaceSelection])
   const canUndo = workspaceSession.getHistory().past.length > 0
   const canRedo = workspaceSession.getHistory().future.length > 0
@@ -2630,11 +2641,13 @@ function App() {
         ...createSingleBrickSteps([placed]),
       ],
     }))
-    playBrickPlaceSound()
+    const placedDef = brickById.get(placed.brickId)
+    playBrickPlaceSound(placedDef ? placedDef.footprint.widthStuds * placedDef.footprint.depthStuds : 4)
   }, [setPlan])
 
   const handleFirstPersonRotateHeldBrick = useCallback(() => {
     setFirstPersonBrickRotation((current) => ((current + 1) % 4) as 0 | 1 | 2 | 3)
+    playBrickRotateSound()
   }, [])
 
   const handleThirdPersonPlaceBrickAt = useCallback((point: { x: number; y: number; z: number }) => {
@@ -2660,7 +2673,8 @@ function App() {
         ...createSingleBrickSteps([placed]),
       ],
     }))
-    playBrickPlaceSound()
+    const placedDef = brickById.get(placed.brickId)
+    playBrickPlaceSound(placedDef ? placedDef.footprint.widthStuds * placedDef.footprint.depthStuds : 4)
   }, [activeHotbarSlot, firstPersonBrickRotation, getStationarySpatialState, planRef, setPlan])
 
   const placementGhostOffset = useMemo(() => {
@@ -2744,6 +2758,13 @@ function App() {
     setSelectedGroupIds(placedIdSet.size > 1 ? placedIds : [])
     placementPointerKeyRef.current = ''
     setPlacementSession(undefined)
+    if (session.previewBricks.length > 3) {
+      playBrickAssembleChord()
+    } else {
+      const lead = session.previewBricks[0]
+      const leadDef = lead ? brickById.get(lead.brickId) : undefined
+      playBrickPlaceSound(leadDef ? leadDef.footprint.widthStuds * leadDef.footprint.depthStuds : 4)
+    }
   }, [manualStepDescription, manualStepTitle, placementSessionRef, planRef, setGenerationFailure, setPlacementSession, setPlan, t])
 
   const confirmActivePlacement = useCallback(() => {
@@ -3626,6 +3647,8 @@ function App() {
       return addBrickToManualStep(nextPlan, placedBrick.id, manualStepTitle, manualStepDescription)
     })
     selectBrick(placedBrick.id)
+    const dupDef = brickById.get(placedBrick.brickId)
+    playBrickPlaceSound(dupDef ? dupDef.footprint.widthStuds * dupDef.footprint.depthStuds : 4)
   }
 
   const nudgeSelected = (delta: { xStud?: number; yStud?: number; zStud?: number }) => {
@@ -3698,6 +3721,7 @@ function App() {
           : findNearestOpenBrickGroupAround(nextBricks, current.bricks, selectionIdSet, stationaryData, true)
         if (!acceptedBricks) return current
         const nextBrickById = new Map(acceptedBricks.map((brick) => [brick.id, brick]))
+        playBrickRotateSound()
 
         return {
           ...current,
@@ -3717,6 +3741,7 @@ function App() {
         ? nextBrick
         : findNearestOpenPoseAround(nextBrick, stationaryData.stationaryBricks, { radiusStuds: rotationRepositionSearchRadiusStuds })
       if (!acceptedBrick) return current
+      playBrickRotateSound()
 
       return {
         ...current,
@@ -3742,6 +3767,7 @@ function App() {
         .filter((step) => step.brickIds.length > 0 || step.construction),
     }))
     selectBrick('')
+    playBrickRemoveSound()
   }
 
   const solidifySelected = useCallback(() => {
@@ -4742,6 +4768,7 @@ function App() {
             <SceneDisplayToolbar
               view={sceneViewMode} onView={setSceneViewMode}
               lighting={sceneLightingLevel} onLighting={changeSceneLightingPreference} lightingPaused={diagnosticView}
+              timeOfDay={sceneTimeOfDay} onTimeOfDay={changeSceneTimeOfDayPreference}
               ground={sceneGroundMode} onGround={setSceneGroundMode}
             />
             {frameMeter && <ScenePerformanceHud meter={frameMeter} />}
@@ -5075,6 +5102,7 @@ function App() {
               initialCameraAzimuthDegrees={!generationPreview && plan.source === 'template-local' && plan.title === robotTemplateTitle ? robotFrontCameraAzimuthDegrees : undefined}
               viewMode={sceneViewMode}
               lightingLevel={sceneLightingLevel}
+              timeOfDay={sceneTimeOfDay}
               groundMode={sceneGroundMode}
               stageView={isPlayMode || linkedPreview}
               stabilityAnalysis={generationPreview ? undefined : sceneStabilityAnalysis}
@@ -5565,6 +5593,7 @@ function App() {
               preview: signal => previewEditorRenovation(workspaceSession, signal, () => workspaceStorage.isCurrentProject(activeProjectId)),
               canApply: () => workspaceStorage.verifyCurrentProject(activeProjectId),
               onApplied: (report: SceneRenovationReport) => {
+                playBrickAssembleChord()
                 offerRenovationPlaytest(report)
                 clearWorkspaceSelection()
                 clearGenerationFeedback()

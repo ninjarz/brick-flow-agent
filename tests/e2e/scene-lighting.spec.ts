@@ -130,22 +130,22 @@ test('display pickers float one at a time and the story camera sits before AI di
   await page.keyboard.press('ArrowUp')
   await expect(items.last()).toBeFocused()
   await page.keyboard.press('Tab')
-  await expect(light).toBeFocused()
+  await expect(surface).toBeFocused()
   await expect(items).toHaveCount(0)
-  await light.press('Space')
-  await expect(items).toHaveText(['关', '标准', '建筑阴影'])
+  await surface.press('Space')
+  await expect(items).toHaveText(['坐标网格', '柔光展台', '暖砂地', '风吹草坪'])
   await page.keyboard.press('Shift+Tab')
   await expect(view).toBeFocused()
   await expect(items).toHaveCount(0)
-  await surface.press('Enter')
-  await expect(items).toHaveText(['坐标网格', '柔光展台', '暖砂地', '风吹草坪'])
-  await expect(items.first()).toBeFocused()
-  await page.keyboard.press('ArrowDown')
+  await light.press('Enter')
+  await expect(items).toHaveText(['关', '标准', '建筑阴影'])
+  await expect(items.last()).toBeFocused()
+  await page.keyboard.press('ArrowUp')
   await expect(items.nth(1)).toBeFocused()
   await page.keyboard.press('Escape')
-  await expect(surface).toBeFocused()
+  await expect(light).toBeFocused()
   await expect(items).toHaveCount(0)
-  await surface.click()
+  await light.click()
   await page.getByRole('button', { name: '游玩', exact: true }).click()
   await expect(items).toHaveCount(0)
   await expect(camera).toHaveCount(1)
@@ -162,7 +162,8 @@ test('display pickers float one at a time and the story camera sits before AI di
         && button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
     }))).toBe(true)
     const before = await effects.boundingBox()
-    const pickers = [[view, '边框'], [light, '建筑阴影'], [surface, '坐标网格']] as const
+    const time = effects.getByRole('button', { name: '时辰' })
+    const pickers = [[view, '边框'], [surface, '坐标网格'], [light, '建筑阴影'], [time, '晴昼']] as const
     for (const [index, [trigger, selectedLabel]] of pickers.entries()) {
       await trigger.click()
       await expect(trigger).toHaveAttribute('aria-expanded', 'true')
@@ -172,12 +173,12 @@ test('display pickers float one at a time and the story camera sits before AI di
       await expect(checked).toHaveCount(1)
       await expect(checked).toHaveText(selectedLabel)
       // Optional evidence should not block geometry assertions on a slow renderer.
-      if (process.env.BRICK_VERIFY_SCREENSHOTS !== '0' && (width === 320 || index === 1)) {
+      if (process.env.BRICK_VERIFY_SCREENSHOTS !== '0' && (width === 320 || index === 2)) {
         await page.screenshot({ path: testInfo.outputPath(`picker-${index}-${width}.png`) })
       }
       expect(await effects.boundingBox()).toEqual(before)
       const layout = await effects.evaluate(node => {
-        const [view, light, ground] = [...node.querySelectorAll('[aria-haspopup="menu"]')].map(el => el.getBoundingClientRect())
+        const triggers = [...node.querySelectorAll('[aria-haspopup="menu"]')].map(el => el.getBoundingClientRect())
         const menu = node.querySelector('[role="menu"]')!.getBoundingClientRect()
         const viewer = node.closest('.viewer')!.getBoundingClientRect()
         const reachable = [...node.querySelectorAll('button')].every(button => {
@@ -185,8 +186,8 @@ test('display pickers float one at a time and the story camera sits before AI di
           return button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
             && button.scrollWidth <= button.clientWidth
         })
-        return reachable && view.right <= light.left && light.right <= ground.left && view.top === light.top
-          && light.top === ground.top && menu.top >= ground.bottom && menu.left >= viewer.left
+        const ordered = triggers.every((rect, i) => i === 0 || (triggers[i - 1].right <= rect.left && rect.top === triggers[0].top))
+        return reachable && ordered && menu.top >= triggers[0].bottom && menu.left >= viewer.left
           && menu.right <= viewer.right && menu.bottom <= viewer.bottom
       })
       expect(layout, `menu ${index} at ${width}px`).toBe(true)

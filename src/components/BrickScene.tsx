@@ -37,11 +37,13 @@ import { SceneTeleportCue } from './scene/SceneTeleportCue'
 import { createTeleportPlayback, type TeleportPlayback } from '../lib/teleportPlayback'
 import type { MeadowProjectedShade, SceneGroundMode } from '../lib/sceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
+import { NightLanternHalos } from './scene/NightLanternHalos'
 import { isWarmLamp } from '../lib/brickLightField'
 import { applyBuildingShadow } from '../lib/buildingShadow'
-import { BrickLighting, BuildingShadows, useBrickLighting } from './scene/useBrickLighting'
+import { applyLanternGlow, BrickLighting, BuildingShadows, createLanternLightRigUniforms, LanternGlow, resetLanternLightRigGrid, useBrickLighting } from './scene/useBrickLighting'
 import { SceneLabel } from './scene/SceneLabel'
-import { fitBuildingShadow, getLightingPlan, sunDirection, type SceneLightingLevel } from '../lib/sceneLighting'
+import { fitBuildingShadow, getLightingPlan, sceneAtmospherePresets, type SceneLightingLevel, type SceneTimeOfDay } from '../lib/sceneLighting'
+import { extractNightLights } from '../lib/sceneNightLights'
 import { useSceneCanvasGesture } from './scene/useSceneCanvasGesture'
 import { useBrickInteractionHandlers } from './scene/useBrickInteractionHandlers'
 import { LDrawBatch, LDrawPrints, LDrawBatchLines, LDrawCellLines } from './scene/LDrawBatches'
@@ -110,6 +112,7 @@ export type BrickSceneProps = {
   landmarkBrickIds?: readonly string[]
   spatialBodies?: boolean
   lightingLevel?: SceneLightingLevel
+  timeOfDay?: SceneTimeOfDay
   groundMode?: SceneGroundMode
   stageView?: boolean
   building?: boolean
@@ -312,16 +315,18 @@ const BrickBodyMaterial = ({
   disableCameraPeek?: boolean
 }) => {
   const building = useContext(BuildingShadows)
+  const lanternRig = useContext(LanternGlow)
   const peek = useMemo(() => {
     if (disableCameraPeek) return undefined
     if (!edgeGeometry) return applyCameraPeekToStandardShader
     if (!edgeGeometry.boundingBox) edgeGeometry.computeBoundingBox()
     return createCameraPeekStandardCompile(edgeGeometry.boundingBox ?? undefined)
   }, [disableCameraPeek, edgeGeometry])
-  const onBeforeCompile = useMemo(() => building ? (shader: Parameters<typeof applyBuildingShadow>[0]) => {
+  const onBeforeCompile = useMemo(() => (shader: Parameters<typeof applyBuildingShadow>[0]) => {
     peek?.(shader)
-    applyBuildingShadow(shader)
-  } : peek, [building, peek])
+    if (building) applyBuildingShadow(shader)
+    applyLanternGlow(shader, lanternRig, { emissiveLamps: true })
+  }, [building, lanternRig, peek])
   const onLineCompile = useMemo(() => !disableCameraPeek && edgeGeometry?.boundingBox
     ? createCameraPeekLocalLineCompile(edgeGeometry.boundingBox) : undefined, [disableCameraPeek, edgeGeometry])
   return (
@@ -339,7 +344,7 @@ const BrickBodyMaterial = ({
       opacity={opacity}
       depthWrite={opacity >= 1}
       onBeforeCompile={onBeforeCompile}
-      customProgramCacheKey={() => (disableCameraPeek ? 'solid' : cameraPeekStandardProgramCacheKey()) + (building ? '-plane' : '')}
+      customProgramCacheKey={() => (disableCameraPeek ? 'solid' : cameraPeekStandardProgramCacheKey()) + (building ? '-plane' : '') + '-lamp-v3'}
     />
     {showEdges && (edgeGeometry
       ? <Line segments points={getLDrawEdgePoints(edgeGeometry)} color={edgeColor} side={DoubleSide} raycast={() => null}
@@ -973,6 +978,7 @@ const SceneLighting = ({
   size,
   enableShadows,
   sunlit,
+  timeOfDay,
   buildingFrame,
   cacheShadow,
   trackPausedShadow,
@@ -983,6 +989,7 @@ const SceneLighting = ({
   size: number
   enableShadows: boolean
   sunlit: boolean
+  timeOfDay: SceneTimeOfDay
   buildingFrame: ReturnType<typeof fitBuildingShadow>
   cacheShadow: boolean
   trackPausedShadow: boolean
@@ -990,11 +997,12 @@ const SceneLighting = ({
   const { scene } = useThree()
   const lightRef = useRef<DirectionalLight>(null)
   const target = useMemo(() => new Object3D(), [])
+  const preset = sceneAtmospherePresets[timeOfDay]
   const shadowExtent = buildingFrame?.extent ?? Math.max(24, sunlit ? size * .8 : size / 2 + 8)
   const shadowFar = Math.max(90, shadowExtent * (buildingFrame ? 6 : 4))
   const lightOffset = useMemo(() => sunlit
-    ? new Vector3(sunDirection.x, sunDirection.y, sunDirection.z).normalize().multiplyScalar(2 * shadowExtent)
-    : new Vector3(18, 28, 22), [sunlit, shadowExtent])
+    ? new Vector3(preset.sunDirection.x, preset.sunDirection.y, preset.sunDirection.z).normalize().multiplyScalar(2 * shadowExtent)
+    : new Vector3(18, 28, 22), [sunlit, shadowExtent, preset])
 
   useLayoutEffect(() => {
     scene.add(target)
@@ -1050,16 +1058,16 @@ const SceneLighting = ({
     <>
       {sunlit ? (
         <>
-          <hemisphereLight args={['#d3e4f8', '#ffd09f', 1.32]} />
-          <directionalLight position={[4, 6, -8]} color="#bdd9f8" intensity={.48} />
+          <hemisphereLight args={[preset.hemiSky, preset.hemiGround, preset.hemiIntensity]} />
+          <directionalLight position={[4, 6, -8]} color={preset.fillColor} intensity={preset.fillIntensity} />
         </>
       ) : <ambientLight intensity={0.65} />}
       <directionalLight
         key={buildingFrame ? 'building' : 'default'}
         ref={lightRef}
         castShadow={enableShadows}
-        color={sunlit ? '#ffd595' : '#ffffff'}
-        intensity={sunlit ? 3.38 : 1.4}
+        color={sunlit ? preset.sunColor : '#ffffff'}
+        intensity={sunlit ? preset.sunIntensity : 1.4}
         shadow-mapSize={[2048, 2048]}
         shadow-bias={buildingFrame ? -.02 / shadowFar : -0.00015}
         shadow-normalBias={0.025}
@@ -2627,6 +2635,7 @@ export const BrickScene = ({
   landmarkBrickIds,
   spatialBodies = false,
   lightingLevel = 'off',
+  timeOfDay = 'noon',
   groundMode = 'grid',
   stageView = false,
   building = false,
@@ -2884,7 +2893,18 @@ export const BrickScene = ({
   const refiningPreview = !lightweightGeometry && progressivePreview && !preferDetailedGeometry && Boolean(renderLDrawDefinitionIdsKey)
   const displayedBricks = scenePreparationBricks && !refiningPreview ? displayedSceneRef.current.bricks : visibleBricks
   const displayedLayers = displayedBricks === visibleBricks ? visibleLayers : partition(displayedBricks, voyage?.brickIds)
-  const brickLighting = useBrickLighting(sunlit ? displayedLayers.terrain : undefined, lightMode === 'projected', softModelShadows)
+  const brickLighting = useBrickLighting(sunlit ? displayedLayers.terrain : undefined, lightMode === 'projected', softModelShadows, timeOfDay)
+  const lanternGlowStrength = sunlit ? sceneAtmospherePresets[timeOfDay].lanternGlow : 0
+  const hasNightGlow = lanternGlowStrength > 0.001
+  const lanternRig = useMemo(createLanternLightRigUniforms, [])
+  useLayoutEffect(() => {
+    lanternRig.uLanternGlow.value = lanternGlowStrength
+    if (!hasNightGlow) resetLanternLightRigGrid(lanternRig)
+  }, [lanternRig, lanternGlowStrength, hasNightGlow])
+  const nightLights = useMemo(
+    () => (hasNightGlow ? extractNightLights(visibleBricks) : []),
+    [hasNightGlow, visibleBricks],
+  )
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry, spatialBodies, source: detailSource }
   const useSimplifiedInteractionView = lightweightGeometry || refiningPreview || Boolean(tour && scenePreparationBricks)
@@ -3234,7 +3254,7 @@ export const BrickScene = ({
         && (!previewNeedsMoulds || previewMouldsSettled) && deferredCameraFrameKey === cameraFrameKey
         && <PreviewFirstFrame onReady={onPreviewReady} />}
       <color attach="background" args={['#eef2f5']} />
-      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} />}
+      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} timeOfDay={timeOfDay} />}
       <SceneLighting
         centerX={gridFrame.centerX}
         centerY={gridFrame.centerY}
@@ -3242,6 +3262,7 @@ export const BrickScene = ({
         size={gridFrame.size}
         enableShadows={enableRealtimeShadows}
         sunlit={sunlit}
+        timeOfDay={timeOfDay}
         buildingFrame={buildingFrame}
         cacheShadow={cacheShadow}
         trackPausedShadow={trackPausedShadow}
@@ -3273,6 +3294,7 @@ export const BrickScene = ({
           fade={sceneGridFade} bricks={settledLayers.terrain} meadowShadows={meadowShadows} openWater={channel}
           detail={performanceSettings.useSimplifiedView || battleRenderScale < 1 ? 'low' : visibleBricks.length < 800 ? 'high' : 'medium'} />}
         {voyage && channel && <VoyageWater bricks={renderLayers.vessel} channel={channel} voyage={voyage} offset={voyageOffset} />}
+        <LanternGlow.Provider value={lanternRig}>
         <BuildingShadows.Provider value={buildingShadows}>
           <BrickLighting.Provider value={brickLighting}>
             {tour && !structuralDebug ? <>
@@ -3282,6 +3304,7 @@ export const BrickScene = ({
             </> : renderBrickLayer(renderLayers.terrain, preparedResources)}
           </BrickLighting.Provider>
         </BuildingShadows.Provider>
+        <NightLanternHalos lamps={nightLights} glowStrength={lanternGlowStrength} rig={lanternRig} />
         {voyage && renderLayers.vessel.length > 0 && (
           <VoyageGroup voyage={voyage} bricks={renderLayers.vessel} offset={voyageOffset}
             moveBounds={orbitBoxes.move} snap={worldPaused || Boolean(controlledWorldEntityId && !firstPersonWatching)}
@@ -3320,6 +3343,7 @@ export const BrickScene = ({
           cullOffscreenModels={worldEntities.length >= crowdedBattleEntityThreshold && !enableRealtimeShadows}
           onSelect={sceneCallbacks.onSelectWorldEntity}
         />
+        </LanternGlow.Provider>
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}
         {bricks.length === 0 && <SceneLabel position={[0, 1.2, 0]} size={0.35} color="#475569" text={t('scene.empty')} />}
       </group>

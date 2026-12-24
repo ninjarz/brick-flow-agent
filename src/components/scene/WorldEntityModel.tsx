@@ -1,6 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Box3, Matrix4, Mesh, Vector3, type Group, type Object3D } from 'three'
+import { Box3, Matrix4, Mesh, MeshStandardMaterial, Vector3, type Group, type Material, type Object3D } from 'three'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { getMeleeArmPose } from '../../lib/worldMeleePresentation'
 import { resolveWorldEntityVisualRole } from '../../lib/minifigureCostumes'
@@ -11,6 +11,7 @@ import type { IdlePose } from '../../lib/worldEntityIdlePose'
 import { registerWorldEntityRig, type WorldEntityFrameReader, type WorldEntityModelRegistry } from '../../lib/worldEntityRig'
 import { isolateTeleportMaterials, type TeleportPlayback } from '../../lib/teleportPlayback'
 import { BoundsOutline } from './BoundsOutline'
+import { cloneMaterialWithLanternGlow, LanternGlow } from './useBrickLighting'
 
 const catapultCooldownSeconds = worldEntityDefinitionById.get('catapult')!.combat.cooldownSeconds
 const mageCombat = worldEntityDefinitionById.get('mage')!.combat
@@ -108,15 +109,41 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     return () => { canceled = true }
   }, [invalidate, definitionId])
   const model = useMemo(() => ready || visualRole === 'catapult' ? createWorldEntityVisual(visualRole, factionId, ghost, visualScale, factionColor) : undefined, [ready, visualRole, factionId, ghost, visualScale, factionColor])
+  const lanternRig = useContext(LanternGlow)
   const placeholder = useRef<Group>(null)
   const fade = useRef<ReturnType<typeof isolateTeleportMaterials>>()
+  useLayoutEffect(() => {
+    if (!model || registry || ghost) return
+    const originals = new Map<Mesh, Material | Material[]>()
+    const clones = new Map<Material, Material>()
+    const patchMaterial = (source: Material): Material => {
+      if (!(source instanceof MeshStandardMaterial)) return source
+      let copy = clones.get(source)
+      if (!copy) {
+        copy = cloneMaterialWithLanternGlow(source, lanternRig, { emissiveLamps: false, isCharacter: true })
+        clones.set(source, copy)
+      }
+      return copy
+    }
+    model.traverse(part => {
+      if (!(part instanceof Mesh)) return
+      originals.set(part, part.material)
+      part.material = Array.isArray(part.material) ? part.material.map(patchMaterial) : patchMaterial(part.material)
+    })
+    return () => {
+      for (const [part, original] of originals) part.material = original
+      for (const copy of clones.values()) copy.dispose()
+      originals.clear()
+      clones.clear()
+    }
+  }, [model, registry, ghost, lanternRig])
   useLayoutEffect(() => {
     const root = model ?? placeholder.current
     if (!teleportFade || !root || registry || ghost) return
     const materials = isolateTeleportMaterials(root)
     fade.current = materials
     return () => { materials.dispose(); fade.current = undefined }
-  }, [teleportFade, model, registry, ghost])
+  }, [teleportFade, model, registry, ghost, lanternRig])
   const isCatapult = definitionId === 'catapult'
   const joints = useMemo(() => model && !isCatapult
     ? ['left-leg', 'right-leg', 'left-arm', 'right-arm'].map(name => model.getObjectByName(name) as Group)

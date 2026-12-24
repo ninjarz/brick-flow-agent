@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fitBuildingShadow, getHazeRange, getLightingPlan, getLightMode, sceneLightingLevels, projectSunShadow, sunDirection, usesSoftModelShadows } from './sceneLighting'
+import { fitBuildingShadow, getHazeRange, getLightingPlan, getLightMode, sceneAtmospherePresets, sceneLightingLevels, sceneTimeOfDays, projectSunShadow, sunDirection, usesSoftModelShadows } from './sceneLighting'
+import { brickSnapPitchScale } from './soundEffects'
 import { shadowBrickThreshold } from './scenePerformance'
 
 describe('optional scene lighting', () => {
@@ -72,5 +73,19 @@ describe('optional scene lighting', () => {
     }
     // Wide corridor maps (e.g. Long Road) keep foreground architecture crisp when zoomed in
     expect(getHazeRange(40, 900).near).toBeGreaterThanOrEqual(14)
+  })
+
+  it('provides four-season atmosphere presets with progressive lantern glow and pitch-scaled brick snaps', () => {
+    expect(sceneTimeOfDays).toEqual(['dawn', 'noon', 'dusk', 'night'])
+    expect(sceneAtmospherePresets.noon.sunDirection).toEqual(sunDirection)
+    expect(sceneAtmospherePresets.noon.lanternGlow).toBe(0)
+    expect(sceneAtmospherePresets.dawn.lanternGlow).toBeGreaterThan(0)
+    expect(sceneAtmospherePresets.dusk.lanternGlow).toBeGreaterThan(sceneAtmospherePresets.dawn.lanternGlow)
+    expect(sceneAtmospherePresets.night.lanternGlow).toBeGreaterThan(sceneAtmospherePresets.dusk.lanternGlow)
+    expect(sceneAtmospherePresets.night.sunIntensity).toBeLessThan(sceneAtmospherePresets.noon.sunIntensity)
+
+    // Smaller bricks snap at a higher pitch than larger plates
+    expect(brickSnapPitchScale(1)).toBeGreaterThan(brickSnapPitchScale(8))
+    expect(brickSnapPitchScale(8)).toBeGreaterThan(brickSnapPitchScale(48))
   })
 })

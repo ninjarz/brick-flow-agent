@@ -7,6 +7,108 @@ export const sunDirection = { x: -1.12, y: 1, z: .62 } as const
 export const sceneLightingLevels = ['off', 'standard', 'building'] as const
 export type SceneLightingLevel = typeof sceneLightingLevels[number]
 
+export const sceneTimeOfDays = ['dawn', 'noon', 'dusk', 'night'] as const
+export type SceneTimeOfDay = typeof sceneTimeOfDays[number]
+
+export type SceneAtmospherePreset = {
+  sunDirection: { readonly x: number; readonly y: number; readonly z: number }
+  hemiSky: string
+  hemiGround: string
+  hemiIntensity: number
+  fillColor: string
+  fillIntensity: number
+  sunColor: string
+  sunIntensity: number
+  skyHorizon: readonly [number, number, number]
+  skyZenith: readonly [number, number, number]
+  skyGround: readonly [number, number, number]
+  sunGlowColor: readonly [number, number, number]
+  fogColor: string
+  lanternGlow: number
+}
+
+export const sceneAtmospherePresets: Record<SceneTimeOfDay, SceneAtmospherePreset> = {
+  dawn: {
+    sunDirection: { x: 1.35, y: 0.52, z: 0.72 },
+    hemiSky: '#c7dff5',
+    hemiGround: '#f6d4b8',
+    hemiIntensity: 1.18,
+    fillColor: '#a8cbe8',
+    fillIntensity: 0.44,
+    sunColor: '#ffcf9e',
+    sunIntensity: 2.75,
+    skyHorizon: [0.99, 0.84, 0.74],
+    skyZenith: [0.42, 0.61, 0.84],
+    skyGround: [0.68, 0.75, 0.80],
+    sunGlowColor: [0.55, 0.32, 0.16],
+    fogColor: '#dce0e6',
+    lanternGlow: 0.22,
+  },
+  noon: {
+    sunDirection,
+    hemiSky: '#d3e4f8',
+    hemiGround: '#ffd09f',
+    hemiIntensity: 1.32,
+    fillColor: '#bdd9f8',
+    fillIntensity: 0.48,
+    sunColor: '#ffd595',
+    sunIntensity: 3.38,
+    skyHorizon: [0.98, 0.87, 0.73],
+    skyZenith: [0.40, 0.69, 0.89],
+    skyGround: [0.66, 0.78, 0.81],
+    sunGlowColor: [0.47, 0.28, 0.12],
+    fogColor: '#d4e4ec',
+    lanternGlow: 0,
+  },
+  dusk: {
+    sunDirection: { x: -1.48, y: 0.38, z: 0.56 },
+    hemiSky: '#9890be',
+    hemiGround: '#e69b6c',
+    hemiIntensity: 1.02,
+    fillColor: '#8d9bd6',
+    fillIntensity: 0.52,
+    sunColor: '#ff9e58',
+    sunIntensity: 3.10,
+    skyHorizon: [0.98, 0.58, 0.38],
+    skyZenith: [0.24, 0.30, 0.56],
+    skyGround: [0.46, 0.43, 0.52],
+    sunGlowColor: [0.76, 0.32, 0.10],
+    fogColor: '#d2a89a',
+    lanternGlow: 0.78,
+  },
+  night: {
+    sunDirection: { x: 0.85, y: 1.05, z: -0.78 },
+    hemiSky: '#3b5785',
+    hemiGround: '#242b3c',
+    hemiIntensity: 0.72,
+    fillColor: '#698cc4',
+    fillIntensity: 0.38,
+    sunColor: '#a8c6f2',
+    sunIntensity: 1.15,
+    skyHorizon: [0.16, 0.24, 0.38],
+    skyZenith: [0.05, 0.09, 0.18],
+    skyGround: [0.11, 0.15, 0.22],
+    sunGlowColor: [0.26, 0.34, 0.48],
+    fogColor: '#1e2c42',
+    lanternGlow: 1.55,
+  },
+}
+
+export const defaultSceneTimeOfDay: SceneTimeOfDay = 'noon'
+const sceneTimeOfDayStorageKey = 'brick-flow-agent:scene-time-of-day:v1'
+
+export function readSceneTimeOfDayPreference(): SceneTimeOfDay {
+  try {
+    const saved = window.localStorage.getItem(sceneTimeOfDayStorageKey)
+    if (saved === 'dawn' || saved === 'noon' || saved === 'dusk' || saved === 'night') return saved
+  } catch { /* Storage access is optional. */ }
+  return defaultSceneTimeOfDay
+}
+
+export function writeSceneTimeOfDayPreference(timeOfDay: SceneTimeOfDay) {
+  try { window.localStorage.setItem(sceneTimeOfDayStorageKey, timeOfDay) } catch { /* In-session changes still work. */ }
+}
+
 export const defaultSceneLightingLevel: SceneLightingLevel = 'building'
 const sceneLightingStorageKey = 'brick-flow-agent:scene-lighting:v1'
 

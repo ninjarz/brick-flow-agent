@@ -362,24 +362,138 @@ const playNoiseBurst = (
   source.stop(t0 + duration + 0.01)
 }
 
-/** Crisp plastic LEGO brick snap/click. */
-export const playBrickPlaceSound = () => {
+export const brickSnapPitchScale = (studArea = 4) => {
+  const safeArea = Number.isFinite(studArea) && studArea > 0 ? studArea : 4
+  return Math.max(0.72, Math.min(1.24, 1.24 - Math.log2(safeArea) * 0.11))
+}
+
+/** Crisp plastic LEGO brick snap/click, pitch-scaled by brick footprint area. */
+export const playBrickPlaceSound = (studArea = 4) => {
   const ctx = getAudioContext()
   if (!ctx) return
-  if (playSampleIfAvailable(ctx, 'brick-place', 1, 0.72, 0.06)) return
+  const scale = brickSnapPitchScale(studArea)
+  if (playSampleIfAvailable(ctx, 'brick-place', scale, 0.72, 0.05)) return
   const t0 = ctx.currentTime
+  const jitter = 0.97 + Math.random() * 0.06
+  const startHz = 740 * scale * jitter
+  const endHz = 330 * scale * jitter
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
   osc.type = 'triangle'
-  osc.frequency.setValueAtTime(720, t0)
-  osc.frequency.exponentialRampToValueAtTime(340, t0 + 0.045)
-  gain.gain.setValueAtTime(0.16, t0)
-  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.05)
+  osc.frequency.setValueAtTime(startHz, t0)
+  osc.frequency.exponentialRampToValueAtTime(endHz, t0 + 0.045)
+  gain.gain.setValueAtTime(0.14, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.052)
   osc.connect(gain)
   gain.connect(channel('master', ctx.destination))
   osc.start(t0)
-  osc.stop(t0 + 0.055)
-  playNoiseBurst(ctx, 0.028, 0.09, 2400, 'highpass')
+  osc.stop(t0 + 0.058)
+  playNoiseBurst(ctx, 0.024, 0.075, 2200 * scale, 'highpass')
+}
+
+/** Soft upward-then-fading pull/whoosh for removing bricks in the editor (distinct from crisp place click). */
+export const playBrickRemoveSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  // Gentle downward pitch glide + airy sweep so removal feels like lifting away, never snapping down.
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(340, t0)
+  osc.frequency.exponentialRampToValueAtTime(145, t0 + 0.085)
+  gain.gain.setValueAtTime(0.0001, t0)
+  gain.gain.linearRampToValueAtTime(0.085, t0 + 0.012)
+  gain.gain.exponentialRampToValueAtTime(0.0008, t0 + 0.095)
+  osc.connect(gain)
+  gain.connect(channel('master', ctx.destination))
+  osc.start(t0)
+  osc.stop(t0 + 0.1)
+
+  const noiseLen = Math.max(1, Math.floor(ctx.sampleRate * 0.11))
+  const buffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate)
+  const data = buffer.getChannelData(0)
+  for (let i = 0; i < noiseLen; i += 1) {
+    const env = Math.sin((i / noiseLen) * Math.PI)
+    data[i] = (Math.random() * 2 - 1) * env
+  }
+  const src = ctx.createBufferSource()
+  src.buffer = buffer
+  const filter = ctx.createBiquadFilter()
+  filter.type = 'bandpass'
+  filter.Q.value = 1.1
+  filter.frequency.setValueAtTime(1600, t0)
+  filter.frequency.exponentialRampToValueAtTime(480, t0 + 0.1)
+  const noiseGain = ctx.createGain()
+  noiseGain.gain.setValueAtTime(0.055, t0)
+  noiseGain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.11)
+  src.connect(filter)
+  filter.connect(noiseGain)
+  noiseGain.connect(channel('master', ctx.destination))
+  src.start(t0)
+  src.stop(t0 + 0.115)
+}
+
+/** Subtle two-note chime for editor undo (descending) and redo (ascending). */
+export const playBrickUndoSound = (direction: 'undo' | 'redo') => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const notes = direction === 'undo' ? [520, 390] : [410, 550]
+  notes.forEach((hz, idx) => {
+    const t = t0 + idx * 0.045
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(hz, t)
+    gain.gain.setValueAtTime(0.0001, t)
+    gain.gain.linearRampToValueAtTime(0.055, t + 0.008)
+    gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.065)
+    osc.connect(gain)
+    gain.connect(channel('master', ctx.destination))
+    osc.start(t)
+    osc.stop(t + 0.07)
+  })
+}
+
+/** Subtle plastic detent tick when rotating a brick. */
+export const playBrickRotateSound = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(980, t0)
+  osc.frequency.exponentialRampToValueAtTime(640, t0 + 0.024)
+  gain.gain.setValueAtTime(0.06, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.028)
+  osc.connect(gain)
+  gain.connect(channel('master', ctx.destination))
+  osc.start(t0)
+  osc.stop(t0 + 0.032)
+}
+
+/** Short 3-click tactile cascade when applying a renovation or architecture assembly. */
+export const playBrickAssembleChord = () => {
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  for (const [offset, hz] of [[0, 520], [0.055, 660], [0.11, 820]] as const) {
+    const t = t0 + offset
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(hz, t)
+    osc.frequency.exponentialRampToValueAtTime(hz * 0.56, t + 0.05)
+    gain.gain.setValueAtTime(0.0001, t)
+    gain.gain.linearRampToValueAtTime(0.11, t + 0.008)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.06)
+    osc.connect(gain)
+    gain.connect(channel('master', ctx.destination))
+    osc.start(t)
+    osc.stop(t + 0.065)
+  }
 }
 
 /** Short crunchy brick pop when breaking/deleting. */

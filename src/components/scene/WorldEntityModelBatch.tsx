@@ -1,10 +1,11 @@
 import { useFrame } from '@react-three/fiber'
-import { useLayoutEffect, useRef } from 'react'
-import { DynamicDrawUsage, Frustum, InstancedMesh, Matrix4, PerspectiveCamera, Sphere, Vector3, type Group } from 'three'
+import { useContext, useLayoutEffect, useRef } from 'react'
+import { DynamicDrawUsage, Frustum, InstancedMesh, Matrix4, MeshStandardMaterial, PerspectiveCamera, Sphere, Vector3, type Group, type Material } from 'three'
 
 import { updateWorldEntityRigJoints, updateWorldEntityRigRoot, type WorldEntityModelRegistry, type WorldEntityRig } from '../../lib/worldEntityRig'
 import { getDistantWorldEntityVisual } from '../../lib/worldEntityVisual'
 import { markInstanceRows, writeInstanceMatrixIfChanged } from '../../lib/worldInstanceUpload'
+import { cloneMaterialWithLanternGlow, LanternGlow } from './useBrickLighting'
 
 type BatchEntry = WorldEntityRig['parts'][string][number] & { rig: WorldEntityRig; distant: boolean }
 
@@ -20,9 +21,11 @@ export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, se
   onSelect?: (id: string) => void
   onHover?: (id: string | undefined, leavingId?: string) => void
 }) {
+  const lanternRig = useContext(LanternGlow)
   const adaptiveDetail = renderScale < 1
   const groupRef = useRef<Group>(null)
   const batches = useRef(new Map<string, Batch>())
+  const litMaterials = useRef(new Map<Material, Material>())
   const groups = useRef(new Map<string, BatchEntry[]>())
   const lastRigs = useRef<WorldEntityRig[]>([])
   const lastAdaptive = useRef(false)
@@ -37,16 +40,19 @@ export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, se
   useLayoutEffect(() => {
     const activeBatches = batches.current
     const activeGroups = groups.current
+    const activeMaterials = litMaterials.current
     return () => {
       for (const { mesh } of activeBatches.values()) {
         mesh.removeFromParent()
         mesh.dispose()
       }
+      for (const mat of activeMaterials.values()) mat.dispose()
       activeBatches.clear()
       activeGroups.clear()
+      activeMaterials.clear()
       lastRigs.current = []
     }
-  }, [])
+  }, [lanternRig])
 
   // Pick the current frame's detail level after root motion and before limb animation.
   useFrame(({ camera, size }) => {
@@ -132,7 +138,19 @@ export function WorldEntityModelBatch({ registry, renderScale, cullOffscreen, se
         batch?.mesh.dispose()
         const source = entries[0].mesh
         const capacity = 2 ** Math.ceil(Math.log2(entries.length))
-        const mesh = new InstancedMesh(source.geometry, source.material, capacity)
+        const resolveBatchMaterial = (material: Material): Material => {
+          if (!(material instanceof MeshStandardMaterial)) return material
+          let lit = litMaterials.current.get(material)
+          if (!lit) {
+            lit = cloneMaterialWithLanternGlow(material, lanternRig, { emissiveLamps: false, isCharacter: true })
+            litMaterials.current.set(material, lit)
+          }
+          return lit
+        }
+        const batchMaterial = Array.isArray(source.material)
+          ? source.material.map(resolveBatchMaterial)
+          : resolveBatchMaterial(source.material)
+        const mesh = new InstancedMesh(source.geometry, batchMaterial, capacity)
         mesh.instanceMatrix.setUsage(DynamicDrawUsage)
         if (entries[0].distant) mesh.name = 'world-distant-unit-batch'
         mesh.castShadow = source.castShadow

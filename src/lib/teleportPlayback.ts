@@ -52,6 +52,8 @@ export function isolateTeleportMaterials(root: Object3D) {
     let material = copies.get(source)
     if (!material) {
       material = source.clone()
+      material.onBeforeCompile = source.onBeforeCompile
+      material.customProgramCacheKey = source.customProgramCacheKey
       material.transparent = true
       material.depthWrite = false
       copies.set(source, material)

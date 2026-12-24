@@ -1,12 +1,56 @@
 import { createContext, useContext, useLayoutEffect, useMemo } from 'react'
-import { Data3DTexture, LinearFilter, RGFormat, Vector2, Vector3, type InstancedMesh, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three'
+import { Data3DTexture, DataTexture, FloatType, LinearFilter, MeshStandardMaterial, NearestFilter, RGBAFormat, RGFormat, Vector2, Vector3, type InstancedMesh, type WebGLProgramParametersWithUniforms } from 'three'
 import { getBrickLightField } from '../../lib/brickLightField'
 import { applyBuildingShadow } from '../../lib/buildingShadow'
-import { sunDirection } from '../../lib/sceneLighting'
+import { sceneAtmospherePresets, type SceneTimeOfDay } from '../../lib/sceneLighting'
 import type { PlacedBrick } from '../../types/bricks'
 
+const emptyLampDataTex = new DataTexture(new Float32Array(4), 1, 1, RGBAFormat, FloatType)
+emptyLampDataTex.minFilter = NearestFilter
+emptyLampDataTex.magFilter = NearestFilter
+emptyLampDataTex.flipY = false
+emptyLampDataTex.needsUpdate = true
+
+const emptyLampGridTex = new DataTexture(new Float32Array(8), 2, 1, RGBAFormat, FloatType)
+emptyLampGridTex.minFilter = NearestFilter
+emptyLampGridTex.magFilter = NearestFilter
+emptyLampGridTex.flipY = false
+emptyLampGridTex.needsUpdate = true
+
+export type LanternLightRigUniforms = {
+  uLanternGlow: { value: number }
+  uLampCount: { value: number }
+  uLampDataTex: { value: DataTexture }
+  uLampGridTex: { value: DataTexture }
+  uLampGridOrigin: { value: Vector2 }
+  uLampGridSize: { value: Vector2 }
+  uLampGridInvCell: { value: number }
+}
+
+export const createLanternLightRigUniforms = (): LanternLightRigUniforms => ({
+  uLanternGlow: { value: 0 },
+  uLampCount: { value: 0 },
+  uLampDataTex: { value: emptyLampDataTex },
+  uLampGridTex: { value: emptyLampGridTex },
+  uLampGridOrigin: { value: new Vector2(0, 0) },
+  uLampGridSize: { value: new Vector2(1, 1) },
+  uLampGridInvCell: { value: 1 / 12 },
+})
+
+export const resetLanternLightRigGrid = (rig: LanternLightRigUniforms) => {
+  rig.uLampCount.value = 0
+  rig.uLampDataTex.value = emptyLampDataTex
+  rig.uLampGridTex.value = emptyLampGridTex
+  rig.uLampGridOrigin.value.set(0, 0)
+  rig.uLampGridSize.value.set(1, 1)
+  rig.uLampGridInvCell.value = 1 / 12
+}
+
+const defaultLanternRig = createLanternLightRigUniforms()
+
 const createLighting = (softModelShadows: boolean, warm: boolean) => {
-  const key = warm ? 'brick-hearth-v2' : 'brick-contact-v4'
+  const key = warm ? 'brick-hearth-v4' : 'brick-contact-v6'
+  const noon = sceneAtmospherePresets.noon
   const uniforms = {
     // Rounded moulds can be well inside their box-shaped occupancy cells.
     // Bound the compounded contact and projected shade, not the albedo.
@@ -15,7 +59,7 @@ const createLighting = (softModelShadows: boolean, warm: boolean) => {
     uProbeOrigin: { value: new Vector3() },
     uProbeScale: { value: new Vector3() },
     uProbeOffset: { value: new Vector3() },
-    uBrickSun: { value: new Vector3(sunDirection.x, sunDirection.y, sunDirection.z).normalize() },
+    uBrickSun: { value: new Vector3(noon.sunDirection.x, noon.sunDirection.y, noon.sunDirection.z).normalize() },
   }
   const onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     Object.assign(shader.uniforms, uniforms)
@@ -54,15 +98,161 @@ const createLighting = (softModelShadows: boolean, warm: boolean) => {
   return { softModelShadows, uniforms, localOrigin: new Vector3(), hooks: { onBeforeCompile, customProgramCacheKey: () => key } }
 }
 
+export type LanternGlowOptions = {
+  emissiveLamps?: boolean
+  isCharacter?: boolean
+}
+
+export const applyLanternGlow = (
+  shader: WebGLProgramParametersWithUniforms,
+  rig: LanternLightRigUniforms,
+  options?: LanternGlowOptions,
+) => {
+  const emissiveLamps = options?.emissiveLamps ?? true
+  const isCharacter = options?.isCharacter ?? false
+  shader.uniforms.uLanternGlow = rig.uLanternGlow
+  shader.uniforms.uLampCount = rig.uLampCount
+  shader.uniforms.uLampDataTex = rig.uLampDataTex
+  shader.uniforms.uLampGridTex = rig.uLampGridTex
+  shader.uniforms.uLampGridOrigin = rig.uLampGridOrigin
+  shader.uniforms.uLampGridSize = rig.uLampGridSize
+  shader.uniforms.uLampGridInvCell = rig.uLampGridInvCell
+  if (shader.fragmentShader.includes('evalTiledNightLamps')) return
+
+  const header = `
+    uniform float uLanternGlow;
+    uniform int uLampCount;
+    uniform highp sampler2D uLampDataTex;
+    uniform highp sampler2D uLampGridTex;
+    uniform vec2 uLampGridOrigin;
+    uniform vec2 uLampGridSize;
+    uniform float uLampGridInvCell;
+
+    vec3 sampleOneNightLamp(float rawIdx, vec3 fragPos, vec3 worldNormal, float wrapMin) {
+      int idx = int(rawIdx + 0.5) - 1;
+      vec4 lp = texelFetch(uLampDataTex, ivec2(idx, 0), 0);
+      vec3 toLamp = lp.xyz - fragPos;
+      float distSq = dot(toLamp, toLamp);
+      float radius = lp.w;
+      if (distSq >= radius * radius || radius <= 0.1) return vec3(0.0);
+      float dist = sqrt(distSq);
+      float falloff = 1.0 - dist / radius;
+      float att = falloff * falloff * (1.0 + 0.35 * falloff);
+      vec3 dir = toLamp / max(dist, 0.001);
+      float ndotl = wrapMin + (1.0 - wrapMin) * max(0.0, dot(worldNormal, dir));
+      return vec3(1.0, 0.58, 0.22) * (att * ndotl);
+    }
+
+    vec3 evalTiledNightLamps(vec3 fragPos, vec3 worldNormal, float wrapMin) {
+      vec2 gf = floor((fragPos.xz - uLampGridOrigin) * uLampGridInvCell);
+      if (gf.x < 0.0 || gf.y < 0.0 || gf.x >= uLampGridSize.x || gf.y >= uLampGridSize.y) return vec3(0.0);
+      ivec2 cell = ivec2(gf);
+      vec4 t0 = texelFetch(uLampGridTex, ivec2(cell.x * 2, cell.y), 0);
+      if (t0.x < 0.5) return vec3(0.0);
+      vec3 acc = sampleOneNightLamp(t0.x, fragPos, worldNormal, wrapMin);
+      if (t0.y >= 0.5) acc += sampleOneNightLamp(t0.y, fragPos, worldNormal, wrapMin);
+      if (t0.z >= 0.5) acc += sampleOneNightLamp(t0.z, fragPos, worldNormal, wrapMin);
+      if (t0.w >= 0.5) {
+        acc += sampleOneNightLamp(t0.w, fragPos, worldNormal, wrapMin);
+        vec4 t1 = texelFetch(uLampGridTex, ivec2(cell.x * 2 + 1, cell.y), 0);
+        if (t1.x >= 0.5) acc += sampleOneNightLamp(t1.x, fragPos, worldNormal, wrapMin);
+        if (t1.y >= 0.5) acc += sampleOneNightLamp(t1.y, fragPos, worldNormal, wrapMin);
+        if (t1.z >= 0.5) acc += sampleOneNightLamp(t1.z, fragPos, worldNormal, wrapMin);
+        if (t1.w >= 0.5) acc += sampleOneNightLamp(t1.w, fragPos, worldNormal, wrapMin);
+      }
+      return acc;
+    }
+  `
+
+  const emissivePatch = `
+    #include <emissivemap_fragment>
+    if (uLanternGlow > 0.001) {
+      float warmLamp = smoothstep(.70, .86, diffuseColor.r) * smoothstep(.24, .46, diffuseColor.g) * (1. - smoothstep(.18, .36, diffuseColor.b));
+      totalEmissiveRadiance += vec3(1.0, 0.58, 0.16) * warmLamp * uLanternGlow;
+    }
+  `
+
+  const bouncePatch = isCharacter ? `
+    #include <lights_fragment_end>
+    if (uLanternGlow > 0.001) {
+      float nightFactor = min(1.0, uLanternGlow);
+      float charRim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2);
+      // Soft cool moonlit rim so dark robes & silhouettes stay legible anywhere at night.
+      reflectedLight.indirectSpecular += vec3(0.42, 0.58, 0.84) * (charRim * 0.16 * nightFactor);
+      if (uLampCount > 0) {
+        vec3 lanternFragPos = cameraPosition - vViewPosition * mat3(viewMatrix);
+        vec3 lanternNormal = normalize(normal * mat3(viewMatrix));
+        // Wider wrap keeps minifigure faces, armor and weapons warmly lit under overhead lanterns.
+        vec3 warmAccum = evalTiledNightLamps(lanternFragPos, lanternNormal, 0.44);
+        vec3 cappedWarm = warmAccum / (vec3(1.0) + warmAccum * 0.42);
+        reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.03)) * cappedWarm * (1.42 * min(1.45, uLanternGlow));
+        reflectedLight.indirectSpecular += vec3(1.0, 0.74, 0.40) * cappedWarm * (0.12 * min(1.3, uLanternGlow));
+      }
+    }
+  ` : `
+    #include <lights_fragment_end>
+    if (uLanternGlow > 0.001) {
+      // Subtle cool-moon water sheen on dark blue/cyan tiles at night.
+      float waterMask = smoothstep(.35, .65, diffuseColor.b - max(diffuseColor.r, diffuseColor.g * 0.85));
+      float waterRim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.5);
+      reflectedLight.indirectSpecular += vec3(0.32, 0.48, 0.72) * (waterMask * waterRim * 0.22 * min(1.0, uLanternGlow));
+      if (uLampCount > 0) {
+        vec3 lanternFragPos = cameraPosition - vViewPosition * mat3(viewMatrix);
+        vec3 lanternNormal = normalize(normal * mat3(viewMatrix));
+        // Wrap diffuse so eaves, pillars and paving all catch warm glow softly.
+        vec3 warmAccum = evalTiledNightLamps(lanternFragPos, lanternNormal, 0.32);
+        vec3 cappedWarm = warmAccum / (vec3(1.0) + warmAccum * 0.28);
+        reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.08)) * cappedWarm * (1.55 * min(1.5, uLanternGlow));
+        reflectedLight.indirectSpecular += vec3(1.0, 0.70, 0.34) * cappedWarm * ((0.12 + waterMask * 0.28) * min(1.4, uLanternGlow));
+      }
+    }
+  `
+
+  let frag = shader.fragmentShader
+  if (emissiveLamps) {
+    frag = frag.replace('#include <emissivemap_fragment>', emissivePatch)
+  }
+  frag = frag.replace('#include <lights_fragment_end>', bouncePatch)
+  shader.fragmentShader = header + frag
+}
+
+export const cloneMaterialWithLanternGlow = <T extends MeshStandardMaterial>(
+  source: T,
+  rig: LanternLightRigUniforms,
+  options?: LanternGlowOptions,
+): T => {
+  const copy = source.clone() as T
+  const prevCompile = source.onBeforeCompile
+  const prevCacheKey = source.customProgramCacheKey
+  const suffix = options?.isCharacter ? '-char-lamp-v3' : '-lamp-v3'
+  copy.onBeforeCompile = (shader, renderer) => {
+    prevCompile?.call(copy, shader, renderer)
+    applyLanternGlow(shader, rig, options)
+  }
+  copy.customProgramCacheKey = () => (prevCacheKey ? prevCacheKey.call(copy) : '') + suffix
+  return copy
+}
+
 // Large worlds can skip the contact volume and still receive sun shadows.
 export const BuildingShadows = createContext(false)
 export const BrickLighting = createContext<ReturnType<typeof createLighting> | null>(null)
+export const LanternGlow = createContext<LanternLightRigUniforms>(defaultLanternRig)
 
-export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional: boolean, softModelShadows = false) => {
+export const useBrickLighting = (
+  bricks: PlacedBrick[] | undefined,
+  directional: boolean,
+  softModelShadows = false,
+  timeOfDay: SceneTimeOfDay = 'noon',
+) => {
   const field = useMemo(() => bricks && getBrickLightField(bricks, directional, softModelShadows), [bricks, directional, softModelShadows])
   const active = Boolean(field)
   const warm = field?.warm ?? false
   const lighting = useMemo(() => active ? createLighting(softModelShadows, warm) : null, [active, softModelShadows, warm])
+  useLayoutEffect(() => {
+    if (!lighting) return
+    const preset = sceneAtmospherePresets[timeOfDay]
+    lighting.uniforms.uBrickSun.value.set(preset.sunDirection.x, preset.sunDirection.y, preset.sunDirection.z).normalize()
+  }, [lighting, timeOfDay])
   useLayoutEffect(() => {
     if (!field || !lighting) return
     const { width, height, depth, originX, originY, originZ, dy, data } = field
@@ -86,6 +276,7 @@ export const useBrickLighting = (bricks: PlacedBrick[] | undefined, directional:
 export const useLitBrickBatch = (mesh: InstancedMesh, print: boolean) => {
   const lighting = useContext(BrickLighting)
   const building = useContext(BuildingShadows)
+  const lanternRig = useContext(LanternGlow)
   useLayoutEffect(() => {
     if ((!lighting && !building) || print) return
     const studio = mesh.material as MeshStandardMaterial
@@ -94,10 +285,11 @@ export const useLitBrickBatch = (mesh: InstancedMesh, print: boolean) => {
       studio.onBeforeCompile(shader, renderer)
       lighting?.hooks.onBeforeCompile(shader)
       if (building) applyBuildingShadow(shader)
+      applyLanternGlow(shader, lanternRig)
     }
     lit.customProgramCacheKey = () => studio.customProgramCacheKey()
-      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane' : '')
+      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane' : '') + '-lamp-v3'
     mesh.material = lit
     return () => { mesh.material = studio; lit.dispose() }
-  }, [mesh, print, lighting, building])
+  }, [mesh, print, lighting, building, lanternRig])
 }
