@@ -5,6 +5,10 @@ import { getBrickBounds } from '../../lib/planUtils'
 import { colorOpacity } from '../../data/basicBricks'
 import { projectSunShadow, type SceneTimeOfDay } from '../../lib/sceneLighting'
 import {
+  createSandTrailController,
+  MAX_SAND_TRAIL_POINTS,
+} from '../../lib/sandTrail'
+import {
   groundGridCoverageGLSL,
   MEADOW_WIND_GLSL,
   meadowTimeOfDayPalettes,
@@ -40,6 +44,45 @@ const fragmentShader = `
   uniform vec3 uMeadowShadowTint;
   uniform vec3 uMeadowHorizonColor;
   uniform float uMeadowGroundBrightness;
+  uniform vec4 uSandTrail[${MAX_SAND_TRAIL_POINTS}];
+  uniform int uSandTrailCount;
+  uniform vec4 uSandTrailBounds;
+  float sampleSandTrailField(vec2 q) {
+    float field = 0.0;
+    for (int i = 0; i < ${MAX_SAND_TRAIL_POINTS}; i++) {
+      if (i >= uSandTrailCount) break;
+      vec4 cur = uSandTrail[i];
+      float strengthB = abs(cur.z);
+      float rad = max(0.35, cur.w);
+      vec2 delta;
+      float segStrength = strengthB;
+      if (cur.z > 0.0 && i > 0) {
+        vec4 prev = uSandTrail[i - 1];
+        vec2 a = prev.xy;
+        vec2 b = cur.xy;
+        vec2 ab = b - a;
+        float abLenSq = max(0.0001, dot(ab, ab));
+        float h = clamp(dot(q - a, ab) / abLenSq, 0.0, 1.0);
+        delta = q - (a + ab * h);
+        segStrength = mix(abs(prev.z), strengthB, h);
+        rad = mix(max(0.35, prev.w), rad, h);
+      } else {
+        delta = q - cur.xy;
+      }
+      float dNorm = length(delta) / (rad * 1.55);
+      if (dNorm < 1.0) {
+        // Smooth C1 bell falloff so overlapping segments merge without any joint ribs or endcap rings.
+        float profile = 1.0 - dNorm * dNorm * (3.0 - 2.0 * dNorm);
+        field = max(field, profile * segStrength);
+      }
+    }
+    return field;
+  }
+  float sandTrailHeightFromField(float f) {
+    float groove = smoothstep(0.30, 0.88, f);
+    float berm = smoothstep(0.03, 0.26, f) * (1.0 - smoothstep(0.26, 0.56, f));
+    return -groove + berm * 0.44;
+  }
   #ifdef SUNLIT
   uniform sampler2D uShade;
   uniform bool uProjected;
@@ -71,9 +114,9 @@ const fragmentShader = `
     float distanceFromCenter = length(vWorldGridPosition - uCenter);
     float eyeSlope = abs(ray.y);
     float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, distanceFromCenter);
-    // Analytic ray-plane meadow stretches seamlessly to the atmospheric horizon
-    // without ever getting clipped by camera.far, even when zoomed far out.
-    if (uGroundMode == 3 && cameraPosition.y > 0.) {
+    // Analytic ray-plane meadow and desert sand stretch seamlessly to the atmospheric
+    // horizon without ever getting clipped by camera.far, even when zoomed far out.
+    if ((uGroundMode == 3 || uGroundMode == 2) && cameraPosition.y > 0.) {
       float horizonAngleFade = smoothstep(0.002, 0.042, eyeSlope);
       float worldFade = 1.0 - smoothstep(max(220., uFadeEnd * 2.8), max(560., uFadeEnd * 6.5), distanceFromCenter);
       fade = worldFade * horizonAngleFade;
@@ -236,18 +279,124 @@ const fragmentShader = `
     }
     if (uGroundMode == 2) {
       vec2 p = vWorldGridPosition;
-      float clouds = fieldNoise(p * .085 + vec2(8.7,4.0));
-      float detail = fieldNoise(p * .55);
-      float grain = (fieldNoise(p * 3.1) - .5) * (1. - smoothstep(.16,.52,max(length(dFdx(p)),length(dFdy(p)))));
-      float brush = smoothstep(.18,.86,clouds*.77+detail*.23);
-      vec3 surface = mix(vec3(.70,.58,.42),vec3(.86,.76,.56),brush) + grain*.055;
-      surface *= mix(uMeadowAmbientColor * 1.1, vec3(1.0), uMeadowGroundBrightness);
-      vec3 shadowTint = mix(uMeadowShadowTint, vec3(.40,.39,.40), uMeadowGroundBrightness);
-      surface = mix(surface, shadowTint, shade*.60);
-      if (uLanternGlow > 0.001 && uLampCount > 0) {
-        surface += (surface + vec3(0.07)) * lanternPool * (1.45 * min(1.5, uLanternGlow));
+      float pixel = max(length(dFdx(p)), length(dFdy(p)));
+
+      // Sweeping macro desert dunes + secondary wind-carved sand swells.
+      float duneMacro = fieldNoise(p * .013 + vec2(4.2, 9.8));
+      float duneMid = fieldNoise(vec2(p.x * 0.85 + p.y * 0.42, p.y * 0.85 - p.x * 0.42) * .048 + vec2(12.4, 5.1));
+      float duneShift = fieldNoise(vec2(p.x * 0.85 + p.y * 0.42, p.y * 0.85 - p.x * 0.42) * .048 + vec2(12.4, 5.1) + uMeadowSunDir.xz * 0.16);
+      float duneSun = clamp(0.56 + (duneMid - duneShift) * 2.1, 0.0, 1.0);
+      float detail = fieldNoise(p * .46 + vec2(3.1, 7.4));
+
+      // Interactive fading cursor sand trail (whisper-soft continuous heightfield with organic sand grain wobble).
+      float trailField = 0.0;
+      float trailGroove = 0.0;
+      float trailBerm = 0.0;
+      float trailSlope = 0.0;
+      if (uSandTrailCount > 0 && p.x >= uSandTrailBounds.x - 0.55 && p.x <= uSandTrailBounds.z + 0.55 && p.y >= uSandTrailBounds.y - 0.55 && p.y <= uSandTrailBounds.w + 0.55) {
+        // Organic edge distortion + wind-blown grain dissolution so each stroke feels handmade and breezy.
+        vec2 sandWarp = (vec2(
+          fieldNoise(p * 0.72 + vec2(3.1, 8.7)),
+          fieldNoise(p * 0.72 + vec2(17.4, 5.2))
+        ) - 0.5) * 0.62
+        + (vec2(
+          fieldNoise(p * 2.1 + vec2(11.3, 2.9)),
+          fieldNoise(p * 2.1 + vec2(6.8, 19.1))
+        ) - 0.5) * 0.22;
+        vec2 warpedP = p + sandWarp;
+        float rawField = sampleSandTrailField(warpedP);
+        if (rawField > 0.002) {
+          float wispNoise = fieldNoise(p * 1.15 + vec2(uMeadowTime * 0.85, -uMeadowTime * 0.35));
+          float grainDissolve = mix(0.68, 1.16, wispNoise);
+          // Let fainter/older parts break up organically into wind-drifted wisps as they fade out.
+          trailField = clamp(rawField * grainDissolve - (1.0 - rawField) * (1.0 - wispNoise) * 0.14, 0.0, 1.0);
+          if (trailField > 0.002) {
+            vec2 sunXZ = normalize(uMeadowSunDir.xz + vec2(0.0001));
+            float h0 = sandTrailHeightFromField(trailField);
+            float fSunRaw = sampleSandTrailField(warpedP + sunXZ * 0.28);
+            float fSun = clamp(fSunRaw * grainDissolve - (1.0 - fSunRaw) * (1.0 - wispNoise) * 0.14, 0.0, 1.0);
+            float hSun = sandTrailHeightFromField(fSun);
+            trailGroove = smoothstep(0.24, 0.90, trailField);
+            trailBerm = smoothstep(0.03, 0.28, trailField) * (1.0 - smoothstep(0.28, 0.58, trailField));
+            trailSlope = clamp((h0 - hSun) * 2.6, -1.0, 1.0);
+          }
+        }
       }
-      outColor = vec4(surface, fade*.97);
+
+      // Fine aeolian wind ripples (gently softened inside cursor trails).
+      float rippleSlope = 0.0;
+      if (pixel < 0.42) {
+        vec2 rippleSpace = vec2(p.x * 0.84 + p.y * 0.54, p.y * 0.84 - p.x * 0.54);
+        float ripplePhase = rippleSpace.x * 3.4 + sin(rippleSpace.y * 0.42 + duneMid * 4.5) * 1.35;
+        float rippleAtten = (1.0 - smoothstep(0.08, 0.42, pixel)) * (1.0 - trailGroove * 0.58);
+        rippleSlope = cos(ripplePhase) * rippleAtten;
+      }
+
+      float grain = 0.0;
+      float sparkle = 0.0;
+      if (pixel < 0.38) {
+        float gFade = 1.0 - smoothstep(0.08, 0.38, pixel);
+        grain = (fieldNoise(p * 3.8 + vec2(1.7, 9.2)) - 0.5) * 0.068 * gFade;
+        // Subtle Journey-style sunlit quartz crystal sparkles on close-up sand.
+        vec2 spCell = floor(p * 4.6);
+        float spHash = fieldHash(spCell + vec2(17.3, 31.9));
+        if (spHash > 0.962) {
+          vec3 viewW = normalize(cameraPosition - vec3(p.x, 0.0, p.y));
+          float glintAngle = pow(max(0.0, dot(reflect(-uMeadowSunDir, normalize(vec3(rippleSlope * 0.14, 1.0, (spHash - 0.98) * 18.0))), viewW)), 12.0);
+          sparkle = smoothstep(0.962, 0.996, spHash) * (0.28 + 0.72 * glintAngle) * gFade * (1.0 - shade * 0.85);
+        }
+      }
+
+      // Rich warm storybook desert sand palette (velvety apricot-ochre hollows -> luminous golden crests).
+      float brush = smoothstep(.14, .88, duneMacro * .44 + duneMid * .36 + detail * .20);
+      vec3 shadowSand = vec3(.72, .56, .40);
+      vec3 sunlitSand = vec3(.93, .80, .58);
+      vec3 surface = mix(shadowSand, sunlitSand, brush);
+      surface *= 0.88 + 0.22 * duneSun;
+      surface += rippleSlope * vec3(0.042, 0.034, 0.022) + grain;
+
+      // Delicate 3D cursor sand brush: subtle sunken veil + airy sunlit/shadowed sand wisps.
+      if (trailField > 0.002) {
+        vec3 deepTrough = surface * vec3(0.86, 0.81, 0.75);
+        surface = mix(surface, deepTrough, clamp(trailGroove * 0.44, 0.0, 0.46));
+        surface += vec3(0.024, 0.019, 0.012) * trailBerm;
+        surface += vec3(0.095, 0.076, 0.048) * max(0.0, trailSlope);
+        surface -= vec3(0.072, 0.058, 0.042) * max(0.0, -trailSlope);
+      }
+
+      // Soft wind-blown sand drifts & contact AO hugging building foundations.
+      if (uMeadowContact && all(greaterThan(uv, vec2(0.))) && all(lessThan(uv, vec2(1.)))) {
+        float contact = mix(textureLod(uContact, uv, 1.2).a, textureLod(uContact, uv, 2.8).a, .55);
+        float innerAO = smoothstep(0.32, 0.82, contact);
+        float driftHalo = smoothstep(0.05, 0.45, contact) * (1.0 - innerAO * 0.85);
+        surface = mix(surface, vec3(.93, .83, .64), driftHalo * 0.24);
+        surface *= 1.0 - innerAO * 0.24;
+      }
+
+      // Time-of-day grading (apricot noon -> champagne dawn -> blazing terracotta dusk -> moonlit silver-blue night).
+      vec3 sandDayTint = mix(uMeadowAmbientColor * vec3(1.12, 1.04, 0.96), uMeadowSunColor, 0.52 + 0.34 * duneSun);
+      surface = mix(surface * sandDayTint * 1.06, surface, uMeadowGroundBrightness * 0.55);
+      surface *= mix(0.46, 1.0, uMeadowGroundBrightness);
+
+      // Sunlit silica glints.
+      surface += uMeadowSunColor * (sparkle * 0.55 * mix(0.35, 1.0, uMeadowGroundBrightness));
+
+      // Projected building shadows tinted warmly/coolly by time of day.
+      vec3 shadowTint = mix(uMeadowShadowTint * vec3(1.05, 0.98, 0.94), vec3(.44, .38, .35), uMeadowGroundBrightness * 0.65);
+      surface = mix(surface, shadowTint, shade * .62);
+
+      // 2D Tiled Night Lantern warm pools across sand ripples & cursor trails!
+      if (uLanternGlow > 0.001 && uLampCount > 0) {
+        surface += (surface + vec3(0.08, 0.06, 0.04)) * lanternPool * (1.70 * min(1.5, uLanternGlow));
+      }
+
+      // Seamless desert-horizon atmospheric haze melting into SceneAtmosphere's distant hills.
+      vec3 sandHorizon = mix(uMeadowHorizonColor, vec3(0.92, 0.84, 0.72), uMeadowGroundBrightness * 0.42);
+      float aerialDist = smoothstep(max(45., uFadeStart * .45), max(260., uFadeEnd * 2.4), rayT);
+      float aerialAngle = 1.0 - smoothstep(0.005, 0.13, eyeSlope);
+      float aerial = max(aerialDist * 0.70, aerialAngle * 0.88);
+      surface = mix(surface, sandHorizon, clamp(aerial, 0.0, 0.94));
+      outColor = vec4(surface, fade);
       return;
     }
     vec2 pixelSize = fwidth(vWorldGridPosition);
@@ -309,6 +458,7 @@ export const SceneGround = memo(function SceneGround({
   const variant = hasVessel ? 'voyage' : softModelShadows ? 'model' : sunlit ? 'sun' : 'studio'
   const invalidate = useThree(state => state.invalidate)
   const lanternRig = useContext(LanternGlow)
+  const sandTrail = useMemo(() => createSandTrailController(), [])
   const group = useRef<Group>(null)
   const material = useRef<ShaderMaterial>(null)
   const fallbackSunDir = useMemo(() => new Vector3(-0.69, 0.62, 0.38), [])
@@ -334,6 +484,9 @@ export const SceneGround = memo(function SceneGround({
       uMeadowShadowTint: meadowEnv ? meadowEnv.uMeadowShadowTint : { value: new Color(noon.shadowTint) },
       uMeadowHorizonColor: meadowEnv ? meadowEnv.uMeadowHorizonColor : { value: new Color(noon.horizonTint) },
       uMeadowGroundBrightness: meadowEnv ? meadowEnv.uMeadowGroundBrightness : { value: 1 },
+      uSandTrail: sandTrail.uniforms.uSandTrail,
+      uSandTrailCount: sandTrail.uniforms.uSandTrailCount,
+      uSandTrailBounds: sandTrail.uniforms.uSandTrailBounds,
       uLanternGlow: lanternRig.uLanternGlow,
       uLampCount: lanternRig.uLampCount,
       uLampDataTex: lanternRig.uLampDataTex,
@@ -342,7 +495,7 @@ export const SceneGround = memo(function SceneGround({
       uLampGridSize: lanternRig.uLampGridSize,
       uLampGridInvCell: lanternRig.uLampGridInvCell,
     }
-  }, [fallbackSunDir, lanternRig, meadowEnv])
+  }, [fallbackSunDir, lanternRig, meadowEnv, sandTrail])
   // A single small mask gives the set a soft soil/skirt along its footing.
   // No grass pass, brick geometry or collision is changed by this decal.
   useLayoutEffect(() => {
@@ -429,13 +582,22 @@ export const SceneGround = memo(function SceneGround({
     uniforms.uFadeStart.value = fade.start
     uniforms.uFadeEnd.value = fade.end
     uniforms.uGroundMode.value = sceneGroundMaterialIndex[mode]
+    if (mode !== 'clay') sandTrail.clear()
     if (material.current) material.current.uniformsNeedUpdate = true
     invalidate()
-  }, [fade.centerX, fade.centerZ, fade.start, fade.end, mode, timeOfDay, sunlit, uniforms, invalidate])
+  }, [fade.centerX, fade.centerZ, fade.start, fade.end, mode, timeOfDay, sunlit, uniforms, sandTrail, invalidate])
   useFrame(({ camera }) => {
-    if (!group.current) return
-    group.current.position.set(camera.position.x, 0, camera.position.z)
-    group.current.scale.set(camera.far * 2 + 2, 1, camera.far * 2 + 2)
+    if (group.current) {
+      group.current.position.set(camera.position.x, 0, camera.position.z)
+      group.current.scale.set(camera.far * 2 + 2, 1, camera.far * 2 + 2)
+    }
+    if (mode === 'clay') {
+      const now = performance.now() * 0.001
+      const active = sandTrail.syncUniforms(now)
+      if (active && (typeof document === 'undefined' || !document.hidden)) {
+        invalidate()
+      }
+    }
   })
   const release = (event: ThreeEvent<PointerEvent>) => {
     // The plane is also behind every brick. Only a release whose nearest hit
@@ -447,9 +609,23 @@ export const SceneGround = memo(function SceneGround({
     meadowEnv.cursorTarget.y = event.point.y
     meadowEnv.cursorTarget.z = event.point.z
     meadowEnv.cursorTarget.active = true
+  } : mode === 'clay' ? (event: ThreeEvent<PointerEvent>) => {
+    if (event.intersections[0]?.object !== event.object) {
+      sandTrail.endStroke()
+      return
+    }
+    // Scale trail width gently with camera distance so drawing in sand feels natural both up close and at overview range.
+    const now = performance.now() * 0.001
+    const radius = Math.min(3.2, Math.max(0.85, event.distance * 0.028))
+    if (sandTrail.pushPoint(event.point.x, event.point.z, now, radius)) {
+      sandTrail.syncUniforms(now)
+      invalidate()
+    }
   } : undefined
   const handlePointerOut = mode === 'meadow' && meadowEnv ? () => {
     meadowEnv.cursorTarget.active = false
+  } : mode === 'clay' ? () => {
+    sandTrail.endStroke()
   } : undefined
   const shadowColor = !sunlit ? '#000000' : timeOfDay === 'night' ? '#0e192b' : timeOfDay === 'dusk' ? '#2c2944' : '#243957'
   const shadowOpacity = !sunlit ? .14 : timeOfDay === 'night' ? .26 : .39

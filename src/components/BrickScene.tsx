@@ -3266,7 +3266,7 @@ export const BrickScene = ({
         && (!previewNeedsMoulds || previewMouldsSettled) && deferredCameraFrameKey === cameraFrameKey
         && <PreviewFirstFrame onReady={onPreviewReady} />}
       <color attach="background" args={['#eef2f5']} />
-      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} timeOfDay={timeOfDay} showLandscape={groundMode === 'meadow' || groundMode === 'clay'} />}
+      {sunlit && <SceneAtmosphere x={gridFrame.centerX} y={gridFrame.centerY} z={gridFrame.centerZ} span={gridFrame.cameraSize} timeOfDay={timeOfDay} showLandscape={groundMode === 'meadow' || groundMode === 'clay'} sandLandscape={groundMode === 'clay'} />}
       <SceneLighting
         centerX={gridFrame.centerX}
         centerY={gridFrame.centerY}
@@ -3299,7 +3299,7 @@ export const BrickScene = ({
       >
         <LanternGlow.Provider value={lanternRig}>
         <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} timeOfDay={timeOfDay} mode={groundMode}
-          meadowBricks={groundMode === 'meadow' ? settledLayers.terrain : undefined} meadowShadows={meadowShadows} meadowEnv={meadowEnv}
+          meadowBricks={groundMode === 'meadow' || groundMode === 'clay' ? settledLayers.terrain : undefined} meadowShadows={meadowShadows} meadowEnv={meadowEnv}
           shadowBricks={lightMode === 'projected' ? visibleLayers.terrain : undefined}
           vesselShadow={lightMode === 'projected' ? visibleLayers.vessel : undefined} vesselOffset={voyageOffset}
           onBackgroundClick={clearBackgroundSelection} />

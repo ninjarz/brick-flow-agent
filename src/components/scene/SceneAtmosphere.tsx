@@ -206,6 +206,7 @@ export function SceneAtmosphere({
   span,
   timeOfDay = 'noon',
   showLandscape = false,
+  sandLandscape = false,
 }: {
   x: number
   y: number
@@ -213,6 +214,7 @@ export function SceneAtmosphere({
   span: number
   timeOfDay?: SceneTimeOfDay
   showLandscape?: boolean
+  sandLandscape?: boolean
 }) {
   const fog = useRef<Fog>(null)
   const preset = sceneAtmospherePresets[timeOfDay]
@@ -241,16 +243,25 @@ export function SceneAtmosphere({
     uniforms.uZenith.value.set(...preset.skyZenith)
     uniforms.uGround.value.set(...preset.skyGround)
     uniforms.uSunGlow.value.set(...preset.sunGlowColor)
-    uniforms.uFarMountain.value.set(...horizonPalette.farMountain)
-    uniforms.uMidHill.value.set(...horizonPalette.midHill)
-    uniforms.uNearForest.value.set(...horizonPalette.nearForest)
+    const sandTintFar = sandLandscape && timeOfDay !== 'night'
+      ? [horizonPalette.farMountain[0] * 1.18, horizonPalette.farMountain[1] * 1.02, horizonPalette.farMountain[2] * 0.82] as const
+      : horizonPalette.farMountain
+    const sandTintMid = sandLandscape && timeOfDay !== 'night'
+      ? [horizonPalette.midHill[0] * 1.48, horizonPalette.midHill[1] * 1.08, horizonPalette.midHill[2] * 0.78] as const
+      : horizonPalette.midHill
+    const sandTintNear = sandLandscape && timeOfDay !== 'night'
+      ? [horizonPalette.nearForest[0] * 1.95, horizonPalette.nearForest[1] * 1.18, horizonPalette.nearForest[2] * 0.88] as const
+      : horizonPalette.nearForest
+    uniforms.uFarMountain.value.set(...sandTintFar)
+    uniforms.uMidHill.value.set(...sandTintMid)
+    uniforms.uNearForest.value.set(...sandTintNear)
     uniforms.uCloudLit.value.set(...horizonPalette.cloudLit)
     uniforms.uCloudShade.value.set(...horizonPalette.cloudShade)
     uniforms.uMistColor.value.set(...horizonPalette.mist)
     uniforms.uNightFactor.value = nightFactorFor[timeOfDay]
     uniforms.uShowLandscape.value = showLandscape ? 1 : 0
     if (fog.current) fog.current.color.copy(new Color(preset.fogColor))
-  }, [horizonPalette, preset, showLandscape, timeOfDay, uniforms])
+  }, [horizonPalette, preset, sandLandscape, showLandscape, timeOfDay, uniforms])
 
   useFrame(({ camera, clock }) => {
     uniforms.uTime.value = clock.getElapsedTime()
