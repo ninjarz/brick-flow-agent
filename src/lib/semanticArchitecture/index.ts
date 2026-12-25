@@ -29,6 +29,21 @@ const dimensions: Record<SemanticIntent, Record<SemanticScale, Dimensions>> = {
   watchtower: { compact: [12, 12, 8], standard: [14, 14, 10], grand: [16, 16, 12] },
   teahouse: { compact: [14, 12, 6], standard: [16, 14, 7], grand: [20, 16, 8] },
   courtyard: { compact: [18, 12, 6], standard: [22, 14, 7], grand: [26, 16, 8] },
+  archbridge: { compact: [12, 16, 6], standard: [14, 20, 7], grand: [16, 24, 8] },
+  pagoda: { compact: [12, 12, 8], standard: [16, 16, 8], grand: [20, 20, 10] },
+  rockery: { compact: [14, 12, 6], standard: [18, 14, 7], grand: [22, 16, 8] },
+}
+
+const intentPrefix: Record<SemanticIntent, string> = {
+  pavilion: 'pv',
+  gate: 'gt',
+  hall: 'hl',
+  watchtower: 'wt',
+  teahouse: 'th',
+  courtyard: 'cy',
+  archbridge: 'ab',
+  pagoda: 'pg',
+  rockery: 'rk',
 }
 
 const floorY = 2 * P
@@ -44,7 +59,7 @@ export const compileArchitecture = (input: unknown): BuildPlan => {
   const id = `semantic-${intent}-${scale}-${palette}`
   // Brick IDs repeat in the manual, structure and cutaway lists. Keep them
   // short for tool responses; the matrix test checks uniqueness across specs.
-  const b = new ArchitectureBuilder(`s${intent[0]}${scale[0]}${palette[0]}`)
+  const b = new ArchitectureBuilder(`s${intentPrefix[intent]}${scale[0]}${palette[0]}`)
   const steps: BuildStep[] = []
   const step = (title: string, description: string, build: () => void) => {
     const start = b.bricks.length
@@ -226,6 +241,128 @@ export const compileArchitecture = (input: unknown): BuildPlan => {
         }
       })
       step('廊顶与挑灯 · Cloister roof', '铺设青瓦坡顶与前檐暖灯。Fit the tiled cloister roof and hanging lanterns.', () => roof(0, w, 0, top, true))
+      break
+    }
+    case 'archbridge': {
+      const zMid0 = Math.floor(d * 0.25)
+      const zMid1 = d - zMid0
+      step('桥头望柱与凭栏 · Bridge parapets', '沿东西两侧筑阶式凭栏与桥头华灯望柱，留出宽阔中轴桥道。Build stepped side balustrades and lantern posts.', () => {
+        for (const x of [1, w - 2]) {
+          b.wallSegment({ axis: 'z', fixed: x, from: 2, to: zMid0, y0: floorY, courses: 1, thickness: 1, color: c.column })
+          b.wallSegment({ axis: 'z', fixed: x, from: zMid0 + 2, to: zMid1 - 2, y0: floorY, courses: 1, thickness: 1, color: c.column })
+          b.wallSegment({ axis: 'z', fixed: x, from: zMid0 + 2, to: zMid1 - 2, y0: floorY + H, courses: 1, thickness: 1, color: c.trim })
+          b.wallSegment({ axis: 'z', fixed: x, from: zMid1, to: d - 2, y0: floorY, courses: 1, thickness: 1, color: c.column })
+        }
+        // Four bridge-head lantern posts at the four corners
+        for (const x of [0, w - 2]) {
+          for (const z of [0, d - 2]) {
+            b.pillar({ x, z, y0: floorY, courses: 2, color: c.beam, baseColor: c.floor, capitalColor: c.trim })
+            b.place('brick-1x1', 'trans-orange', x, floorY + 2 * H, z, 0, { tag: 'interior' })
+            b.place('plate-2x2', c.tile, x, floorY + 3 * H, z, 0, { tag: 'roof' })
+          }
+        }
+      })
+      step('桥亭立柱 · Pavilion columns', '于桥身中段立四根朱柱承托风雨桥亭。Raise four central columns for the bridge canopy.', () => {
+        for (const x of [1, w - 3]) {
+          for (const z of [zMid0, zMid1 - 2]) {
+            b.pillar({ x, z, y0: floorY, courses, color: c.column, baseColor: c.beam, capitalColor: c.trim })
+          }
+        }
+      })
+      step('风雨桥顶 · Bridge canopy', '中段加盖歇山青瓦桥亭，前后檐各悬暖灯。Crown the central span with a tiled pavilion roof.', () => {
+        buildChineseGableRoof(b, {
+          x0: 0, x1: w, z0: zMid0 - 1, z1: zMid1 + 1, yBase: top,
+          ridgeAxis: 'x', roofColor: c.tile, trimColor: c.trim, gableColor: c.wall,
+          beamColor: c.beam, drumGlazeColor: c.glass, doubleEave: false,
+          lanternPositions: [1, w - 2].map(x => ({
+            x, z: zMid1, dropCourses: 2, glowColor: 'trans-orange', frameColor: c.column,
+          })),
+        })
+      })
+      break
+    }
+    case 'pagoda': {
+      step('底层佛堂 · Ground sanctuary', '砌底层四壁，正中留四格大门与两侧花窗。Enclose the ground sanctuary with a clear front portal.', () => room(1, 4))
+      const tier2Y = top + 2 * P
+      const tier2Courses = 4
+      const tier2Top = tier2Y + tier2Courses * H
+      step('二层重檐 · Second tier', '铺设二层出挑檐板并向内收分筑阁。Step inward for the second story and projecting eaves.', () => {
+        b.spanningDeck(0, w, 0, d, top, c.tile, { tag: 'roof' })
+        for (const z of [0, d - 1]) {
+          b.wallSegment({ axis: 'x', fixed: z, from: 1, to: w - 1, thickness: 1, y0: tier2Y, courses: 1, color: c.trim, tag: 'roof' })
+        }
+        const inset2 = 2
+        const wall2 = {
+          y0: tier2Y, courses: tier2Courses, tag: 'roof' as const,
+          color: (_pos: number, layer: number) => (layer === 0 || layer === tier2Courses - 1 ? c.beam : c.wall),
+        }
+        b.wallSegment({ ...wall2, axis: 'x', fixed: inset2, from: inset2, to: w - inset2 })
+        b.wallSegment({ ...wall2, axis: 'x', fixed: d - inset2 - 2, from: inset2, to: w - inset2 })
+        for (const x of [inset2, w - inset2 - 2]) {
+          b.wallSegment({
+            ...wall2, axis: 'z', fixed: x, from: inset2 + 2, to: d - inset2 - 2,
+            openings: [{ from: d / 2 - 1, to: d / 2 + 1, yStart: tier2Y + H, yEnd: tier2Y + 3 * H, glazeColor: c.glass }],
+          })
+        }
+      })
+      const tier3Y = tier2Top + 2 * P
+      const tier3Courses = 3
+      const tier3Top = tier3Y + tier3Courses * H
+      step('三层塔阁与塔刹 · Upper tier & gilded spire', '再收分筑第三层高阁，加盖攒尖瓦顶与金色相轮塔刹。Cap with the third tapering tier, roof and gilded finial.', () => {
+        b.spanningDeck(2, w - 2, 2, d - 2, tier2Top, c.tile, { tag: 'roof' })
+        const inset3 = Math.min(4, Math.floor(w / 2) - 3)
+        const wall3 = {
+          y0: tier3Y, courses: tier3Courses, tag: 'roof' as const,
+          color: (_pos: number, layer: number) => (layer === 0 ? c.column : c.wall),
+        }
+        b.wallSegment({ ...wall3, axis: 'x', fixed: inset3, from: inset3, to: w - inset3 })
+        b.wallSegment({ ...wall3, axis: 'x', fixed: d - inset3 - 2, from: inset3, to: w - inset3 })
+        for (const x of [inset3, w - inset3 - 2]) {
+          b.wallSegment({ ...wall3, axis: 'z', fixed: x, from: inset3 + 2, to: d - inset3 - 2 })
+        }
+        buildChineseGableRoof(b, {
+          x0: inset3 - 1, x1: w - inset3 + 1, z0: inset3 - 1, z1: d - inset3 + 1, yBase: tier3Top,
+          ridgeAxis: 'x', roofColor: c.tile, trimColor: c.trim, gableColor: c.wall,
+          beamColor: c.beam, drumGlazeColor: c.glass, doubleEave: false,
+          lanternPositions: [inset3, w - inset3 - 1].map(x => ({
+            x, z: d - inset3, dropCourses: 2, glowColor: 'trans-orange', frameColor: c.column,
+          })),
+        })
+      })
+      break
+    }
+    case 'rockery': {
+      step('清泉池与叠石峰峦 · Spring basin & crags', '后院叠砌错落太湖石双峰与碧蓝泉流，前庭留出观景石阶。Stack twin mossy rockery peaks around a rear spring.', () => {
+        const peakCourses = Math.max(4, courses - 1)
+        // Rear stepped Taihu-stone crags strictly along z = 1..3
+        b.wallSegment({ axis: 'x', fixed: 1, from: 1, to: 5, y0: floorY, courses: peakCourses, color: (_p, l) => (l % 2 === 0 ? 'dark-gray' : 'gray') })
+        b.wallSegment({ axis: 'x', fixed: 1, from: w - 5, to: w - 1, y0: floorY, courses: peakCourses - 1, color: (_p, l) => (l % 2 === 0 ? 'gray' : 'dark-gray') })
+        b.wallSegment({ axis: 'x', fixed: 1, from: 5, to: w - 5, y0: floorY, courses: peakCourses - 2, color: (_p, l) => (l === 0 ? 'dark-gray' : 'gray') })
+        // Mossy emerald ledges atop the flanking crags
+        b.plateFloor(1, 5, 1, 3, floorY + peakCourses * H, 'green', { tag: 'interior' })
+        b.plateFloor(w - 5, w - 1, 1, 3, floorY + (peakCourses - 1) * H, 'green', { tag: 'interior' })
+        // Translucent spring basin directly in front of the center rock wall (z = 3..5, x = 4..w-4)
+        b.plateFloor(4, w - 4, 3, 5, floorY, 'trans-cyan', { tag: 'interior' })
+        // Side garden low balustrades between rear and front columns
+        for (const x of [1, w - 2]) {
+          b.wallSegment({ axis: 'z', fixed: x, from: 5, to: d - 3, y0: floorY, courses: 1, thickness: 1, color: c.beam })
+        }
+      })
+      step('观泉挑檐与石灯 · Viewing eave & garden lanterns', '立前廊四柱架设赏泉歇山短檐，檐下悬暖灯映水。Frame the rockery with a sheltered viewing eave and lanterns.', () => {
+        for (const x of [1, w - 3]) {
+          for (const z of [3, d - 3]) {
+            b.pillar({ x, z, y0: floorY, courses, color: c.column, baseColor: c.beam, capitalColor: c.trim })
+          }
+        }
+        buildChineseGableRoof(b, {
+          x0: 0, x1: w, z0: 2, z1: d - 1, yBase: top,
+          ridgeAxis: 'x', roofColor: c.tile, trimColor: c.trim, gableColor: c.wall,
+          beamColor: c.beam, drumGlazeColor: c.glass, doubleEave: false,
+          lanternPositions: [1, w - 2].map(x => ({
+            x, z: d - 2, dropCourses: 2, glowColor: 'trans-orange', frameColor: c.column,
+          })),
+        })
+      })
       break
     }
   }

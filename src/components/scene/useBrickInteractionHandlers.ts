@@ -104,7 +104,8 @@ export const useBrickInteractionHandlers = ({
     }
     const brickId = resolveBrickId(event)
     const toggleSelection = event.metaKey || event.ctrlKey || event.nativeEvent.metaKey || event.nativeEvent.ctrlKey
-    if (brickId) onSelect(brickId, { toggle: toggleSelection })
+    const altKey = event.altKey || event.nativeEvent.altKey
+    if (brickId) onSelect(brickId, { toggle: toggleSelection, altKey })
   }
   const onDoubleClick = (event: ThreeEvent<MouseEvent>) => {
     if (placementActive) return

@@ -47,6 +47,7 @@ import { applyBuildingShadow } from '../lib/buildingShadow'
 import { applyLanternGlow, BrickLighting, BuildingShadows, createLanternLightRigUniforms, LanternGlow, resetLanternLightRigGrid, useBrickLighting } from './scene/useBrickLighting'
 import { SceneLabel } from './scene/SceneLabel'
 import { fitBuildingShadow, getLightingPlan, sceneAtmospherePresets, type SceneLightingLevel, type SceneTimeOfDay } from '../lib/sceneLighting'
+import { computeFocusedShadowFrustum, type ShadowFrustumFrame } from '../lib/focusShadowFrustum'
 import { extractNightLights } from '../lib/sceneNightLights'
 import { useSceneCanvasGesture } from './scene/useSceneCanvasGesture'
 import { useBrickInteractionHandlers } from './scene/useBrickInteractionHandlers'
@@ -105,6 +106,7 @@ export type BrickSceneTransform = {
 
 export type BrickSelectionOptions = {
   toggle?: boolean
+  altKey?: boolean
 }
 
 export type BrickSceneProps = {
@@ -155,6 +157,8 @@ export type BrickSceneProps = {
   worldElapsedSeconds?: number
   worldPaused?: boolean
   hiddenBrickIds?: string[]
+  /** Truly absent/story-hidden bricks excluded from lighting; defaults to hiddenBrickIds. Roof-cutaway bricks are omitted here so cut-away eaves lanterns keep illuminating interiors. */
+  lightingHiddenBrickIds?: string[]
   hiddenWorldEntityIds?: string[]
   showHiddenObjects?: boolean
   showWorldSpeechBubbles?: boolean
@@ -1003,12 +1007,15 @@ const SceneLighting = ({
   const { scene } = useThree()
   const lightRef = useRef<DirectionalLight>(null)
   const target = useMemo(() => new Object3D(), [])
+  const activeShadowRef = useRef<ShadowFrustumFrame | undefined>(undefined)
+  const focusForwardRef = useRef(new Vector3())
   const preset = sceneAtmospherePresets[timeOfDay]
   const shadowExtent = buildingFrame?.extent ?? Math.max(24, sunlit ? size * .8 : size / 2 + 8)
   const shadowFar = Math.max(90, shadowExtent * (buildingFrame ? 6 : 4))
+  const sunUnitDir = useMemo(() => new Vector3(preset.sunDirection.x, preset.sunDirection.y, preset.sunDirection.z).normalize(), [preset])
   const lightOffset = useMemo(() => sunlit
-    ? new Vector3(preset.sunDirection.x, preset.sunDirection.y, preset.sunDirection.z).normalize().multiplyScalar(2 * shadowExtent)
-    : new Vector3(18, 28, 22), [sunlit, shadowExtent, preset])
+    ? sunUnitDir.clone().multiplyScalar(2 * shadowExtent)
+    : new Vector3(18, 28, 22), [sunlit, shadowExtent, sunUnitDir])
 
   useLayoutEffect(() => {
     scene.add(target)
@@ -1037,7 +1044,28 @@ const SceneLighting = ({
     return () => { if (scene.onBeforeRender === watch) scene.onBeforeRender = original }
   }, [scene, trackPausedShadow])
 
+  const applyShadowFrustum = useCallback((frame: ShadowFrustumFrame) => {
+    const light = lightRef.current
+    if (!light) return
+    const pullBack = Math.max(2 * frame.extent, (buildingFrame?.extent ?? frame.extent) * 1.65)
+    const farDist = Math.max(240, (buildingFrame?.extent ?? frame.extent) * 5.2, frame.extent * 6)
+    target.position.set(frame.centerX, frame.centerY, frame.centerZ)
+    light.position.copy(target.position).addScaledVector(sunUnitDir, pullBack)
+    light.target = target
+    light.target.updateMatrixWorld()
+    light.shadow.camera.left = -frame.extent
+    light.shadow.camera.right = frame.extent
+    light.shadow.camera.top = frame.extent
+    light.shadow.camera.bottom = -frame.extent
+    light.shadow.camera.near = 0.5
+    light.shadow.camera.far = farDist
+    light.shadow.bias = -0.02 / farDist
+    light.shadow.camera.updateProjectionMatrix()
+    light.shadow.needsUpdate = true
+  }, [buildingFrame, sunUnitDir, target])
+
   useLayoutEffect(() => {
+    activeShadowRef.current = buildingFrame ? { ...buildingFrame, isFull: true } : undefined
     target.position.set(buildingFrame?.centerX ?? centerX,
       buildingFrame?.centerY ?? Math.max(0.8, centerY), buildingFrame?.centerZ ?? centerZ)
 
@@ -1059,6 +1087,27 @@ const SceneLighting = ({
     light.shadow.autoUpdate = !cacheShadow && !trackPausedShadow
     light.shadow.needsUpdate = true
   }, [centerX, centerY, centerZ, lightOffset, shadowExtent, shadowFar, target, buildingFrame, cacheShadow, trackPausedShadow])
+
+  // Texel-snapped close-up focus shadows on large worlds: tightens the 2048² orthographic
+  // shadow frustum around the active courtyard for 3x-9x sharper shadows with deadzone hysteresis.
+  useFrame(({ camera, controls }) => {
+    if (!enableShadows || !sunlit || !buildingFrame || buildingFrame.extent <= 125) return
+    camera.getWorldDirection(focusForwardRef.current)
+    const orbit = controls as { enabled?: boolean; target?: Vector3 } | undefined
+    const orbitTarget = orbit?.enabled && orbit.target ? orbit.target : undefined
+    const next = computeFocusedShadowFrustum(
+      buildingFrame,
+      camera.position,
+      focusForwardRef.current,
+      orbitTarget,
+      preset.sunDirection,
+      activeShadowRef.current,
+      2048,
+    )
+    if (next === activeShadowRef.current) return
+    activeShadowRef.current = next
+    applyShadowFrustum(next)
+  })
 
   return (
     <>
@@ -2678,6 +2727,7 @@ export const BrickScene = ({
   worldElapsedSeconds = 0,
   worldPaused = false,
   hiddenBrickIds = emptySceneIds,
+  lightingHiddenBrickIds,
   hiddenWorldEntityIds = emptySceneIds,
   showHiddenObjects = false,
   showWorldSpeechBubbles = true,
@@ -2751,6 +2801,10 @@ export const BrickScene = ({
   const hiddenPrintIdSet = useMemo(() => new Set(hiddenPrintBrickIds), [hiddenPrintBrickIds])
   const cameraFollowIdSet = useMemo(() => new Set(cameraFocusBrickIds ?? highlightedIds), [cameraFocusBrickIds, highlightedIds])
   const hiddenBrickIdSet = useMemo(() => new Set(hiddenBrickIds), [hiddenBrickIds])
+  const lightingHiddenBrickIdSet = useMemo(
+    () => (lightingHiddenBrickIds ? new Set(lightingHiddenBrickIds) : hiddenBrickIdSet),
+    [lightingHiddenBrickIds, hiddenBrickIdSet],
+  )
   const hiddenWorldEntityIdSet = useMemo(() => new Set(hiddenWorldEntityIds), [hiddenWorldEntityIds])
   const playback = useMemo(() => createTeleportPlayback(worldTeleportCue), [worldTeleportCue])
   const [finishedPlayback, setFinishedPlayback] = useState<TeleportPlayback>()
@@ -2907,7 +2961,23 @@ export const BrickScene = ({
   const refiningPreview = !lightweightGeometry && progressivePreview && !preferDetailedGeometry && Boolean(renderLDrawDefinitionIdsKey)
   const displayedBricks = scenePreparationBricks && !refiningPreview ? displayedSceneRef.current.bricks : visibleBricks
   const displayedLayers = displayedBricks === visibleBricks ? visibleLayers : partition(displayedBricks, voyage?.brickIds)
-  const brickLighting = useBrickLighting(sunlit ? displayedLayers.terrain : undefined, lightMode === 'projected', softModelShadows, timeOfDay)
+  // On 4k+ brick worlds, debounce heavy environment rebakes (1024² meadow mask, contact AO skirt,
+  // 3D contact light field) during rapid single-brick edits, brush strokes, or structure nudges,
+  // while updating immediately on scene loads/switches.
+  const [envTerrainBricks, setEnvTerrainBricks] = useState(settledLayers.terrain)
+  const envFrameKeyRef = useRef(cameraFrameKey)
+  useEffect(() => {
+    const switchedScene = envFrameKeyRef.current !== cameraFrameKey
+    envFrameKeyRef.current = cameraFrameKey
+    if (switchedScene || settledLayers.terrain.length < 4000 || envTerrainBricks.length === 0) {
+      setEnvTerrainBricks(settledLayers.terrain)
+      return
+    }
+    const timer = window.setTimeout(() => setEnvTerrainBricks(settledLayers.terrain), 350)
+    return () => window.clearTimeout(timer)
+  }, [settledLayers.terrain, cameraFrameKey, envTerrainBricks.length])
+  const activeEnvTerrain = settledLayers.terrain.length < 4000 ? settledLayers.terrain : envTerrainBricks
+  const brickLighting = useBrickLighting(sunlit ? activeEnvTerrain : undefined, lightMode === 'projected', softModelShadows, timeOfDay)
   const lanternGlowStrength = sunlit ? sceneAtmospherePresets[timeOfDay].lanternGlow : 0
   const hasNightGlow = lanternGlowStrength > 0.001
   const lanternRig = useMemo(createLanternLightRigUniforms, [])
@@ -2920,9 +2990,41 @@ export const BrickScene = ({
     lanternRig.uWaterSunColor.value.set(sunCol.r, sunCol.g, sunCol.b)
     if (!hasNightGlow) resetLanternLightRigGrid(lanternRig)
   }, [lanternRig, lanternGlowStrength, hasNightGlow, sunlit, timeOfDay])
+  const selectedActorEntity = useMemo(
+    () => (selectedWorldEntityId && !hiddenWorldEntityIdSet.has(selectedWorldEntityId)
+      ? worldEntities.find((entity) => entity.id === selectedWorldEntityId && entity.health > 0)
+      : undefined),
+    [selectedWorldEntityId, hiddenWorldEntityIdSet, worldEntities],
+  )
+  useLayoutEffect(() => {
+    if (!sunlit || !selectedActorEntity) {
+      lanternRig.uFocusActorLight.value.set(0, 0, 0, 0)
+      return
+    }
+    const def = worldEntityDefinitionById.get(selectedActorEntity.definitionId)
+    const height = (def?.body.heightStuds ?? 4.8) * (selectedActorEntity.visualScale ?? 1)
+    const fillStrength = timeOfDay === 'night' ? 0.78 : timeOfDay === 'dusk' ? 0.44 : 0.24
+    lanternRig.uFocusActorLight.value.set(
+      selectedActorEntity.transform.x,
+      selectedActorEntity.transform.y + height * 0.62,
+      selectedActorEntity.transform.z,
+      fillStrength,
+    )
+  }, [lanternRig, sunlit, selectedActorEntity, timeOfDay])
+  const lightingSourceBricks = useMemo(() => {
+    if (!hasNightGlow) return emptySceneBricks
+    if (showHiddenObjects || lightingHiddenBrickIdSet.size === 0) return bricks
+    return bricks.filter((brick) => !lightingHiddenBrickIdSet.has(brick.id))
+  }, [hasNightGlow, showHiddenObjects, lightingHiddenBrickIdSet, bricks])
   const nightLights = useMemo(
-    () => (hasNightGlow ? extractNightLights(visibleBricks) : []),
-    [hasNightGlow, visibleBricks],
+    () => (hasNightGlow ? extractNightLights(lightingSourceBricks) : []),
+    [hasNightGlow, lightingSourceBricks],
+  )
+  const visibleNightHalos = useMemo(
+    () => (hasNightGlow
+      ? (lightingSourceBricks === visibleBricks ? nightLights : extractNightLights(visibleBricks))
+      : []),
+    [hasNightGlow, lightingSourceBricks, visibleBricks, nightLights],
   )
   const displayedDetailedGeometry = scenePreparationBricks ? displayedSceneRef.current.detailed : preferDetailedGeometry
   if (!scenePreparationBricks) displayedSceneRef.current = { bricks: visibleBricks, detailed: preferDetailedGeometry, spatialBodies, source: detailSource }
@@ -3082,7 +3184,7 @@ export const BrickScene = ({
       settledLayers.terrain,
       nightLights,
       { x: gridFrame.centerX, z: gridFrame.centerZ, span: gridFrame.cameraSize },
-    ) : { smoke: [], fish: [], birds: [] }),
+    ) : { smoke: [], fish: [], birds: [], eaves: [] }),
     [sunlit, settledLayers.terrain, nightLights, gridFrame.centerX, gridFrame.centerZ, gridFrame.cameraSize],
   )
   const deferredSupportBricks = useDeferredValue(bricks)
@@ -3314,13 +3416,13 @@ export const BrickScene = ({
       >
         <LanternGlow.Provider value={lanternRig}>
         <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} timeOfDay={timeOfDay} mode={groundMode}
-          meadowBricks={groundMode === 'meadow' || groundMode === 'clay' ? settledLayers.terrain : undefined} meadowShadows={meadowShadows} meadowEnv={meadowEnv}
+          meadowBricks={groundMode === 'meadow' || groundMode === 'clay' ? activeEnvTerrain : undefined} meadowShadows={meadowShadows} meadowEnv={meadowEnv}
           worldEntities={worldEntities} controlledEntityId={controlledWorldEntityId}
           shadowBricks={lightMode === 'projected' ? visibleLayers.terrain : undefined}
           vesselShadow={lightMode === 'projected' ? visibleLayers.vessel : undefined} vesselOffset={voyageOffset}
           onBackgroundClick={clearBackgroundSelection} />
         {groundMode === 'meadow' && !structuralDebug && !xrayDebug && <SceneMeadow
-          fade={sceneGridFade} bricks={settledLayers.terrain} meadowShadows={meadowShadows} meadowEnv={meadowEnv} worldEntities={worldEntities} controlledEntityId={controlledWorldEntityId} openWater={channel}
+          fade={sceneGridFade} bricks={activeEnvTerrain} meadowShadows={meadowShadows} meadowEnv={meadowEnv} worldEntities={worldEntities} controlledEntityId={controlledWorldEntityId} openWater={channel}
           detail={performanceSettings.useSimplifiedView || battleRenderScale < 1 ? 'low' : visibleBricks.length < 800 ? 'high' : 'medium'} />}
         {voyage && channel && <VoyageWater bricks={renderLayers.vessel} channel={channel} voyage={voyage} offset={voyageOffset} />}
         <BuildingShadows.Provider value={buildingShadows}>
@@ -3332,7 +3434,7 @@ export const BrickScene = ({
             </> : renderBrickLayer(renderLayers.terrain, preparedResources)}
           </BrickLighting.Provider>
         </BuildingShadows.Provider>
-        <NightLanternHalos lamps={nightLights} glowStrength={lanternGlowStrength} rig={lanternRig} timeOfDay={timeOfDay} sunlit={sunlit} />
+        <NightLanternHalos lamps={nightLights} haloLamps={visibleNightHalos} glowStrength={lanternGlowStrength} rig={lanternRig} timeOfDay={timeOfDay} sunlit={sunlit} />
         <BrickPlacePulse bricks={visibleBricks} />
         {sunlit && !structuralDebug && !xrayDebug && (
           <SceneAmbientLife anchors={ambientLifeAnchors} timeOfDay={timeOfDay} weather={weather} sunlit={sunlit} rig={lanternRig} />

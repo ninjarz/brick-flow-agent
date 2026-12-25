@@ -117,18 +117,22 @@ const tempFocus = new Vector3()
 
 export function NightLanternHalos({
   lamps,
+  haloLamps,
   glowStrength,
   rig,
   timeOfDay = 'noon',
   sunlit = true,
 }: {
   lamps: readonly NightLightSource[]
+  /** Optional subset of lamps whose floating halo orbs should render (e.g. excluding roof-cutaway lamps while preserving their illumination). */
+  haloLamps?: readonly NightLightSource[]
   glowStrength: number
   rig: LanternLightRigUniforms
   timeOfDay?: SceneTimeOfDay
   sunlit?: boolean
 }) {
   const { camera, invalidate } = useThree()
+  const visualHalos = haloLamps ?? lamps
 
   const tiledGrid = useMemo(() => {
     if (lamps.length === 0) return undefined
@@ -159,11 +163,11 @@ export function NightLanternHalos({
     geo.index = base.index
     geo.attributes.position = base.attributes.position
     geo.attributes.uv = base.attributes.uv
-    const count = Math.min(lamps.length, MAX_HALO_INSTANCES)
+    const count = Math.min(visualHalos.length, MAX_HALO_INSTANCES)
     const centers = new Float32Array(count * 3)
     const metas = new Float32Array(count * 3)
     for (let i = 0; i < count; i += 1) {
-      const l = lamps[i]
+      const l = visualHalos[i]
       centers[i * 3] = l.x
       centers[i * 3 + 1] = l.y
       centers[i * 3 + 2] = l.z
@@ -176,7 +180,7 @@ export function NightLanternHalos({
     geo.instanceCount = count
     base.dispose()
     return geo
-  }, [lamps])
+  }, [visualHalos])
 
   const haloMaterial = useMemo(() => new ShaderMaterial({
     vertexShader: haloVertex,
@@ -283,7 +287,7 @@ export function NightLanternHalos({
 
   return (
     <group renderOrder={4}>
-      {glowStrength > 0.001 && lamps.length > 0 && (
+      {glowStrength > 0.001 && visualHalos.length > 0 && (
         <mesh geometry={haloGeometry} material={haloMaterial} frustumCulled={false} raycast={() => null} />
       )}
       <points geometry={fireflyGeometry} material={fireflyMaterial} frustumCulled={false} raycast={() => null} />

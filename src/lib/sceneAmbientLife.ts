@@ -34,15 +34,24 @@ export type BirdAnchor = {
   direction: 1 | -1
 }
 
+export type EaveAnchor = {
+  x: number
+  y: number
+  z: number
+  phase: number
+}
+
 export type AmbientLifeAnchors = {
   smoke: SmokeAnchor[]
   fish: FishAnchor[]
   birds: BirdAnchor[]
+  eaves: EaveAnchor[]
 }
 
 const MAX_SMOKE_ANCHORS = 14
 const MAX_FISH_ANCHORS = 26
 const MAX_BIRD_ANCHORS = 20
+const MAX_EAVE_ANCHORS = 48
 
 const WATER_COLORS = new Set(['blue', 'trans-blue', 'light-blue'])
 
@@ -65,9 +74,10 @@ export function extractAmbientLifeAnchors(
   const smoke: SmokeAnchor[] = []
   const fish: FishAnchor[] = []
   const birds: BirdAnchor[] = []
+  const eaves: EaveAnchor[] = []
 
   if (bricks.length === 0) {
-    return { smoke, fish, birds }
+    return { smoke, fish, birds, eaves }
   }
 
   // 1. Collect chimney / hearth / temple roof smoke points spaced >= 22 studs apart.
@@ -81,6 +91,7 @@ export function extractAmbientLifeAnchors(
   // Also sample tall roof peaks / courtyard chimneys from coarse 16x16 XZ cells,
   // plus gather low horizontal blue water tiles for fish pools in the same single pass.
   const roofGrid = new Map<string, { x: number; y: number; z: number }>()
+  const eaveGrid = new Map<string, { x: number; y: number; z: number }>()
   const waterCells = new Map<string, { sumX: number; sumZ: number; maxY: number; area: number; count: number }>()
 
   for (let i = 0; i < bricks.length; i += 1) {
@@ -97,6 +108,16 @@ export function extractAmbientLifeAnchors(
       const prev = roofGrid.get(key)
       if (!prev || b.maxY > prev.y) {
         roofGrid.set(key, { x: cx, y: b.maxY, z: cz })
+      }
+    }
+
+    if (b.minY >= 3.2 && b.maxY <= 16 && (brick.brickId.includes('slope') || brick.brickId.includes('roof') || brick.brickId.includes('plate'))) {
+      const ex = Math.floor(cx / 10)
+      const ez = Math.floor(cz / 10)
+      const eKey = `${ex}:${ez}`
+      const prevEave = eaveGrid.get(eKey)
+      if (!prevEave || b.minY > prevEave.y) {
+        eaveGrid.set(eKey, { x: cx, y: b.minY, z: cz })
       }
     }
 
@@ -223,5 +244,17 @@ export function extractAmbientLifeAnchors(
     }
   }
 
-  return { smoke, fish, birds }
+  const eaveCandidates = Array.from(eaveGrid.values())
+  const eaveStride = Math.max(1, Math.floor(eaveCandidates.length / MAX_EAVE_ANCHORS))
+  for (let i = 0; i < eaveCandidates.length && eaves.length < MAX_EAVE_ANCHORS; i += eaveStride) {
+    const cand = eaveCandidates[i]
+    eaves.push({
+      x: cand.x,
+      y: cand.y,
+      z: cand.z,
+      phase: hash01(i * 11.7 + cand.x * 0.37) * 10,
+    })
+  }
+
+  return { smoke, fish, birds, eaves }
 }

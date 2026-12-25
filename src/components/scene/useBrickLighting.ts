@@ -37,6 +37,8 @@ export type LanternLightRigUniforms = {
   /** Active character wading ripples: (x, z, ageSeconds, strength). */
   uWaterRipples: { value: Vector4[] }
   uWaterRippleCount: { value: number }
+  /** Soft inspection fill light around the currently selected character: (x, y, z, strength). */
+  uFocusActorLight: { value: Vector4 }
 }
 
 export const createLanternLightRigUniforms = (): LanternLightRigUniforms => {
@@ -58,6 +60,7 @@ export const createLanternLightRigUniforms = (): LanternLightRigUniforms => {
     uWetness: { value: 0 },
     uWaterRipples: { value: Array.from({ length: MAX_WATER_RIPPLES }, () => new Vector4(0, 0, 99, 0)) },
     uWaterRippleCount: { value: 0 },
+    uFocusActorLight: { value: new Vector4(0, 0, 0, 0) },
   }
 }
 
@@ -197,6 +200,7 @@ export const applyLanternGlow = (
   shader.uniforms.uWetness = rig.uWetness
   shader.uniforms.uWaterRipples = rig.uWaterRipples
   shader.uniforms.uWaterRippleCount = rig.uWaterRippleCount
+  shader.uniforms.uFocusActorLight = rig.uFocusActorLight
   if (shader.fragmentShader.includes('evalTiledNightLamps')) return
 
   const header = TILED_NIGHT_LAMP_GLSL + `
@@ -209,6 +213,7 @@ export const applyLanternGlow = (
     uniform float uWetness;
     uniform vec4 uWaterRipples[${MAX_WATER_RIPPLES}];
     uniform int uWaterRippleCount;
+    uniform vec4 uFocusActorLight;
 
     float snowHash2(vec2 p) {
       vec3 k = fract(vec3(p.xyx) * 0.1031);
@@ -238,19 +243,34 @@ export const applyLanternGlow = (
 
   const bouncePatch = isCharacter ? `
     #include <lights_fragment_end>
-    if (uLanternGlow > 0.001) {
-      float nightFactor = min(1.0, uLanternGlow);
-      float charRim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2);
-      // Soft cool moonlit rim so dark robes & silhouettes stay legible anywhere at night.
-      reflectedLight.indirectSpecular += vec3(0.42, 0.58, 0.84) * (charRim * 0.16 * nightFactor);
-      if (uLampCount > 0) {
-        vec3 lanternFragPos = cameraPosition - vViewPosition * mat3(viewMatrix);
-        vec3 lanternNormal = normalize(normal * mat3(viewMatrix));
-        // Wider wrap keeps minifigure faces, armor and weapons warmly lit under overhead lanterns.
-        vec3 warmAccum = evalTiledNightLamps(lanternFragPos, lanternNormal, 0.44);
-        vec3 cappedWarm = warmAccum / (vec3(1.0) + warmAccum * 0.42);
-        reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.03)) * cappedWarm * (1.42 * min(1.45, uLanternGlow));
-        reflectedLight.indirectSpecular += vec3(1.0, 0.74, 0.40) * cappedWarm * (0.12 * min(1.3, uLanternGlow));
+    if (uLanternGlow > 0.001 || uFocusActorLight.w > 0.001) {
+      vec3 lanternFragPos = cameraPosition - vViewPosition * mat3(viewMatrix);
+      vec3 lanternNormal = normalize(normal * mat3(viewMatrix));
+      if (uLanternGlow > 0.001) {
+        float nightFactor = min(1.0, uLanternGlow);
+        float charRim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.2);
+        // Soft cool moonlit rim so dark robes & silhouettes stay legible anywhere at night.
+        reflectedLight.indirectSpecular += vec3(0.42, 0.58, 0.84) * (charRim * 0.16 * nightFactor);
+        if (uLampCount > 0) {
+          // Wider wrap keeps minifigure faces, armor and weapons warmly lit under overhead lanterns.
+          vec3 warmAccum = evalTiledNightLamps(lanternFragPos, lanternNormal, 0.44);
+          vec3 cappedWarm = warmAccum / (vec3(1.0) + warmAccum * 0.42);
+          reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.03)) * cappedWarm * (1.42 * min(1.45, uLanternGlow));
+          reflectedLight.indirectSpecular += vec3(1.0, 0.74, 0.40) * cappedWarm * (0.12 * min(1.3, uLanternGlow));
+        }
+      }
+      if (uFocusActorLight.w > 0.001) {
+        // Gentle warm inspection fill light centered on the selected character so faces & props
+        // stay clear and legible even when standing inside a deep dark interior or roof cutaway.
+        float distFocus = length(lanternFragPos - uFocusActorLight.xyz);
+        if (distFocus < 7.2) {
+          float falloff = 1.0 - smoothstep(1.2, 7.2, distFocus);
+          float viewWrap = 0.52 + 0.48 * saturate(dot(normal, geometryViewDir));
+          float softRim = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.4);
+          float fillStr = falloff * falloff * uFocusActorLight.w;
+          reflectedLight.indirectDiffuse += (diffuseColor.rgb + vec3(0.045)) * vec3(1.0, 0.86, 0.68) * (fillStr * viewWrap * 0.62);
+          reflectedLight.indirectSpecular += vec3(1.0, 0.88, 0.70) * (fillStr * softRim * 0.16);
+        }
       }
     }
   ` : `
@@ -378,7 +398,7 @@ export const cloneMaterialWithLanternGlow = <T extends MeshStandardMaterial>(
   const copy = source.clone() as T
   const prevCompile = source.onBeforeCompile
   const prevCacheKey = source.customProgramCacheKey
-  const suffix = options?.isCharacter ? '-char-lamp-v3' : '-lamp-v3'
+  const suffix = options?.isCharacter ? '-char-lamp-v4' : '-lamp-v4'
   copy.onBeforeCompile = (shader, renderer) => {
     prevCompile?.call(copy, shader, renderer)
     applyLanternGlow(shader, rig, options)

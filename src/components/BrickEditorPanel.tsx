@@ -15,7 +15,7 @@ import { brickById, colorHex } from '../data/basicBricks'
 import { WORLD_EDIT_STEP_STUDS } from '../lib/brickUnits'
 import { useI18n } from '../lib/i18n'
 import { isAutoNightLight } from '../lib/sceneNightLights'
-import type { BrickColor, BrickLightTone, BrickStructure, BuildPlan, PlacedBrick } from '../types/bricks'
+import type { BrickColor, BrickEmissiveLight, BrickLightTone, BrickStructure, BuildPlan, PlacedBrick } from '../types/bricks'
 import { getVoxelInteractionKind, toggleVoxelBlockInteraction } from '../lib/voxelBlockState'
 
 const AngleField = ({
@@ -96,6 +96,7 @@ type BrickEditorPanelProps = {
   selectedCount?: number
   selectedStructure?: BrickStructure
   onUpdateBrick: (brick: PlacedBrick) => void
+  onBatchUpdateLights?: (targetIds: string[], light: BrickEmissiveLight | undefined) => void
   onDuplicate: () => void
   onDelete: () => void
   onSolidify: () => void
@@ -155,6 +156,7 @@ export const BrickEditorPanel = ({
   selectedBrickIds,
   selectedStructure,
   onUpdateBrick,
+  onBatchUpdateLights,
   onDuplicate,
   onDelete,
   onSolidify,
@@ -286,93 +288,101 @@ export const BrickEditorPanel = ({
         ))}
       </div>
 
-      {selectedCount <= 1 && (
-        <section className="brick-light-editor" aria-label={t('brickLight.title')}>
-          <header>
-            <strong>{t('brickLight.title')}</strong>
-            <small>
-              {selectedBrick.emissiveLight
-                ? t(selectedBrick.emissiveLight.enabled ? 'brickLight.stateOn' : 'brickLight.stateOff')
-                : t(isAutoNightLight(selectedBrick) ? 'brickLight.stateAutoOn' : 'brickLight.stateAutoOff')}
-            </small>
-          </header>
-          <div className="brick-light-mode-row" role="group" aria-label={t('brickLight.title')}>
-            <button
-              type="button"
-              className={!selectedBrick.emissiveLight ? 'active' : ''}
-              aria-pressed={!selectedBrick.emissiveLight}
-              onClick={() => {
-                const rest = { ...selectedBrick }
-                delete rest.emissiveLight
-                onUpdateBrick(rest)
-              }}
-            >
-              {t('brickLight.auto')}
-            </button>
-            <button
-              type="button"
-              className={selectedBrick.emissiveLight?.enabled === true ? 'active' : ''}
-              aria-pressed={selectedBrick.emissiveLight?.enabled === true}
-              onClick={() => onUpdateBrick({
-                ...selectedBrick,
-                emissiveLight: {
-                  enabled: true,
-                  radius: selectedBrick.emissiveLight?.radius ?? 16,
-                  tone: selectedBrick.emissiveLight?.tone ?? 'warm',
-                },
-              })}
-            >
-              {t('brickLight.on')}
-            </button>
-            <button
-              type="button"
-              className={selectedBrick.emissiveLight?.enabled === false ? 'active' : ''}
-              aria-pressed={selectedBrick.emissiveLight?.enabled === false}
-              onClick={() => onUpdateBrick({
-                ...selectedBrick,
-                emissiveLight: { enabled: false },
-              })}
-            >
-              {t('brickLight.off')}
-            </button>
-          </div>
-          {selectedBrick.emissiveLight?.enabled && (
-            <div className="brick-light-options">
-              <div className="brick-light-tone-row">
-                {(['warm', 'moon'] as const).map((tone: BrickLightTone) => (
-                  <button
-                    key={tone}
-                    type="button"
-                    className={(selectedBrick.emissiveLight?.tone ?? 'warm') === tone ? 'active' : ''}
-                    aria-pressed={(selectedBrick.emissiveLight?.tone ?? 'warm') === tone}
-                    onClick={() => onUpdateBrick({
-                      ...selectedBrick,
-                      emissiveLight: { ...selectedBrick.emissiveLight!, tone },
-                    })}
-                  >
-                    {tone === 'warm' ? <Flame size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
-                    <span>{t(`brickLight.tone.${tone}`)}</span>
-                  </button>
-                ))}
-              </div>
-              <label className="brick-light-radius">
-                <span>{t('brickLight.radius', { radius: Math.round(selectedBrick.emissiveLight.radius ?? 16) })}</span>
-                <input
-                  type="range"
-                  min={8}
-                  max={28}
-                  step={1}
-                  value={selectedBrick.emissiveLight.radius ?? 16}
-                  onChange={(event) => onUpdateBrick({
-                    ...selectedBrick,
-                    emissiveLight: { ...selectedBrick.emissiveLight!, radius: Number(event.target.value) },
-                  })}
-                />
-              </label>
+      {(() => {
+        const isBatch = selectedCount > 1
+        const selectedBricks = isBatch ? plan.bricks.filter((brick) => ids.has(brick.id)) : [selectedBrick]
+        const lampCandidates = isBatch
+          ? selectedBricks.filter((brick) => isAutoNightLight(brick) || brick.emissiveLight !== undefined)
+          : selectedBricks
+        const targetBricks = isBatch && lampCandidates.length > 0 ? lampCandidates : selectedBricks
+        const targetIds = targetBricks.map((brick) => brick.id)
+        const allAuto = targetBricks.every((brick) => !brick.emissiveLight)
+        const anyEnabled = targetBricks.some((brick) => brick.emissiveLight?.enabled === true)
+        const allDisabled = targetBricks.length > 0 && targetBricks.every((brick) => brick.emissiveLight?.enabled === false)
+        const sampleLit = targetBricks.find((brick) => brick.emissiveLight?.enabled)?.emissiveLight
+        const activeTone: BrickLightTone = sampleLit?.tone ?? 'warm'
+        const activeRadius = sampleLit?.radius ?? 16
+        const applyLight = (nextLight: BrickEmissiveLight | undefined) => {
+          if (isBatch && onBatchUpdateLights) {
+            onBatchUpdateLights(targetIds, nextLight)
+            return
+          }
+          const next = { ...selectedBrick }
+          if (nextLight) next.emissiveLight = nextLight
+          else delete next.emissiveLight
+          onUpdateBrick(next)
+        }
+        const statusText = isBatch
+          ? (lampCandidates.length > 0 && lampCandidates.length < selectedBricks.length
+              ? t('brickLight.batchLamps', { count: lampCandidates.length })
+              : t('brickLight.batchBricks', { count: targetBricks.length }))
+          : (selectedBrick.emissiveLight
+              ? t(selectedBrick.emissiveLight.enabled ? 'brickLight.stateOn' : 'brickLight.stateOff')
+              : t(isAutoNightLight(selectedBrick) ? 'brickLight.stateAutoOn' : 'brickLight.stateAutoOff'))
+        return (
+          <section className="brick-light-editor" aria-label={t('brickLight.title')}>
+            <header>
+              <strong>{t('brickLight.title')}</strong>
+              <small>{statusText}</small>
+            </header>
+            <div className="brick-light-mode-row" role="group" aria-label={t('brickLight.title')}>
+              <button
+                type="button"
+                className={allAuto ? 'active' : ''}
+                aria-pressed={allAuto}
+                onClick={() => applyLight(undefined)}
+              >
+                {t('brickLight.auto')}
+              </button>
+              <button
+                type="button"
+                className={anyEnabled ? 'active' : ''}
+                aria-pressed={anyEnabled}
+                onClick={() => applyLight({ enabled: true, radius: activeRadius, tone: activeTone })}
+              >
+                {t('brickLight.on')}
+              </button>
+              <button
+                type="button"
+                className={allDisabled ? 'active' : ''}
+                aria-pressed={allDisabled}
+                onClick={() => applyLight({ enabled: false })}
+              >
+                {t('brickLight.off')}
+              </button>
             </div>
-          )}
-        </section>
-      )}
+            {(anyEnabled || (isBatch && lampCandidates.length > 0 && !allDisabled)) && (
+              <div className="brick-light-options">
+                <div className="brick-light-tone-row">
+                  {(['warm', 'moon'] as const).map((tone: BrickLightTone) => (
+                    <button
+                      key={tone}
+                      type="button"
+                      className={activeTone === tone && anyEnabled ? 'active' : ''}
+                      aria-pressed={activeTone === tone && anyEnabled}
+                      onClick={() => applyLight({ enabled: true, radius: activeRadius, tone })}
+                    >
+                      {tone === 'warm' ? <Flame size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
+                      <span>{t(`brickLight.tone.${tone}`)}</span>
+                    </button>
+                  ))}
+                </div>
+                <label className="brick-light-radius">
+                  <span>{t('brickLight.radius', { radius: Math.round(activeRadius) })}</span>
+                  <input
+                    type="range"
+                    min={8}
+                    max={28}
+                    step={1}
+                    value={activeRadius}
+                    onChange={(event) => applyLight({ enabled: true, radius: Number(event.target.value), tone: activeTone })}
+                  />
+                </label>
+              </div>
+            )}
+          </section>
+        )
+      })()}
 
       {voxelInteractionKind && selectedCount <= 1 && (
         <section className="voxel-interaction-editor">

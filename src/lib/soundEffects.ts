@@ -972,3 +972,70 @@ export function playWaterStepSfx(intensity = 0.65) {
   osc.start(t)
   osc.stop(t + 0.09)
 }
+
+let lastTempleBellMs = 0
+
+/** Deep bronze temple bell resonance with woody mallet strike and shimmering overtones. */
+export function playTempleBellSound() {
+  if (muted) return
+  const nowMs = performance.now()
+  if (nowMs - lastTempleBellMs < 650) return
+  lastTempleBellMs = nowMs
+  const ctx = getAudioContext()
+  if (!ctx || ctx.state !== 'running') return
+  const t = ctx.currentTime
+  const out = getMasterOutput(ctx, 'environment')
+  // Bronze bell partials: deep fundamental + minor-third hum + octave + metallic shimmer
+  const partials: Array<[number, number, number]> = [
+    [146.8, 0.20, 3.6],
+    [293.7, 0.11, 2.7],
+    [352.0, 0.065, 2.1],
+    [587.3, 0.045, 1.4],
+    [840.0, 0.024, 0.75],
+  ]
+  for (const [freq, amp, decay] of partials) {
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(freq, t)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.996, t + decay)
+    gain.gain.setValueAtTime(0.0001, t)
+    gain.gain.linearRampToValueAtTime(amp, t + 0.012)
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + decay)
+    osc.connect(gain).connect(out)
+    osc.start(t)
+    osc.stop(t + decay + 0.04)
+  }
+  // Soft wooden beam thump at impact
+  const thump = ctx.createOscillator()
+  const tGain = ctx.createGain()
+  thump.type = 'triangle'
+  thump.frequency.setValueAtTime(118, t)
+  thump.frequency.exponentialRampToValueAtTime(48, t + 0.09)
+  tGain.gain.setValueAtTime(0.0001, t)
+  tGain.gain.linearRampToValueAtTime(0.14, t + 0.006)
+  tGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.11)
+  thump.connect(tGain).connect(out)
+  thump.start(t)
+  thump.stop(t + 0.12)
+}
+
+/** Tactile lantern ignition shimmer or gentle breath puff when toggling a night lamp. */
+export function playLanternToggleSound(lit: boolean) {
+  if (muted) return
+  const ctx = getAudioContext()
+  if (!ctx || ctx.state !== 'running') return
+  const t = ctx.currentTime
+  const out = getMasterOutput(ctx, 'environment')
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sine'
+  osc.frequency.setValueAtTime(lit ? 520 : 390, t)
+  osc.frequency.exponentialRampToValueAtTime(lit ? 880 : 180, t + 0.14)
+  gain.gain.setValueAtTime(0.0001, t)
+  gain.gain.linearRampToValueAtTime(lit ? 0.055 : 0.038, t + 0.018)
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.16)
+  osc.connect(gain).connect(out)
+  osc.start(t)
+  osc.stop(t + 0.18)
+}

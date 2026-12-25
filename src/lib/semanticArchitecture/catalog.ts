@@ -36,6 +36,24 @@ export const semanticCatalog = [
     descriptionEn: 'Covered cloister framing a central screen-wall aperture with glazed side galleries and hanging eaves lanterns.',
     aliases: ['游廊', '照壁', '景墙', '回廊', '长廊', 'cloister', 'screen wall', 'corridor pavilion'],
   },
+  {
+    id: 'archbridge', name: '风雨廊桥', nameEn: 'Covered arch bridge',
+    description: '双侧凭栏阶式起拱配桥头望柱与中段歇山桥亭，桥面通达可步行穿越。',
+    descriptionEn: 'Stepped-parapet timber and stone bridge topped by a central tiled pavilion canopy and bridge-head lanterns.',
+    aliases: ['拱桥', '廊桥', '风雨桥', '莲桥', '石桥', 'bridge', 'arch bridge', 'covered bridge'],
+  },
+  {
+    id: 'pagoda', name: '飞檐宝塔', nameEn: 'Tiered pagoda',
+    description: '三层逐级收分重檐宝塔，底层正中开门可入，顶立金色相轮塔刹。',
+    descriptionEn: 'Three-tier tapering Chinese pagoda with an enterable ground sanctuary, stacked eaves and a gilded spire finial.',
+    aliases: ['宝塔', '佛塔', '古塔', '木塔', '塔', 'pagoda', 'stupa', 'tiered tower'],
+  },
+  {
+    id: 'rockery', name: '叠石假山', nameEn: 'Garden rockery',
+    description: '太湖叠石峰峦夹抱清泉跌水，苔绿点缀其间，后依观泉轩檐。',
+    descriptionEn: 'Stepped garden rockery crags framing a translucent spring waterfall, mossy ledges and a sheltered viewing eave.',
+    aliases: ['假山', '叠石', '山水', '清泉', '瀑布假山', 'rockery', 'rock garden', 'waterfall garden'],
+  },
 ] as const
 
 export const semanticScales = ['compact', 'standard', 'grand'] as const

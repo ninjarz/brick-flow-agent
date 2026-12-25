@@ -9,6 +9,7 @@ import type { SceneGroundMode } from './lib/sceneGround'
 import type { SceneWeatherMode } from './lib/sceneAmbientLife'
 import { buildCinematicTourStops, type CinematicTourStop } from './lib/cinematicTour'
 import { planAtmosphereNpcReactions } from './lib/npcAtmosphereBehavior'
+import { findNearbyInteractiveProp } from './lib/worldInteractiveProps'
 import { extractNightLights } from './lib/sceneNightLights'
 import { ScenePerformanceHud } from './components/ScenePerformanceHud'
 import { createSceneFrameMeter } from './lib/sceneFrameMeter'
@@ -40,7 +41,7 @@ import { useLlmConnection } from './hooks/useLlmConnection'
 import { useWorkspacePersistence } from './hooks/useWorkspacePersistence'
 import { WorkspaceStorageStatus } from './components/WorkspaceStorageStatus'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { BookOpen, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Pause, Pencil, Play, Redo2, RotateCcw, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
+import { BookOpen, CircleHelp, ClipboardList, Crosshair, Eye, EyeOff, FileUp, FolderOpen, Gauge, Github, Globe2, Layers, Link, Maximize, MessageCircle, MessageSquareText, Minimize, Paintbrush, Pause, Pencil, Pipette, Play, Redo2, RotateCcw, Settings2, Trash2, Trophy, Undo2, Unlink2, X } from 'lucide-react'
 import { BrickEditorPanel } from './components/BrickEditorPanel'
 import { BrickCountsPanel } from './components/BrickCountsPanel'
 import { PlayLocationCard } from './components/PlayLocationCard'
@@ -89,7 +90,7 @@ import { isWorldScenarioFile, parseImportedProject, type ImportText } from './li
 import { isSceneProject } from './lib/sceneProject'
 import { prepareReferenceImage } from './lib/referenceImage'
 import { toggleBrickSelection } from './lib/brickSelection'
-import { playBrickAssembleChord, playBrickPlaceSound, playBrickRemoveSound, playBrickRotateSound, playBrickUndoSound, setSoundMuted } from './lib/soundEffects'
+import { playBrickAssembleChord, playBrickPlaceSound, playBrickRemoveSound, playBrickRotateSound, playBrickUndoSound, playLanternToggleSound, playTempleBellSound, setSoundMuted } from './lib/soundEffects'
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
 import { getWorldGroundBounds, isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
@@ -133,7 +134,7 @@ import { createFeedbackUrl } from './lib/appDiagnostics'
 import { clearStabilityHistory } from './lib/stabilityHistory'
 import { isDebugModeEnabled } from './lib/debugMode'
 import { loadImportDiagnostics, saveImportDiagnostic, type ImportDiagnostic } from './lib/importDiagnostics'
-import type { BrickColor, BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
+import type { BrickColor, BrickEmissiveLight, BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
 import type { AssemblyIssue, AssemblyModuleProgress } from './lib/llmAssembly'
 import type { AgenticStatus } from './lib/agenticBuild/loop'
 import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from './types/world'
@@ -608,6 +609,17 @@ function App() {
   const [showHiddenScenarioObjects, setShowHiddenScenarioObjects] = useState(false)
   const [assetImportFrameVersion, setAssetImportFrameVersion] = useState(0)
   const [isAutoSnapEnabled, setIsAutoSnapEnabled] = useState(false)
+  const [paintToolMode, setPaintToolMode] = useState<'off' | 'brush' | 'eyedropper'>('off')
+  const [paintColor, setPaintColor] = useState<BrickColor>('red')
+  const [paintSameColorGroup, setPaintSameColorGroup] = useState(false)
+  useEffect(() => {
+    if (paintToolMode === 'off') return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPaintToolMode('off')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [paintToolMode])
   const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
   const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const worldResetSnapshotRef = useRef<SceneSnapshot | null>(null)
@@ -830,7 +842,7 @@ function App() {
   const canUndo = workspaceSession.getHistory().past.length > 0
   const canRedo = workspaceSession.getHistory().future.length > 0
 
-  const selectBrick = useCallback((id: string, options?: { toggle?: boolean }) => {
+  const selectBrick = useCallback((id: string, options?: { toggle?: boolean; altKey?: boolean }) => {
     setScenarioCameraFocus(current => current?.narrative ? undefined : current)
     connectedSelectionRequest.current += 1
     setSelectedWorldEntityId('')
@@ -845,6 +857,51 @@ function App() {
       }
       return
     }
+    if (paintToolMode !== 'off') {
+      if (!id) return
+      const clicked = planRef.current.bricks.find((brick) => brick.id === id)
+      if (!clicked) return
+      if (paintToolMode === 'eyedropper' || options?.altKey) {
+        setPaintColor(clicked.color)
+        setPaintToolMode('brush')
+        playBrickRotateSound()
+        return
+      }
+      const targetColor = paintColor
+      const structure = paintSameColorGroup ? getBrickStructure(planRef.current, id) : undefined
+      const targetIdSet = new Set<string>([id])
+      if (paintSameColorGroup) {
+        if (structure) {
+          const structSet = new Set(structure.brickIds)
+          for (const b of planRef.current.bricks) {
+            if (structSet.has(b.id) && b.color === clicked.color) targetIdSet.add(b.id)
+          }
+        } else {
+          for (const b of planRef.current.bricks) {
+            if (b.color !== clicked.color) continue
+            const dx = b.pose.xStud - clicked.pose.xStud
+            const dy = b.pose.yStud - clicked.pose.yStud
+            const dz = b.pose.zStud - clicked.pose.zStud
+            if (dx * dx + dy * dy + dz * dz <= 36) targetIdSet.add(b.id)
+          }
+        }
+      }
+      let paintedCount = 0
+      setPlan((current) => {
+        let changed = false
+        const nextBricks = current.bricks.map((brick) => {
+          if (!targetIdSet.has(brick.id) || brick.color === targetColor) return brick
+          const def = brickById.get(brick.brickId)
+          if (def && !def.colors.includes(targetColor)) return brick
+          changed = true
+          paintedCount += 1
+          return { ...brick, color: targetColor }
+        })
+        return changed ? { ...current, bricks: nextBricks } : current
+      })
+      playBrickPlaceSound(Math.min(24, Math.max(2, paintedCount || 2)))
+      return
+    }
     if (!options?.toggle || !id) {
       const structure = id ? getBrickStructure(planRef.current, id) : undefined
       setSelectedId(id)
@@ -855,7 +912,7 @@ function App() {
     const nextSelection = toggleBrickSelection(selectedId, selectedGroupIds, id)
     setSelectedId(nextSelection.selectedId)
     setSelectedGroupIds(nextSelection.selectedGroupIds)
-  }, [isPlayMode, planRef, selectedGroupIds, selectedId])
+  }, [isPlayMode, paintColor, paintSameColorGroup, paintToolMode, planRef, selectedGroupIds, selectedId, setPlan])
 
   const selectWorldEntity = useCallback((id: string) => {
     setScenarioCameraFocus(current => current?.narrative ? undefined : current)
@@ -1157,6 +1214,10 @@ function App() {
   const prevHiddenScenarioBrickIdsRef = useRef<string[]>([])
   const storyCameraKeepsRoofs = Boolean(storyCameraCue?.dialogueActorIds?.length || storyCameraCue?.leadId) && !activeScenarioCameraFocus
   const getAutoHiddenRoofBrickIds = useMemo(createAutoRoofCutawayQuery, [])
+  const storyHiddenBrickIds = useMemo(
+    () => [...worldHiddenTargets.hiddenBrickIds],
+    [worldHiddenTargets],
+  )
   const hiddenScenarioBrickIds = useMemo(() => {
     const base = new Set(worldHiddenTargets.hiddenBrickIds)
     for (const cutawayId of getAutoHiddenRoofBrickIds(
@@ -2401,6 +2462,69 @@ function App() {
       setPlan(current => current === base ? { ...current, bricks: current.bricks.map(brick => byId.get(brick.id) ?? brick) } : current)
     }).catch(error => { console.error('Group transform failed', error) }).finally(() => { groupEditPending.current = false })
   }
+
+  const nearbyInteractiveProp = useMemo(() => {
+    if (!controlledWorldEntity || firstPersonWatching) return undefined
+    return findNearbyInteractiveProp(controlledWorldEntity.transform, plan.bricks, plan.structures)
+  }, [controlledWorldEntity, firstPersonWatching, plan.bricks, plan.structures])
+
+  const triggerNearbyPropInteraction = useCallback(() => {
+    if (!nearbyInteractiveProp) return
+    if (nearbyInteractiveProp.kind === 'lantern') {
+      const nextLit = !nearbyInteractiveProp.currentlyLit
+      setPlan((current) => ({
+        ...current,
+        bricks: current.bricks.map((brick) => (
+          brick.id === nearbyInteractiveProp.brickId
+            ? {
+                ...brick,
+                emissiveLight: nextLit
+                  ? { enabled: true, radius: brick.emissiveLight?.radius ?? 16, tone: brick.emissiveLight?.tone ?? 'warm' }
+                  : { enabled: false },
+              }
+            : brick
+        )),
+      }))
+      playLanternToggleSound(nextLit)
+      return
+    }
+    playTempleBellSound()
+    window.dispatchEvent(new CustomEvent('brick-flow-bell-ring', {
+      detail: { x: nearbyInteractiveProp.x, y: nearbyInteractiveProp.y, z: nearbyInteractiveProp.z },
+    }))
+  }, [nearbyInteractiveProp, setPlan])
+
+  useEffect(() => {
+    if (!nearbyInteractiveProp) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.code !== 'KeyE') return
+      if (isTypingElement(event.target)) return
+      event.preventDefault()
+      triggerNearbyPropInteraction()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [nearbyInteractiveProp, triggerNearbyPropInteraction])
+
+  const batchUpdateBrickLights = useCallback((targetIds: string[], nextLight: BrickEmissiveLight | undefined) => {
+    if (isImmersivePlayLocked || targetIds.length === 0) return
+    const targetSet = new Set(targetIds)
+    setPlan((current) => {
+      let changed = false
+      const nextBricks = current.bricks.map((brick) => {
+        if (!targetSet.has(brick.id)) return brick
+        changed = true
+        if (!nextLight) {
+          const copy = { ...brick }
+          delete copy.emissiveLight
+          return copy
+        }
+        return { ...brick, emissiveLight: { ...nextLight } }
+      })
+      return changed ? { ...current, bricks: nextBricks } : current
+    })
+  }, [isImmersivePlayLocked, setPlan])
 
   const updateBrick = (updated: PlacedBrick) => {
     if (isImmersivePlayLocked) return
@@ -4706,6 +4830,25 @@ function App() {
                   {isAutoSnapEnabled ? <Link size={18} /> : <Unlink2 size={18} />}
                 </button>
                 <button
+                  className={`icon-button ${paintToolMode !== 'off' ? 'active' : ''}`}
+                  type="button"
+                  aria-label={t('paintBrush.toggle')}
+                  aria-pressed={paintToolMode !== 'off'}
+                  title={t('paintBrush.toggle')}
+                  onClick={() => {
+                    setPaintToolMode((mode) => {
+                      const next = mode === 'off' ? 'brush' : 'off'
+                      if (next !== 'off') {
+                        setSelectedId('')
+                        setSelectedGroupIds([])
+                      }
+                      return next
+                    })
+                  }}
+                >
+                  <Paintbrush size={17} />
+                </button>
+                <button
                   className="icon-button danger"
                   type="button"
                   aria-label={t('control.resetCanvas')}
@@ -4863,7 +5006,7 @@ function App() {
           className={`viewer${isWorldRosterOpen && selectedWorldEntity && !activeControlledWorldEntityId ? ' viewer--roster-detail' : ''}`}
           ref={viewerRef}
         >
-          {scenarioLandmarks.length > 0 && !activeControlledWorldEntityId && !placementSession && !generationPreview && !openingLink && (
+          {scenarioLandmarks.length > 0 && !activeControlledWorldEntityId && !placementSession && !generationPreview && !openingLink && paintToolMode === 'off' && (
             <div className="scene-landmark-dock">
               <label className="scene-landmark-picker" data-landmark-pending={activeScenarioCameraFocus?.landmarkTour ? scenarioCameraFocus?.requestId : undefined}>
                 <select
@@ -5267,6 +5410,7 @@ function App() {
               voyage={isPlayMode && !generationPreview ? world.voyage : undefined}
               worldPaused={world.paused || !isPlayMode}
               hiddenBrickIds={hiddenScenarioBrickIds}
+              lightingHiddenBrickIds={storyHiddenBrickIds}
               hiddenWorldEntityIds={hiddenScenarioEntityIds}
               showHiddenObjects={revealActive}
               showWorldSpeechBubbles={worldSettings.showSpeechBubbles}
@@ -5417,6 +5561,53 @@ function App() {
               />
             </Suspense>
           )}
+          {!isPlayMode && paintToolMode !== 'off' && !placementSession && !activeControlledWorldEntityId && (
+            <div className="scene-paint-dock" role="toolbar" aria-label={t('paintBrush.toggle')}>
+              <div className="scene-paint-swatches" title={paintToolMode === 'eyedropper' ? t('paintBrush.hintDropper') : t('paintBrush.hintBrush')}>
+                {(['red', 'reddish-brown', 'pearl-gold', 'tan', 'brown', 'dark-gray', 'gray', 'white', 'black', 'dark-green', 'green', 'blue', 'trans-orange'] as const).map((color) => (
+                  <button
+                    key={color}
+                    type="button"
+                    className={`scene-paint-swatch${paintColor === color ? ' active' : ''}`}
+                    style={{ background: `var(--brick-${color})` }}
+                    aria-label={color}
+                    title={color}
+                    onClick={() => {
+                      setPaintColor(color)
+                      setPaintToolMode('brush')
+                    }}
+                  />
+                ))}
+              </div>
+              <span className="scene-paint-divider" aria-hidden="true" />
+              <button
+                type="button"
+                className={`scene-paint-tool${paintToolMode === 'eyedropper' ? ' active' : ''}`}
+                aria-pressed={paintToolMode === 'eyedropper'}
+                title={t('paintBrush.hintDropper')}
+                onClick={() => setPaintToolMode((m) => (m === 'eyedropper' ? 'brush' : 'eyedropper'))}
+              >
+                <Pipette size={13} aria-hidden="true" />
+                <span>{t('paintBrush.eyedropper')}</span>
+              </button>
+              <button
+                type="button"
+                className={`scene-paint-tool${paintSameColorGroup ? ' active' : ''}`}
+                aria-pressed={paintSameColorGroup}
+                onClick={() => setPaintSameColorGroup((v) => !v)}
+              >
+                <Layers size={13} aria-hidden="true" />
+                <span>{t('paintBrush.sameColor')}</span>
+              </button>
+              <button
+                type="button"
+                className="scene-paint-done"
+                onClick={() => setPaintToolMode('off')}
+              >
+                {t('paintBrush.done')}
+              </button>
+            </div>
+          )}
           {!isPlayMode && <BrickEditorPanel
             plan={plan}
             selectedBrick={selectedBrick}
@@ -5424,6 +5615,7 @@ function App() {
             selectedBrickIds={activeSelectedIds}
             selectedStructure={selectedStructure}
             onUpdateBrick={updateBrick}
+            onBatchUpdateLights={batchUpdateBrickLights}
             onDuplicate={duplicateSelected}
             onDelete={deleteSelected}
             onSolidify={solidifySelected}
@@ -5443,6 +5635,13 @@ function App() {
               }}
               onClose={() => selectBrick('')}
             />
+          )}
+          {controlledWorldEntity && nearbyInteractiveProp && (
+            <div className="fp-interact-pill" role="status" aria-live="polite">
+              {nearbyInteractiveProp.kind === 'lantern'
+                ? t(nearbyInteractiveProp.currentlyLit ? 'worldInteract.lanternOff' : 'worldInteract.lanternOn')
+                : `${t('worldInteract.ringBell')} · ${nearbyInteractiveProp.label}`}
+            </div>
           )}
           {controlledWorldEntity && (
             <FirstPersonHudOverlay
