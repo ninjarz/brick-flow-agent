@@ -235,7 +235,7 @@ describe('static meadow dressing', () => {
     expect(meadowEnv.uMeadowGroundBrightness.value).toBe(1)
   })
 
-  it('builds a 2-tier GPU toroidal clipmap with 7-triangle tufts, frustum culling, and zero-pop wrap', () => {
+  it('builds a 3-tier fluffy GPU toroidal clipmap with 5-blade rosettes, frustum culling, and zero-pop wrap', () => {
     const meadowEnv = createMeadowEnvironmentUniforms('noon')
     const lanternRig = createLanternLightRigUniforms()
     const clipmap = buildGpuMeadowClipmap({
@@ -246,12 +246,14 @@ describe('static meadow dressing', () => {
       meadowEnv,
       lanternRig,
     })
-    expect(clipmap.grass.geometry.index!.count / 3).toBe(7)
-    expect(clipmap.grass.geometry.instanceCount).toBeGreaterThan(14000)
-    expect(clipmap.flowers.geometry.instanceCount).toBeGreaterThan(500)
+    expect(clipmap.grass.geometry.index!.count / 3).toBe(15)
+    expect(clipmap.grass.geometry.instanceCount).toBeGreaterThan(19000)
+    expect(clipmap.flowers.geometry.instanceCount).toBeGreaterThan(600)
+    expect(clipmap.grass.material.vertexShader).toContain('uClipTier0')
     expect(clipmap.grass.material.vertexShader).toContain('uClipTier1')
     expect(clipmap.grass.material.vertexShader).toContain('uClipTier2')
     expect(clipmap.grass.material.vertexShader).toContain('clipRoot.w <= 0.0')
+    expect(clipmap.grass.material.fragmentShader).toContain('velvetGrazing')
     expect(clipmap.grass.material.fragmentShader).toContain('evalTiledNightLamps')
     clipmap.dispose()
   })

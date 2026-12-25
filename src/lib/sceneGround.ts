@@ -84,7 +84,8 @@ export type MeadowEnvironmentUniforms = {
   uMeadowGroundBrightness: { value: number }
   /** (focusX, focusZ, nearFade 0..1, nearFadeOuterRadius) for zero-pop GPU grass fading. */
   uMeadowLiveFocus: { value: Vector4 }
-  /** Tier 1 (foreground/courtyard) & Tier 2 (mid-far valley) toroidal clipmap centers + sizes. */
+  /** Tier 0 (ultra-dense close-up plush), Tier 1 (courtyard), Tier 2 (mid-far valley). */
+  uClipTier0: { value: Vector4 }
   uClipTier1: { value: Vector4 }
   uClipTier2: { value: Vector4 }
   uMeadowCursor: { value: Vector4 }
@@ -109,8 +110,9 @@ export function createMeadowEnvironmentUniforms(timeOfDay: SceneTimeOfDay = 'noo
     uMeadowBacklight: { value: palette.backlight },
     uMeadowGroundBrightness: { value: palette.groundBrightness },
     uMeadowLiveFocus: { value: new Vector4(0, 0, 0, 22) },
-    uClipTier1: { value: new Vector4(0, 0, 120, 0) },
-    uClipTier2: { value: new Vector4(0, 0, 260, 0) },
+    uClipTier0: { value: new Vector4(0, 0, 34, 1) },
+    uClipTier1: { value: new Vector4(0, 0, 118, 0) },
+    uClipTier2: { value: new Vector4(0, 0, 255, 0) },
     uMeadowCursor: { value: new Vector4(0, 0, 0, 0) },
     uMeadowActors: { value: Array.from({ length: MAX_MEADOW_ACTORS }, () => new Vector4(0, 0, 0, 0)) },
     uMeadowActorCount: { value: 0 },

@@ -134,13 +134,17 @@ const fragmentShader = `
       float pixel = max(length(dFdx(p)), length(dFdy(p)));
       float nap = 0.0;
       if (pixel < 0.36) {
-        vec2 brushSpace = sweep * vec2(5.4, 3.8);
+        // Soft multi-directional velvety moss & plush undergrowth stipple up close
+        // (replaces harsh single-axis tick marks so close-up ground feels cushiony & furry).
+        float fineVelvet = (fieldNoise(p * 3.6 + vec2(2.1, 7.8)) - 0.5) * 0.085
+          + (fieldNoise(p * 7.8 + vec2(11.3, 4.2)) - 0.5) * 0.055;
+        vec2 brushSpace = sweep * vec2(4.2, 3.2);
         vec2 brushCell = floor(brushSpace);
         float seed = fieldHash(brushCell + vec2(11., 9.));
-        vec2 tip = fract(brushSpace) - .5 - (vec2(seed, fieldHash(brushCell + 8.4)) - .5) * .42;
-        float mark = (1. - smoothstep(.055, .20, abs(tip.x - (seed - .18) * tip.y)))
-          * (1. - smoothstep(.10, .44, abs(tip.y)));
-        nap += mark * (seed * .12 - .062) * mix(.48, 1.0, tufts) * (1. - smoothstep(.09, .36, pixel));
+        vec2 tip = fract(brushSpace) - .5 - (vec2(seed, fieldHash(brushCell + 8.4)) - .5) * .46;
+        float tuftDot = 1. - smoothstep(.08, .38, length(tip * vec2(1.25, 0.85)));
+        float fineFade = 1. - smoothstep(.08, .36, pixel);
+        nap += (fineVelvet + tuftDot * (seed * .09 - .042)) * mix(.55, 1.0, tufts) * fineFade;
       }
       if (pixel > 0.04 && pixel < 1.05) {
         vec2 midSpace = sweep * vec2(1.45, 1.05);

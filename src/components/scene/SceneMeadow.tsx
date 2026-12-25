@@ -134,13 +134,20 @@ export const SceneMeadow = memo(function SceneMeadow({
       const focusX = smoothFocusRef.current.x
       const focusZ = smoothFocusRef.current.z
 
-      // Position GPU toroidal clipmap tiers ahead of the camera so foreground feet
-      // through distant valley courtyards stay 100% blanketed in swaying grass.
+      // Position 3-tier GPU toroidal clipmap ahead of the camera:
+      // Tier 0 (34x34 ultra-dense close-up plush velvet carpet) auto-activates when close,
+      // Tier 1 (118x118 courtyard) & Tier 2 (255x255 valley) blanket the entire viewport.
       if (usingClipmapRef.current) {
-        const t1Ahead = Math.min(54, Math.max(24, camHeight * 0.95 + 22))
+        const t0Ahead = Math.min(18, Math.max(4, camHeight * 0.65 + 4))
+        const t0Fade = 1 - smoothFade(34, 58, effectiveDistance)
+        const t0UseTarget = Boolean(orbit?.enabled && camera.position.distanceTo(orbit.target) <= 28)
+        const t0X = t0UseTarget && orbit ? orbit.target.x : camera.position.x + dirX * t0Ahead
+        const t0Z = t0UseTarget && orbit ? orbit.target.z : camera.position.z + dirZ * t0Ahead
+        const t1Ahead = Math.min(54, Math.max(22, camHeight * 0.95 + 20))
         const t2Ahead = Math.min(125, Math.max(76, camHeight * 1.45 + 68))
-        meadowEnv.uClipTier1.value.set(camera.position.x + dirX * t1Ahead, camera.position.z + dirZ * t1Ahead, 120, 0)
-        meadowEnv.uClipTier2.value.set(camera.position.x + dirX * t2Ahead, camera.position.z + dirZ * t2Ahead, 260, 0)
+        meadowEnv.uClipTier0.value.set(t0X, t0Z, 34, t0Fade)
+        meadowEnv.uClipTier1.value.set(camera.position.x + dirX * t1Ahead, camera.position.z + dirZ * t1Ahead, 118, 0)
+        meadowEnv.uClipTier2.value.set(camera.position.x + dirX * t2Ahead, camera.position.z + dirZ * t2Ahead, 255, 0)
       }
 
       // Responsive fade-in (~0.35s) + 3.0s lingering hold delay + slow silky fade-out (~2.5s)
