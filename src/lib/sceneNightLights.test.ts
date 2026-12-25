@@ -72,4 +72,21 @@ describe('sceneNightLights', () => {
     expect(slots).toContain(0)
     expect(new Set(slots).size).toBe(MAX_LIGHTS_PER_TILE)
   })
+
+  it('honors per-brick emissiveLight overrides (force on with moon tone/radius, or mute auto lamps)', () => {
+    const b = new ArchitectureBuilder('custom-light-test')
+    b.place('brick-2x4', 'dark-gray', 0, 0, 0)
+    b.bricks[0].emissiveLight = { enabled: true, radius: 22, tone: 'moon' }
+    b.place('brick-round-1x1', 'yellow', 12, 3.6, 0)
+    b.bricks[1].emissiveLight = { enabled: false }
+
+    const lights = extractNightLights(b.bricks)
+    expect(lights).toHaveLength(1)
+    expect(lights[0].radius).toBe(22)
+    expect(lights[0].tone).toBe('moon')
+
+    const grid = buildNightLightGrid(lights)
+    // Negative w encodes cool moonlight tone in the GPU data texture
+    expect(grid.lampData[3]).toBe(-22)
+  })
 })

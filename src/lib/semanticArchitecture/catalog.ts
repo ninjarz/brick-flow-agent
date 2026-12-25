@@ -24,6 +24,18 @@ export const semanticCatalog = [
     descriptionEn: 'Enterable guard room below an overhanging lookout gallery. The upper level is decorative, without stairs.',
     aliases: ['瞭望塔', '瞭望楼', '哨塔', '岗楼', 'watch tower', 'lookout tower', 'guard tower'],
   },
+  {
+    id: 'teahouse', name: '临水茶阁', nameEn: 'Waterside teahouse',
+    description: '后设漏窗照壁借景，两侧低栏围合，檐下悬灯，正面通透可入。',
+    descriptionEn: 'Open waterside veranda with a rear framed screen wall, low side rails, hanging lanterns and a clear front entry.',
+    aliases: ['茶阁', '茶亭', '水阁', '茶榭', '水榭', 'tea pavilion', 'tea house', 'waterside pavilion'],
+  },
+  {
+    id: 'courtyard', name: '照壁游廊', nameEn: 'Screen-wall cloister',
+    description: '中轴借景漏窗照壁配双侧游廊高窗，前设挑檐挂灯，空间进深分明。',
+    descriptionEn: 'Covered cloister framing a central screen-wall aperture with glazed side galleries and hanging eaves lanterns.',
+    aliases: ['游廊', '照壁', '景墙', '回廊', '长廊', 'cloister', 'screen wall', 'corridor pavilion'],
+  },
 ] as const
 
 export const semanticScales = ['compact', 'standard', 'grand'] as const

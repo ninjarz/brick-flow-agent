@@ -132,12 +132,12 @@ Detail:
 {"kind":"scatter","x":0,"z":8,"size":[6,10],"colors":["green","lime","red","yellow"],"count":12} loose flowers and plants on the free ground studs of a region (never on roofs); use it in a few small clusters along paths, walls and trees, not over the whole base.
 Primitive colours used exactly (others become the nearest): ${describePrimitivePalette()}.`
 
-const designHelp = `Design like a good LEGO MOC, not a box:
-- Landscape the base: a path to the door, grass in two greens, flower and plant scatter, trees with two or three leaf colours, maybe water or a fence.
-- Break up volumes: combine 2–3 wings or storeys of different heights and footprints, setbacks, an overhanging upper floor or balcony, pillars, a chimney.
-- Contrast: walls in one colour with trim bands (a thin deck) and roof in another, window frames in a light colour, a door in a dark colour, darker foundation or stone base course.
-- Real roofs: slope-roof with eaves, or a flat roof with a trim band and tiles.
-- Many windows (every 3–5 studs of wall), sills and lintels, a few small props (lamps, mailbox, crates) from single parts.`
+const designHelp = `Design like a high-craft LEGO MOC, never a plain box:
+- Landscape the base: a stepped stone path to the door, grass in two greens, flower and plant scatter, trees with two or three leaf colours, water tiles or a low screen wall with a viewing aperture.
+- Break up volumes & silhouettes: combine 2–3 wings or storeys of different heights and footprints, asymmetric setbacks, overhanging eaves or a lookout balcony, corner pillars, a chimney.
+- Restrained material harmony: stick to 1 primary wall colour + 1 contrasting roof tile colour + 1 warm timber/stone trim colour, with darker stone base courses and warm lantern accents (trans-orange / trans-yellow) at entrances.
+- Real roofs & clean interiors: slope-roof with 1-stud overhanging eaves on a ceiling deck, or a flat roof with a trim band and tiles; keep doorways clear and every brick 100% supported with zero overlaps.
+- Rich human-scale detail: rhythmically spaced windows (every 3–5 studs), sills and lintels, eaves lanterns, benches, or waterside posts.`
 
 const rulesHelp = `Coordinates are WORLD studs. x,z are the minimum corner of the rotated footprint. Omit y: the part or primitive drops onto the highest support under it (recommended). A brick is 1.2 studs (3 plates) tall, a plate 0.4.
 Every part must rest on studs of a part below or on the ground. Parts side by side on the ground do NOT connect to each other, so start with a deck foundation and build on it. Tiles have no studs on top.

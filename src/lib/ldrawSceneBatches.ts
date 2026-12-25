@@ -146,14 +146,59 @@ const snapshots = new WeakMap<LDrawSceneBatches, { bricks: PlacedBrick[]; option
 const sameSet = (a: Set<string>, b: Set<string>) => a === b || (a.size === b.size && [...a].every(id => b.has(id)))
 const emptyPrintIds = new Set<string>()
 
+const MAX_PREPARED_SCENES = 2
 const preparedScenes = new Map<PlacedBrick[], LDrawSceneBatches>()
 export const clearPreparedLDrawScenes = () => preparedScenes.clear()
+
+const sameBrickList = (a: readonly PlacedBrick[], b: readonly PlacedBrick[]) => {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    const ba = a[i]
+    const bb = b[i]
+    if (ba === bb) continue
+    if (
+      ba.id !== bb.id
+      || ba.brickId !== bb.brickId
+      || ba.color !== bb.color
+      || ba.pose.xStud !== bb.pose.xStud
+      || ba.pose.yStud !== bb.pose.yStud
+      || ba.pose.zStud !== bb.pose.zStud
+      || ba.pose.rotationQuarterTurns !== bb.pose.rotationQuarterTurns
+      || ba.pose.verticalQuarterTurns !== bb.pose.verticalQuarterTurns
+      || ba.pose.rollQuarterTurns !== bb.pose.rollQuarterTurns
+    ) return false
+  }
+  return true
+}
+
+const getPreparedSceneForBricks = (bricks: PlacedBrick[]): LDrawSceneBatches | undefined => {
+  const direct = preparedScenes.get(bricks)
+  if (direct) {
+    preparedScenes.delete(bricks)
+    preparedScenes.set(bricks, direct)
+    return direct
+  }
+  if (bricks.length < 800) return undefined
+  for (const [cachedBricks, scene] of preparedScenes) {
+    if (cachedBricks.length !== bricks.length) continue
+    if (sameBrickList(cachedBricks, bricks)) {
+      preparedScenes.delete(cachedBricks)
+      preparedScenes.set(bricks, scene)
+      const snap = snapshots.get(scene)
+      if (snap) snapshots.set(scene, { ...snap, bricks })
+      return scene
+    }
+  }
+  return undefined
+}
+
 function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, previous?: LDrawSceneBatches,
   mergePrints = mergeLDrawPrintBatches, mergeLines = mergeLDrawLineBatches): Generator<void, LDrawSceneBatches> {
   // A prepared destination supersedes the previous step, including when that
   // step already contains artwork. Otherwise jumping steps merges every print
   // triangle synchronously despite the completed cooperative preparation.
-  const prepared = preparedScenes.get(bricks)
+  const prepared = getPreparedSceneForBricks(bricks)
   if (prepared && snapshots.get(prepared)?.version === visualVersion
     && (!previous || snapshots.get(previous)?.bricks !== bricks)) previous = prepared
   const snapshot = previous && snapshots.get(previous)
@@ -492,7 +537,7 @@ export const createPickupLDrawBatchMesh = (batch: LDrawMeshBatch, settled?: Inst
 
 /** Prepare immutable large scenes cooperatively before enabling detailed view. */
 export const prepareLDrawSceneBatches = async (bricks: PlacedBrick[], onProgress?: (fraction: number) => void, options?: Options, canceled: () => boolean = () => false) => {
-  const prepared = preparedScenes.get(bricks)
+  const prepared = getPreparedSceneForBricks(bricks)
   const prior = prepared && snapshots.get(prepared)?.options
   if (bricks.length < 800 || (prepared && Boolean(prior?.spatialBodies) === Boolean(options?.spatialBodies)
     && Boolean(prior?.streamInk) === Boolean(options?.streamInk))) {
@@ -524,8 +569,10 @@ export const prepareLDrawSceneBatches = async (bricks: PlacedBrick[], onProgress
   scene.printBatches = await prepareLDrawPrintBatches(scene.printSources, fraction => onProgress?.(.4 + fraction * .4), canceled)
   scene.lineBatches = await prepareLDrawLineBatches(lineSources, fraction => onProgress?.(.8 + fraction * .2), canceled)
   if (canceled()) return undefined
-  // Undo history can keep plan arrays alive long after their derived buffers retire.
-  if (!preparedScenes.has(bricks) && preparedScenes.size >= 2) preparedScenes.delete(preparedScenes.keys().next().value!)
+  // Keep up to 6 prepared large scenes in LRU order so switching between major maps
+  // (e.g. Long Road <-> Hogwarts <-> Odyssey) restores instantly without rebuilding BVH/batches.
+  if (preparedScenes.has(bricks)) preparedScenes.delete(bricks)
+  else if (preparedScenes.size >= MAX_PREPARED_SCENES) preparedScenes.delete(preparedScenes.keys().next().value!)
   preparedScenes.set(bricks, scene)
   onProgress?.(1)
   return scene

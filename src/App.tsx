@@ -8,6 +8,8 @@ import { resolveNarrativeSelection, type NarrativeTarget } from './lib/narrative
 import type { SceneGroundMode } from './lib/sceneGround'
 import type { SceneWeatherMode } from './lib/sceneAmbientLife'
 import { buildCinematicTourStops, type CinematicTourStop } from './lib/cinematicTour'
+import { planAtmosphereNpcReactions } from './lib/npcAtmosphereBehavior'
+import { extractNightLights } from './lib/sceneNightLights'
 import { ScenePerformanceHud } from './components/ScenePerformanceHud'
 import { createSceneFrameMeter } from './lib/sceneFrameMeter'
 import { revealAuthoringOptions, revealAuthoringSelection } from './lib/revealAuthoring'
@@ -1257,6 +1259,48 @@ function App() {
     }, stop.dwellSeconds * 1000)
     return () => window.clearTimeout(timer)
   }, [activeControlledWorldEntityId, cinematicTour, cinematicTourSceneKey, generationPreview, openingLink, placementSession, scenarioLandmarks.length, stepCinematicTour])
+  const lastNpcAtmosphereKeyRef = useRef('')
+  useEffect(() => {
+    if (!isPlayMode || world.paused || activeControlledWorldEntityId || generationPreview) {
+      lastNpcAtmosphereKeyRef.current = ''
+      return
+    }
+    if (sceneWeather !== 'rain' && sceneTimeOfDay !== 'night') {
+      lastNpcAtmosphereKeyRef.current = `${sceneWeather}:${sceneTimeOfDay}`
+      return
+    }
+    const key = `${plan.id}:${sceneWeather}:${sceneTimeOfDay}`
+    if (lastNpcAtmosphereKeyRef.current === key) return
+    lastNpcAtmosphereKeyRef.current = key
+    const nightLights = sceneTimeOfDay === 'night' ? extractNightLights(plan.bricks) : []
+    const reactions = planAtmosphereNpcReactions({
+      entities: world.entities,
+      bricks: plan.bricks,
+      structures: plan.structures,
+      nightLights,
+      weather: sceneWeather,
+      timeOfDay: sceneTimeOfDay,
+      controlledEntityId: activeControlledWorldEntityId,
+      locale,
+    })
+    if (reactions.length === 0) return
+    const reactionById = new Map(reactions.map(r => [r.entityId, r]))
+    setWorld(current => ({
+      ...current,
+      entities: current.entities.map(entity => {
+        const reaction = reactionById.get(entity.id)
+        if (!reaction || entity.activeCommand || entity.commandQueue.length > 0 || entity.health <= 0) return entity
+        return {
+          ...entity,
+          activeCommand: reaction.command,
+          ...(reaction.speech && !entity.speech ? {
+            speech: { message: 'chat-greeting' as const, text: reaction.speech, expiresAtSeconds: current.elapsedSeconds + 4.5 },
+          } : {}),
+        }
+      }),
+    }))
+  }, [activeControlledWorldEntityId, generationPreview, isPlayMode, locale, plan.bricks, plan.id, plan.structures, sceneTimeOfDay, sceneWeather, setWorld, world.entities, world.paused])
+
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
   useEffect(() => {
     setEditorAnalysisActive(plan.bricks.length >= backgroundAnalysisThreshold || (manualSourcePlan?.bricks.length ?? 0) >= backgroundAnalysisThreshold || isManualPreparing)
@@ -4827,8 +4871,10 @@ function App() {
                   title={locale === 'zh-CN' ? '只移动镜头，不移动角色或推进剧情' : 'Moves the camera without moving characters or advancing the story'}
                   value=""
                   onChange={event => {
+                    const value = event.currentTarget.value
+                    event.currentTarget.blur()
                     if (activeCinematicTour) setCinematicTour(null)
-                    focusSceneLandmark(event.currentTarget.value)
+                    focusSceneLandmark(value)
                   }}
                 >
                   <option value="" disabled>{landmarkMode ? (locale === 'zh-CN' ? '精细地标导览' : 'Detailed tour')

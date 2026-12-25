@@ -367,28 +367,55 @@ export const brickSnapPitchScale = (studArea = 4) => {
   return Math.max(0.72, Math.min(1.24, 1.24 - Math.log2(safeArea) * 0.11))
 }
 
-/** Crisp plastic LEGO brick snap/click, pitch-scaled by brick footprint area. */
+let lastPlaceComboMs = -Infinity
+let placeComboStep = 0
+const PENTATONIC_RATIOS = [1, 1.125, 1.25, 1.5, 1.667, 2.0, 2.25]
+
+/** Crisp plastic LEGO brick snap/click, pitch-scaled by brick footprint area with gentle pentatonic combo warmth. */
 export const playBrickPlaceSound = (studArea = 4) => {
   const ctx = getAudioContext()
   if (!ctx) return
+  const nowMs = performance.now()
+  if (nowMs - lastPlaceComboMs < 1650) {
+    placeComboStep = Math.min(PENTATONIC_RATIOS.length - 1, placeComboStep + 1)
+  } else {
+    placeComboStep = 0
+  }
+  lastPlaceComboMs = nowMs
+  const comboRatio = PENTATONIC_RATIOS[placeComboStep]
   const scale = brickSnapPitchScale(studArea)
-  if (playSampleIfAvailable(ctx, 'brick-place', scale, 0.72, 0.05)) return
-  const t0 = ctx.currentTime
-  const jitter = 0.97 + Math.random() * 0.06
-  const startHz = 740 * scale * jitter
-  const endHz = 330 * scale * jitter
-  const osc = ctx.createOscillator()
-  const gain = ctx.createGain()
-  osc.type = 'triangle'
-  osc.frequency.setValueAtTime(startHz, t0)
-  osc.frequency.exponentialRampToValueAtTime(endHz, t0 + 0.045)
-  gain.gain.setValueAtTime(0.14, t0)
-  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.052)
-  osc.connect(gain)
-  gain.connect(channel('master', ctx.destination))
-  osc.start(t0)
-  osc.stop(t0 + 0.058)
-  playNoiseBurst(ctx, 0.024, 0.075, 2200 * scale, 'highpass')
+  if (!playSampleIfAvailable(ctx, 'brick-place', scale * (0.98 + placeComboStep * 0.015), 0.72, 0.05)) {
+    const t0 = ctx.currentTime
+    const jitter = 0.97 + Math.random() * 0.06
+    const startHz = 740 * scale * jitter
+    const endHz = 330 * scale * jitter
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(startHz, t0)
+    osc.frequency.exponentialRampToValueAtTime(endHz, t0 + 0.045)
+    gain.gain.setValueAtTime(0.14, t0)
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.052)
+    osc.connect(gain)
+    gain.connect(channel('master', ctx.destination))
+    osc.start(t0)
+    osc.stop(t0 + 0.058)
+    playNoiseBurst(ctx, 0.024, 0.075, 2200 * scale, 'highpass')
+  }
+  // Delicate wooden-marimba pentatonic overtone on continuous building streaks
+  if (placeComboStep >= 1 && ctx.state === 'running') {
+    const t = ctx.currentTime + 0.01
+    const chime = ctx.createOscillator()
+    const cGain = ctx.createGain()
+    chime.type = 'sine'
+    chime.frequency.setValueAtTime(440 * comboRatio, t)
+    cGain.gain.setValueAtTime(0.0001, t)
+    cGain.gain.linearRampToValueAtTime(0.022, t + 0.008)
+    cGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.14)
+    chime.connect(cGain).connect(channel('master', ctx.destination))
+    chime.start(t)
+    chime.stop(t + 0.15)
+  }
 }
 
 /** Soft upward-then-fading pull/whoosh for removing bricks in the editor (distinct from crisp place click). */
@@ -534,23 +561,37 @@ export const playJumpSound = () => {
   osc.stop(t0 + 0.11)
 }
 
-/** Subtle rhythmic footstep tap for first-person walking/sprinting. */
-export const playFootstepSound = (onBrick = false) => {
+export type FootstepSurface = 'stone' | 'grass' | 'sand' | 'water'
+
+/** Subtle rhythmic footstep tap for first/third-person walking, adapted to ground surface material. */
+export const playFootstepSound = (surface: FootstepSurface | boolean = false) => {
+  const kind: FootstepSurface = typeof surface === 'boolean' ? (surface ? 'stone' : 'grass') : surface
+  if (kind === 'water') {
+    playWaterStepSfx(0.72)
+    return
+  }
   const ctx = getAudioContext()
   if (!ctx) return
-  playNoiseBurst(ctx, 0.032, onBrick ? 0.048 : 0.036, onBrick ? 1450 : 620, 'bandpass', 0, 'movement')
+  if (kind === 'sand') {
+    playNoiseBurst(ctx, 0.058, 0.036, 1680 + Math.random() * 260, 'bandpass', 0, 'movement')
+  } else if (kind === 'grass') {
+    playNoiseBurst(ctx, 0.046, 0.032, 920 + Math.random() * 220, 'bandpass', 0, 'movement')
+  } else {
+    playNoiseBurst(ctx, 0.03, 0.048, 1480 + Math.random() * 180, 'bandpass', 0, 'movement')
+  }
   const t0 = ctx.currentTime
   const osc = ctx.createOscillator()
   const gain = ctx.createGain()
   osc.type = 'sine'
-  osc.frequency.setValueAtTime(onBrick ? 190 : 120, t0)
-  osc.frequency.exponentialRampToValueAtTime(62, t0 + 0.035)
-  gain.gain.setValueAtTime(0.035, t0)
-  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.04)
+  const startHz = kind === 'stone' ? 195 : kind === 'sand' ? 105 : 122
+  osc.frequency.setValueAtTime(startHz, t0)
+  osc.frequency.exponentialRampToValueAtTime(kind === 'stone' ? 66 : 52, t0 + 0.035)
+  gain.gain.setValueAtTime(kind === 'stone' ? 0.036 : 0.026, t0)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.042)
   osc.connect(gain)
   gain.connect(getMasterOutput(ctx, 'movement'))
   osc.start(t0)
-  osc.stop(t0 + 0.045)
+  osc.stop(t0 + 0.048)
 }
 
 /** Computes smooth distance attenuation factor in [0, 0.48] for spatial NPC combat SFX. */

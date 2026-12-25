@@ -49,6 +49,8 @@ const fragmentShader = `
   uniform vec4 uSandTrail[${MAX_SAND_TRAIL_POINTS}];
   uniform int uSandTrailCount;
   uniform vec4 uSandTrailBounds;
+  uniform float uSnowIntensity;
+  uniform float uWetness;
   float sampleSandTrailField(vec2 q) {
     float field = 0.0;
     for (int i = 0; i < ${MAX_SAND_TRAIL_POINTS}; i++) {
@@ -263,6 +265,18 @@ const fragmentShader = `
       surface = mix(surface * dayLight * 1.14, surface, uMeadowGroundBrightness * 0.52);
       surface *= mix(0.45, 1.0, uMeadowGroundBrightness);
 
+      // Translucent organic snow dusting & rain wetness harmonization on meadow turf.
+      if (uSnowIntensity > 0.01) {
+        float driftPatch = broad * 0.46 + moss * 0.34 + tufts * 0.20;
+        float turfSnow = smoothstep(0.28, 0.86, driftPatch) * uSnowIntensity;
+        surface = mix(surface, vec3(0.89, 0.93, 0.98), turfSnow * 0.48);
+      }
+      if (uWetness > 0.01) {
+        surface *= mix(1.0, 0.84, uWetness);
+        float puddleSheen = smoothstep(0.62, 0.90, 1.0 - broad) * (1.0 - eyeSlope) * uWetness;
+        surface += vec3(0.22, 0.28, 0.34) * (puddleSheen * 0.32);
+      }
+
       // Projected building shadows tinted by time-of-day shadow hue.
       surface = mix(surface, uMeadowShadowTint * mix(0.85, 1.0, uMeadowGroundBrightness), shade * .68);
 
@@ -383,6 +397,16 @@ const fragmentShader = `
       // Sunlit silica glints.
       surface += uMeadowSunColor * (sparkle * 0.55 * mix(0.35, 1.0, uMeadowGroundBrightness));
 
+      // Translucent snow dusting & damp sand sheen on desert floor.
+      if (uSnowIntensity > 0.01) {
+        float sandSnow = smoothstep(0.34, 0.88, duneMid * 0.58 + detail * 0.42) * uSnowIntensity;
+        surface = mix(surface, vec3(0.91, 0.94, 0.98), sandSnow * 0.42);
+      }
+      if (uWetness > 0.01) {
+        surface *= mix(1.0, 0.80, uWetness);
+        surface += vec3(0.18, 0.22, 0.26) * ((1.0 - eyeSlope) * uWetness * 0.18);
+      }
+
       // Projected building shadows tinted warmly/coolly by time of day.
       vec3 shadowTint = mix(uMeadowShadowTint * vec3(1.05, 0.98, 0.94), vec3(.44, .38, .35), uMeadowGroundBrightness * 0.65);
       surface = mix(surface, shadowTint, shade * .62);
@@ -501,6 +525,8 @@ export const SceneGround = memo(function SceneGround({
       uLampGridOrigin: lanternRig.uLampGridOrigin,
       uLampGridSize: lanternRig.uLampGridSize,
       uLampGridInvCell: lanternRig.uLampGridInvCell,
+      uSnowIntensity: lanternRig.uSnowIntensity,
+      uWetness: lanternRig.uWetness,
     }
   }, [fallbackSunDir, lanternRig, meadowEnv, sandTrail])
   // A single small mask gives the set a soft soil/skirt along its footing.
@@ -667,6 +693,7 @@ export const SceneGround = memo(function SceneGround({
   } : undefined
   const shadowColor = !sunlit ? '#000000' : timeOfDay === 'night' ? '#0e192b' : timeOfDay === 'dusk' ? '#2c2944' : '#243957'
   const shadowOpacity = !sunlit ? .14 : timeOfDay === 'night' ? .26 : .39
+  const shadowPlaneSpan = Math.max(240, fade.end * 2.4)
   return <>
     {/* Full-screen analytical ray-plane ground shader: never clipped by camera.far,
         keeping background models grounded and melting smoothly into the horizon. */}
@@ -676,10 +703,15 @@ export const SceneGround = memo(function SceneGround({
         fragmentShader={(hasVessel ? '#define VESSEL_SHADOW\n' : '') + (sunlit ? '#define SUNLIT\n' : '') + (softModelShadows ? '#define SOFT_MODEL_SHADOWS\n' : '') + fragmentShader}
         transparent={false} blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={OneFactor} blendDstAlpha={OneMinusSrcAlphaFactor} depthTest={false} depthWrite={false} side={DoubleSide} toneMapped={false} />
     </mesh>
+    {/* World-locked ground shadow receiver: keeps shadow UV interpolation static across
+        camera pans/rotations, renders before translucent bricks/particles, and avoids z-fighting. */}
+    {receiveShadow && <mesh rotation={[-Math.PI / 2, 0, 0]} position={[fade.centerX, -.02, fade.centerZ]}
+      scale={[shadowPlaneSpan, shadowPlaneSpan, 1]} renderOrder={-500} frustumCulled={false} receiveShadow raycast={() => null}>
+      <planeGeometry args={[1, 1]} />
+      <shadowMaterial transparent color={shadowColor} opacity={shadowOpacity} depthWrite={false}
+        polygonOffset polygonOffsetFactor={2} polygonOffsetUnits={2} />
+    </mesh>}
     <group ref={group}>
-      {receiveShadow && <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.02,0]} receiveShadow raycast={() => null}>
-        <planeGeometry args={[1,1]} /><shadowMaterial transparent color={shadowColor} opacity={shadowOpacity} depthWrite={false} />
-      </mesh>}
       {/* Invisible hit plane keeps background deselection and cursor grass parting working identically. */}
       <mesh rotation={[-Math.PI/2,0,0]} position={[0,-.01,0]} onPointerUp={release}
         onPointerMove={handlePointerMove} onPointerOut={handlePointerOut}>

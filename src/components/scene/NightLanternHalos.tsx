@@ -60,8 +60,12 @@ const haloFragment = `
     float core = exp(-r2 * 8.0);
     float outer = exp(-r2 * 2.5) * 0.52;
     float alpha = (core * 0.62 + outer) * uStrength * vFlicker;
-    vec3 warmCore = mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.62, 0.24), vTint);
-    vec3 warmOuter = vec3(0.98, 0.48, 0.14);
+    vec3 warmCore = vTint < 0.0
+      ? vec3(0.76, 0.90, 1.0)
+      : mix(vec3(1.0, 0.78, 0.42), vec3(1.0, 0.62, 0.24), vTint);
+    vec3 warmOuter = vTint < 0.0
+      ? vec3(0.36, 0.64, 0.98)
+      : vec3(0.98, 0.48, 0.14);
     vec3 color = mix(warmOuter, warmCore, smoothstep(0.55, 0.0, sqrt(r2)));
     gl_FragColor = vec4(color * alpha, alpha);
   }
@@ -165,7 +169,7 @@ export function NightLanternHalos({
       centers[i * 3 + 2] = l.z
       metas[i * 3] = l.haloSize
       metas[i * 3 + 1] = (i * 1.6180339) * 6.28318
-      metas[i * 3 + 2] = l.kind === 'hearth' ? 0.85 : l.kind === 'window' ? 0.25 : 0.5
+      metas[i * 3 + 2] = l.tone === 'moon' ? -1.0 : l.kind === 'hearth' ? 0.85 : l.kind === 'window' ? 0.25 : 0.5
     }
     geo.setAttribute('aCenter', new InstancedBufferAttribute(centers, 3))
     geo.setAttribute('aMeta', new InstancedBufferAttribute(metas, 3))

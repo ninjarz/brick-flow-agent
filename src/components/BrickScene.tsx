@@ -40,6 +40,7 @@ import { SceneAtmosphere } from './scene/SceneAtmosphere'
 import { NightLanternHalos } from './scene/NightLanternHalos'
 import { SceneAmbientLife } from './scene/SceneAmbientLife'
 import { CharacterWaterRipples } from './scene/CharacterWaterRipples'
+import { BrickPlacePulse } from './scene/BrickPlacePulse'
 import { extractAmbientLifeAnchors, type SceneWeatherMode } from '../lib/sceneAmbientLife'
 import { isWarmLamp } from '../lib/brickLightField'
 import { applyBuildingShadow } from '../lib/buildingShadow'
@@ -349,7 +350,7 @@ const BrickBodyMaterial = ({
       opacity={opacity}
       depthWrite={opacity >= 1}
       onBeforeCompile={onBeforeCompile}
-      customProgramCacheKey={() => (disableCameraPeek ? 'solid' : cameraPeekStandardProgramCacheKey()) + (building ? '-plane' : '') + '-lamp-v3'}
+      customProgramCacheKey={() => (disableCameraPeek ? 'solid' : cameraPeekStandardProgramCacheKey()) + (building ? '-plane-v2' : '') + '-lamp-v4'}
     />
     {showEdges && (edgeGeometry
       ? <Line segments points={getLDrawEdgePoints(edgeGeometry)} color={edgeColor} side={DoubleSide} raycast={() => null}
@@ -1904,7 +1905,7 @@ const SimplifiedBrickInstances = memo(function SimplifiedBrickInstances({ group,
       if (buildingShadows) applyBuildingShadow(shader)
     },
     customProgramCacheKey: () => (actorPeek ? cameraPeekStandardProgramCacheKey() : 'solid')
-      + (lighting?.hooks.customProgramCacheKey() ?? '') + (buildingShadows ? '-plane' : ''),
+      + (lighting?.hooks.customProgramCacheKey() ?? '') + (buildingShadows ? '-plane-v2' : ''),
   } : lighting?.hooks, [actorPeek, lighting, buildingShadows])
   const previousInstancesRef = useRef<SimplifiedBrickInstance[]>()
   const previousTransformsRef = useRef<Map<string, BrickSceneTransform>>()
@@ -2874,8 +2875,7 @@ export const BrickScene = ({
   const performanceSettings = getScenePerformanceSettings(visibleBricks.length, viewMode)
   const worldAnimationFps = getWorldAnimationFps(worldEntities.length)
   const battleRenderScale = useBattleRenderScale(
-    (worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)))
-    || (groundMode === 'meadow' && visibleBricks.length >= 20_000),
+    worldEntities.length >= crowdedBattleEntityThreshold && (!worldPaused || Boolean(controlledWorldEntityId)),
   )
   const { lightMode, activeLightingLevel, softModelShadows } = getLightingPlan(
     lightingLevel, viewMode, visibleBricks.length, stageView, worldEntities.length,
@@ -3333,6 +3333,7 @@ export const BrickScene = ({
           </BrickLighting.Provider>
         </BuildingShadows.Provider>
         <NightLanternHalos lamps={nightLights} glowStrength={lanternGlowStrength} rig={lanternRig} timeOfDay={timeOfDay} sunlit={sunlit} />
+        <BrickPlacePulse bricks={visibleBricks} />
         {sunlit && !structuralDebug && !xrayDebug && (
           <SceneAmbientLife anchors={ambientLifeAnchors} timeOfDay={timeOfDay} weather={weather} sunlit={sunlit} rig={lanternRig} />
         )}
@@ -3404,6 +3405,7 @@ export const BrickScene = ({
         storyPromptKey={firstPersonStoryPromptKey}
         worldEntities={worldEntities}
         bricks={visibleBricks}
+        groundMode={groundMode}
         selectedId={selectedId}
         isWeaponMode={!firstPersonHeldBrick}
         onDeleteSelected={sceneCallbacks.onDeleteSelected}

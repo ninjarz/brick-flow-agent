@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import {
+  AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
@@ -17,6 +18,48 @@ import type { LanternLightRigUniforms } from './useBrickLighting'
 
 const PUFFS_PER_CHIMNEY = 9
 const WEATHER_PARTICLE_COUNT = 320
+const SUN_SHAFT_COUNT = 7
+
+const shaftVertex = `
+  attribute vec4 aBeam;
+  uniform vec3 uAnchor;
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vPhase;
+  void main() {
+    vUv = uv;
+    vPhase = aBeam.w;
+    // Soft angled light shaft drifting gently across rooftops in dawn/dusk.
+    float drift = sin(uTime * 0.18 + aBeam.w * 6.2831) * 4.5;
+    vec3 center = vec3(
+      uAnchor.x + aBeam.x + drift,
+      18.0 + aBeam.y * 6.0,
+      uAnchor.z + aBeam.z
+    );
+    vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 upSlant = normalize(vec3(0.42, 0.90, -0.18));
+    vec2 size = vec2(6.5 + aBeam.y * 4.2, 34.0 + aBeam.y * 12.0);
+    vec3 worldPos = center + camRight * (position.x * size.x) + upSlant * (position.y * size.y);
+    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+  }
+`
+
+const shaftFragment = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vPhase;
+  void main() {
+    float xDist = abs(vUv.x * 2.0 - 1.0);
+    float across = exp(-xDist * xDist * 4.2) * (1.0 - smoothstep(0.75, 1.0, xDist));
+    float along = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y));
+    float breathe = 0.78 + 0.22 * sin(uTime * 0.45 + vPhase * 9.0);
+    float alpha = across * along * breathe * uOpacity;
+    if (alpha < 0.002) discard;
+    gl_FragColor = vec4(uColor * alpha, alpha);
+  }
+`
 
 const smokeTintByTime: Record<SceneTimeOfDay, [number, number, number]> = {
   dawn:  [0.86, 0.90, 0.95],
@@ -471,16 +514,55 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
     side: DoubleSide,
   }), [])
 
+  // 5. Dawn & Dusk volumetric sun shafts (1 Draw Call, additive soft angled beams)
+  const shaftGeo = useMemo(() => {
+    const base = new PlaneGeometry(1, 1)
+    const geo = new InstancedBufferGeometry()
+    geo.index = base.index
+    geo.attributes.position = base.attributes.position
+    geo.attributes.uv = base.attributes.uv
+    const beams = new Float32Array(SUN_SHAFT_COUNT * 4)
+    for (let i = 0; i < SUN_SHAFT_COUNT; i += 1) {
+      const f = i / Math.max(1, SUN_SHAFT_COUNT - 1) - 0.5
+      beams[i * 4] = f * 64 + ((i * 13.7) % 7 - 3.5)
+      beams[i * 4 + 1] = ((i * 0.6180339) % 1)
+      beams[i * 4 + 2] = (((i * 0.381966 + 0.23) % 1) - 0.5) * 44
+      beams[i * 4 + 3] = ((i * 0.754877) % 1)
+    }
+    geo.setAttribute('aBeam', new InstancedBufferAttribute(beams, 4))
+    geo.instanceCount = SUN_SHAFT_COUNT
+    base.dispose()
+    return geo
+  }, [])
+
+  const shaftMat = useMemo(() => new ShaderMaterial({
+    vertexShader: shaftVertex,
+    fragmentShader: shaftFragment,
+    uniforms: {
+      uAnchor: { value: new Vector3() },
+      uTime: { value: 0 },
+      uColor: { value: new Vector3(1.0, 0.84, 0.58) },
+      uOpacity: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    toneMapped: false,
+    side: DoubleSide,
+  }), [])
+
   useEffect(() => () => { smokeGeo?.dispose() }, [smokeGeo])
   useEffect(() => () => { birdGeo?.dispose() }, [birdGeo])
   useEffect(() => () => { fishGeo?.dispose() }, [fishGeo])
   useEffect(() => () => {
     weatherGeo.dispose()
+    shaftGeo.dispose()
     smokeMat.dispose()
     birdMat.dispose()
     fishMat.dispose()
     weatherMat.dispose()
-  }, [weatherGeo, smokeMat, birdMat, fishMat, weatherMat])
+    shaftMat.dispose()
+  }, [weatherGeo, shaftGeo, smokeMat, birdMat, fishMat, weatherMat, shaftMat])
 
   useLayoutEffect(() => {
     const sTint = smokeTintByTime[timeOfDay]
@@ -498,28 +580,46 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
     weatherMat.uniforms.uMode.value = weatherIndex
     weatherMat.uniforms.uBrightness.value = timeOfDay === 'night' ? 0.32 : timeOfDay === 'dusk' ? 0.74 : 1.0
 
-    // Drive concentric raindrop ripples directly on water bricks (0 extra water draw calls!)
+    // Drive zero-draw-call weather material coupling directly on brick & ground shaders!
     rig.uRainIntensity.value = sunlit && weather === 'rain' ? 1.0 : 0.0
+    rig.uWetness.value = sunlit && weather === 'rain' ? 1.0 : 0.0
+    rig.uSnowIntensity.value = sunlit && weather === 'snow' ? 1.0 : 0.0
+
+    // Golden/misty volumetric sun shafts during Dawn & Dusk (softened during rain).
+    const showShafts = sunlit && (timeOfDay === 'dawn' || timeOfDay === 'dusk') && weather !== 'rain'
+    shaftMat.uniforms.uOpacity.value = showShafts ? (timeOfDay === 'dusk' ? 0.11 : 0.085) : 0
+    if (timeOfDay === 'dawn') {
+      ;(shaftMat.uniforms.uColor.value as Vector3).set(0.95, 0.90, 0.80)
+    } else {
+      ;(shaftMat.uniforms.uColor.value as Vector3).set(1.0, 0.72, 0.42)
+    }
     invalidate()
-  }, [timeOfDay, weather, sunlit, smokeMat, birdMat, fishMat, weatherMat, rig, invalidate])
+  }, [timeOfDay, weather, sunlit, smokeMat, birdMat, fishMat, weatherMat, shaftMat, rig, invalidate])
 
   const weatherActive = sunlit && weather !== 'clear'
+  const shaftsActive = sunlit && (timeOfDay === 'dawn' || timeOfDay === 'dusk') && weather !== 'rain'
   const wildlifeActive = sunlit && (Boolean(smokeGeo) || Boolean(birdGeo) || Boolean(fishGeo))
 
   useFrame((_, delta) => {
-    if (!wildlifeActive && !weatherActive) return
+    if (!wildlifeActive && !weatherActive && !shaftsActive) return
     const dt = Math.min(delta, 0.05)
     clockRef.current += dt
     const t = clockRef.current
     smokeMat.uniforms.uTime.value = t
     birdMat.uniforms.uTime.value = t
     fishMat.uniforms.uTime.value = t
-    if (weatherActive) {
+    if (weatherActive || shaftsActive) {
       camera.getWorldDirection(tempForward)
       tempAnchor.copy(camera.position).addScaledVector(tempForward, 26)
       tempAnchor.y = Math.max(12, Math.min(36, camera.position.y * 0.75 + 10))
-      ;(weatherMat.uniforms.uAnchor.value as Vector3).copy(tempAnchor)
-      weatherMat.uniforms.uTime.value = t
+      if (weatherActive) {
+        ;(weatherMat.uniforms.uAnchor.value as Vector3).copy(tempAnchor)
+        weatherMat.uniforms.uTime.value = t
+      }
+      if (shaftsActive) {
+        ;(shaftMat.uniforms.uAnchor.value as Vector3).copy(tempAnchor)
+        shaftMat.uniforms.uTime.value = t
+      }
     }
     if (typeof document === 'undefined' || !document.hidden) {
       invalidate()
@@ -533,6 +633,7 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
       {smokeGeo && <mesh geometry={smokeGeo} material={smokeMat} frustumCulled={false} renderOrder={4} raycast={() => null} />}
       {birdGeo && timeOfDay !== 'night' && <mesh geometry={birdGeo} material={birdMat} frustumCulled={false} renderOrder={4} raycast={() => null} />}
       {fishGeo && <mesh geometry={fishGeo} material={fishMat} frustumCulled={false} renderOrder={2} raycast={() => null} />}
+      {shaftsActive && <mesh geometry={shaftGeo} material={shaftMat} frustumCulled={false} renderOrder={5} raycast={() => null} />}
       {weatherActive && <mesh geometry={weatherGeo} material={weatherMat} frustumCulled={false} renderOrder={6} raycast={() => null} />}
     </group>
   )

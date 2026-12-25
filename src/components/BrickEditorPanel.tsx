@@ -9,12 +9,13 @@ import {
   rotationMatrixFromEulerAngles,
   type BrickEulerAngles,
 } from '../lib/brickOrientation'
-import { Boxes, Copy, RotateCw, Trash2, Unlink2, X } from 'lucide-react'
+import { Boxes, Copy, Flame, Moon, RotateCw, Trash2, Unlink2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { brickById, colorHex } from '../data/basicBricks'
 import { WORLD_EDIT_STEP_STUDS } from '../lib/brickUnits'
 import { useI18n } from '../lib/i18n'
-import type { BrickColor, BrickStructure, BuildPlan, PlacedBrick } from '../types/bricks'
+import { isAutoNightLight } from '../lib/sceneNightLights'
+import type { BrickColor, BrickLightTone, BrickStructure, BuildPlan, PlacedBrick } from '../types/bricks'
 import { getVoxelInteractionKind, toggleVoxelBlockInteraction } from '../lib/voxelBlockState'
 
 const AngleField = ({
@@ -284,6 +285,94 @@ export const BrickEditorPanel = ({
           />
         ))}
       </div>
+
+      {selectedCount <= 1 && (
+        <section className="brick-light-editor" aria-label={t('brickLight.title')}>
+          <header>
+            <strong>{t('brickLight.title')}</strong>
+            <small>
+              {selectedBrick.emissiveLight
+                ? t(selectedBrick.emissiveLight.enabled ? 'brickLight.stateOn' : 'brickLight.stateOff')
+                : t(isAutoNightLight(selectedBrick) ? 'brickLight.stateAutoOn' : 'brickLight.stateAutoOff')}
+            </small>
+          </header>
+          <div className="brick-light-mode-row" role="group" aria-label={t('brickLight.title')}>
+            <button
+              type="button"
+              className={!selectedBrick.emissiveLight ? 'active' : ''}
+              aria-pressed={!selectedBrick.emissiveLight}
+              onClick={() => {
+                const rest = { ...selectedBrick }
+                delete rest.emissiveLight
+                onUpdateBrick(rest)
+              }}
+            >
+              {t('brickLight.auto')}
+            </button>
+            <button
+              type="button"
+              className={selectedBrick.emissiveLight?.enabled === true ? 'active' : ''}
+              aria-pressed={selectedBrick.emissiveLight?.enabled === true}
+              onClick={() => onUpdateBrick({
+                ...selectedBrick,
+                emissiveLight: {
+                  enabled: true,
+                  radius: selectedBrick.emissiveLight?.radius ?? 16,
+                  tone: selectedBrick.emissiveLight?.tone ?? 'warm',
+                },
+              })}
+            >
+              {t('brickLight.on')}
+            </button>
+            <button
+              type="button"
+              className={selectedBrick.emissiveLight?.enabled === false ? 'active' : ''}
+              aria-pressed={selectedBrick.emissiveLight?.enabled === false}
+              onClick={() => onUpdateBrick({
+                ...selectedBrick,
+                emissiveLight: { enabled: false },
+              })}
+            >
+              {t('brickLight.off')}
+            </button>
+          </div>
+          {selectedBrick.emissiveLight?.enabled && (
+            <div className="brick-light-options">
+              <div className="brick-light-tone-row">
+                {(['warm', 'moon'] as const).map((tone: BrickLightTone) => (
+                  <button
+                    key={tone}
+                    type="button"
+                    className={(selectedBrick.emissiveLight?.tone ?? 'warm') === tone ? 'active' : ''}
+                    aria-pressed={(selectedBrick.emissiveLight?.tone ?? 'warm') === tone}
+                    onClick={() => onUpdateBrick({
+                      ...selectedBrick,
+                      emissiveLight: { ...selectedBrick.emissiveLight!, tone },
+                    })}
+                  >
+                    {tone === 'warm' ? <Flame size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
+                    <span>{t(`brickLight.tone.${tone}`)}</span>
+                  </button>
+                ))}
+              </div>
+              <label className="brick-light-radius">
+                <span>{t('brickLight.radius', { radius: Math.round(selectedBrick.emissiveLight.radius ?? 16) })}</span>
+                <input
+                  type="range"
+                  min={8}
+                  max={28}
+                  step={1}
+                  value={selectedBrick.emissiveLight.radius ?? 16}
+                  onChange={(event) => onUpdateBrick({
+                    ...selectedBrick,
+                    emissiveLight: { ...selectedBrick.emissiveLight!, radius: Number(event.target.value) },
+                  })}
+                />
+              </label>
+            </div>
+          )}
+        </section>
+      )}
 
       {voxelInteractionKind && selectedCount <= 1 && (
         <section className="voxel-interaction-editor">

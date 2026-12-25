@@ -33,13 +33,14 @@ export const SceneMeadow = memo(function SceneMeadow({
   const { centerX, centerZ, start, end } = fade
   // Depend on the actual channel, never a freshly copied simulation frame.
   const { minX, maxX, minZ, maxZ } = openWater ?? { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }
+  const effectiveDetail = start >= 48 && meadowEnv ? 'clipmap' : detail
   useLayoutEffect(() => {
     if (!group.current) return
     const waterBounds = maxX > minX ? { minX, maxX, minZ, maxZ } : undefined
     // On large worlds, mount the pure-GPU 2-tier toroidal clipmap (120×120 + 260×260 studs)
     // so the entire viewport from foreground feet to far valley is carpeted in swaying grass
     // with 0ms CPU pan cost, vertex-shader frustum culling, and zero capacity cutoffs.
-    if (start >= 48 && meadowEnv) {
+    if (effectiveDetail === 'clipmap' && meadowEnv) {
       const radius = start + (end - start) * 0.72
       const clipmap = buildGpuMeadowClipmap({
         centerX,
@@ -68,7 +69,7 @@ export const SceneMeadow = memo(function SceneMeadow({
     const meadow = buildSceneMeadow({
       fade: { centerX, centerZ, start, end },
       bricks,
-      detail,
+      detail: effectiveDetail === 'clipmap' ? 'medium' : effectiveDetail,
       meadowShadows,
       meadowEnv,
       lanternRig,
@@ -87,7 +88,7 @@ export const SceneMeadow = memo(function SceneMeadow({
       focus.current = undefined
       meadow.dispose()
     }
-  }, [centerX, centerZ, start, end, bricks, detail, meadowShadows, meadowEnv, lanternRig, invalidate, minX, maxX, minZ, maxZ])
+  }, [centerX, centerZ, start, end, bricks, effectiveDetail, meadowShadows, meadowEnv, lanternRig, invalidate, minX, maxX, minZ, maxZ])
 
   useFrame(({ controls, camera }, delta) => {
     const dt = Math.min(delta, 0.05)

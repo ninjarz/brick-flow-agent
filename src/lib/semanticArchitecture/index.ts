@@ -4,6 +4,7 @@ import {
   ARCH_PLATE_H as P,
   ArchitectureBuilder,
   buildChineseGableRoof,
+  buildScreenWall,
   type ArchitectureTag,
 } from '../brickArchitecture'
 import { parseSemanticSpec, semanticCatalog, type SemanticIntent, type SemanticPalette, type SemanticScale } from './catalog'
@@ -26,6 +27,8 @@ const dimensions: Record<SemanticIntent, Record<SemanticScale, Dimensions>> = {
   gate: { compact: [20, 8, 8], standard: [24, 8, 9], grand: [28, 10, 10] },
   hall: { compact: [16, 12, 8], standard: [20, 16, 9], grand: [24, 20, 10] },
   watchtower: { compact: [12, 12, 8], standard: [14, 14, 10], grand: [16, 16, 12] },
+  teahouse: { compact: [14, 12, 6], standard: [16, 14, 7], grand: [20, 16, 8] },
+  courtyard: { compact: [18, 12, 6], standard: [22, 14, 7], grand: [26, 16, 8] },
 }
 
 const floorY = 2 * P
@@ -155,6 +158,74 @@ export const compileArchitecture = (input: unknown): BuildPlan => {
         }
       })
       step('楼顶 · Tower roof', '沿纵轴封脊。Run the ridge from front to back.', () => roof(0, w, 0, galleryY + 4 * H))
+      break
+    }
+    case 'teahouse': {
+      step('立柱与借景照壁 · Pillars & screen wall', '立四角柱并在后檐砌筑漏窗照壁。Raise four corner posts and frame a rear viewing aperture.', () => {
+        posts(1, floorY, courses)
+        buildScreenWall(b, {
+          axis: 'x',
+          fixed: 1,
+          from: 3,
+          to: w - 3,
+          y0: floorY,
+          courses: Math.max(3, courses - 2),
+          baseColor: c.beam,
+          wallColor: c.wall,
+          copingColor: c.tile,
+          window: { from: w / 2 - 2, to: w / 2 + 2, yOffset: 1, heightCourses: 2 },
+        })
+      })
+      step('临水矮栏与茶案 · Veranda rails', '左右设临水低栏，侧畔置茶几，正中通透。Add side balustrades and a side tea table.', () => {
+        for (const x of [1, w - 2]) {
+          b.wallSegment({ axis: 'z', fixed: x, from: 3, to: d - 3, y0: floorY, courses: 1, thickness: 1, color: c.column })
+        }
+        b.place('brick-2x2', c.beam, 2, floorY, 4, 0, { tag: 'interior' })
+        b.place('plate-2x4', c.trim, 2, floorY + H, 4, 1, { tag: 'interior' })
+      })
+      step('阁顶与檐灯 · Teahouse roof', '铺瓦封脊，前檐悬双灯。Cap the eaves and hang twin front lanterns.', () => roof(0, w, 0, top, true))
+      break
+    }
+    case 'courtyard': {
+      step('游廊立柱与中轴照壁 · Cloister frame', '立廊柱并在后院正中设借景漏窗照壁。Frame the cloister bays with a central screen wall.', () => {
+        posts(1, floorY, courses)
+        buildScreenWall(b, {
+          axis: 'x',
+          fixed: 1,
+          from: 3,
+          to: w - 3,
+          y0: floorY,
+          courses: Math.max(3, courses - 2),
+          baseColor: c.beam,
+          wallColor: c.wall,
+          copingColor: c.tile,
+          window: { from: w / 2 - 2, to: w / 2 + 2, yOffset: 1, heightCourses: 2 },
+        })
+      })
+      step('两侧花窗廊墙 · Glazed side galleries', '东西设带窗游廊墙体，正面完全敞开。Enclose the side galleries with glazed windows.', () => {
+        const wall = {
+          y0: floorY,
+          courses,
+          color: (_pos: number, layer: number) => (layer === 0 || layer === courses - 1 ? c.beam : c.wall),
+        }
+        for (const x of [1, w - 3]) {
+          b.wallSegment({
+            ...wall,
+            axis: 'z',
+            fixed: x,
+            from: 3,
+            to: d - 3,
+            openings: [{
+              from: d / 2 - 2,
+              to: d / 2 + 2,
+              yStart: floorY + 2 * H,
+              yEnd: floorY + Math.min(courses - 1, 5) * H,
+              glazeColor: c.glass,
+            }],
+          })
+        }
+      })
+      step('廊顶与挑灯 · Cloister roof', '铺设青瓦坡顶与前檐暖灯。Fit the tiled cloister roof and hanging lanterns.', () => roof(0, w, 0, top, true))
       break
     }
   }

@@ -19,6 +19,23 @@
 .voxel-interaction-editor header small { color: #64748b; }
 .voxel-interaction-editor label { display: grid; gap: 4px; color: #475569; font-size: 11px; font-weight: 800; }
 
+.brick-light-editor { display: grid; gap: 7px; padding: 10px; border: 1px solid #f1dec0; border-radius: 10px; background: #fffbf2; margin-top: 8px; }
+.brick-light-editor header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; color: #78350f; }
+.brick-light-editor header small { color: #92400e; font-size: 11px; }
+.brick-light-mode-row, .brick-light-tone-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
+.brick-light-tone-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.brick-light-mode-row button, .brick-light-tone-row button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 28px; padding: 3px 6px; font-size: 11px; font-weight: 700;
+  border: 1px solid #e2cbb0; border-radius: 7px; background: #fff; color: #64748b;
+}
+.brick-light-mode-row button.active, .brick-light-tone-row button.active {
+  border-color: #d97706; background: #fef3c7; color: #92400e;
+}
+.brick-light-options { display: grid; gap: 6px; }
+.brick-light-radius { display: grid; gap: 3px; font-size: 11px; font-weight: 700; color: #78350f; }
+.brick-light-radius input[type="range"] { height: auto; padding: 0; border: 0; background: transparent; accent-color: #d97706; }
+
 .floating-window-title {
   display: flex;
   align-items: center;

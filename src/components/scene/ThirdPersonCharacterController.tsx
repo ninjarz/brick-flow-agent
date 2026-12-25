@@ -27,6 +27,8 @@ import {
   type CatapultVec3,
   type DebrisFragment,
 } from '../../lib/catapultBallistics'
+import { buildWaterSurfaceIndex } from '../../lib/waterRipples'
+import type { SceneGroundMode } from '../../lib/sceneGround'
 import {
   playArrowShotSound,
   playBrickBreakSound,
@@ -39,6 +41,7 @@ import {
   playSpellCastSound,
   playSwordSwingSound,
   playTacticalPingSound,
+  type FootstepSurface,
 } from '../../lib/soundEffects'
 import {
   THIRD_PERSON_RADIUS,
@@ -136,6 +139,7 @@ export const ThirdPersonCharacterController = ({
   diplomacy = {},
   voyage,
   bricks,
+  groundMode = 'grid',
   selectedId,
   isWeaponMode = true,
   onDeleteSelected,
@@ -161,6 +165,7 @@ export const ThirdPersonCharacterController = ({
   diplomacy?: Diplomacy
   voyage?: WorldVoyage
   bricks: PlacedBrick[]
+  groundMode?: SceneGroundMode
   selectedId?: string
   isWeaponMode?: boolean
   onDeleteSelected?: () => void
@@ -217,6 +222,7 @@ export const ThirdPersonCharacterController = ({
     colliderRef.current = syncThirdPersonCollider(colliderRef.current, collisionBricks)
     return colliderRef.current
   }, [collisionBricks, steeringActive])
+  const waterSurfaceIndex = useMemo(() => (steeringActive ? buildWaterSurfaceIndex(bricks) : undefined), [bricks, steeringActive])
   const keysRef = useRef({
     forward: false,
     backward: false,
@@ -666,7 +672,17 @@ export const ThirdPersonCharacterController = ({
       footstepTimerRef.current += deltaSeconds
       if (footstepTimerRef.current >= stepInterval) {
         footstepTimerRef.current = 0
-        playFootstepSound(next.y > 0.05)
+        const waterY = waterSurfaceIndex?.getWaterY(next.x, next.z)
+        const surface: FootstepSurface = waterY !== undefined && next.y <= waterY + 0.9
+          ? 'water'
+          : next.y > 0.05
+            ? 'stone'
+            : groundMode === 'clay'
+              ? 'sand'
+              : groundMode === 'meadow'
+                ? 'grass'
+                : 'stone'
+        playFootstepSound(surface)
       }
     } else {
       footstepTimerRef.current = 0.22

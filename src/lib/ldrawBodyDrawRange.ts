@@ -37,6 +37,7 @@ export function limitLDrawBodyDrawRange(
   const shell = shellCounts.get(mesh.geometry)
   const visibleTop = shellVisibleTopCounts.get(mesh.geometry)
   let distant = false
+  let midDistant = false
   let trimmed = false
   let previous: number | undefined
   mesh.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
@@ -59,11 +60,13 @@ export function limitLDrawBodyDrawRange(
         if (wideLod) {
           // On 30k+ brick panoramas, strip sub-pixel studs (<~2.5px wide, <1px tall)
           // and always strip occluded hollow underside tubes when viewing from above.
+          // Hysteresis on both bands prevents frame-to-frame popping during rapid panning.
           distant = density <= (distant ? 5.4 : 4.6)
+          midDistant = density <= (midDistant ? 7.4 : 6.4)
           if (distant) {
             geometry.setDrawRange(0, shell)
             trimmed = true
-          } else if (visibleTop && (cameraAboveAll || density <= 6.8)) {
+          } else if (visibleTop && (cameraAboveAll || midDistant)) {
             geometry.setDrawRange(0, visibleTop)
             trimmed = true
           }

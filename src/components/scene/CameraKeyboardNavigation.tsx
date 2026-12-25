@@ -15,6 +15,10 @@ export const CameraKeyboardNavigation = ({ enabled, bounds, manualInput }: { ena
   const boundsRef = useRef(bounds)
   boundsRef.current = bounds
   const visibleDepth = useRef(0)
+  const depthSampleTime = useRef(0)
+  const depthSampleX = useRef(NaN)
+  const depthSampleY = useRef(NaN)
+  const depthSampleZ = useRef(NaN)
   const move = useCallback((seconds: number) => {
     if (!orbit?.enabled || !seconds) return
     const delta = getCameraNavigationDelta(camera, orbit.target, held.current, seconds, visibleDepth.current)
@@ -56,14 +60,28 @@ export const CameraKeyboardNavigation = ({ enabled, bounds, manualInput }: { ena
       if (first) {
         manualInput.keyboardActive = true
         // Local orbit targets can be only a few studs away even when a
-        // much larger scene is ahead. Sample once per gesture, not per frame.
-        const radius = camera.position.distanceTo(orbit.target)
-        visibleDepth.current = camera instanceof PerspectiveCamera
-          ? sampleViewportFocusDepth(camera, viewportCenter, boundsRef.current, radius) : 0
+        // much larger scene is ahead. Reuse the sampled depth across rapid
+        // back-and-forth taps so large scenes never stall or oscillate speed.
+        const now = performance.now()
+        const dx = camera.position.x - depthSampleX.current
+        const dy = camera.position.y - depthSampleY.current
+        const dz = camera.position.z - depthSampleZ.current
+        const reuseDepth = visibleDepth.current > 0
+          && (now - depthSampleTime.current) < 450
+          && (dx * dx + dy * dy + dz * dz) < 16
+        if (!reuseDepth) {
+          const radius = camera.position.distanceTo(orbit.target)
+          visibleDepth.current = camera instanceof PerspectiveCamera
+            ? sampleViewportFocusDepth(camera, viewportCenter, boundsRef.current, radius) : 0
+          depthSampleX.current = camera.position.x
+          depthSampleY.current = camera.position.y
+          depthSampleZ.current = camera.position.z
+        }
+        depthSampleTime.current = now
         orbit.dispatchEvent({ type: 'start', target: orbit })
         // Move on a tap, but count it as the first 25 ms rather than double
         // counting it again on a fast frame or immediately on release.
-        lastPanTime.current = performance.now() + 25
+        lastPanTime.current = now + 25
         move(.025)
       }
     }

@@ -199,12 +199,24 @@ export type VoxelBlockState = {
   }>
 }
 
+export type BrickLightTone = 'warm' | 'moon'
+
+export type BrickEmissiveLight = {
+  /** True forces this brick to emit night light; false suppresses auto-detected lamp glow. */
+  enabled: boolean
+  /** Illumination radius in studs (default 16, range 8..28). */
+  radius?: number
+  /** Warm candle/lantern amber or cool silver-cyan moonlight. */
+  tone?: BrickLightTone
+}
+
 export type PlacedBrick = {
   id: string
   brickId: string
   color: BrickColor
   pose: BrickPose
   voxelState?: VoxelBlockState
+  emissiveLight?: BrickEmissiveLight
 }
 
 export type ConstructionAssembly = { brickIds: string[] }

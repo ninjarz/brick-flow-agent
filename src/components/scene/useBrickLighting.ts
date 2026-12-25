@@ -32,6 +32,8 @@ export type LanternLightRigUniforms = {
   uWaterSunDir: { value: Vector3 }
   uWaterSunColor: { value: Vector3 }
   uRainIntensity: { value: number }
+  uSnowIntensity: { value: number }
+  uWetness: { value: number }
   /** Active character wading ripples: (x, z, ageSeconds, strength). */
   uWaterRipples: { value: Vector4[] }
   uWaterRippleCount: { value: number }
@@ -52,6 +54,8 @@ export const createLanternLightRigUniforms = (): LanternLightRigUniforms => {
     uWaterSunDir: { value: new Vector3(noon.sunDirection.x, noon.sunDirection.y, noon.sunDirection.z).normalize() },
     uWaterSunColor: { value: new Vector3(1.0, 0.92, 0.74) },
     uRainIntensity: { value: 0 },
+    uSnowIntensity: { value: 0 },
+    uWetness: { value: 0 },
     uWaterRipples: { value: Array.from({ length: MAX_WATER_RIPPLES }, () => new Vector4(0, 0, 99, 0)) },
     uWaterRippleCount: { value: 0 },
   }
@@ -137,14 +141,16 @@ export const TILED_NIGHT_LAMP_GLSL = `
     vec4 lp = texelFetch(uLampDataTex, ivec2(idx, 0), 0);
     vec3 toLamp = lp.xyz - fragPos;
     float distSq = dot(toLamp, toLamp);
-    float radius = lp.w;
+    float rawR = lp.w;
+    float radius = abs(rawR);
     if (distSq >= radius * radius || radius <= 0.1) return vec3(0.0);
     float dist = sqrt(distSq);
     float falloff = 1.0 - dist / radius;
     float att = falloff * falloff * (1.0 + 0.35 * falloff);
     vec3 dir = toLamp / max(dist, 0.001);
     float ndotl = wrapMin + (1.0 - wrapMin) * max(0.0, dot(worldNormal, dir));
-    return vec3(1.0, 0.58, 0.22) * (att * ndotl);
+    vec3 lampCol = rawR >= 0.0 ? vec3(1.0, 0.58, 0.22) : vec3(0.56, 0.80, 1.0);
+    return lampCol * (att * ndotl);
   }
 
   vec3 evalTiledNightLamps(vec3 fragPos, vec3 worldNormal, float wrapMin) {
@@ -187,6 +193,8 @@ export const applyLanternGlow = (
   shader.uniforms.uWaterSunDir = rig.uWaterSunDir
   shader.uniforms.uWaterSunColor = rig.uWaterSunColor
   shader.uniforms.uRainIntensity = rig.uRainIntensity
+  shader.uniforms.uSnowIntensity = rig.uSnowIntensity
+  shader.uniforms.uWetness = rig.uWetness
   shader.uniforms.uWaterRipples = rig.uWaterRipples
   shader.uniforms.uWaterRippleCount = rig.uWaterRippleCount
   if (shader.fragmentShader.includes('evalTiledNightLamps')) return
@@ -197,8 +205,27 @@ export const applyLanternGlow = (
     uniform vec3 uWaterSunDir;
     uniform vec3 uWaterSunColor;
     uniform float uRainIntensity;
+    uniform float uSnowIntensity;
+    uniform float uWetness;
     uniform vec4 uWaterRipples[${MAX_WATER_RIPPLES}];
     uniform int uWaterRippleCount;
+
+    float snowHash2(vec2 p) {
+      vec3 k = fract(vec3(p.xyx) * 0.1031);
+      k += dot(k, k.yzx + 33.33);
+      return fract((k.x + k.y) * k.z);
+    }
+
+    float snowNoise2(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(
+        mix(snowHash2(i), snowHash2(i + vec2(1.0, 0.0)), u.x),
+        mix(snowHash2(i + vec2(0.0, 1.0)), snowHash2(i + vec2(1.0, 1.0)), u.x),
+        u.y
+      );
+    }
   `
 
   const emissivePatch = `
@@ -276,9 +303,48 @@ export const applyLanternGlow = (
         float sparkle = pow(max(0.0, dot(reflSun, viewW)), 26.0);
         float caustic = (r1 * r2) * 0.5 + 0.5;
         float wStr = waterMask * pondSurface;
-        reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.06, 0.14, 0.16) * (caustic * wStr);
-        reflectedLight.indirectSpecular += uWaterSunColor * ((fresnel * 0.24 + sparkle * 0.62 + max(0.0, extraRipple) * 0.52) * wStr);
+        // Subtle turquoise shallow-water modulation & delicate sunlit shoreline shimmer.
+        float shoreWave = sin(wFragPos.x * 3.1 - t * 1.4) * cos(wFragPos.z * 3.1 + t * 1.1);
+        float shallowTint = smoothstep(-0.3, 0.85, shoreWave);
+        reflectedLight.indirectDiffuse += mix(vec3(0.04, 0.14, 0.18), vec3(0.16, 0.28, 0.30), shallowTint * 0.45) * (diffuseColor.rgb * (0.65 + 0.65 * caustic) * wStr);
+        reflectedLight.indirectSpecular += uWaterSunColor * ((fresnel * 0.26 + sparkle * 0.64 + max(0.0, extraRipple) * 0.54) * wStr);
         waterWaveMod = 0.72 + 0.52 * caustic;
+      }
+    }
+    if (uSnowIntensity > 0.01 || uWetness > 0.01) {
+      vec3 wxPos = cameraPosition - vViewPosition * mat3(viewMatrix);
+      vec3 wxNormal = normalize(normal * mat3(viewMatrix));
+      if (uSnowIntensity > 0.01 && waterMask < 0.35) {
+        // Zero-draw-call translucent patchy snow dusting on upward-facing roofs, eaves & paving:
+        // Smooth multi-scale world-space noise produces organic random opacity (zero pan-shimmer)
+        // while keeping original brick colors (crimson roofs, dark tiles, green foliage, tan stone) clearly legible.
+        float upMask = smoothstep(0.54, 0.88, wxNormal.y);
+        float macroDrift = snowNoise2(wxPos.xz * 0.14 + vec2(wxPos.y * 0.17, -wxPos.y * 0.11));
+        float midPatch = snowNoise2(wxPos.xz * 0.48 + vec2(7.3 + wxPos.y * 0.23, 19.1 - wxPos.y * 0.19));
+        float microVar = snowNoise2(wxPos.xz * 1.35 + vec2(wxPos.y * 0.71, 4.7));
+        float organicRand = clamp(macroDrift * 0.46 + midPatch * 0.34 + microVar * 0.20, 0.0, 1.0);
+        float elevFactor = mix(0.80, 1.14, smoothstep(1.2, 9.0, wxPos.y));
+        float slopeFavor = mix(1.0, 1.12, smoothstep(0.86, 0.62, wxNormal.y));
+        float snowAlpha = clamp(upMask * mix(0.08, 0.56, smoothstep(0.16, 0.88, organicRand)) * elevFactor * slopeFavor * uSnowIntensity, 0.0, 0.58);
+        float sunLit = 0.55 + 0.45 * clamp(dot(wxNormal, uWaterSunDir), 0.0, 1.0);
+        vec3 snowCol = mix(vec3(0.84, 0.90, 0.98), vec3(0.97, 0.99, 1.0), sunLit);
+        // Preserve cast shadows & contact AO so shaded snow stays cool blue rather than glowing flat white.
+        float directLum = max(reflectedLight.directDiffuse.r, max(reflectedLight.directDiffuse.g, reflectedLight.directDiffuse.b));
+        float shadowKeep = smoothstep(0.02, 0.28, directLum);
+        vec3 snowDirect = snowCol * (0.48 * mix(0.28, 1.0, shadowKeep));
+        vec3 snowIndirect = mix(vec3(0.76, 0.84, 0.95), snowCol, 0.5) * 0.44;
+        reflectedLight.directDiffuse = mix(reflectedLight.directDiffuse, snowDirect, snowAlpha * 0.88);
+        reflectedLight.indirectDiffuse = mix(reflectedLight.indirectDiffuse, snowIndirect, snowAlpha * 0.82);
+        float snowGlint = pow(max(0.0, dot(reflect(-uWaterSunDir, wxNormal), normalize(cameraPosition - wxPos))), 10.0);
+        reflectedLight.indirectSpecular += vec3(0.94, 0.97, 1.0) * (snowGlint * midPatch * snowAlpha * 0.11);
+      }
+      if (uWetness > 0.01 && waterMask < 0.35) {
+        // Rain-slick wet sheen: slightly deeper wet albedo + grazing sky Fresnel specular on exposed tops.
+        float wetUp = smoothstep(0.45, 0.88, wxNormal.y) * uWetness;
+        reflectedLight.directDiffuse *= mix(1.0, 0.84, wetUp);
+        reflectedLight.indirectDiffuse *= mix(1.0, 0.86, wetUp);
+        float wetFresnel = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.8);
+        reflectedLight.indirectSpecular += vec3(0.68, 0.78, 0.90) * (wetFresnel * wetUp * 0.28);
       }
     }
     if (uLanternGlow > 0.001) {
@@ -376,7 +442,7 @@ export const useLitBrickBatch = (mesh: InstancedMesh, print: boolean) => {
       applyLanternGlow(shader, lanternRig)
     }
     lit.customProgramCacheKey = () => studio.customProgramCacheKey()
-      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane' : '') + '-lamp-v5'
+      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane-v2' : '') + '-lamp-v8'
     mesh.material = lit
     return () => { mesh.material = studio; lit.dispose() }
   }, [mesh, print, lighting, building, lanternRig])

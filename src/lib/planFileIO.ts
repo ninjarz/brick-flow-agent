@@ -59,6 +59,15 @@ const buildPlanFromManualJson = (
         color: rawPiece.color as PlacedBrick['color'],
         pose: normalizeImportedPose(rawPiece.pose),
         ...(rawPiece.voxelState ? { voxelState: normalizeImportedVoxelState(rawPiece.voxelState) } : {}),
+        ...(isRecord(rawPiece.emissiveLight) && typeof rawPiece.emissiveLight.enabled === 'boolean' ? {
+          emissiveLight: {
+            enabled: rawPiece.emissiveLight.enabled,
+            ...(typeof rawPiece.emissiveLight.radius === 'number' && Number.isFinite(rawPiece.emissiveLight.radius)
+              ? { radius: Math.max(8, Math.min(28, rawPiece.emissiveLight.radius)) } : {}),
+            ...(rawPiece.emissiveLight.tone === 'warm' || rawPiece.emissiveLight.tone === 'moon'
+              ? { tone: rawPiece.emissiveLight.tone } : {}),
+          },
+        } : {}),
       })
       brickIds.push(rawPiece.instanceId)
     })

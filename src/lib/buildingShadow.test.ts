@@ -14,7 +14,8 @@ it('corrects all sixteen PCFSoft taps on brick materials without changing other 
   expect(shader.vertexShader).toBe(vertex)
   expect(ShaderChunk.shadowmap_pars_fragment).toBe(original)
   expect(fragment).toContain('uniform mat4 directionalShadowMatrix')
-  expect(fragment).toContain('cross(toShadow * dFdx(vViewPosition), toShadow * dFdy(vViewPosition))')
+  expect(fragment).toContain('buildingShadowPlaneGradient( buildingShadowNormal )')
+  expect(fragment).not.toContain('dFdx(vViewPosition)')
   expect(fragment).toContain('shadowCoord.z += shadowBias;')
   expect(fragment.match(/texture2DCompare\(/g)).toHaveLength(original.match(/texture2DCompare\(/g)!.length)
   const taps = [...fragment.matchAll(/texture2DCompare\( shadowMap, (uv.*?), shadowCoord\.z \+ dot\(dz, (.*?) - shadowCoord\.xy\)/g)]

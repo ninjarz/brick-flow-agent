@@ -1,5 +1,5 @@
 import { brickById } from '../data/basicBricks'
-import type { PlacedBrick } from '../types/bricks'
+import type { BrickLightTone, PlacedBrick } from '../types/bricks'
 import { isWarmLamp } from './brickLightField'
 import { getBrickWorldFrame } from './brickUnits'
 
@@ -14,6 +14,8 @@ export type NightLightSource = {
   /** Halo billboard scale in studs. */
   haloSize: number
   kind: NightLightKind
+  /** Warm lantern/candle amber (default) or cool moonlight silver-cyan. */
+  tone?: BrickLightTone
 }
 
 export const MAX_NIGHT_LAMPS = 1024
@@ -39,23 +41,39 @@ export type NightLightGrid = {
   saturatedTiles: number
 }
 
-const classifyNightLight = (brick: PlacedBrick): { radius: number; haloSize: number; kind: NightLightKind } | undefined => {
+const classifyAutoNightLight = (brick: PlacedBrick): { radius: number; haloSize: number; kind: NightLightKind; tone: BrickLightTone } | undefined => {
   if (isWarmLamp(brick)) {
-    return { radius: 17, haloSize: 5.8, kind: 'hearth' }
+    return { radius: 17, haloSize: 5.8, kind: 'hearth', tone: 'warm' }
   }
   const { brickId, color, pose } = brick
   if ((color === 'yellow' || color === 'orange') && brickId === 'brick-round-1x1' && pose.yStud >= 1.2) {
-    return { radius: 13.5, haloSize: 4.4, kind: 'lantern' }
+    return { radius: 13.5, haloSize: 4.4, kind: 'lantern', tone: 'warm' }
   }
   if ((color === 'yellow' || color === 'orange') && brickId === 'brick-2x2' && pose.yStud >= 3.2) {
-    return { radius: 18, haloSize: 6.4, kind: 'lantern' }
+    return { radius: 18, haloSize: 6.4, kind: 'lantern', tone: 'warm' }
   }
   if ((color === 'trans-yellow' || color === 'trans-orange')
     && (brickId === 'brick-1x2' || brickId === 'brick-1x4' || brickId === 'brick-2x2')
     && pose.yStud >= 2.0) {
-    return { radius: 13.5, haloSize: 4.6, kind: 'window' }
+    return { radius: 13.5, haloSize: 4.6, kind: 'window', tone: 'warm' }
   }
   return undefined
+}
+
+export const isAutoNightLight = (brick: PlacedBrick): boolean => Boolean(classifyAutoNightLight(brick))
+
+const classifyNightLight = (brick: PlacedBrick): { radius: number; haloSize: number; kind: NightLightKind; tone: BrickLightTone } | undefined => {
+  if (brick.emissiveLight) {
+    if (!brick.emissiveLight.enabled) return undefined
+    const radius = Math.max(8, Math.min(28, brick.emissiveLight.radius ?? 16))
+    return {
+      radius,
+      haloSize: Math.max(3.6, radius * 0.34),
+      kind: 'lantern',
+      tone: brick.emissiveLight.tone ?? 'warm',
+    }
+  }
+  return classifyAutoNightLight(brick)
 }
 
 /**
@@ -84,7 +102,7 @@ export function extractNightLights(bricks: readonly PlacedBrick[]): NightLightSo
         if (!list) continue
         for (const idx of list) {
           const c = clusters[idx]
-          if (Math.abs(c.x - frame.x) <= 2.4 && Math.abs(c.z - frame.z) <= 2.4 && Math.abs(c.y - frame.y) <= 2.8) {
+          if ((c.tone ?? 'warm') === info.tone && Math.abs(c.x - frame.x) <= 2.4 && Math.abs(c.z - frame.z) <= 2.4 && Math.abs(c.y - frame.y) <= 2.8) {
             mergedIndex = idx
             break
           }
@@ -111,7 +129,7 @@ export function extractNightLights(bricks: readonly PlacedBrick[]): NightLightSo
     }
   }
 
-  return clusters.map(({ x, y, z, radius, haloSize, kind }) => ({ x, y, z, radius, haloSize, kind }))
+  return clusters.map(({ x, y, z, radius, haloSize, kind, tone }) => ({ x, y, z, radius, haloSize, kind, tone }))
 }
 
 /**
@@ -149,7 +167,8 @@ export function buildNightLightGrid(
     lampData[i * 4] = l.x
     lampData[i * 4 + 1] = l.y
     lampData[i * 4 + 2] = l.z
-    lampData[i * 4 + 3] = r
+    // Positive w = warm candle/lantern amber; negative w = cool moonlight cyan-white.
+    lampData[i * 4 + 3] = l.tone === 'moon' ? -r : r
     if (l.x - r < minX) minX = l.x - r
     if (l.x + r > maxX) maxX = l.x + r
     if (l.z - r < minZ) minZ = l.z - r
