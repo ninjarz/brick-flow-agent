@@ -38,6 +38,9 @@ import { createTeleportPlayback, type TeleportPlayback } from '../lib/teleportPl
 import { createMeadowEnvironmentUniforms, syncMeadowEnvironmentTimeOfDay, type MeadowProjectedShade, type SceneGroundMode } from '../lib/sceneGround'
 import { SceneAtmosphere } from './scene/SceneAtmosphere'
 import { NightLanternHalos } from './scene/NightLanternHalos'
+import { SceneAmbientLife } from './scene/SceneAmbientLife'
+import { CharacterWaterRipples } from './scene/CharacterWaterRipples'
+import { extractAmbientLifeAnchors, type SceneWeatherMode } from '../lib/sceneAmbientLife'
 import { isWarmLamp } from '../lib/brickLightField'
 import { applyBuildingShadow } from '../lib/buildingShadow'
 import { applyLanternGlow, BrickLighting, BuildingShadows, createLanternLightRigUniforms, LanternGlow, resetLanternLightRigGrid, useBrickLighting } from './scene/useBrickLighting'
@@ -113,6 +116,7 @@ export type BrickSceneProps = {
   spatialBodies?: boolean
   lightingLevel?: SceneLightingLevel
   timeOfDay?: SceneTimeOfDay
+  weather?: SceneWeatherMode
   groundMode?: SceneGroundMode
   stageView?: boolean
   building?: boolean
@@ -126,6 +130,7 @@ export type BrickSceneProps = {
   hiddenPrintBrickIds?: string[]
   cameraFollowStepKey?: string
   battleFocus?: BattleFocusShot
+  cinematicTourActive?: boolean
   onBattleFocusInterrupt?: () => void
   cameraFrameKey?: string
   cameraFocusBrickIds?: string[]
@@ -2636,6 +2641,7 @@ export const BrickScene = ({
   spatialBodies = false,
   lightingLevel = 'off',
   timeOfDay = 'noon',
+  weather = 'clear',
   groundMode = 'grid',
   stageView = false,
   building = false,
@@ -2647,6 +2653,7 @@ export const BrickScene = ({
   hiddenPrintBrickIds = emptySceneIds,
   cameraFrameKey,
   battleFocus,
+  cinematicTourActive = false,
   onBattleFocusInterrupt,
   analysisPaused = false,
   cameraFollowStepKey,
@@ -3070,6 +3077,14 @@ export const BrickScene = ({
       modelCenterZ: (modelMinZ + modelMaxZ) / 2,
     }
   }, [frameBricks, sceneBoundsFor, cameraFollowStepKey, groundPadding])
+  const ambientLifeAnchors = useMemo(
+    () => (sunlit ? extractAmbientLifeAnchors(
+      settledLayers.terrain,
+      nightLights,
+      { x: gridFrame.centerX, z: gridFrame.centerZ, span: gridFrame.cameraSize },
+    ) : { smoke: [], fish: [], birds: [] }),
+    [sunlit, settledLayers.terrain, nightLights, gridFrame.centerX, gridFrame.centerZ, gridFrame.cameraSize],
+  )
   const deferredSupportBricks = useDeferredValue(bricks)
   const [backgroundStability, setBackgroundStability] = useState<{ bricks: PlacedBrick[]; analysis: StabilityAnalysis }>()
   useEffect(() => {
@@ -3300,11 +3315,12 @@ export const BrickScene = ({
         <LanternGlow.Provider value={lanternRig}>
         <SceneGround softModelShadows={softModelShadows} fade={sceneGridFade} receiveShadow={enableRealtimeShadows} sunlit={sunlit} timeOfDay={timeOfDay} mode={groundMode}
           meadowBricks={groundMode === 'meadow' || groundMode === 'clay' ? settledLayers.terrain : undefined} meadowShadows={meadowShadows} meadowEnv={meadowEnv}
+          worldEntities={worldEntities} controlledEntityId={controlledWorldEntityId}
           shadowBricks={lightMode === 'projected' ? visibleLayers.terrain : undefined}
           vesselShadow={lightMode === 'projected' ? visibleLayers.vessel : undefined} vesselOffset={voyageOffset}
           onBackgroundClick={clearBackgroundSelection} />
         {groundMode === 'meadow' && !structuralDebug && !xrayDebug && <SceneMeadow
-          fade={sceneGridFade} bricks={settledLayers.terrain} meadowShadows={meadowShadows} meadowEnv={meadowEnv} worldEntities={worldEntities} openWater={channel}
+          fade={sceneGridFade} bricks={settledLayers.terrain} meadowShadows={meadowShadows} meadowEnv={meadowEnv} worldEntities={worldEntities} controlledEntityId={controlledWorldEntityId} openWater={channel}
           detail={performanceSettings.useSimplifiedView || battleRenderScale < 1 ? 'low' : visibleBricks.length < 800 ? 'high' : 'medium'} />}
         {voyage && channel && <VoyageWater bricks={renderLayers.vessel} channel={channel} voyage={voyage} offset={voyageOffset} />}
         <BuildingShadows.Provider value={buildingShadows}>
@@ -3317,6 +3333,12 @@ export const BrickScene = ({
           </BrickLighting.Provider>
         </BuildingShadows.Provider>
         <NightLanternHalos lamps={nightLights} glowStrength={lanternGlowStrength} rig={lanternRig} timeOfDay={timeOfDay} sunlit={sunlit} />
+        {sunlit && !structuralDebug && !xrayDebug && (
+          <SceneAmbientLife anchors={ambientLifeAnchors} timeOfDay={timeOfDay} weather={weather} sunlit={sunlit} rig={lanternRig} />
+        )}
+        {sunlit && worldEntities.length > 0 && (
+          <CharacterWaterRipples bricks={settledLayers.terrain} worldEntities={worldEntities} controlledEntityId={controlledWorldEntityId} rig={lanternRig} sunlit={sunlit} />
+        )}
         {voyage && renderLayers.vessel.length > 0 && (
           <VoyageGroup voyage={voyage} bricks={renderLayers.vessel} offset={voyageOffset}
             moveBounds={orbitBoxes.move} snap={worldPaused || Boolean(controlledWorldEntityId && !firstPersonWatching)}
@@ -3420,6 +3442,7 @@ export const BrickScene = ({
       />
       {actorViewportVisibility && !placementActive && !controlledWorldEntityId && <ActorViewportProbe visibility={actorViewportVisibility} />}
       <BattleFocusCamera key={cameraFrameRequestKey} teleport={teleport} focus={placementActive || controlledWorldEntityId ? undefined : battleFocus}
+        cinematicDrift={cinematicTourActive && !placementActive && !controlledWorldEntityId}
         onInterrupt={onBattleFocusInterrupt} onSettled={onBattleFocusSettled} />
       {storyFollowEnabled && <StoryFollowCamera key={`story:${cameraFrameRequestKey}`} enabled teleport={teleport}
         clearSegment={storyOcclusionTest} dialogueLane={storyCameraCue?.dialogueLane}

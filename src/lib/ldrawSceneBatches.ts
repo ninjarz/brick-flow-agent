@@ -70,7 +70,7 @@ export const getPositiveLDrawGeometry = (geometry: BufferGeometry, matrix: Matri
 }
 
 export type LDrawBatchInstance = { brick: PlacedBrick; matrix: Matrix4; color: string }
-export type LDrawMeshBatch = { key: string; geometry: BufferGeometry; instances: LDrawBatchInstance[]; print: boolean; doubleSide: boolean; opacity?: number; scope?: 'active'; transform?: Matrix4; cullTail?: boolean }
+export type LDrawMeshBatch = { key: string; geometry: BufferGeometry; instances: LDrawBatchInstance[]; print: boolean; doubleSide: boolean; opacity?: number; scope?: 'active'; transform?: Matrix4; cullTail?: boolean; wideTerrainLod?: boolean }
 
 
 export type LDrawSceneBatches = { meshBatches: LDrawMeshBatch[]; printBatches: LDrawPrintBatch[]; lineBatches: LDrawLineBatch[]; lineCells?: LDrawLineCell[]; individualBricks: PlacedBrick[]; printSources: LDrawMeshBatch[] }
@@ -202,7 +202,7 @@ function* generateLDrawSceneBatches(bricks: PlacedBrick[], options: Options, pre
     const positive = getPositiveLDrawGeometry(geometry, matrix)
     const scope = opacity >= 1 && splitSelection && options.highlightedIds.has(brick.id) ? 'active' as const : undefined
     const key = `${positive.geometry.uuid}:${print}:${doubleSide}:${opacity}:${scope ?? ''}`
-    const group = groups.get(key) ?? { key, geometry: positive.geometry, instances: [], print, doubleSide, opacity, scope }
+    const group = groups.get(key) ?? { key, geometry: positive.geometry, instances: [], print, doubleSide, opacity, scope, ...(reuseVertices && !print ? { wideTerrainLod: true } : {}) }
     group.instances.push({ brick, matrix: positive.matrix, color }); groups.set(key, group)
   }
   // Body/print geometries only depend on the mould, not on the placed brick.
@@ -456,10 +456,14 @@ const createLDrawBodyMesh = (batch: LDrawMeshBatch, pickupSource?: InstancedMesh
   mesh.instanceMatrix.setUsage(DynamicDrawUsage)
   mesh.castShadow = !batch.print; mesh.receiveShadow = !batch.print; mesh.renderOrder = batch.print ? 1 : 0
   writeLDrawBatchMesh(mesh, batch, pickupBounds(batch, pickupSource))
-  limitLDrawBodyDrawRange(mesh, () => {
-    const state = batchMeshStates.get(mesh)
-    return state?.batch.cullTail ? state.bounds : undefined
-  })
+  limitLDrawBodyDrawRange(
+    mesh,
+    () => {
+      const state = batchMeshStates.get(mesh)
+      return state?.batch.cullTail ? state.bounds : undefined
+    },
+    () => Boolean(batchMeshStates.get(mesh)?.batch.wideTerrainLod),
+  )
   const proxy = new Mesh(geometry, material)
   const hits: Intersection[] = []
   const nativeRaycast = mesh.raycast.bind(mesh)

@@ -6,8 +6,12 @@ import { getFocusCameraPosition, getFocusTravelProgress } from '../../lib/sceneC
 import { createTeleportLens, type TeleportPlayback } from '../../lib/teleportPlayback'
 import type { BattleFocusShot } from '../../lib/worldBattleFocus'
 
-export const BattleFocusCamera = ({ focus, teleport, onInterrupt, onSettled }: {
+const driftOffset = new Vector3()
+const yAxis = new Vector3(0, 1, 0)
+
+export const BattleFocusCamera = ({ focus, teleport, cinematicDrift = false, onInterrupt, onSettled }: {
   teleport?: TeleportPlayback
+  cinematicDrift?: boolean
   focus?: BattleFocusShot; onInterrupt?: () => void; onSettled?: (shot: BattleFocusShot) => void
 }) => {
   const { camera, controls, invalidate } = useThree()
@@ -26,6 +30,15 @@ export const BattleFocusCamera = ({ focus, teleport, onInterrupt, onSettled }: {
   }>()
 
   useEffect(() => {
+    if (!orbit || (!focus && !cinematicDrift)) return
+    const interrupt = () => { transition.current = undefined; onInterrupt?.() }
+    orbit.addEventListener('start', interrupt)
+    return () => {
+      orbit.removeEventListener('start', interrupt)
+    }
+  }, [cinematicDrift, focus, onInterrupt, orbit])
+
+  useEffect(() => {
     if (!focus || !orbit || !(camera instanceof PerspectiveCamera)) return
     const target = new Vector3(focus.x, focus.y, focus.z)
     const heading = camera.position.clone().sub(orbit.target)
@@ -33,20 +46,31 @@ export const BattleFocusCamera = ({ focus, teleport, onInterrupt, onSettled }: {
     transition.current = {
       fromTarget: orbit.target.clone(), fromCamera: camera.position.clone(),
       toTarget: target, toCamera, progress: 0, shot: focus, startedAt: performance.now(),
-      duration: Math.min(1.5, .65 + Math.max(camera.position.distanceTo(toCamera), orbit.target.distanceTo(target)) / 120),
+      duration: Math.min(
+        cinematicDrift ? 2.4 : 1.5,
+        (cinematicDrift ? 1.15 : 0.65) + Math.max(camera.position.distanceTo(toCamera), orbit.target.distanceTo(target)) / (cinematicDrift ? 95 : 120),
+      ),
     }
-    const interrupt = () => { transition.current = undefined; onInterrupt?.() }
-    orbit.addEventListener('start', interrupt)
     invalidate()
     return () => {
-      orbit.removeEventListener('start', interrupt)
       transition.current = undefined
     }
-  }, [aspect, camera, focus, invalidate, onInterrupt, orbit])
+  }, [aspect, camera, cinematicDrift, focus, invalidate, orbit])
 
   useFrame((_state, dt) => {
     const move = transition.current
-    if (!move || !orbit?.enabled) return
+    if (!orbit?.enabled) return
+    if (!move) {
+      if (cinematicDrift) {
+        const clampedDt = Math.min(dt, 0.05)
+        driftOffset.copy(camera.position).sub(orbit.target)
+        driftOffset.applyAxisAngle(yAxis, clampedDt * 0.045)
+        camera.position.copy(orbit.target).add(driftOffset)
+        orbit.update()
+        if (typeof document === 'undefined' || !document.hidden) invalidate()
+      }
+      return
+    }
     if (teleport && move.shot.teleportCueId === teleport.cue.id) {
       move.lens ??= createTeleportLens(teleport, move.fromTarget, move.fromCamera, move.toTarget, move.toCamera)
       move.lens.sample()

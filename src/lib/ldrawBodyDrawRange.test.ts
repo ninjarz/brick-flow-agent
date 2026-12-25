@@ -1,5 +1,5 @@
 import { indexedBody } from './ldrawIndexedBody'
-import { shellFirst, shellCounts } from './ldrawShell'
+import { shellFirst, shellCounts, shellVisibleTopCounts } from './ldrawShell'
 import { createLoadedLDrawBodyGeometry } from './ldrawVisualGeometry'
 import { Box3, BoxGeometry, Frustum, Group, Matrix4, OrthographicCamera, PerspectiveCamera, Raycaster, Scene, Vector2, Vector3, type Camera, type WebGLRenderer } from 'three'
 import { expect, it } from 'vitest'
@@ -172,5 +172,41 @@ it('keeps the underside for close views, tilted transforms, BVH picking and subs
   expect(range(-500)).toBe(Infinity)
   mesh.matrixWorld.makeRotationX(Math.PI / 2)
   expect(range(500)).toBe(Infinity)
+  mesh.material.dispose()
+})
+
+it('uses 3-stage wide-terrain LOD: strips hollow underside tubes from above and sub-pixel studs at panorama range', async () => {
+  await loadLDrawGeneratedVisual(['3001'])
+  const brick = makeBrick('brick-2x4', 'red', 0, 0, 0)
+  const def = brickById.get(brick.brickId)!
+  const body = createLoadedLDrawBodyGeometry(def.partNumber, def.footprint)!
+  const geometry = shellFirst(indexedBody(body))
+  const outerShell = shellCounts.get(geometry)!
+  const visibleTop = shellVisibleTopCounts.get(geometry)!
+  expect(outerShell).toBeGreaterThan(0)
+  expect(visibleTop).toBeGreaterThan(outerShell)
+  expect(visibleTop).toBeLessThan(geometry.index!.count)
+  const mesh = createLDrawBatchMesh({
+    key: 'wide-test', geometry, print: false, doubleSide: false, cullTail: true, wideTerrainLod: true,
+    instances: [{ brick, matrix: new Matrix4(), color: '#ff0000' }],
+  })
+  const camera = new PerspectiveCamera(42, 1, .1, 2000)
+  const range = (y: number, z = 25) => {
+    camera.position.set(0, y, z)
+    camera.lookAt(0, 0, 0)
+    camera.updateMatrixWorld()
+    const args = [renderer, scene, camera, geometry, mesh.material, group] as const
+    mesh.onBeforeRender(...args)
+    const value = geometry.drawRange.count
+    mesh.onAfterRender(...args)
+    expect(geometry.drawRange.count).toBe(Infinity)
+    return value
+  }
+  // Close overhead: keeps top studs, drops occluded hollow underside tubes.
+  expect(range(18, 20)).toBe(visibleTop)
+  // Panorama distance (density <= 4.6 px/stud): drops both underside tubes and sub-pixel studs.
+  expect(range(160, 220)).toBe(outerShell)
+  // Looking up from below: keeps full geometry including underside.
+  expect(range(-15, 25)).toBe(Infinity)
   mesh.material.dispose()
 })

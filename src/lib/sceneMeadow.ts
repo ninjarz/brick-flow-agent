@@ -22,6 +22,7 @@ export type SceneMeadowProps = {
   meadowEnv?: MeadowEnvironmentUniforms
   lanternRig?: LanternLightRigUniforms
   worldEntities?: readonly WorldEntity[]
+  controlledEntityId?: string
   openWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>
 }
 

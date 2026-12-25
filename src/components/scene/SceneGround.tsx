@@ -8,6 +8,7 @@ import {
   createSandTrailController,
   MAX_SAND_TRAIL_POINTS,
 } from '../../lib/sandTrail'
+import { playSandBrushSfx } from '../../lib/soundEffects'
 import {
   groundGridCoverageGLSL,
   MEADOW_WIND_GLSL,
@@ -18,6 +19,7 @@ import {
   type SceneGroundMode,
 } from '../../lib/sceneGround'
 import type { PlacedBrick } from '../../types/bricks'
+import type { WorldEntity } from '../../types/world'
 import { LanternGlow, TILED_NIGHT_LAMP_GLSL } from './useBrickLighting'
 
 const vertexShader = `
@@ -438,7 +440,7 @@ function projectedShade(shadowBricks: PlacedBrick[], centerX: number, centerZ: n
  * The world-aligned grid fades only beyond the padded scene bounds. */
 export const SceneGround = memo(function SceneGround({
   receiveShadow, fade, onBackgroundClick, sunlit, timeOfDay = 'noon', mode = 'grid',
-  shadowBricks, vesselShadow, vesselOffset, meadowBricks, meadowShadows, meadowEnv, softModelShadows = false,
+  shadowBricks, vesselShadow, vesselOffset, meadowBricks, meadowShadows, meadowEnv, worldEntities, controlledEntityId, softModelShadows = false,
 }: {
   receiveShadow: boolean
   sunlit?: boolean
@@ -451,6 +453,8 @@ export const SceneGround = memo(function SceneGround({
   meadowBricks?: readonly PlacedBrick[]
   meadowShadows?: MeadowProjectedShade
   meadowEnv?: MeadowEnvironmentUniforms
+  worldEntities?: readonly WorldEntity[]
+  controlledEntityId?: string
   fade: { centerX: number; centerZ: number; start: number; end: number }
   onBackgroundClick: () => boolean
 }) {
@@ -459,6 +463,9 @@ export const SceneGround = memo(function SceneGround({
   const invalidate = useThree(state => state.invalidate)
   const lanternRig = useContext(LanternGlow)
   const sandTrail = useMemo(() => createSandTrailController(), [])
+  const sandFootstepsRef = useRef(new Map<string, { x: number; z: number }>())
+  const worldEntitiesRef = useRef(worldEntities)
+  worldEntitiesRef.current = worldEntities
   const group = useRef<Group>(null)
   const material = useRef<ShaderMaterial>(null)
   const fallbackSunDir = useMemo(() => new Vector3(-0.69, 0.62, 0.38), [])
@@ -593,6 +600,36 @@ export const SceneGround = memo(function SceneGround({
     }
     if (mode === 'clay') {
       const now = performance.now() * 0.001
+      // Stamp subtle fading sand footsteps under walking ground-level characters (player & nearby NPCs).
+      const entities = worldEntitiesRef.current
+      if (entities && entities.length > 0) {
+        const steps = sandFootstepsRef.current
+        for (let i = 0; i < entities.length; i += 1) {
+          const entity = entities[i]
+          if (entity.health <= 0) continue
+          const { x, y, z } = entity.transform
+          if (y > 1.25 || y < -0.5) continue
+          const dxCam = camera.position.x - x
+          const dzCam = camera.position.z - z
+          if (entity.id !== controlledEntityId && dxCam * dxCam + dzCam * dzCam > 85 * 85) continue
+          const prev = steps.get(entity.id)
+          if (!prev) {
+            steps.set(entity.id, { x, z })
+            continue
+          }
+          const stepDist = Math.hypot(x - prev.x, z - prev.z)
+          if (stepDist >= 0.85) {
+            prev.x = x
+            prev.z = z
+            if (stepDist < 12) {
+              const scale = entity.visualScale ?? 1
+              sandTrail.endStroke()
+              sandTrail.pushPoint(x, z, now, 0.78 * scale)
+              sandTrail.endStroke()
+            }
+          }
+        }
+      }
       const active = sandTrail.syncUniforms(now)
       if (active && (typeof document === 'undefined' || !document.hidden)) {
         invalidate()
@@ -619,6 +656,7 @@ export const SceneGround = memo(function SceneGround({
     const radius = Math.min(3.2, Math.max(0.85, event.distance * 0.028))
     if (sandTrail.pushPoint(event.point.x, event.point.z, now, radius)) {
       sandTrail.syncUniforms(now)
+      playSandBrushSfx(Math.min(1, Math.hypot(event.movementX, event.movementY) / 18))
       invalidate()
     }
   } : undefined

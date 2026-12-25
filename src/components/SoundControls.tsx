@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Volume2, VolumeX } from 'lucide-react'
 import { defaults, levels, setLevel, type Channel } from '../lib/audioMix'
-import { createSoundscape } from '../lib/worldSoundscape'
+import type { SceneWeatherMode } from '../lib/sceneAmbientLife'
+import type { SceneGroundMode } from '../lib/sceneGround'
+import type { SceneTimeOfDay } from '../lib/sceneLighting'
+import { createAtmosphereSoundscape, createSoundscape } from '../lib/worldSoundscape'
 import type { WorldState } from '../types/world'
 import './soundControls.css'
 
@@ -9,6 +12,34 @@ const names = {
   master: ['主音量', 'Master'], voice: ['角色对话', 'Dialogue'], movement: ['移动', 'Movement'],
   combat: ['战斗', 'Combat'], environment: ['环境', 'Ambience'], story: ['剧情提示', 'Story cues'],
 }
+export function SceneAtmosphereSoundscape({
+  groundMode, timeOfDay, weather, sunlit, muted,
+}: {
+  groundMode: SceneGroundMode
+  timeOfDay: SceneTimeOfDay
+  weather: SceneWeatherMode
+  sunlit: boolean
+  muted: boolean
+}) {
+  const audio = useMemo(createAtmosphereSoundscape, [])
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.hidden) audio.stop()
+      else if (!muted) audio.update({ groundMode, timeOfDay, weather, sunlit })
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      audio.stop()
+    }
+  }, [audio, groundMode, timeOfDay, weather, sunlit, muted])
+  useEffect(() => {
+    if (muted || document.hidden) audio.stop()
+    else audio.update({ groundMode, timeOfDay, weather, sunlit })
+  }, [audio, groundMode, timeOfDay, weather, sunlit, muted])
+  return null
+}
+
 export function WorldSoundscape({ world, focus, muted }: { world: WorldState; focus?: string; muted: boolean }) {
   const audio = useMemo(createSoundscape, [])
   useEffect(() => {

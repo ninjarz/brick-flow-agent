@@ -1,6 +1,146 @@
 import type { WorldState } from '../types/world'
+import type { SceneWeatherMode } from './sceneAmbientLife'
+import type { SceneGroundMode } from './sceneGround'
+import type { SceneTimeOfDay } from './sceneLighting'
 import { channel } from './audioMix'
 import { soundOutput } from './soundEffects'
+
+export type AtmosphereAudioState = {
+  groundMode: SceneGroundMode
+  timeOfDay: SceneTimeOfDay
+  weather: SceneWeatherMode
+  sunlit: boolean
+}
+
+export function resolveAtmosphereAudioProfile(state: AtmosphereAudioState): {
+  breezeHz: number
+  breezeGain: number
+  rainGain: number
+  crickets: boolean
+} {
+  if (!state.sunlit) return { breezeHz: 460, breezeGain: 0, rainGain: 0, crickets: false }
+  const isRain = state.weather === 'rain'
+  const isMeadow = state.groundMode === 'meadow'
+  const isSand = state.groundMode === 'clay'
+  const breezeHz = isSand ? 820 : isMeadow ? 560 : 480
+  const breezeGain = isMeadow ? 0.016 : isSand ? 0.013 : state.weather === 'snow' || state.weather === 'petals' ? 0.011 : 0
+  const rainGain = isRain ? 0.036 : 0
+  const crickets = state.timeOfDay === 'night' && !isRain && state.weather !== 'snow' && (isMeadow || isSand)
+  return { breezeHz, breezeGain, rainGain, crickets }
+}
+
+/**
+ * Lightweight terrain + weather + four-season environment bed (meadow breeze,
+ * desert air, gentle rain patter, sparse night crickets). Routed through the
+ * shared `environment` audio bus and completely silent when muted/hidden/idle.
+ */
+export function createAtmosphereSoundscape() {
+  let noise: AudioBuffer | undefined
+  let breezeFilter: BiquadFilterNode | undefined
+  let breezeGainNode: GainNode | undefined
+  let rainFilter: BiquadFilterNode | undefined
+  let rainGainNode: GainNode | undefined
+  let cricketTimer: ReturnType<typeof setInterval> | undefined
+  let currentProfile = { breezeHz: 480, breezeGain: 0, rainGain: 0, crickets: false }
+  const sources = new Set<AudioScheduledSourceNode>()
+
+  function stop() {
+    if (cricketTimer !== undefined) {
+      clearInterval(cricketTimer)
+      cricketTimer = undefined
+    }
+    for (const source of sources) {
+      try { source.stop() } catch { /* already stopped */ }
+      source.disconnect()
+    }
+    sources.clear()
+    breezeFilter = breezeGainNode = rainFilter = rainGainNode = undefined
+  }
+
+  function playCricketChirp(ctx: BaseAudioContext, bus: GainNode) {
+    if (ctx.state !== 'running') return
+    const now = ctx.currentTime
+    const baseHz = 3650 + Math.random() * 520
+    const pulses = 2 + Math.floor(Math.random() * 2)
+    for (let i = 0; i < pulses; i += 1) {
+      const t = now + i * 0.068
+      const osc = ctx.createOscillator()
+      const g = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(baseHz, t)
+      osc.frequency.exponentialRampToValueAtTime(baseHz * 0.96, t + 0.042)
+      g.gain.setValueAtTime(0.0001, t)
+      g.gain.linearRampToValueAtTime(0.009, t + 0.008)
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.046)
+      osc.connect(g).connect(bus)
+      osc.start(t)
+      osc.stop(t + 0.05)
+    }
+  }
+
+  function update(state: AtmosphereAudioState) {
+    currentProfile = resolveAtmosphereAudioProfile(state)
+    const active = currentProfile.breezeGain > 0 || currentProfile.rainGain > 0 || currentProfile.crickets
+    if (!active) {
+      stop()
+      return
+    }
+    const output = soundOutput()
+    if (!output) return
+    const ctx = output.context
+    const now = ctx.currentTime
+    const env = channel('environment', output)
+    if (!noise) {
+      noise = ctx.createBuffer(1, ctx.sampleRate * 3, ctx.sampleRate)
+      const data = noise.getChannelData(0)
+      for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1
+    }
+    if (!breezeFilter || !breezeGainNode) {
+      const src = ctx.createBufferSource()
+      src.buffer = noise
+      src.loop = true
+      breezeFilter = ctx.createBiquadFilter()
+      breezeFilter.type = 'lowpass'
+      breezeFilter.frequency.value = currentProfile.breezeHz
+      breezeGainNode = ctx.createGain()
+      breezeGainNode.gain.value = 0.0001
+      src.connect(breezeFilter).connect(breezeGainNode).connect(env)
+      sources.add(src)
+      src.start()
+    }
+    if (!rainFilter || !rainGainNode) {
+      const src = ctx.createBufferSource()
+      src.buffer = noise
+      src.loop = true
+      rainFilter = ctx.createBiquadFilter()
+      rainFilter.type = 'bandpass'
+      rainFilter.frequency.value = 1480
+      rainFilter.Q.value = 0.65
+      rainGainNode = ctx.createGain()
+      rainGainNode.gain.value = 0.0001
+      src.connect(rainFilter).connect(rainGainNode).connect(env)
+      sources.add(src)
+      src.start(0, 1.1)
+    }
+    breezeFilter.frequency.setTargetAtTime(currentProfile.breezeHz, now, 0.45)
+    breezeGainNode.gain.setTargetAtTime(Math.max(0.0001, currentProfile.breezeGain), now, 0.55)
+    rainGainNode.gain.setTargetAtTime(Math.max(0.0001, currentProfile.rainGain), now, 0.45)
+
+    if (currentProfile.crickets && cricketTimer === undefined) {
+      cricketTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return
+        if (currentProfile.crickets && Math.random() < 0.55) {
+          playCricketChirp(ctx, env)
+        }
+      }, 2600)
+    } else if (!currentProfile.crickets && cricketTimer !== undefined) {
+      clearInterval(cricketTimer)
+      cricketTimer = undefined
+    }
+  }
+
+  return { update, stop }
+}
 
 const regions = {
   temple: [370, .028, 523], forest: [1050, .034, 1480],

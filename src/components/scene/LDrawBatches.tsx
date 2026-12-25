@@ -147,11 +147,13 @@ export const LDrawCellLines = ({ cells, resources, simplifyDistantInk = false }:
   const budget = useMemo(() => new LDrawInkBudget(invalidate), [invalidate])
   useFrame(() => budget.beginFrame())
   useLayoutEffect(() => {
+    const cullUltraFar = simplifyDistantInk && cells.length >= 24
     for (const cell of cells) {
       const ink = resources.get(cell)!
       ink.enableIndexedInk(capabilities)
       ink.budget = budget
       ink.simplifyDistantInk = simplifyDistantInk
+      ink.cullUltraFarInk = cullUltraFar
       ink.setResidencyViewport(size.width, size.height)
       const { material } = ink
       material.resolution.set(size.width, size.height)

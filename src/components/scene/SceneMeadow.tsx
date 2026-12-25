@@ -15,7 +15,7 @@ const smoothFade = (lo: number, hi: number, value: number) => {
 const FADE_OUT_HOLD_SECONDS = 3.0
 
 export const SceneMeadow = memo(function SceneMeadow({
-  fade, bricks, detail, meadowShadows, meadowEnv, worldEntities, openWater,
+  fade, bricks, detail, meadowShadows, meadowEnv, worldEntities, controlledEntityId, openWater,
 }: SceneMeadowProps) {
   const group = useRef<Group>(null)
   const focus = useRef<ReturnType<typeof buildSceneMeadow>['focus']>()
@@ -189,15 +189,29 @@ export const SceneMeadow = memo(function SceneMeadow({
         if (cursor.w < 0.004) cursor.w = 0
       }
 
-      // Feed up to 8 nearest standing/walking world characters for live grass parting.
+      // Feed up to 8 standing/walking world characters for live grass parting,
+      // always prioritizing the player-controlled character first in slot 0.
       const entities = entitiesRef.current
       if (entities && entities.length > 0) {
         const slots = meadowEnv.uMeadowActors.value
         let count = 0
-        const maxRangeSq = 64 * 64
+        if (controlledEntityId) {
+          for (let i = 0; i < entities.length; i += 1) {
+            const entity = entities[i]
+            if (entity.id !== controlledEntityId || entity.health <= 0) continue
+            const { x, y, z } = entity.transform
+            if (y <= 2.8) {
+              const scale = entity.visualScale ?? 1
+              slots[count].set(x, y, z, 2.4 * scale)
+              count += 1
+            }
+            break
+          }
+        }
+        const maxRangeSq = 68 * 68
         for (let i = 0; i < entities.length && count < MAX_MEADOW_ACTORS; i += 1) {
           const entity = entities[i]
-          if (entity.health <= 0) continue
+          if (entity.health <= 0 || entity.id === controlledEntityId) continue
           const { x, y, z } = entity.transform
           if (y > 2.5) continue
           const dx = x - focusX

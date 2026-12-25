@@ -1,4 +1,4 @@
-import { SoundControls, WorldSoundscape } from './components/SoundControls'
+import { SoundControls, SceneAtmosphereSoundscape, WorldSoundscape } from './components/SoundControls'
 import { deletionImpact, retryStoryPath } from './lib/storySafety'
 import sceneCatalog from './data/sceneCatalog.generated.json'
 import { readSceneLightingPreference, readSceneTimeOfDayPreference, writeSceneLightingPreference, writeSceneTimeOfDayPreference, type SceneLightingLevel, type SceneTimeOfDay } from './lib/sceneLighting'
@@ -6,6 +6,8 @@ import { WorldFactionContext } from './components/WorldFactionContext'
 import { getWorldFactions } from './lib/worldFactions'
 import { resolveNarrativeSelection, type NarrativeTarget } from './lib/narrativeReference'
 import type { SceneGroundMode } from './lib/sceneGround'
+import type { SceneWeatherMode } from './lib/sceneAmbientLife'
+import { buildCinematicTourStops, type CinematicTourStop } from './lib/cinematicTour'
 import { ScenePerformanceHud } from './components/ScenePerformanceHud'
 import { createSceneFrameMeter } from './lib/sceneFrameMeter'
 import { revealAuthoringOptions, revealAuthoringSelection } from './lib/revealAuthoring'
@@ -440,10 +442,18 @@ function App() {
   const [scenarioCameraFocus, setScenarioCameraFocus] = useState<{ requestId: string; planId: string; shot: BattleFocusShot; entityId?: string; manual?: boolean; narrative?: boolean }>()
   const lastCameraFocusRequestIdRef = useRef('')
   const [hasBattleFocus, setHasBattleFocus] = useState(false)
+  const [cinematicTour, setCinematicTour] = useState<{
+    sceneKey: string
+    index: number
+    stops: CinematicTourStop[]
+    prevTimeOfDay: SceneTimeOfDay
+    prevLighting: SceneLightingLevel
+  } | null>(null)
   const stopBattleFocus = useCallback(() => setBattleFocus(undefined), [])
   const stopCameraFocus = useCallback(() => {
     setBattleFocus(undefined)
     setScenarioCameraFocus(undefined)
+    setCinematicTour(null)
   }, [])
   const finishManualStoryCameraShot = useCallback((shot: BattleFocusShot) => {
     setScenarioCameraFocus((current) => current?.manual && current.shot === shot ? undefined : current)
@@ -586,6 +596,7 @@ function App() {
     writeSceneLightingPreference(level)
   }, [])
   const [sceneTimeOfDay, setSceneTimeOfDay] = useState<SceneTimeOfDay>(() => readSceneTimeOfDayPreference())
+  const [sceneWeather, setSceneWeather] = useState<SceneWeatherMode>('clear')
   const changeSceneTimeOfDayPreference = useCallback((value: SceneTimeOfDay) => {
     setSceneTimeOfDay(value)
     writeSceneTimeOfDayPreference(value)
@@ -1183,7 +1194,7 @@ function App() {
   }, [landmarkMode, linkedScenario, plan.structures])
   const previewStop = tourBrickIds && scenarioLandmarks.find(stop => stop.canonicalId === previewLandmark)
   const previewBrickIds = previewStop && plan.structures?.find(group => group.id === previewStop.id)?.brickIds
-  const focusSceneLandmark = (id: string) => {
+  const focusSceneLandmark = useCallback((id: string) => {
     if (!id || activeControlledWorldEntityId || placementSession || generationPreview) return
     const landmark = scenarioLandmarks.find(point => point.id === id)
     if (id !== 'overview' && !landmark) return
@@ -1193,7 +1204,59 @@ function App() {
     if (landmarkMode) setPreviewLandmark(landmark?.canonicalId ?? 'overview')
     setBattleFocus(undefined)
     setScenarioCameraFocus({ requestId: id, planId: plan.id, manual: true, shot: { ...shot, azimuthDegrees: landmark?.azimuthDegrees ?? shot.azimuthDegrees, landmarkTour: true } })
-  }
+  }, [activeControlledWorldEntityId, generationPreview, hiddenScenarioBrickIds, landmarkMode, plan, placementSession, scenarioLandmarks, world.scenarioAssetId])
+  const cinematicTourSceneKey = `${plan.id}:${world.scenarioAssetId ?? ''}:${assetImportFrameVersion}`
+  const activeCinematicTour = cinematicTour && cinematicTour.sceneKey === cinematicTourSceneKey ? cinematicTour : null
+  const cinematicTourStops = useMemo(() => buildCinematicTourStops(scenarioLandmarks), [scenarioLandmarks])
+  const applyCinematicStop = useCallback((stop: CinematicTourStop) => {
+    focusSceneLandmark(stop.landmarkId)
+    setSceneTimeOfDay(stop.timeOfDay)
+  }, [focusSceneLandmark])
+  const startCinematicTour = useCallback(() => {
+    if (cinematicTourStops.length < 2 || activeControlledWorldEntityId || placementSession || generationPreview) return
+    const prevLighting = sceneLightingLevel
+    const prevTimeOfDay = sceneTimeOfDay
+    if (sceneLightingLevel === 'off') setSceneLightingLevel('building')
+    setCinematicTour({ sceneKey: cinematicTourSceneKey, index: 0, stops: cinematicTourStops, prevTimeOfDay, prevLighting })
+    applyCinematicStop(cinematicTourStops[0])
+  }, [activeControlledWorldEntityId, applyCinematicStop, cinematicTourSceneKey, cinematicTourStops, generationPreview, placementSession, sceneLightingLevel, sceneTimeOfDay])
+  const exitCinematicTour = useCallback((restoreAtmosphere = true) => {
+    if (cinematicTour && restoreAtmosphere) {
+      setSceneTimeOfDay(cinematicTour.prevTimeOfDay)
+      if (cinematicTour.prevLighting === 'off') setSceneLightingLevel('off')
+    }
+    setCinematicTour(null)
+    setScenarioCameraFocus(undefined)
+  }, [cinematicTour])
+  const stepCinematicTour = useCallback((delta: -1 | 1) => {
+    if (!activeCinematicTour || activeCinematicTour.stops.length === 0) return
+    const nextIndex = (activeCinematicTour.index + delta + activeCinematicTour.stops.length) % activeCinematicTour.stops.length
+    setCinematicTour({ ...activeCinematicTour, index: nextIndex })
+    applyCinematicStop(activeCinematicTour.stops[nextIndex])
+  }, [activeCinematicTour, applyCinematicStop])
+  useEffect(() => {
+    if (!cinematicTour) return
+    if (
+      cinematicTour.sceneKey !== cinematicTourSceneKey
+      || activeControlledWorldEntityId
+      || placementSession
+      || generationPreview
+      || openingLink
+      || scenarioLandmarks.length === 0
+    ) {
+      setSceneTimeOfDay(cinematicTour.prevTimeOfDay)
+      if (cinematicTour.prevLighting === 'off') setSceneLightingLevel('off')
+      setCinematicTour(null)
+      setScenarioCameraFocus(current => (current?.shot.landmarkTour ? undefined : current))
+      return
+    }
+    const stop = cinematicTour.stops[cinematicTour.index]
+    if (!stop) return
+    const timer = window.setTimeout(() => {
+      stepCinematicTour(1)
+    }, stop.dwellSeconds * 1000)
+    return () => window.clearTimeout(timer)
+  }, [activeControlledWorldEntityId, cinematicTour, cinematicTourSceneKey, generationPreview, openingLink, placementSession, scenarioLandmarks.length, stepCinematicTour])
   const manualSourcePlan = isManualOpen ? manualPlan ?? plan : undefined
   useEffect(() => {
     setEditorAnalysisActive(plan.bricks.length >= backgroundAnalysisThreshold || (manualSourcePlan?.bricks.length ?? 0) >= backgroundAnalysisThreshold || isManualPreparing)
@@ -4533,6 +4596,13 @@ function App() {
   return (
     <WorldFactionContext.Provider value={factionOptions}>
     <DeferBrickGlyphs.Provider value={linkedPreview}>
+      <SceneAtmosphereSoundscape
+        groundMode={sceneGroundMode}
+        timeOfDay={sceneTimeOfDay}
+        weather={sceneWeather}
+        sunlit={sceneLightingLevel !== 'off' && !diagnosticView}
+        muted={sfxMuted}
+      />
       {isPlayMode && <WorldSoundscape world={world} focus={activeControlledWorldEntityId || storyDialogue?.line?.speakerId} muted={sfxMuted} />}
     <main className={`app-shell${workspaceMode === 'play' ? ' app-shell--play-mode' : ''}`} data-workspace-storage={workspaceStorage.status}>
       <WorkspaceStorageStatus {...workspaceStorage} />
@@ -4750,25 +4820,58 @@ function App() {
           ref={viewerRef}
         >
           {scenarioLandmarks.length > 0 && !activeControlledWorldEntityId && !placementSession && !generationPreview && !openingLink && (
-            <label className="scene-landmark-picker" data-landmark-pending={activeScenarioCameraFocus?.landmarkTour ? scenarioCameraFocus?.requestId : undefined}>
-              <select
-                aria-label={locale === 'zh-CN' ? '地标导览' : 'Landmark tour'}
-                title={locale === 'zh-CN' ? '只移动镜头，不移动角色或推进剧情' : 'Moves the camera without moving characters or advancing the story'}
-                value=""
-                onChange={event => focusSceneLandmark(event.currentTarget.value)}
-              >
-                <option value="" disabled>{landmarkMode ? (locale === 'zh-CN' ? '精细地标导览' : 'Detailed tour')
-                  : (locale === 'zh-CN' ? '地标导览' : 'Landmark tour')}</option>
-                <option value="overview">{locale === 'zh-CN' ? '返回全景' : 'Return to overview'}</option>
-                {scenarioLandmarks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
-            </label>
+            <div className="scene-landmark-dock">
+              <label className="scene-landmark-picker" data-landmark-pending={activeScenarioCameraFocus?.landmarkTour ? scenarioCameraFocus?.requestId : undefined}>
+                <select
+                  aria-label={locale === 'zh-CN' ? '地标导览' : 'Landmark tour'}
+                  title={locale === 'zh-CN' ? '只移动镜头，不移动角色或推进剧情' : 'Moves the camera without moving characters or advancing the story'}
+                  value=""
+                  onChange={event => {
+                    if (activeCinematicTour) setCinematicTour(null)
+                    focusSceneLandmark(event.currentTarget.value)
+                  }}
+                >
+                  <option value="" disabled>{landmarkMode ? (locale === 'zh-CN' ? '精细地标导览' : 'Detailed tour')
+                    : (locale === 'zh-CN' ? '地标导览' : 'Landmark tour')}</option>
+                  <option value="overview">{locale === 'zh-CN' ? '返回全景' : 'Return to overview'}</option>
+                  {scenarioLandmarks.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              {cinematicTourStops.length >= 2 && (
+                <button
+                  type="button"
+                  className={`scene-auto-tour-toggle${activeCinematicTour ? ' active' : ''}`}
+                  aria-pressed={Boolean(activeCinematicTour)}
+                  onClick={() => (activeCinematicTour ? exitCinematicTour(true) : startCinematicTour())}
+                >
+                  {activeCinematicTour ? t('top.tour.stop') : t('top.tour.start')}
+                </button>
+              )}
+            </div>
+          )}
+          {activeCinematicTour && activeCinematicTour.stops[activeCinematicTour.index] && !activeControlledWorldEntityId && !placementSession && !generationPreview && (
+            <div className="scene-tour-caption" role="status" aria-live="polite">
+              <div className="scene-tour-caption-main">
+                <span className="scene-tour-time-pill">{t(`top.timeOfDay.${activeCinematicTour.stops[activeCinematicTour.index].timeOfDay}`)}</span>
+                <strong className="scene-tour-stop-name">{activeCinematicTour.stops[activeCinematicTour.index].name}</strong>
+                <span className="scene-tour-stop-text">
+                  {locale === 'zh-CN' ? activeCinematicTour.stops[activeCinematicTour.index].captionZh : activeCinematicTour.stops[activeCinematicTour.index].captionEn}
+                </span>
+              </div>
+              <div className="scene-tour-caption-controls">
+                <button type="button" onClick={() => stepCinematicTour(-1)} aria-label={t('top.tour.prev')}>‹</button>
+                <span className="scene-tour-progress">{activeCinematicTour.index + 1} / {activeCinematicTour.stops.length}</span>
+                <button type="button" onClick={() => stepCinematicTour(1)} aria-label={t('top.tour.next')}>›</button>
+                <button type="button" className="scene-tour-exit" onClick={() => exitCinematicTour(true)}>{t('top.tour.stop')}</button>
+              </div>
+            </div>
           )}
           <div className="scene-toolbar-row">
             <SceneDisplayToolbar
               view={sceneViewMode} onView={setSceneViewMode}
               lighting={sceneLightingLevel} onLighting={changeSceneLightingPreference} lightingPaused={diagnosticView}
               timeOfDay={sceneTimeOfDay} onTimeOfDay={changeSceneTimeOfDayPreference}
+              weather={sceneWeather} onWeather={setSceneWeather}
               ground={sceneGroundMode} onGround={setSceneGroundMode}
             />
             {frameMeter && <ScenePerformanceHud meter={frameMeter} />}
@@ -5091,6 +5194,7 @@ function App() {
               framingBricks={generationPreview?.frameBricks}
               selectedId={generationPreview ? undefined : selectedId}
               battleFocus={activeCameraFocus}
+              cinematicTourActive={Boolean(activeCinematicTour)}
               storyCameraCue={!generationPreview ? storyCameraCue : undefined}
               storyCameraFollow={storyFollowInPlay}
               storyDockVisible={storyDockVisible}
@@ -5103,6 +5207,7 @@ function App() {
               viewMode={sceneViewMode}
               lightingLevel={sceneLightingLevel}
               timeOfDay={sceneTimeOfDay}
+              weather={sceneWeather}
               groundMode={sceneGroundMode}
               stageView={isPlayMode || linkedPreview}
               stabilityAnalysis={generationPreview ? undefined : sceneStabilityAnalysis}

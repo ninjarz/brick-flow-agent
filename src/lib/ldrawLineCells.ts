@@ -5,7 +5,7 @@ import { cameraPeekUniforms, attachCameraPeekToLineMaterial, attachIndexedPeekTo
 import { mergeLDrawLineBatches, type LDrawLineGroup } from './ldrawLineBatches'
 import { limitLDrawLineDrawRange } from './ldrawLineDrawRange'
 import { LDrawLineGeometry } from './ldrawLineGeometry'
-import { isLDrawLineBoxOffscreen } from './ldrawLineVisibility'
+import { getLDrawLinePixelDensity, isLDrawLineBoxOffscreen } from './ldrawLineVisibility'
 
 export type LDrawLineCell = { key: string; group: LDrawLineGroup; sphere: Sphere; bounds: Box3 }
 
@@ -37,6 +37,7 @@ export function describeLDrawLineCell(key: string, group: LDrawLineGroup, previo
 }
 
 const clip = new Matrix4()
+const viewLocal = new Matrix4()
 const frustum = new Frustum()
 const probe = new Sphere()
 const inflatedBox = new Box3()
@@ -114,7 +115,7 @@ export class LDrawInkBudget {
   }
 
   canStart() {
-    if (this.spent < 6) return true
+    if (this.spent < 4) return true
     if (!this.requested) { this.requested = true; this.invalidate() }
     return false
   }
@@ -131,6 +132,9 @@ export class LDrawResidentInk extends LOD {
   table?: { value: DataTexture | null }
   line?: LineSegments2
   simplifyDistantInk = false
+  /** On large multi-cell terrain panoramas, skip allocating & drawing ultra-far edge cells
+   * whose bricks span ~1.5 CSS pixels or less (preventing muddy horizon moire & draw-call churn). */
+  cullUltraFarInk = false
   private owner?: LDrawInkBudget
   get budget() { return this.owner }
   set budget(next: LDrawInkBudget | undefined) {
@@ -181,8 +185,15 @@ export class LDrawResidentInk extends LOD {
     // and uploading them to the GPU. Culling an already resident cell is
     // deliberately looser to keep orbit jitter near the edge allocation-free.
     inflatedBox.copy(this.cell.bounds).expandByScalar(this.line ? 5 : 1)
-    return !isLDrawLineBoxOffscreen(inflatedBox, clip.multiply(this.matrixWorld),
-      this.viewportWidth, this.viewportHeight, this.material.linewidth)
+    if (isLDrawLineBoxOffscreen(inflatedBox, clip.multiply(this.matrixWorld),
+      this.viewportWidth, this.viewportHeight, this.material.linewidth)) return false
+    if (this.cullUltraFarInk && this.simplifyDistantInk) {
+      viewLocal.multiplyMatrices(camera.matrixWorldInverse, this.matrixWorld)
+      const density = getLDrawLinePixelDensity(this.cell.bounds, viewLocal, camera.projectionMatrix,
+        this.viewportWidth, this.viewportHeight) * this.matrixWorld.getMaxScaleOnAxis()
+      if (Number.isFinite(density) && density < (this.line ? 1.55 : 1.85)) return false
+    }
+    return true
   }
 
   private outsidePeek() {

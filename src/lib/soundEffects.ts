@@ -850,3 +850,84 @@ export function playActorTone(kind: keyof typeof actorSounds, level: number, pan
   osc.stop(end)
   return stop
 }
+
+let lastSandBrushMs = -Infinity
+let lastWaterStepMs = -Infinity
+
+/** Soft dry granular brush whisper when dragging across warm sand (`暖砂地`). */
+export function playSandBrushSfx(speedNorm = 0.5) {
+  if (muted || typeof document === 'undefined' || document.hidden) return
+  const nowMs = performance.now()
+  if (nowMs - lastSandBrushMs < 95) return
+  lastSandBrushMs = nowMs
+  const ctx = getAudioContext()
+  if (!ctx || ctx.state !== 'running') return
+  if (!textureNoise) {
+    textureNoise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.4), ctx.sampleRate)
+    const data = textureNoise.getChannelData(0)
+    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1
+  }
+  const t = ctx.currentTime
+  const dur = 0.075 + Math.random() * 0.035
+  const src = ctx.createBufferSource()
+  src.buffer = textureNoise
+  const band = ctx.createBiquadFilter()
+  band.type = 'bandpass'
+  const baseHz = 1380 + Math.min(1, Math.max(0, speedNorm)) * 520 + (Math.random() - 0.5) * 260
+  band.frequency.setValueAtTime(baseHz, t)
+  band.frequency.exponentialRampToValueAtTime(baseHz * 0.82, t + dur)
+  band.Q.value = 1.65
+  const gain = ctx.createGain()
+  const peak = (0.011 + Math.min(1, Math.max(0, speedNorm)) * 0.014) * (0.85 + Math.random() * 0.3)
+  gain.gain.setValueAtTime(0.0001, t)
+  gain.gain.linearRampToValueAtTime(peak, t + 0.016)
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+  src.connect(band).connect(gain).connect(getMasterOutput(ctx, 'environment'))
+  src.start(t, Math.random() * 0.22, dur)
+}
+
+/** Gentle water splash / wading ripple plink when a character steps through shallow water tiles. */
+export function playWaterStepSfx(intensity = 0.65) {
+  if (muted || typeof document === 'undefined' || document.hidden) return
+  const nowMs = performance.now()
+  if (nowMs - lastWaterStepMs < 180) return
+  lastWaterStepMs = nowMs
+  const ctx = getAudioContext()
+  if (!ctx || ctx.state !== 'running') return
+  if (!textureNoise) {
+    textureNoise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.4), ctx.sampleRate)
+    const data = textureNoise.getChannelData(0)
+    for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1
+  }
+  const t = ctx.currentTime
+  const dur = 0.12
+  const scale = Math.min(1, Math.max(0.2, intensity))
+  // Soft watery swish
+  const src = ctx.createBufferSource()
+  src.buffer = textureNoise
+  const band = ctx.createBiquadFilter()
+  band.type = 'bandpass'
+  band.frequency.setValueAtTime(860 + Math.random() * 220, t)
+  band.frequency.exponentialRampToValueAtTime(1650, t + dur)
+  band.Q.value = 2.1
+  const nGain = ctx.createGain()
+  nGain.gain.setValueAtTime(0.0001, t)
+  nGain.gain.linearRampToValueAtTime(0.032 * scale, t + 0.018)
+  nGain.gain.exponentialRampToValueAtTime(0.0001, t + dur)
+  src.connect(band).connect(nGain).connect(getMasterOutput(ctx, 'movement'))
+  src.start(t, Math.random() * 0.18, dur)
+
+  // Tiny water droplet bubble resonance
+  const osc = ctx.createOscillator()
+  const oGain = ctx.createGain()
+  osc.type = 'sine'
+  const startHz = 460 + Math.random() * 140
+  osc.frequency.setValueAtTime(startHz, t)
+  osc.frequency.exponentialRampToValueAtTime(startHz * 1.65, t + 0.075)
+  oGain.gain.setValueAtTime(0.0001, t)
+  oGain.gain.linearRampToValueAtTime(0.022 * scale, t + 0.012)
+  oGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085)
+  osc.connect(oGain).connect(getMasterOutput(ctx, 'movement'))
+  osc.start(t)
+  osc.stop(t + 0.09)
+}

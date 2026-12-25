@@ -1,5 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useMemo } from 'react'
-import { Data3DTexture, DataTexture, FloatType, LinearFilter, MeshStandardMaterial, NearestFilter, RGBAFormat, RGFormat, Vector2, Vector3, type InstancedMesh, type WebGLProgramParametersWithUniforms } from 'three'
+import { Data3DTexture, DataTexture, FloatType, LinearFilter, MeshStandardMaterial, NearestFilter, RGBAFormat, RGFormat, Vector2, Vector3, Vector4, type InstancedMesh, type WebGLProgramParametersWithUniforms } from 'three'
 import { getBrickLightField } from '../../lib/brickLightField'
 import { applyBuildingShadow } from '../../lib/buildingShadow'
 import { sceneAtmospherePresets, type SceneTimeOfDay } from '../../lib/sceneLighting'
@@ -17,6 +17,8 @@ emptyLampGridTex.magFilter = NearestFilter
 emptyLampGridTex.flipY = false
 emptyLampGridTex.needsUpdate = true
 
+export const MAX_WATER_RIPPLES = 8
+
 export type LanternLightRigUniforms = {
   uLanternGlow: { value: number }
   uLampCount: { value: number }
@@ -29,6 +31,10 @@ export type LanternLightRigUniforms = {
   uWaterActive: { value: number }
   uWaterSunDir: { value: Vector3 }
   uWaterSunColor: { value: Vector3 }
+  uRainIntensity: { value: number }
+  /** Active character wading ripples: (x, z, ageSeconds, strength). */
+  uWaterRipples: { value: Vector4[] }
+  uWaterRippleCount: { value: number }
 }
 
 export const createLanternLightRigUniforms = (): LanternLightRigUniforms => {
@@ -45,6 +51,9 @@ export const createLanternLightRigUniforms = (): LanternLightRigUniforms => {
     uWaterActive: { value: 0 },
     uWaterSunDir: { value: new Vector3(noon.sunDirection.x, noon.sunDirection.y, noon.sunDirection.z).normalize() },
     uWaterSunColor: { value: new Vector3(1.0, 0.92, 0.74) },
+    uRainIntensity: { value: 0 },
+    uWaterRipples: { value: Array.from({ length: MAX_WATER_RIPPLES }, () => new Vector4(0, 0, 99, 0)) },
+    uWaterRippleCount: { value: 0 },
   }
 }
 
@@ -177,6 +186,9 @@ export const applyLanternGlow = (
   shader.uniforms.uWaterActive = rig.uWaterActive
   shader.uniforms.uWaterSunDir = rig.uWaterSunDir
   shader.uniforms.uWaterSunColor = rig.uWaterSunColor
+  shader.uniforms.uRainIntensity = rig.uRainIntensity
+  shader.uniforms.uWaterRipples = rig.uWaterRipples
+  shader.uniforms.uWaterRippleCount = rig.uWaterRippleCount
   if (shader.fragmentShader.includes('evalTiledNightLamps')) return
 
   const header = TILED_NIGHT_LAMP_GLSL + `
@@ -184,6 +196,9 @@ export const applyLanternGlow = (
     uniform float uWaterActive;
     uniform vec3 uWaterSunDir;
     uniform vec3 uWaterSunColor;
+    uniform float uRainIntensity;
+    uniform vec4 uWaterRipples[${MAX_WATER_RIPPLES}];
+    uniform int uWaterRippleCount;
   `
 
   const emissivePatch = `
@@ -225,7 +240,36 @@ export const applyLanternGlow = (
         float t = uSceneTime;
         float r1 = sin(wFragPos.x * 2.15 + wFragPos.z * 1.45 - t * 2.25);
         float r2 = cos(wFragPos.x * 1.35 - wFragPos.z * 2.45 + t * 1.65);
-        vec3 rippleN = normalize(vec3((r1 - r2) * 0.085, 1.0, (r1 + r2) * 0.085));
+        float extraRipple = 0.0;
+        // Procedural concentric raindrop rings across ponds when rain weather is active.
+        if (uRainIntensity > 0.05) {
+          vec2 rc = floor(wFragPos.xz * 0.85);
+          vec2 rl = fract(wFragPos.xz * 0.85) - 0.5;
+          float h = fract(sin(dot(rc, vec2(127.1, 311.7))) * 43758.5453);
+          float phase = fract(t * (0.95 + h * 0.55) + h * 7.3);
+          vec2 dropOff = (vec2(h, fract(h * 17.3)) - 0.5) * 0.55;
+          float dist = length(rl - dropOff);
+          float ring = exp(-pow((dist - phase * 0.48) * 14.0, 2.0)) * (1.0 - phase);
+          extraRipple += ring * 0.65 * uRainIntensity;
+        }
+        // Character wading concentric splash rings.
+        if (uWaterRippleCount > 0) {
+          for (int ri = 0; ri < ${MAX_WATER_RIPPLES}; ri++) {
+            if (ri >= uWaterRippleCount) break;
+            vec4 rp = uWaterRipples[ri];
+            float age = rp.z;
+            if (age >= 0.0 && age < 1.35 && rp.w > 0.01) {
+              float d = length(wFragPos.xz - rp.xy);
+              float front = 0.45 + age * 3.1;
+              if (d < front + 0.9) {
+                float wave = sin((d - front) * 9.5) * exp(-abs(d - front) * 2.8);
+                float env = smoothstep(0.0, 0.08, age) * pow(1.0 - age / 1.35, 1.4) * rp.w;
+                extraRipple += wave * env * 0.75;
+              }
+            }
+          }
+        }
+        vec3 rippleN = normalize(vec3((r1 - r2) * 0.085 + extraRipple * 0.14, 1.0, (r1 + r2) * 0.085 - extraRipple * 0.14));
         vec3 viewW = normalize(cameraPosition - wFragPos);
         float fresnel = pow(1.0 - max(0.0, dot(rippleN, viewW)), 2.5);
         vec3 reflSun = reflect(-uWaterSunDir, rippleN);
@@ -233,7 +277,7 @@ export const applyLanternGlow = (
         float caustic = (r1 * r2) * 0.5 + 0.5;
         float wStr = waterMask * pondSurface;
         reflectedLight.indirectDiffuse += diffuseColor.rgb * vec3(0.06, 0.14, 0.16) * (caustic * wStr);
-        reflectedLight.indirectSpecular += uWaterSunColor * ((fresnel * 0.24 + sparkle * 0.62) * wStr);
+        reflectedLight.indirectSpecular += uWaterSunColor * ((fresnel * 0.24 + sparkle * 0.62 + max(0.0, extraRipple) * 0.52) * wStr);
         waterWaveMod = 0.72 + 0.52 * caustic;
       }
     }
@@ -332,7 +376,7 @@ export const useLitBrickBatch = (mesh: InstancedMesh, print: boolean) => {
       applyLanternGlow(shader, lanternRig)
     }
     lit.customProgramCacheKey = () => studio.customProgramCacheKey()
-      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane' : '') + '-lamp-v4'
+      + (lighting ? '-' + lighting.hooks.customProgramCacheKey() : '') + (building ? '-plane' : '') + '-lamp-v5'
     mesh.material = lit
     return () => { mesh.material = studio; lit.dispose() }
   }, [mesh, print, lighting, building, lanternRig])

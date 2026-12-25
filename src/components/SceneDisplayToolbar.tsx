@@ -1,6 +1,7 @@
-import { Box, Boxes, Building2, Check, ChevronDown, Eye, Moon, ScanLine, Sun, SunDim, Sunrise, Sunset } from 'lucide-react'
+import { Box, Boxes, Building2, Check, ChevronDown, CloudRain, Eye, Flower2, Moon, ScanLine, Snowflake, Sun, SunDim, Sunrise, Sunset } from 'lucide-react'
 import { memo, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useI18n } from '../lib/i18n'
+import { sceneWeatherModes, type SceneWeatherMode } from '../lib/sceneAmbientLife'
 import { sceneGroundModes, type SceneGroundMode } from '../lib/sceneGround'
 import { sceneLightingLevels, sceneTimeOfDays, type SceneLightingLevel, type SceneTimeOfDay } from '../lib/sceneLighting'
 import type { BrickSceneViewMode } from './BrickScene'
@@ -9,6 +10,7 @@ const viewModes: BrickSceneViewMode[] = ['border', 'borderless', 'xray', 'voxel'
 const viewIcons = { border: Box, borderless: Eye, xray: ScanLine, voxel: Boxes }
 const lightingIcons = { off: SunDim, standard: Sun, building: Building2 }
 const timeIcons = { dawn: Sunrise, noon: Sun, dusk: Sunset, night: Moon }
+const weatherIcons = { clear: SunDim, rain: CloudRain, petals: Flower2, snow: Snowflake }
 const triggerClasses = { view: 'scene-view-mode', lighting: 'scene-lighting-toggle', time: 'scene-time-toggle', ground: 'scene-ground-toggle', reveal: 'world-authoring-reveal' }
 type Picker = keyof typeof triggerClasses
 
@@ -25,11 +27,12 @@ type PickerProps<T extends string> = {
   text: (value: T) => string
   icon: (value: T) => ReactNode
   onChange: (value: T) => void
+  footer?: ReactNode
   children: ReactNode
 }
 
 function ScenePicker<T extends string>({
-  kind, openPicker, setOpenPicker, label, title, disabled, active, value, choices, text, icon, onChange, children,
+  kind, openPicker, setOpenPicker, label, title, disabled, active, value, choices, text, icon, onChange, footer, children,
 }: PickerProps<T>) {
   const id = useId()
   const open = openPicker === kind
@@ -93,6 +96,7 @@ function ScenePicker<T extends string>({
               {value === choice && <Check className="scene-picker-check" size={14} aria-hidden="true" />}
             </button>
           ))}
+          {footer}
         </div>
       )}
     </div>
@@ -104,17 +108,19 @@ type Props = {
   lighting: SceneLightingLevel
   lightingPaused: boolean
   timeOfDay: SceneTimeOfDay
+  weather?: SceneWeatherMode
   ground: SceneGroundMode
   onView: (mode: BrickSceneViewMode) => void
   onLighting: (level: SceneLightingLevel) => void
   onTimeOfDay: (time: SceneTimeOfDay) => void
+  onWeather?: (weather: SceneWeatherMode) => void
   onGround: (mode: SceneGroundMode) => void
 }
 
 const swatch = (value: SceneGroundMode) => <span className="scene-ground-swatch" data-surface={value} aria-hidden="true" />
 
 export const SceneDisplayToolbar = memo(function SceneDisplayToolbar({
-  view, lighting, lightingPaused, timeOfDay, ground, onView, onLighting, onTimeOfDay, onGround,
+  view, lighting, lightingPaused, timeOfDay, weather = 'clear', ground, onView, onLighting, onTimeOfDay, onWeather, onGround,
 }: Props) {
   const { locale, t } = useI18n()
   const [openPicker, setOpenPicker] = useState<Picker>()
@@ -122,9 +128,10 @@ export const SceneDisplayToolbar = memo(function SceneDisplayToolbar({
   const viewText = (mode: BrickSceneViewMode) => t(`top.viewMode.${mode}`)
   const lightText = (level: SceneLightingLevel) => t(`top.lightingLevel.${level}`)
   const timeText = (value: SceneTimeOfDay) => t(`top.timeOfDay.${value}`)
+  const weatherText = (value: SceneWeatherMode) => t(`top.weather.${value}`)
   const groundText = (mode: SceneGroundMode) => t(`top.ground.${mode}`)
   const ViewIcon = viewIcons[view]
-  const TimeIcon = timeIcons[timeOfDay]
+  const TimeIcon = weather !== 'clear' ? weatherIcons[weather] : timeIcons[timeOfDay]
   const showTimeOfDay = !lightingPaused && lighting !== 'off'
 
   return <div className="scene-display-toolbar" role="group" lang={locale} aria-label={t('top.displayEffects')} data-has-time={showTimeOfDay || undefined}>
@@ -152,7 +159,31 @@ export const SceneDisplayToolbar = memo(function SceneDisplayToolbar({
       <ScenePicker {...menu} kind="time" choices={sceneTimeOfDays} value={timeOfDay} onChange={onTimeOfDay}
         label={t('top.timeOfDay')} title={t('top.timeOfDayCurrent', { current: timeText(timeOfDay) })}
         active
-        text={timeText} icon={value => { const Icon = timeIcons[value]; return <Icon size={15} aria-hidden="true" /> }}>
+        text={timeText} icon={value => { const Icon = timeIcons[value]; return <Icon size={15} aria-hidden="true" /> }}
+        footer={onWeather ? (
+          <div className="scene-weather-section" role="group" aria-label={t('top.weather')}>
+            <span className="scene-weather-heading">{t('top.weather')}</span>
+            <div className="scene-weather-grid">
+              {sceneWeatherModes.map(mode => {
+                const WIcon = weatherIcons[mode]
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="menuitemradio"
+                    tabIndex={-1}
+                    aria-checked={weather === mode}
+                    className="scene-weather-chip"
+                    onClick={() => { onWeather(mode); setOpenPicker(undefined) }}
+                  >
+                    <WIcon size={13} aria-hidden="true" />
+                    <span>{weatherText(mode)}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : undefined}>
         <TimeIcon size={15} aria-hidden="true" />
         <span className="scene-time-label">{timeText(timeOfDay)}</span>
       </ScenePicker>

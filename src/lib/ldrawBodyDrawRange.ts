@@ -1,4 +1,4 @@
-import { shellCounts, upright } from './ldrawShell'
+import { shellCounts, shellVisibleTopCounts, upright } from './ldrawShell'
 import { getLDrawLinePixelDensity } from './ldrawLineVisibility'
 import { Frustum, Matrix4, Vector2, type Box3, type Camera, type InstancedMesh } from 'three'
 
@@ -28,9 +28,14 @@ export function visibleBodyPrefix(bounds: readonly Box3[], camera: Camera, matri
  * onBeforeShadow, not this hook. Prepared uploads and any other partial
  * draw must keep their own limits. Recycled meshes read the current bounds.
  */
-export function limitLDrawBodyDrawRange(mesh: InstancedMesh, currentBounds: () => readonly Box3[] | undefined) {
+export function limitLDrawBodyDrawRange(
+  mesh: InstancedMesh,
+  currentBounds: () => readonly Box3[] | undefined,
+  isWideTerrainLod?: () => boolean,
+) {
   const before = mesh.onBeforeRender, after = mesh.onAfterRender
   const shell = shellCounts.get(mesh.geometry)
+  const visibleTop = shellVisibleTopCounts.get(mesh.geometry)
   let distant = false
   let trimmed = false
   let previous: number | undefined
@@ -40,16 +45,36 @@ export function limitLDrawBodyDrawRange(mesh: InstancedMesh, currentBounds: () =
     const bounds = currentBounds()
     if (!bounds || bounds.length !== mesh.count) return
     if (shell && mesh.boundingBox && geometry.drawRange.start === 0 && geometry.drawRange.count === Infinity &&
-        upright(mesh.matrixWorld) && camera.matrixWorld.elements[13] > mesh.boundingBox.max.y + mesh.matrixWorld.elements[13] + 1) {
-      renderer.getSize(viewport)
-      view.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld)
-      const density = getLDrawLinePixelDensity(mesh.boundingBox, view, camera.projectionMatrix,
-        viewport.x, viewport.y) * mesh.matrixWorld.getMaxScaleOnAxis()
-      // A stud is .6 studs wide. Restore detail before it spans a CSS pixel.
-      distant = density <= (distant ? 1.6 : 1.35)
-      if (distant) {
-        geometry.setDrawRange(0, shell)
-        trimmed = true
+        upright(mesh.matrixWorld)) {
+      const camY = camera.matrixWorld.elements[13]
+      const baseY = mesh.matrixWorld.elements[13]
+      const cameraAboveAll = camY > mesh.boundingBox.max.y + baseY + 1
+      const wideLod = Boolean(isWideTerrainLod?.())
+      const cameraAboveBase = wideLod && camY > mesh.boundingBox.min.y + baseY + 2
+      if (cameraAboveAll || cameraAboveBase) {
+        renderer.getSize(viewport)
+        view.multiplyMatrices(camera.matrixWorldInverse, mesh.matrixWorld)
+        const density = getLDrawLinePixelDensity(mesh.boundingBox, view, camera.projectionMatrix,
+          viewport.x, viewport.y) * mesh.matrixWorld.getMaxScaleOnAxis()
+        if (wideLod) {
+          // On 30k+ brick panoramas, strip sub-pixel studs (<~2.5px wide, <1px tall)
+          // and always strip occluded hollow underside tubes when viewing from above.
+          distant = density <= (distant ? 5.4 : 4.6)
+          if (distant) {
+            geometry.setDrawRange(0, shell)
+            trimmed = true
+          } else if (visibleTop && (cameraAboveAll || density <= 6.8)) {
+            geometry.setDrawRange(0, visibleTop)
+            trimmed = true
+          }
+        } else {
+          // A stud is .6 studs wide. Restore detail before it spans a CSS pixel.
+          distant = density <= (distant ? 1.6 : 1.35)
+          if (distant) {
+            geometry.setDrawRange(0, shell)
+            trimmed = true
+          }
+        }
       }
     }
     previous = mesh.count
