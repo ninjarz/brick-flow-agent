@@ -30,3 +30,33 @@ describe('first person uses the current scene diplomacy', () => {
     expect(applyFirstPersonCombatHit({...world,entities:[entities[0],neutral]},hit).entities[1].health).toBe(30)
   })
 })
+
+describe('controlled priest', () => {
+  const priest = { ...entities[0], definitionId: 'priest' }
+  const fallen = { ...entities[1], health: 0, behaviorState: 'dead' as const }
+  const scene = { ...world, entities: [priest, fallen, { ...entities[3], health: 0 }] }
+  const cast = { ...hit, roleId: 'priest', damage: 0, reviveId: fallen.id }
+
+  it('revives one allied target with the configured health, once', () => {
+    const result = applyFirstPersonCombatHit(scene, cast)
+    expect(result.entities[1]).toMatchObject({ health: 45, behaviorState: 'idle', commandQueue: [] })
+    expect(result.entities[2].health).toBe(0)
+    expect(applyFirstPersonCombatHit(result, cast)).toBe(result)
+  })
+
+  it('rejects hidden, distant and hostile targets', () => {
+    const hidden: WorldState = { ...scene, hiddenTargets: [{ kind: 'entity', id: fallen.id }] }
+    expect(applyFirstPersonCombatHit(hidden, cast)).toBe(hidden)
+    const distant = { ...scene, entities: [priest, { ...fallen, transform: { ...fallen.transform, x: 20 } }] }
+    expect(applyFirstPersonCombatHit(distant, { ...cast, impact: { ...cast.impact, x: 20 } })).toBe(distant)
+    expect(applyFirstPersonCombatHit(scene, { ...cast, reviveId: 'wukong' })).toBe(scene)
+  })
+
+  it('keeps ordinary healing separate from revival', () => {
+    const downed = { ...fallen, health: 1, combat: { ...fallen.combat, downedUntilSeconds: 20 } }
+    const state = { ...world, entities: [priest, downed, entities[2], entities[3]] }
+    const healed = applyFirstPersonCombatHit(state, { ...hit, damage: 0, healAllies: true })
+    expect(healed.entities.map(e => e.health)).toEqual([50, 1, 60, 50])
+    expect(applyFirstPersonCombatHit(healed, cast).entities[1].combat.downedUntilSeconds).toBeUndefined()
+  })
+})

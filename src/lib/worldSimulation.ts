@@ -1114,6 +1114,9 @@ const findWalkingStepPath = (
       if (Math.hypot(next.x - from.x, next.z - from.z) > radius || !isEntityPointInsideGround(entity, next, bounds)) continue
       const step = getWalkingStep(entity, point, next, bricks)
       if (!step || seen.has(key(step)) || !traversable(step)) continue
+      // A narrow obstruction can lie between two valid half-stud centres.
+      if (entity.activeCommand?.type === 'move' && entity.activeCommand.procession &&
+          !getWalkingStep(entity, point, { x: (point.x + next.x) / 2, z: (point.z + next.z) / 2 }, bricks)) continue
       seen.add(key(step))
       const travelled = distance + navigationGridStuds
       queue.push({ point: step, previous: index, distance: travelled })

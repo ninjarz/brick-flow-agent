@@ -69,6 +69,21 @@ describe('character melee feedback', () => {
     expect(getMeleeContact(def('knight'), point(0), point(3))).toBeUndefined()
   })
 
+  it.each([-.9, 0, .7])('keeps the first-person staff sweep below the aim point at pitch %s', pitch => {
+    const contact = getMeleeContact(def('monkey-king'), point(0), point(2.5))!
+    const ribbon = new Object3D()
+    const rotation = new Euler(0, 0, 0, 'YXZ')
+    for (const age of [0, .09, .18]) {
+      for (const lane of [0, 1]) {
+        const fx = { ...contact, id: 1, kind: 'cleave' as const, yaw: 0, pitch, age }
+        sampleMeleeRibbon(fx, { ...contact.melee, firstPerson: true }, lane, ribbon, rotation)
+        const up = (ribbon.position.y - fx.y) * Math.cos(pitch) - (ribbon.position.z - fx.z) * Math.sin(pitch)
+        expect(up).toBeLessThan(0)
+        expect(up).toBeGreaterThan(-.3)
+      }
+    }
+  })
+
   it('shares one tapered mesh with distinct lateral and descending sweeps', () => {
     const geometry = createMeleeRibbon()
     expect(geometry.index!.count / 3).toBe(32)

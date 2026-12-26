@@ -39,7 +39,17 @@ export function sampleMeleeRibbon(
     across = (travel - .24) * fx.radius * .55
     lift = .77 + travel * .21 + layer * .065
     depth = -surface - layer * .045
-    euler.set(.58, fx.yaw + travel * .39, .18)
+    if (stroke.firstPerson) {
+      // The reticle is already at eye level. Offset in the camera plane, not world Y.
+      const pitch = fx.pitch ?? 0
+      const below = .27 - travel * .14 - layer * .045
+      const back = Math.min(.38, surface)
+      lift = -below * Math.cos(pitch) - back * Math.sin(pitch)
+      depth = below * Math.sin(pitch) - back * Math.cos(pitch)
+      euler.set(-pitch, fx.yaw + travel * .16, .09, 'YXZ')
+    } else {
+      euler.set(.58, fx.yaw + travel * .39, .18)
+    }
     transform.scale.set(length, (.36 - layer * .22) * (1 - t), length * .61)
   } else {
     across = (layer - 1) * (1.12 - travel * .43)

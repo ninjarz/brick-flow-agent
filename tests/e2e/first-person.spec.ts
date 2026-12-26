@@ -1,12 +1,6 @@
 import { expect, test } from '@playwright/test'
 
-test('frames first-person weapons and only animates attacks that deal damage', async ({ baseURL, page }, testInfo) => {
-  // Five rendered roles plus a full spectator/first-person round trip.
-  test.setTimeout(90_000)
-  const shaderErrors: string[] = []
-  page.on('console', message => {
-    if (message.type() === 'error' && /WebGLProgram|Shader Error/.test(message.text())) shaderErrors.push(message.text())
-  })
+test.beforeEach(async ({ baseURL, page }) => {
   await page.route('**/first-person-fixture', route => route.fulfill({ contentType: 'text/html', body: '<html></html>' }))
   await page.goto('./first-person-fixture')
   const draft = await page.evaluate(async (root) => {
@@ -51,6 +45,50 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   }, draft)
   await page.goto('./?preset=robot')
 
+})
+
+test('equips priest abilities under pointer lock without casting on selection', async ({ page }) => {
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
+  await page.getByRole('button', { name: '暂停世界', exact: true }).click()
+  await page.getByRole('button', { name: '单位名册', exact: true }).click()
+  await page.locator('#world-entity-roster').getByRole('button', { name: /priest/ }).click()
+  await page.getByRole('button', { name: /进入第一人称操控/ }).click()
+  await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
+  await expect(page.locator('.fp-equipped')).toHaveText('恢复')
+  await page.keyboard.down('Tab')
+  await expect(page.locator('.fp-wheel')).toBeVisible()
+  await page.evaluate(() => window.dispatchEvent(new MouseEvent('mousemove', { movementY: 70 })))
+  await page.mouse.down()
+  await page.mouse.up()
+  await expect(page.locator('.fp-equipped')).toHaveText('复活')
+  await expect(page.locator('.fp-wheel')).toHaveCount(0)
+  await page.keyboard.up('Tab')
+  expect(await page.evaluate(() => Reflect.get(window, 'handsPlayed'))).toBe(0)
+  await page.mouse.click(200, 200)
+  await expect(page.locator('.fp-equipped')).toContainText('瞄准')
+  await expect(page.locator('.hotbar-cooldown-sweep')).toHaveCount(0)
+  await page.keyboard.down('Tab')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Enter')
+  await page.keyboard.up('Tab')
+  await expect(page.locator('.fp-equipped')).toHaveText('圣光法杖')
+  await page.mouse.click(200, 200)
+  await expect.poll(() => page.evaluate(() => Reflect.get(window, 'handsPlayed'))).toBe(1)
+  await page.keyboard.down('Tab')
+  await expect(page.locator('.fp-choice').filter({ hasText: '圣光法杖' }).locator('.fp-remaining')).toBeVisible()
+  await expect(page.locator('.fp-remaining')).toHaveCount(1)
+  await expect(page.locator('.fp-remaining')).toHaveCount(0)
+  await page.keyboard.up('Tab')
+  await expect(page.locator('.fp-wheel')).toHaveCount(0)
+})
+
+test('frames first-person weapons and only animates attacks that deal damage', async ({ page }, testInfo) => {
+  // Five rendered roles plus a full spectator/first-person round trip.
+  test.setTimeout(90_000)
+  const shaderErrors: string[] = []
+  page.on('console', message => {
+    if (message.type() === 'error' && /WebGLProgram|Shader Error/.test(message.text())) shaderErrors.push(message.text())
+  })
   const framing = () => page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))
     const canvas = document.querySelector<HTMLCanvasElement>('.viewer canvas')
@@ -177,7 +215,8 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   expect(looked.position).toEqual(observed.position)
   expect(looked.rotation).not.toEqual(observed.rotation)
   expect(await page.evaluate(() => !!document.pointerLockElement)).toBe(false)
-  expect(await equipment()).toBeUndefined()
+  // Watching keeps the actor's equipment visible without accepting attacks.
+  expect(await equipment()).toMatchObject({ hasBodyParts: false, weapon: { x: expect.any(Number) }, shield: { x: expect.any(Number) } })
   expect(await swingCount()).toBe(2)
   await page.keyboard.press('Escape')
   await expect.poll(spectatorView).toEqual(viewBeforeControl)
@@ -197,7 +236,13 @@ test('frames first-person weapons and only animates attacks that deal damage', a
   await expect.poll(swingCount).toBe(archerSwings + 1)
   await expect(page.locator('#world-entity-roster button').filter({ hasText: '远距离靶标' })).toContainText('生命 100/110')
   await page.screenshot({ path: testInfo.outputPath('first-person-bow.png') })
-  await page.keyboard.press('Tab')
+  await page.keyboard.down('Tab')
+  await expect(page.locator('.fp-wheel')).toBeVisible()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.keyboard.up('Tab')
+  await expect(page.locator('.fp-wheel')).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
   await expect.poll(equipment).toMatchObject({ weapon: { y: expect.closeTo(-0.74, 1) } })
   for (const role of ['priest', 'mage', 'catapult']) {

@@ -36,7 +36,8 @@ it.each(['nearby', 'distant', 'absent', 'hidden', 'defeated', 'downed'] as const
     actor.transform = { ...actor.transform, x: dx + longRoadCoreX(x), y: .4, z: dz + z }
     actor.autonomy.holdPositionWhenIdle = true
   }
-  place(E.wukong, 14, 10)
+  // Start outside the expanded shrine so the walk produces a real entry event.
+  place(E.wukong, 14, 14)
   place(E.tang, 8, 0)
   if (status !== 'absent') place(E.bajie, ...(status === 'distant' ? [48, 14] : [10, 4]) as [number, number])
   if (status === 'hidden') world.hiddenTargets.push({ kind: 'entity', id: character(E.bajie).id })

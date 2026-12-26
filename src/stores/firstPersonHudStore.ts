@@ -17,6 +17,7 @@ export type DebrisBurstCue = {
 export type FirstPersonHudState = {
   compassPose: FirstPersonCompassPose
   hitmarkerTone: FirstPersonHitmarkerTone
+  skillReadyAt: Readonly<Record<string, number>>
   weaponCooldown: FirstPersonWeaponCooldown
   isShieldBlocking: boolean
   squadCommandToast: string
@@ -25,6 +26,7 @@ export type FirstPersonHudState = {
 const initialState: FirstPersonHudState = {
   compassPose: { yaw: 0, x: 0, z: 0 },
   hitmarkerTone: 'none',
+  skillReadyAt: {},
   weaponCooldown: { key: 0, durationSeconds: 0 },
   isShieldBlocking: false,
   squadCommandToast: '',
@@ -49,6 +51,15 @@ export const firstPersonHudStore = {
   subscribe: (listener: () => void) => {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
+  },
+  startCooldown: (key: string, now: number, durationSeconds: number) => {
+    const active = Object.entries(state.skillReadyAt).filter(([, deadline]) => deadline > now)
+    state = {
+      ...state,
+      skillReadyAt: { ...Object.fromEntries(active), [key]: now + durationSeconds },
+      weaponCooldown: { key: state.weaponCooldown.key + 1, durationSeconds },
+    }
+    emit()
   },
   setCompassPose: (pose: FirstPersonCompassPose) => {
     if (

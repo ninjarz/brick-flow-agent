@@ -22,7 +22,8 @@ import { AdaptiveCameraControls } from './scene/AdaptiveCameraControls'
 import type { ManualCameraInput } from '../lib/cameraNavigation'
 import { getCameraWheelLimit } from '../lib/cameraDepthNavigation'
 import { getWatchLookTarget } from '../lib/firstPersonWatch'
-import { ThirdPersonCharacterController, type FirstPersonCombatHit } from './scene/ThirdPersonCharacterController'
+import type { FirstPersonCombatHit } from '../lib/firstPersonCombatHit'
+import { ThirdPersonCharacterController } from './scene/ThirdPersonCharacterController'
 import { FirstPersonWeaponViewmodel } from './scene/FirstPersonWeaponViewmodel'
 import { applyCameraPeekToBoxWireShader, applyCameraPeekToStandardShader, cameraPeekStandardProgramCacheKey, createCameraPeekStandardCompile, createCameraPeekLocalLineCompile, raycastPeekInstances, raycastPeekMesh } from '../lib/cameraPeekShader'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -3495,6 +3496,8 @@ export const BrickScene = ({
       )}
       {sceneKeyboardEnabled && <CameraKeyboardNavigation enabled={!editingBricks} bounds={localOrbitBounds} manualInput={manualCameraInput} />}
       <ThirdPersonCharacterController
+        hiddenIds={hiddenWorldEntityIdSet}
+        elapsed={worldElapsedSeconds}
         diplomacy={diplomacy}
         teleport={teleport}
         voyage={voyage}

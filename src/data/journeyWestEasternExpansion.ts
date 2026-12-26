@@ -305,7 +305,7 @@ export function expandEasternDistrict<T extends LongRoadDistrict>(slot: EastSlot
   if (slot === 'reedFerry') {
     // 1. North bank east waterside quay (x=6..14, z=13..17) & south bank west
     // mooring apron (x=-14..-6, z=51..55), strengthening the ferry landing rhythm.
-    remodel('struct-xy-reed-levee-signs', 'xy-reed-long-quays', (b) => {
+    remodel('struct-xy-reed-marsh', 'xy-reed-long-quays', (b) => {
       buildWatersideQuay(b, {
         x0: 5,
         x1: 11,

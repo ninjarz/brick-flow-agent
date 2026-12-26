@@ -1,0 +1,7 @@
+.fp-wheel { position: fixed; inset: 0; z-index: 100; background: #09152842; display: grid; place-items: center; user-select: none; }
+.fp-ring { position: relative; width: min(360px,92vmin); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle,#112536fa 29%,#233b4cee 30%,#0e1d2ee6 68%,#75e4d7 70%,transparent 71%); color: white; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; }
+.fp-ring small { font-size: 11px; color: #b6e5ec; }
+.fp-choice { position: absolute; transform: translate(-50%,-50%); display: grid; justify-items: center; gap: 5px; padding: 12px; border-radius: 18px; font-size: 13px; font-weight: 700; }
+.fp-choice[data-active=true] { background: #99f6e4; color: #10283c; box-shadow: 0 0 22px #5eead466; }
+.fp-equipped { position: fixed; top: 55%; left: 50%; transform: translateX(-50%); pointer-events: none; color: white; background: #112536bc; border-radius: 16px; padding: 3px 10px; font-size: 12px; }
+.fp-remaining { position: absolute; top: 7px; min-width: 46px; padding: 4px; background: #111c30; color: #ffdd92; border-radius: 12px; text-align: center; font-variant-numeric: tabular-nums; }

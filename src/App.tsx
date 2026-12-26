@@ -1,3 +1,4 @@
+import { paintBricks } from './lib/brickPaint'
 import { SoundControls, SceneAtmosphereSoundscape, WorldSoundscape } from './components/SoundControls'
 import { deletionImpact, retryStoryPath } from './lib/storySafety'
 import sceneCatalog from './data/sceneCatalog.generated.json'
@@ -431,7 +432,9 @@ function App() {
 
   const isPlayMode = workspaceMode === 'play'
   const isImmersivePlayLocked = isPlayMode
-  const [storyFollowEnabled, setStoryFollowEnabled] = useState(true)
+  // In a sandbox the first player unit is not necessarily a story protagonist.
+  const [storyFollowPreference, setStoryFollowEnabled] = useState<boolean>()
+  const storyFollowEnabled = storyFollowPreference ?? world.scenarios.some(s => s.enabled !== false)
   const storyLead = useRef<{ planId: string; actorId?: string }>()
   const [tavernCharacterId, setTavernCharacterId] = useState<string>()
   const openTavern = (entityId?: string) => {
@@ -867,39 +870,11 @@ function App() {
         playBrickRotateSound()
         return
       }
-      const targetColor = paintColor
-      const structure = paintSameColorGroup ? getBrickStructure(planRef.current, id) : undefined
-      const targetIdSet = new Set<string>([id])
-      if (paintSameColorGroup) {
-        if (structure) {
-          const structSet = new Set(structure.brickIds)
-          for (const b of planRef.current.bricks) {
-            if (structSet.has(b.id) && b.color === clicked.color) targetIdSet.add(b.id)
-          }
-        } else {
-          for (const b of planRef.current.bricks) {
-            if (b.color !== clicked.color) continue
-            const dx = b.pose.xStud - clicked.pose.xStud
-            const dy = b.pose.yStud - clicked.pose.yStud
-            const dz = b.pose.zStud - clicked.pose.zStud
-            if (dx * dx + dy * dy + dz * dz <= 36) targetIdSet.add(b.id)
-          }
-        }
-      }
-      let paintedCount = 0
-      setPlan((current) => {
-        let changed = false
-        const nextBricks = current.bricks.map((brick) => {
-          if (!targetIdSet.has(brick.id) || brick.color === targetColor) return brick
-          const def = brickById.get(brick.brickId)
-          if (def && !def.colors.includes(targetColor)) return brick
-          changed = true
-          paintedCount += 1
-          return { ...brick, color: targetColor }
-        })
-        return changed ? { ...current, bricks: nextBricks } : current
-      })
-      playBrickPlaceSound(Math.min(24, Math.max(2, paintedCount || 2)))
+      const base = planRef.current
+      const result = paintBricks(base, clicked, paintColor, paintSameColorGroup)
+      if (!result.count) return
+      setPlan(current => current === base ? result.plan : paintBricks(current, clicked, paintColor, paintSameColorGroup).plan)
+      playBrickPlaceSound(Math.min(24, Math.max(2, result.count)))
       return
     }
     if (!options?.toggle || !id) {
@@ -4835,14 +4810,11 @@ function App() {
                   aria-pressed={paintToolMode !== 'off'}
                   title={t('paintBrush.toggle')}
                   onClick={() => {
-                    setPaintToolMode((mode) => {
-                      const next = mode === 'off' ? 'brush' : 'off'
-                      if (next !== 'off') {
-                        setSelectedId('')
-                        setSelectedGroupIds([])
-                      }
-                      return next
-                    })
+                    if (paintToolMode === 'off') {
+                      setSelectedId('')
+                      setSelectedGroupIds([])
+                    }
+                    setPaintToolMode(paintToolMode === 'off' ? 'brush' : 'off')
                   }}
                 >
                   <Paintbrush size={17} />

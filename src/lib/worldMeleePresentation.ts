@@ -10,6 +10,7 @@ export const meleeStyles = {
 export type MeleeStroke = {
   style: keyof typeof meleeStyles
   /** Undefined for a first-person swing that did not intersect a surface. */
+  firstPerson?: boolean
   groundY?: number
 }
 

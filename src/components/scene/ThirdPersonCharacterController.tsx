@@ -1,3 +1,5 @@
+import { defaultSkill, canEquipSkill, skillKey, type SkillChoice } from '../../lib/firstPersonSkills'
+import { revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
 import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
 import { allied, type Diplomacy } from '../../lib/worldCombatDiplomacy'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -104,25 +106,12 @@ const requestCanvasPointerLock = (canvas: HTMLCanvasElement) => {
 const getEffectDuration = (kind: SkillVfxEvent['kind']) => {
   if (kind === 'cleave') return 0.34
   if (kind === 'arrow-hit') return 0.36
+  if (kind === 'revive') return 1.2
   if (kind === 'heal') return 0.85
   if (kind === 'ping-move' || kind === 'ping-attack') return 3.2
   if (kind === 'masonry-dust') return worldMasonryDustSeconds
   if (kind === 'lightning') return worldLightningEffectSeconds
   return 0.95
-}
-
-export type FirstPersonCombatHit = {
-  actorId: string
-  roleId: string
-  impact: { x: number; y: number; z: number }
-  radius: number
-  damage: number
-  splashRatio: number
-  lightningDamage?: ReadonlyMap<string, number>
-  healAllies?: boolean
-  healAmount?: number
-  canHealSelf?: boolean
-  brickId?: string
 }
 
 const emptyPlayerProjectiles: ActiveBoulder[] = []
@@ -135,6 +124,7 @@ export const ThirdPersonCharacterController = ({
   watchLookTarget,
   storyPromptKey,
   entity,
+  hiddenIds, elapsed,
   worldEntities = [],
   diplomacy = {},
   voyage,
@@ -161,6 +151,8 @@ export const ThirdPersonCharacterController = ({
   watchLookTarget?: WorldEntity
   storyPromptKey?: string
   entity?: WorldEntity
+  hiddenIds: ReadonlySet<string>
+  elapsed: number
   worldEntities?: WorldEntity[]
   diplomacy?: Diplomacy
   voyage?: WorldVoyage
@@ -285,7 +277,7 @@ export const ThirdPersonCharacterController = ({
   const debrisRef = useRef<DebrisFragment[]>([])
   const [renderPings, setRenderPings] = useState<SkillVfxEvent[]>([])
   const nextProjectileIdRef = useRef(1)
-  const nextSkillAtRef = useRef(new Map<string, number>())
+  const choice = useRef<SkillChoice>('weapon')
   const footstepTimerRef = useRef(0)
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
@@ -378,11 +370,19 @@ export const ThirdPersonCharacterController = ({
       onPointerLockChangeRef.current?.(false)
       return
     }
-    const now = performance.now() / 1000
-    for (const [id, readyAt] of nextSkillAtRef.current) {
-      if (readyAt <= now) nextSkillAtRef.current.delete(id)
+    choice.current = defaultSkill(roleId)
+    const refreshCooldown = () => firstPersonHudStore.triggerWeaponCooldown(Math.max(0,
+      (firstPersonHudStore.getState().skillReadyAt[skillKey(entityId, choice.current)] ?? 0) - performance.now() / 1000))
+    const equip = (event: Event) => {
+      const skill = (event as CustomEvent<unknown>).detail
+      if (!canEquipSkill(roleId, skill)) return
+      choice.current = skill
+      skillRequestedRef.current = false
+      releaseShieldBlock()
+      refreshCooldown()
+      invalidate()
     }
-    firstPersonHudStore.triggerWeaponCooldown(Math.max(0, (nextSkillAtRef.current.get(entityId) ?? 0) - now))
+    refreshCooldown()
     const { x, y, z, rotationRadians } = activeEntity.transform
     eyeBaseYRef.current = y
     stateRef.current = {
@@ -525,12 +525,6 @@ export const ThirdPersonCharacterController = ({
         invalidate()
         return
       }
-      if (event.code === 'Tab') {
-        event.preventDefault()
-        releaseShieldBlock()
-        window.dispatchEvent(new Event('brick-flow-fp-switch-ally'))
-        return
-      }
       if (event.code === 'KeyQ') {
         event.preventDefault()
         playTacticalPingSound(false)
@@ -577,6 +571,7 @@ export const ThirdPersonCharacterController = ({
     }
 
     document.addEventListener('pointerlockchange', syncLockState)
+    window.addEventListener('brick-flow-equip', equip)
     window.addEventListener('mousemove', onMouseMove)
     canvas.addEventListener('mousedown', onCanvasMouseDown)
     window.addEventListener('mouseup', onWindowMouseUp)
@@ -590,6 +585,7 @@ export const ThirdPersonCharacterController = ({
 
     return () => {
       document.removeEventListener('pointerlockchange', syncLockState)
+      window.removeEventListener('brick-flow-equip', equip)
       window.removeEventListener('mousemove', onMouseMove)
       canvas.removeEventListener('mousedown', onCanvasMouseDown)
       window.removeEventListener('mouseup', onWindowMouseUp)
@@ -845,7 +841,7 @@ export const ThirdPersonCharacterController = ({
         }
       }
       priestTargetRef.current = target
-      updateBlastReticleUniforms(true, target.x, target.y, target.z, PRIEST_HOLY_RADIUS_STUDS, '#fde047')
+      updateBlastReticleUniforms(true, target.x, target.y, target.z, PRIEST_HOLY_RADIUS_STUDS, choice.current === 'revive' ? '#67e8f9' : choice.current === 'heal' ? '#86efac' : '#fde047')
       if (groundReticleRef.current) {
         const groundRSq = PRIEST_HOLY_RADIUS_STUDS * PRIEST_HOLY_RADIUS_STUDS - target.y * target.y
         if (groundRSq > 0.04) {
@@ -873,6 +869,7 @@ export const ThirdPersonCharacterController = ({
       meleeSurfaceY?: number,
     ) => {
       const contact = vfxKind === 'cleave' ? getMeleeContact(definition, vfxOrigin, impact, meleeSurfaceY) : undefined
+      if (contact?.melee.style === 'staff') contact.melee.firstPerson = true
       if (vfxKind === 'cleave') {
         if (contact?.sound === 'slam') playHeavyContactSound()
         else playSwordSwingSound()
@@ -994,156 +991,167 @@ export const ThirdPersonCharacterController = ({
     if (skillRequestedRef.current) {
       skillRequestedRef.current = false
       const now = performance.now() / 1000
-      const readyAt = nextSkillAtRef.current.get(activeEntity.id) ?? 0
+      const key = skillKey(activeEntity.id, choice.current)
+      const readyAt = firstPersonHudStore.getState().skillReadyAt[key] ?? 0
       if (definition && isWeaponModeRef.current && activeEntity.health > 0 && now >= readyAt) {
-        const cooldown = definition.combat.cooldownSeconds
-        nextSkillAtRef.current.set(activeEntity.id, now + cooldown)
-        triggerHandSwing()
-        firstPersonHudStore.triggerWeaponCooldown(cooldown)
-        const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
-        const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
-        const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
-        const facingYaw = Math.atan2(fx, fz)
+        const reviving = isPriest && choice.current === 'revive'
+        const fallen = reviving ? revivalTarget(activeEntity, worldEntitiesRef.current, diplomacy, elapsed, hiddenIds, priestTargetRef.current) : undefined
+        if (reviving && !fallen) {
+          window.dispatchEvent(new Event('brick-flow-revive-miss'))
+        } else {
+          const cooldown = fallen && definition.support ? definition.support.reviveCooldownSeconds : definition.combat.cooldownSeconds
+          firstPersonHudStore.startCooldown(key, now, cooldown)
+          triggerHandSwing()
+          const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
+          const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
+          const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
+          const facingYaw = Math.atan2(fx, fz)
 
-        if (roleId === 'catapult') {
-          const origin: CatapultVec3 = { x: next.x, y: next.y + characterHeight * 0.92, z: next.z }
-          const launchVel = computeCatapultLaunchVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
-          activeEntity.transform.rotationRadians = Math.atan2(launchVel.x, launchVel.z)
-          stateRef.current = { ...next, rotationRadians: activeEntity.transform.rotationRadians }
-          bouldersRef.current.push({
-            id: nextProjectileIdRef.current++,
-            kind: 'stone',
-            x: origin.x, y: origin.y, z: origin.z,
-            vx: launchVel.x, vy: launchVel.y, vz: launchVel.z,
-            age: 0,
-          })
-          playCatapultLaunchSound()
-          visualsDirty = true
-        } else if (roleId === 'archer') {
-          const origin: CatapultVec3 = { x: next.x, y: next.y + characterHeight * 0.78, z: next.z }
-          const arrowVel = computeArcherArrowVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
-          activeEntity.transform.rotationRadians = Math.atan2(arrowVel.x, arrowVel.z)
-          stateRef.current = { ...next, rotationRadians: activeEntity.transform.rotationRadians }
-          bouldersRef.current.push({
-            id: nextProjectileIdRef.current++,
-            kind: 'arrow',
-            x: origin.x, y: origin.y, z: origin.z,
-            vx: arrowVel.x, vy: arrowVel.y, vz: arrowVel.z,
-            age: 0,
-          })
-          playArrowShotSound()
-          visualsDirty = true
-        } else if (isMage) {
-          raycaster.setFromCamera(CENTER_NDC, camera)
-          const ray = raycaster.ray
-          const origin = ray.origin
-          const isClear = createWorldClearSegmentTest(bricksRef.current)
-          const bounds = new Box3()
-          const contact = new Vector3()
-          let primary: WorldEntity | undefined
-          let nearest = definition.combat.attackRangeStuds
-          for (const enemy of worldEntitiesRef.current) {
-            if (!canWorldLightningHit(activeEntity, enemy, diplomacy)) continue
-            const { x, y, z } = enemy.transform
-            const radius = getWorldEntityCollisionRadius(enemy)
-            const height = worldEntityDefinitionById.get(enemy.definitionId)?.body.heightStuds ?? 4.8
-            bounds.min.set(x - radius, y, z - radius)
-            bounds.max.set(x + radius, y + height, z + radius)
-            if (!ray.intersectBox(bounds, contact)) continue
-            const distance = origin.distanceTo(contact)
-            if (distance > nearest || !isClear(origin, contact)) continue
-            primary = enemy
-            nearest = distance
-          }
-          const chain = primary ? getWorldLightningChain(activeEntity, primary, definition.combat.damage,
-            () => worldEntitiesRef.current, isClear, undefined, undefined, diplomacy) : []
-          const staffTip = new Vector3(0.44, -0.34, -0.58).applyQuaternion(camera.quaternion).add(origin)
-          const appendArc = (from: CatapultVec3, end: CatapultVec3, age: number) => {
+          if (roleId === 'catapult') {
+            const origin: CatapultVec3 = { x: next.x, y: next.y + characterHeight * 0.92, z: next.z }
+            const launchVel = computeCatapultLaunchVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
+            activeEntity.transform.rotationRadians = Math.atan2(launchVel.x, launchVel.z)
+            stateRef.current = { ...next, rotationRadians: activeEntity.transform.rotationRadians }
+            bouldersRef.current.push({
+              id: nextProjectileIdRef.current++,
+              kind: 'stone',
+              x: origin.x, y: origin.y, z: origin.z,
+              vx: launchVel.x, vy: launchVel.y, vz: launchVel.z,
+              age: 0,
+            })
+            playCatapultLaunchSound()
+            visualsDirty = true
+          } else if (roleId === 'archer') {
+            const origin: CatapultVec3 = { x: next.x, y: next.y + characterHeight * 0.78, z: next.z }
+            const arrowVel = computeArcherArrowVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
+            activeEntity.transform.rotationRadians = Math.atan2(arrowVel.x, arrowVel.z)
+            stateRef.current = { ...next, rotationRadians: activeEntity.transform.rotationRadians }
+            bouldersRef.current.push({
+              id: nextProjectileIdRef.current++,
+              kind: 'arrow',
+              x: origin.x, y: origin.y, z: origin.z,
+              vx: arrowVel.x, vy: arrowVel.y, vz: arrowVel.z,
+              age: 0,
+            })
+            playArrowShotSound()
+            visualsDirty = true
+          } else if (isMage) {
+            raycaster.setFromCamera(CENTER_NDC, camera)
+            const ray = raycaster.ray
+            const origin = ray.origin
+            const isClear = createWorldClearSegmentTest(bricksRef.current)
+            const bounds = new Box3()
+            const contact = new Vector3()
+            let primary: WorldEntity | undefined
+            let nearest = definition.combat.attackRangeStuds
+            for (const enemy of worldEntitiesRef.current) {
+              if (!canWorldLightningHit(activeEntity, enemy, diplomacy)) continue
+              const { x, y, z } = enemy.transform
+              const radius = getWorldEntityCollisionRadius(enemy)
+              const height = worldEntityDefinitionById.get(enemy.definitionId)?.body.heightStuds ?? 4.8
+              bounds.min.set(x - radius, y, z - radius)
+              bounds.max.set(x + radius, y + height, z + radius)
+              if (!ray.intersectBox(bounds, contact)) continue
+              const distance = origin.distanceTo(contact)
+              if (distance > nearest || !isClear(origin, contact)) continue
+              primary = enemy
+              nearest = distance
+            }
+            const chain = primary ? getWorldLightningChain(activeEntity, primary, definition.combat.damage,
+              () => worldEntitiesRef.current, isClear, undefined, undefined, diplomacy) : []
+            const staffTip = new Vector3(0.44, -0.34, -0.58).applyQuaternion(camera.quaternion).add(origin)
+            const appendArc = (from: CatapultVec3, end: CatapultVec3, age: number) => {
+              effectsRef.current.push({
+                id: nextProjectileIdRef.current++,
+                kind: 'lightning',
+                x: from.x, y: from.y, z: from.z,
+                end, age, yaw: 0, radius: 0,
+              })
+            }
+            if (chain.length > 0 && entityId) {
+              chain.forEach((strike, hop) => appendArc(hop === 0 ? staffTip : chain[hop - 1].point, strike.point, -hop * 0.045))
+              onCombatHitRef.current?.({
+                actorId: entityId, roleId, impact: chain[0].point, radius: 0, damage: definition.combat.damage, splashRatio: 0,
+                lightningDamage: new Map(chain.map(strike => [strike.targetId, strike.damage])),
+              })
+            } else {
+              const end = ray.at(1.7, new Vector3())
+              if (isClear(origin, end)) appendArc(staffTip, end, 0)
+            }
+            playSpellCastSound()
+            visualsDirty = true
+          } else if (roleId === 'priest') {
+            const healing = choice.current === 'heal'
+            const attacking = choice.current === 'weapon'
+            const repaired = healing && onRepairBricksRef.current?.()
+            const priestDamage = worldEntityDefinitionById.get('priest')?.combat.damage ?? 8
+            const castTarget = fallen?.transform ?? priestTargetRef.current
+            if (entityId) {
+              onCombatHitRef.current?.({
+                actorId: entityId,
+                roleId: 'priest',
+                impact: { ...castTarget },
+                radius: PRIEST_HOLY_RADIUS_STUDS,
+                damage: attacking ? priestDamage : 0,
+                reviveId: fallen?.id,
+                splashRatio: 1,
+                healAllies: healing,
+                healAmount: 12,
+                canHealSelf: true,
+                brickId: !attacking ? undefined : findNearestWorldImpactBrick(bricksRef.current, castTarget, 0.6)?.id,
+              })
+            }
             effectsRef.current.push({
               id: nextProjectileIdRef.current++,
-              kind: 'lightning',
-              x: from.x, y: from.y, z: from.z,
-              end, age, yaw: 0, radius: 0,
-            })
-          }
-          if (chain.length > 0 && entityId) {
-            chain.forEach((strike, hop) => appendArc(hop === 0 ? staffTip : chain[hop - 1].point, strike.point, -hop * 0.045))
-            onCombatHitRef.current?.({
-              actorId: entityId, roleId, impact: chain[0].point, radius: 0, damage: definition.combat.damage, splashRatio: 0,
-              lightningDamage: new Map(chain.map(strike => [strike.targetId, strike.damage])),
-            })
-          } else {
-            const end = ray.at(1.7, new Vector3())
-            if (isClear(origin, end)) appendArc(staffTip, end, 0)
-          }
-          playSpellCastSound()
-          visualsDirty = true
-        } else if (roleId === 'priest') {
-          const repaired = onRepairBricksRef.current?.()
-          const priestDamage = worldEntityDefinitionById.get('priest')?.combat.damage ?? 8
-          const castTarget = priestTargetRef.current
-          if (entityId) {
-            onCombatHitRef.current?.({
-              actorId: entityId,
-              roleId: 'priest',
-              impact: { ...castTarget },
+              kind: fallen ? 'revive' : attacking ? 'arrow-hit' : 'heal',
+              color: attacking ? '#fde047' : undefined,
+              x: castTarget.x,
+              y: castTarget.y,
+              z: castTarget.z,
+              yaw: facingYaw,
               radius: PRIEST_HOLY_RADIUS_STUDS,
-              damage: priestDamage,
-              splashRatio: 1,
-              healAllies: true,
-              healAmount: 12,
-              canHealSelf: true,
-              brickId: repaired ? undefined : findNearestWorldImpactBrick(bricksRef.current, castTarget, 0.6)?.id,
+              age: 0,
             })
+            if (attacking) playSpellCastSound()
+            if (fallen || (healing && repaired !== false)) playHealRepairSound()
+            visualsDirty = true
+          } else {
+            // Knight sweeping 3D crescent sword cleave following full camera pitch (up/down/ground)
+            activeEntity.transform.rotationRadians = facingYaw
+            stateRef.current = { ...syncedNext, rotationRadians: facingYaw }
+            const eyeY = syncedNext.y + eyeOffsetY
+            // When aiming downward, extend raycast reach so the player can always hit bricks directly underfoot
+            const downwardFactor = Math.max(0, -forwardVec.y)
+            const meleeReach = Math.max(
+              KNIGHT_CLEAVE_RANGE + KNIGHT_CLEAVE_RADIUS,
+              eyeOffsetY + 1.8 * downwardFactor + 0.85,
+            )
+            raycaster.setFromCamera(CENTER_NDC, camera)
+            const meleeHit = raycaster.intersectObjects(scene.children, true).find(
+              (hit) => hit.distance <= meleeReach && !shouldIgnoreRaycastObject(hit.object) && !protectedRay(hit),
+            )
+            const cleaveCenter: CatapultVec3 = meleeHit
+              ? {
+                  x: meleeHit.point.x,
+                  y: Math.max(0.05, meleeHit.point.y),
+                  z: meleeHit.point.z,
+                }
+              : {
+                  x: syncedNext.x + forwardVec.x * KNIGHT_CLEAVE_RANGE,
+                  y: downwardFactor > 0.55
+                    ? Math.max(0.05, syncedNext.y - 0.15)
+                    : Math.max(0.05, eyeY + forwardVec.y * KNIGHT_CLEAVE_RANGE),
+                  z: syncedNext.z + forwardVec.z * KNIGHT_CLEAVE_RANGE,
+                }
+            const slashOrigin: CatapultVec3 = {
+              x: syncedNext.x,
+              y: Math.max(0.25, eyeY - 0.22),
+              z: syncedNext.z,
+            }
+            triggerImpactDestruction(cleaveCenter, KNIGHT_CLEAVE_RADIUS, false, 'cleave', facingYaw, slashOrigin, pitchRef.current,
+              meleeHit ? Math.min(syncedNext.y, cleaveCenter.y) : undefined)
+            visualsDirty = true
           }
-          effectsRef.current.push({
-            id: nextProjectileIdRef.current++,
-            kind: 'heal',
-            x: castTarget.x,
-            y: castTarget.y,
-            z: castTarget.z,
-            yaw: facingYaw,
-            radius: PRIEST_HOLY_RADIUS_STUDS,
-            age: 0,
-          })
-          if (repaired !== false) playHealRepairSound()
-          visualsDirty = true
-        } else {
-          // Knight sweeping 3D crescent sword cleave following full camera pitch (up/down/ground)
-          activeEntity.transform.rotationRadians = facingYaw
-          stateRef.current = { ...syncedNext, rotationRadians: facingYaw }
-          const eyeY = syncedNext.y + eyeOffsetY
-          // When aiming downward, extend raycast reach so the player can always hit bricks directly underfoot
-          const downwardFactor = Math.max(0, -forwardVec.y)
-          const meleeReach = Math.max(
-            KNIGHT_CLEAVE_RANGE + KNIGHT_CLEAVE_RADIUS,
-            eyeOffsetY + 1.8 * downwardFactor + 0.85,
-          )
-          raycaster.setFromCamera(CENTER_NDC, camera)
-          const meleeHit = raycaster.intersectObjects(scene.children, true).find(
-            (hit) => hit.distance <= meleeReach && !shouldIgnoreRaycastObject(hit.object) && !protectedRay(hit),
-          )
-          const cleaveCenter: CatapultVec3 = meleeHit
-            ? {
-                x: meleeHit.point.x,
-                y: Math.max(0.05, meleeHit.point.y),
-                z: meleeHit.point.z,
-              }
-            : {
-                x: syncedNext.x + forwardVec.x * KNIGHT_CLEAVE_RANGE,
-                y: downwardFactor > 0.55
-                  ? Math.max(0.05, syncedNext.y - 0.15)
-                  : Math.max(0.05, eyeY + forwardVec.y * KNIGHT_CLEAVE_RANGE),
-                z: syncedNext.z + forwardVec.z * KNIGHT_CLEAVE_RANGE,
-              }
-          const slashOrigin: CatapultVec3 = {
-            x: syncedNext.x,
-            y: Math.max(0.25, eyeY - 0.22),
-            z: syncedNext.z,
-          }
-          triggerImpactDestruction(cleaveCenter, KNIGHT_CLEAVE_RADIUS, false, 'cleave', facingYaw, slashOrigin, pitchRef.current,
-            meleeHit ? Math.min(syncedNext.y, cleaveCenter.y) : undefined)
-          visualsDirty = true
         }
       }
     }

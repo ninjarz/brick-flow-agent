@@ -1,0 +1,142 @@
+import { useMemo, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { HeartPulse, Swords, Users, Sparkles } from 'lucide-react'
+import { useFirstPersonHudSelector } from '../stores/firstPersonHudStore'
+import './skillWheel.css'
+
+import { defaultSkill, skillKey, type SkillChoice } from '../lib/firstPersonSkills'
+
+export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: {
+  actorId: string; role: string; zh: boolean; weapon: string; selectSlot: (slot: number) => void; equipped: boolean
+}) {
+  const priest = role === 'priest'
+  const [selected, setSelected] = useState<SkillChoice>(defaultSkill(role))
+  const [focus, setFocus] = useState<number | null>(null)
+  const deadlines = useFirstPersonHudSelector(state => state.skillReadyAt)
+  const [now, setNow] = useState(0)
+  const open = focus !== null
+  useEffect(() => {
+    if (!open) return
+    const timer = window.setInterval(() => setNow(performance.now() / 1000), 100)
+    return () => window.clearInterval(timer)
+  }, [open])
+  const [miss, setMiss] = useState(false)
+  useEffect(() => {
+    let timer: number
+    const notify = () => {
+      setMiss(true)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setMiss(false), 1500)
+    }
+    window.addEventListener('brick-flow-revive-miss', notify)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('brick-flow-revive-miss', notify)
+    }
+  }, [])
+  const slot = useRef(selectSlot)
+  slot.current = selectSlot
+  const items = useMemo(() => [
+    { id: 'weapon', label: weapon, Icon: Swords },
+    ...(priest ? [
+      { id: 'heal', label: zh ? '恢复' : 'Heal', Icon: HeartPulse },
+      { id: 'revive', label: zh ? '复活' : 'Revive', Icon: Sparkles },
+    ] as const : []),
+    { id: 'switch', label: zh ? '切换队友' : 'Switch ally', Icon: Users },
+  ] as const, [priest, weapon, zh])
+  const count = items.length
+  useEffect(() => {
+    let index: number | null = null
+    let x = 0, y = 0
+    const close = () => { index = null; setFocus(null) }
+    const choose = () => {
+      const id = index === null ? undefined : items[index]?.id
+      close()
+      if (!id) return
+      if (id === 'switch') return void window.dispatchEvent(new Event('brick-flow-fp-switch-ally'))
+      slot.current(0)
+      setMiss(false)
+      setSelected(id)
+      window.dispatchEvent(new CustomEvent('brick-flow-equip', { detail: id }))
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLElement && e.target.closest('input,textarea,select,[contenteditable=true],[role=dialog]')) return
+      if (e.code !== 'Tab' && index === null) return
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.repeat) return
+      if (e.code === 'Escape') close()
+      else if (e.code === 'Tab' && index === null) {
+        setNow(performance.now() / 1000)
+        x = y = 0
+        index = -1
+        setFocus(index)
+      } else if (e.code === 'Enter') choose()
+      else if (e.code.startsWith('Arrow')) {
+        index = index === null || index < 0 ? 0 : (index + count + (['ArrowLeft','ArrowUp'].includes(e.code) ? -1 : 1)) % count
+        setFocus(index)
+      }
+    }
+    const move = (e: MouseEvent) => {
+      if (index === null) return
+      e.stopImmediatePropagation()
+      if (document.pointerLockElement) {
+        x += e.movementX
+        y += e.movementY
+        const scale = Math.max(1, Math.hypot(x,y) / 95)
+        x /= scale
+        y /= scale
+      } else {
+        x = e.clientX - innerWidth / 2
+        y = e.clientY - innerHeight / 2
+      }
+      index = Math.hypot(x,y) < 18 ? -1 : (Math.round(Math.atan2(x,-y) * count / (2 * Math.PI)) + count) % count
+      setFocus(index)
+    }
+    const down = (e: MouseEvent) => {
+      if (index === null) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.button === 0) choose()
+      else close()
+    }
+    const release = (e: KeyboardEvent) => {
+      if (e.code === 'Tab') close()
+    }
+    window.addEventListener('keyup', release, true)
+    window.addEventListener('keydown', key, true)
+    window.addEventListener('mousemove', move, true)
+    window.addEventListener('mousedown', down, true)
+    window.addEventListener('blur', close)
+    document.addEventListener('pointerlockchange', close)
+    return () => {
+      window.removeEventListener('keyup', release, true)
+      window.removeEventListener('keydown', key, true)
+      window.removeEventListener('mousemove', move, true)
+      window.removeEventListener('mousedown', down, true)
+      window.removeEventListener('blur', close)
+      document.removeEventListener('pointerlockchange', close)
+    }
+  }, [count, items])
+  const active = items.find(item => item.id === selected)
+  return <>
+    {equipped && priest && <span className="fp-equipped">{miss ? (zh ? '请靠近并瞄准倒下的队友' : 'Move closer and aim at a fallen ally') : active?.label}</span>}
+    {focus !== null && createPortal(<div className="fp-wheel">
+      <div className="fp-ring">
+        <strong>{focus < 0 ? (zh ? '选择技能' : 'Choose') : items[focus]?.label}</strong>
+        <small>{zh ? '左键确认 · 右键取消' : 'Click · Right click cancels'}</small>
+        {items.map(({ id, label, Icon }, i) => {
+          const remaining = id === 'switch' ? 0 : (deadlines[skillKey(actorId, id)] ?? 0) - now
+          const angle = i * 2 * Math.PI / count
+          return <div key={id} className="fp-choice" data-active={focus === i} style={{
+            left: 50 + 35 * Math.sin(angle) + '%', top: 50 - 35 * Math.cos(angle) + '%',
+          }}>
+            <Icon size={22}/>{label}
+            {remaining > 0 && <span className="fp-remaining">{(Math.ceil(remaining * 10) / 10).toFixed(1)}s</span>}
+          </div>
+        })}
+      </div>
+    </div>, document.body)}
+  </>
+}

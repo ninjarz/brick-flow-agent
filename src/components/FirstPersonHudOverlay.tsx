@@ -1,3 +1,4 @@
+import { SkillWheel } from './SkillWheel'
 import { getFactionRelation } from '../lib/worldFactions'
 import type { Diplomacy } from '../lib/worldCombatDiplomacy'
 import { Eye, Gamepad2, Swords, Volume2, VolumeX } from 'lucide-react'
@@ -87,6 +88,9 @@ export const FirstPersonHudOverlay = memo(({
 
   return (
     <>
+      {!watching && <SkillWheel key={controlledEntity.id + ':' + controlledEntity.definitionId} actorId={controlledEntity.id} role={controlledEntity.definitionId}
+        zh={locale === 'zh-CN'} weapon={t(`worldEntity.skill.${controlledEntity.definitionId}`)}
+        selectSlot={onSelectHotbarIndex} equipped={hotbarIndex === 0} />}
       {!watching && <div className="fp-compass-bar" aria-hidden="true">
         {COMPASS_CARDINALS.map((c) => {
           const left = relPercent(c.angle)
@@ -160,8 +164,8 @@ export const FirstPersonHudOverlay = memo(({
             {watching
               ? (locale === 'zh-CN' ? '拖动环顾 · 可点剧情选项' : 'Drag to look · Click story choices')
               : locale === 'zh-CN'
-                ? `0 武器 · 1-9 搭砖 · Tab 切人 · Q 集结 · G 标记 · E 互动${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
-                : `0 Weapon · 1-9 Build · Tab Switch · Q Rally · G Ping · E Interact${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
+                ? `0 武器 · 1-9 搭砖 · 按住 Tab 圆盘 · Q 集结 · G 标记 · E 互动${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
+                : `0 Weapon · 1-9 Build · Hold Tab: Wheel · Q Rally · G Ping · E Interact${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
           </span>
           <button
             type="button"
