@@ -170,6 +170,9 @@ const createBorderTavernScenario = (locale: Locale): WorldScenarioAsset => {
     factionId: 'neutral',
     transform: { x: 20, z: 11, rotationRadians: Math.PI },
   })
+  // Stay at the outpost while the player chooses a tactic. Idle social
+  // commands can otherwise lead the sentry into the narrow yard entrance.
+  sentry.autonomy.holdPositionWhenIdle = true
   survivor.autonomy.holdPositionWhenIdle = true
   const startFight: WorldScenarioAction[] = [
     { type: 'set-faction', entityId: stranger.id, factionId: 'red' },

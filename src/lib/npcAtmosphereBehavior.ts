@@ -40,6 +40,7 @@ export function planAtmosphereNpcReactions({
   if (weather !== 'rain' && timeOfDay !== 'night') return []
   const idleActors = entities.filter(e =>
     e.health > 0
+    && !e.autonomy.holdPositionWhenIdle
     && e.id !== controlledEntityId
     && !e.activeCommand
     && e.commandQueue.length === 0

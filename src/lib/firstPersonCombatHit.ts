@@ -1,3 +1,4 @@
+import { hiddenActorIds, isActiveActor } from './firstPersonSquad'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldState } from '../types/world'
 import { addWorldCombatTotals } from './worldCombatTotals'
@@ -39,10 +40,10 @@ export function revivalTarget(actor: WorldEntity, entities: readonly WorldEntity
 
 export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonCombatHit, onHitEnemy?: () => void): WorldState {
   const actor = current.entities.find((e) => e.id === hit.actorId)
-  if (!actor) return current
+  const hidden = hiddenActorIds(current)
+  if (!actor || !isActiveActor(actor, hidden, current.elapsedSeconds)) return current
   const timeSeconds = current.elapsedSeconds
   if (hit.reviveId) {
-    const hidden = new Set(current.hiddenTargets.filter(t => t.kind === 'entity').map(t => t.id))
     const target = revivalTarget(actor, current.entities, current, timeSeconds, hidden, hit.impact)
     const support = worldEntityDefinitionById.get(actor.definitionId)?.support
     if (!target || target.id !== hit.reviveId || !support) return current
@@ -65,7 +66,7 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
   let closestDist = Infinity
   const candidates = new Map<string, { isAlly: boolean }>()
   for (const candidate of current.entities) {
-    if (candidate.health <= 0 || (lightningDamage && !lightningDamage.has(candidate.id))) continue
+    if (!isActiveActor(candidate, hidden, timeSeconds) || (lightningDamage && !lightningDamage.has(candidate.id))) continue
     const isSelf = candidate.id === actor.id
     if (isSelf && !hit.canHealSelf) continue
     const dx = candidate.transform.x - hit.impact.x
@@ -73,7 +74,6 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
     const dist = Math.hypot(dx, dz)
     if (!lightningDamage && dist > hit.radius + 0.9) continue
     const isAlly = isSelf || allied(current, actor, candidate)
-    if (!isAlly && isWorldEntityDowned(candidate, timeSeconds)) continue
     candidates.set(candidate.id, { isAlly })
     if (!lightningDamage && !isAlly && dist < closestDist) {
       closestDist = dist
@@ -89,7 +89,7 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
     const entry = candidates.get(entity.id)
     if (!entry) return entity
     if (entry.isAlly) {
-      if (isWorldEntityDowned(entity, timeSeconds) || !hit.healAllies || entity.health >= entity.maxHealth) return entity
+      if (!hit.healAllies || entity.health >= entity.maxHealth) return entity
       changed = true
       const nextHealth = Math.min(entity.maxHealth, entity.health + healAmount)
       totals.healing += nextHealth - entity.health

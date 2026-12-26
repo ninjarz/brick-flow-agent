@@ -23,7 +23,10 @@ describe('npcAtmosphereBehavior', () => {
   it('guides idle NPCs under roofed shelters during rain without interrupting busy or controlled actors', () => {
     const roofBrick = makeBrick('brick-2x4', 'dark-gray', 10, 6, 10)
     const structures = [{ id: 'pavilion', name: 'Pavilion', description: '', brickIds: [roofBrick.id], roofBrickIds: [roofBrick.id] }]
+    const posted = makeActor('posted', 0, 0)
+    posted.autonomy.holdPositionWhenIdle = true
     const entities = [
+      posted,
       makeActor('idle-1', 0, 0, false),
       makeActor('busy-1', 2, 0, true),
       makeActor('player-1', 1, 2, false),

@@ -1,3 +1,4 @@
+import { patchBrickLight } from '../lib/brickLighting'
 import { getBrickSelectionReference } from '../lib/brickEditorCoordinates'
 import {
   applyBrickEulerAngles,
@@ -307,10 +308,8 @@ export const BrickEditorPanel = ({
             onBatchUpdateLights(targetIds, nextLight)
             return
           }
-          const next = { ...selectedBrick }
-          if (nextLight) next.emissiveLight = { ...selectedBrick.emissiveLight, ...nextLight }
-          else delete next.emissiveLight
-          onUpdateBrick(next)
+          const next = patchBrickLight(selectedBrick, nextLight)
+          if (next !== selectedBrick) onUpdateBrick(next)
         }
         const statusText = isBatch
           ? (lampCandidates.length > 0 && lampCandidates.length < selectedBricks.length

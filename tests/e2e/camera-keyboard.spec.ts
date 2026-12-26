@@ -8,8 +8,8 @@ const view = (page: Page) => page.evaluate(async () => {
   const { camera, controls } = _roots.get(canvas).store.getState()
   const rect = canvas.getBoundingClientRect()
   camera.updateMatrixWorld()
-  // Stable hitching post (8.5, 2, 0); importing the gallery shifts X and Z by 10 and 3.
-  const table = camera.position.clone().set(18.5, 2, 3).project(camera)
+  // Aim inside the exposed yard lantern (13.5, 5, 0.5), away from the shared wall; importing the gallery shifts X and Z by 10 and 3.
+  const table = camera.position.clone().set(23.5, 5, 3.5).project(camera)
   return {
     x: controls.target.x, z: controls.target.z,
     tableX: rect.left + rect.width * (table.x + 1) / 2,

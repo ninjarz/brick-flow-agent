@@ -1,3 +1,5 @@
+import { subscribePlayRunAutosave } from './lib/playRunAutosave'
+import { updateBrickLights } from './lib/brickLighting'
 import { paintBricks } from './lib/brickPaint'
 import { SoundControls, SceneAtmosphereSoundscape, WorldSoundscape } from './components/SoundControls'
 import { deletionImpact, retryStoryPath } from './lib/storySafety'
@@ -545,22 +547,7 @@ function App() {
         playRunStorage.save({ plan, world, prompt }, workspaceSession.getSnapshot(), renovationRun.current)
       }
     }
-    let previous = workspaceSession.getSnapshot().world
-    const unsubscribe = workspaceSession.subscribe(() => {
-      const current = workspaceSession.getSnapshot().world
-      if (current.paused !== previous.paused || current.elapsedSeconds < previous.elapsedSeconds) persist()
-      previous = current
-    })
-    persist()
-    const interval = window.setInterval(persist, 1500)
-    window.addEventListener('pagehide', persist)
-    document.addEventListener('visibilitychange', persist)
-    return () => {
-      unsubscribe()
-      window.clearInterval(interval)
-      window.removeEventListener('pagehide', persist)
-      document.removeEventListener('visibilitychange', persist)
-    }
+    return subscribePlayRunAutosave(workspaceSession, persist)
   }, [isPlayMode, playRunScope, playRunStorage, workspaceSession])
   useAiTaskContext(workspaceSession, activeProjectId ?? 'loading', llmConfig)
 
@@ -2448,17 +2435,8 @@ function App() {
     if (!nearbyInteractiveProp) return
     if (nearbyInteractiveProp.kind === 'lantern') {
       const nextLit = !nearbyInteractiveProp.currentlyLit
-      setPlan((current) => ({
-        ...current,
-        bricks: current.bricks.map((brick) => (
-          brick.id === nearbyInteractiveProp.brickId
-            ? {
-                ...brick,
-                emissiveLight: { ...brick.emissiveLight, enabled: nextLit },
-              }
-            : brick
-        )),
-      }))
+      const ids = new Set([nearbyInteractiveProp.brickId])
+      setPlan(current => updateBrickLights(current, ids, { enabled: nextLit }))
       playLanternToggleSound(nextLit)
       return
     }
@@ -2484,20 +2462,7 @@ function App() {
   const batchUpdateBrickLights = useCallback((targetIds: string[], nextLight: BrickEmissiveLight | undefined) => {
     if (isImmersivePlayLocked || targetIds.length === 0) return
     const targetSet = new Set(targetIds)
-    setPlan((current) => {
-      let changed = false
-      const nextBricks = current.bricks.map((brick) => {
-        if (!targetSet.has(brick.id)) return brick
-        changed = true
-        if (!nextLight) {
-          const copy = { ...brick }
-          delete copy.emissiveLight
-          return copy
-        }
-        return { ...brick, emissiveLight: { ...brick.emissiveLight, ...nextLight } }
-      })
-      return changed ? { ...current, bricks: nextBricks } : current
-    })
+    setPlan(current => updateBrickLights(current, targetSet, nextLight))
   }, [isImmersivePlayLocked, setPlan])
 
   const updateBrick = (updated: PlacedBrick) => {

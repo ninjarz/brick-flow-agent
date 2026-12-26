@@ -1,3 +1,4 @@
+import { isActiveActor, squadPing } from '../../lib/firstPersonSquad'
 import { defaultSkill, canEquipSkill, skillKey, type SkillChoice } from '../../lib/firstPersonSkills'
 import { revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
 import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
@@ -923,7 +924,7 @@ export const ThirdPersonCharacterController = ({
       }
     }
 
-    // Tactical squad ping (E): focus-fire aimed enemy or advance to aimed point with a 3D beacon
+    // Tactical squad ping (G): focus-fire aimed enemy or advance to aimed point with a 3D beacon
     let visualsDirty = false
     if (pingRequestedRef.current) {
       pingRequestedRef.current = false
@@ -941,48 +942,14 @@ export const ThirdPersonCharacterController = ({
         }
       }
       if (pingPoint) {
-        let bestEnemy: WorldEntity | undefined
-        let bestDist = 3.0
-        for (const candidate of worldEntitiesRef.current) {
-          if (candidate.id === entityId || candidate.health <= 0) continue
-          if (allied(diplomacy, activeEntity, candidate)) continue
-          const d = Math.hypot(candidate.transform.x - pingPoint.x, candidate.transform.z - pingPoint.z)
-          if (d < bestDist) {
-            bestDist = d
-            bestEnemy = candidate
-          }
-        }
-        if (bestEnemy) {
-          playTacticalPingSound(true)
-          effectsRef.current.push({
-            id: nextProjectileIdRef.current++,
-            kind: 'ping-attack',
-            x: bestEnemy.transform.x,
-            y: bestEnemy.transform.y,
-            z: bestEnemy.transform.z,
-            yaw: 0,
-            radius: 1.5,
-            age: 0,
-          })
-          window.dispatchEvent(new CustomEvent('brick-flow-fp-squad-command', {
-            detail: { kind: 'attack', targetEntityId: bestEnemy.id, targetName: bestEnemy.name },
-          }))
-        } else {
-          playTacticalPingSound(false)
-          effectsRef.current.push({
-            id: nextProjectileIdRef.current++,
-            kind: 'ping-move',
-            x: pingPoint.x,
-            y: pingPoint.y,
-            z: pingPoint.z,
-            yaw: 0,
-            radius: 1.5,
-            age: 0,
-          })
-          window.dispatchEvent(new CustomEvent('brick-flow-fp-squad-command', {
-            detail: { kind: 'move', x: pingPoint.x, y: pingPoint.y, z: pingPoint.z },
-          }))
-        }
+        const { order, position } = squadPing(activeEntity, worldEntitiesRef.current, diplomacy, hiddenIds, elapsed, pingPoint)
+        const attack = order.kind === 'attack'
+        playTacticalPingSound(attack)
+        effectsRef.current.push({
+          id: nextProjectileIdRef.current++, kind: attack ? 'ping-attack' : 'ping-move',
+          x: position.x, y: position.y, z: position.z, yaw: 0, radius: 1.5, age: 0,
+        })
+        window.dispatchEvent(new CustomEvent('brick-flow-fp-squad-command', { detail: order }))
         visualsDirty = true
       }
     }
@@ -1044,7 +1011,8 @@ export const ThirdPersonCharacterController = ({
             const contact = new Vector3()
             let primary: WorldEntity | undefined
             let nearest = definition.combat.attackRangeStuds
-            for (const enemy of worldEntitiesRef.current) {
+            const targets = worldEntitiesRef.current.filter(unit => isActiveActor(unit, hiddenIds, elapsed))
+            for (const enemy of targets) {
               if (!canWorldLightningHit(activeEntity, enemy, diplomacy)) continue
               const { x, y, z } = enemy.transform
               const radius = getWorldEntityCollisionRadius(enemy)
@@ -1058,7 +1026,7 @@ export const ThirdPersonCharacterController = ({
               nearest = distance
             }
             const chain = primary ? getWorldLightningChain(activeEntity, primary, definition.combat.damage,
-              () => worldEntitiesRef.current, isClear, undefined, undefined, diplomacy) : []
+              () => targets, isClear, undefined, undefined, diplomacy) : []
             const staffTip = new Vector3(0.44, -0.34, -0.58).applyQuaternion(camera.quaternion).add(origin)
             const appendArc = (from: CatapultVec3, end: CatapultVec3, age: number) => {
               effectsRef.current.push({
@@ -1170,7 +1138,7 @@ export const ThirdPersonCharacterController = ({
           const hitPad = projectile.kind === 'stone' ? 1.15 : 0.85
           for (let i = 0; i < others.length; i++) {
             const other = others[i]
-            if (other.id === entityId || other.health <= 0 || allied(diplomacy, activeEntity, other)) continue
+            if (other.id === entityId || !isActiveActor(other, hiddenIds, elapsed) || allied(diplomacy, activeEntity, other)) continue
             const otherDef = worldEntityDefinitionById.get(other.definitionId)
             const otherH = otherDef?.body.heightStuds ?? 4.8
             const dx = moved.x - other.transform.x

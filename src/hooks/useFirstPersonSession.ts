@@ -1,14 +1,14 @@
-import { allied } from '../lib/worldCombatDiplomacy'
+import { issueSquadOrder, nextSquadAlly, type SquadOrder } from '../lib/firstPersonSquad'
 import { applyFirstPersonCombatHit, type FirstPersonCombatHit } from '../lib/firstPersonCombatHit'
 import { getFirstPersonActor } from '../lib/firstPersonWatch'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { brickById, brickDefinitions, getDefaultBrickColor } from '../data/basicBricks'
 import type { Locale } from '../lib/i18n'
 import { isSoundMuted, playShieldBlockSound } from '../lib/soundEffects'
-import { canPlayerControlWorldEntity, canPlayerSquadCommandEntity, resolveWorldSettings } from '../lib/worldSettings'
+import { canPlayerControlWorldEntity, resolveWorldSettings } from '../lib/worldSettings'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BrickColor, BuildPlan } from '../types/bricks'
-import type { WorldEntity, WorldEntityCommand, WorldState } from '../types/world'
+import type { WorldEntity, WorldState } from '../types/world'
 
 type UseFirstPersonSessionParams = {
   world: WorldState
@@ -105,20 +105,11 @@ export const useFirstPersonSession = ({
       const currentId = controlledWorldEntityId
       if (!currentId) return
       const currentWorld = worldRef.current
-      const active = currentWorld.entities.find((e) => e.id === currentId)
-      if (!active) return
-      const settings = resolveWorldSettings(currentWorld)
-      const allies = currentWorld.entities.filter(
-        (e) => e.health > 0
-          && (e.factionId === active.factionId || allied(currentWorld, active, e))
-          && (e.id === currentId || canPlayerControlWorldEntity(e, settings)),
-      )
-      if (allies.length <= 1) {
+      const nextAlly = nextSquadAlly(currentWorld, currentId)
+      if (!nextAlly) {
         firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? '当前设置下没有其他可切换角色' : 'No other controllable characters under current settings')
         return
       }
-      const currentIdx = allies.findIndex((e) => e.id === currentId)
-      const nextAlly = allies[(currentIdx + 1) % allies.length]
       const previous = suspendedOrders.current
       const { id, controller, activeCommand, commandQueue } = nextAlly
       suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: currentWorld.planId }
@@ -137,57 +128,22 @@ export const useFirstPersonSession = ({
     }
 
     const onSquadCommand = (event: Event) => {
-      const detail = (event as CustomEvent<{
-        kind?: 'rally' | 'attack' | 'move'
-        targetEntityId?: string
-        targetName?: string
-        x?: number
-        y?: number
-        z?: number
-      }>).detail
-      const currentId = controlledWorldEntityId
-      if (!currentId || !detail?.kind) return
-      setWorld((prev) => {
-        const leader = prev.entities.find((e) => e.id === currentId && e.health > 0)
-        if (!leader) return prev
-        let command: WorldEntityCommand
-        if (detail.kind === 'rally') {
-          command = { type: 'follow', target: { kind: 'entity', id: leader.id } }
-        } else if (detail.kind === 'attack' && detail.targetEntityId) {
-          const target = prev.entities.find(e=>e.id===detail.targetEntityId)
-          if (!target || target.health <= 0 || target.id === leader.id || allied(prev, leader, target)) return prev
-          command = { type: 'attack', target: { kind: 'entity', id: detail.targetEntityId } }
-        } else if (detail.kind === 'move' && typeof detail.x === 'number' && typeof detail.z === 'number') {
-          const wpId = `point:${detail.x.toFixed(2)},${(detail.y ?? 0).toFixed(2)},${detail.z.toFixed(2)}`
-          command = { type: 'move', target: { kind: 'waypoint', id: wpId } }
-        } else {
-          return prev
-        }
-        const settings = resolveWorldSettings(prev)
-        let orderedCount = 0
-        const nextEntities = prev.entities.map((entity) => {
-          if (!canPlayerSquadCommandEntity(leader, entity, prev, settings)) return entity
-          const dist = Math.hypot(entity.transform.x - leader.transform.x, entity.transform.z - leader.transform.z)
-          if (dist > 34) return entity
-          orderedCount += 1
-          return {
-            ...entity,
-            activeCommand: command,
-            commandQueue: [],
-            navigation: { status: 'idle' as const, path: [], pathIndex: 0 },
-          }
-        })
-        if (orderedCount > 0) {
-          if (detail.kind === 'rally') {
-            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `${orderedCount} 名友军正在集结跟随` : `${orderedCount} allies rallying to you`)
-          } else if (detail.kind === 'attack') {
-            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `全队集火：${detail.targetName ?? ''}` : `Squad focusing: ${detail.targetName ?? ''}`)
-          } else {
-            firstPersonHudStore.showSquadToast(locale === 'zh-CN' ? `${orderedCount} 名友军向标记点推进` : `${orderedCount} allies advancing to ping`)
-          }
-        }
-        return { ...prev, entities: nextEntities }
-      })
+      const detail = (event as CustomEvent<SquadOrder>).detail
+      if (!detail) return
+      const base = worldRef.current
+      const result = issueSquadOrder(base, controlledWorldEntityId, detail)
+      if (!result) return
+      setWorld(current => current === base ? result.world : current.planId !== base.planId ? current
+        : issueSquadOrder(current, controlledWorldEntityId, detail)?.world ?? current)
+      const zh = locale === 'zh-CN'
+      const { count } = result
+      if (detail.kind === 'rally') {
+        firstPersonHudStore.showSquadToast(zh ? `${count} 名友军正在集结跟随` : `${count} allies rallying to you`)
+      } else if (detail.kind === 'attack') {
+        firstPersonHudStore.showSquadToast(zh ? `全队集火：${detail.targetName}` : `Squad focusing: ${detail.targetName}`)
+      } else {
+        firstPersonHudStore.showSquadToast(zh ? `${count} 名友军向标记点推进` : `${count} allies advancing to ping`)
+      }
     }
 
     window.addEventListener('brick-flow-fp-switch-ally', onSwitchAlly)
