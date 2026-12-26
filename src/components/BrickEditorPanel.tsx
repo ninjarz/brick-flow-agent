@@ -308,7 +308,7 @@ export const BrickEditorPanel = ({
             return
           }
           const next = { ...selectedBrick }
-          if (nextLight) next.emissiveLight = nextLight
+          if (nextLight) next.emissiveLight = { ...selectedBrick.emissiveLight, ...nextLight }
           else delete next.emissiveLight
           onUpdateBrick(next)
         }
@@ -338,7 +338,7 @@ export const BrickEditorPanel = ({
                 type="button"
                 className={anyEnabled ? 'active' : ''}
                 aria-pressed={anyEnabled}
-                onClick={() => applyLight({ enabled: true, radius: activeRadius, tone: activeTone })}
+                onClick={() => applyLight({ enabled: true })}
               >
                 {t('brickLight.on')}
               </button>
@@ -360,7 +360,7 @@ export const BrickEditorPanel = ({
                       type="button"
                       className={activeTone === tone && anyEnabled ? 'active' : ''}
                       aria-pressed={activeTone === tone && anyEnabled}
-                      onClick={() => applyLight({ enabled: true, radius: activeRadius, tone })}
+                      onClick={() => applyLight({ enabled: true, tone })}
                     >
                       {tone === 'warm' ? <Flame size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
                       <span>{t(`brickLight.tone.${tone}`)}</span>
@@ -375,7 +375,7 @@ export const BrickEditorPanel = ({
                     max={28}
                     step={1}
                     value={activeRadius}
-                    onChange={(event) => applyLight({ enabled: true, radius: Number(event.target.value), tone: activeTone })}
+                    onChange={(event) => applyLight({ enabled: true, radius: Number(event.target.value) })}
                   />
                 </label>
               </div>

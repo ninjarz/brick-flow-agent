@@ -9,7 +9,7 @@ import type { SceneGroundMode } from './lib/sceneGround'
 import type { SceneWeatherMode } from './lib/sceneAmbientLife'
 import { buildCinematicTourStops, type CinematicTourStop } from './lib/cinematicTour'
 import { planAtmosphereNpcReactions } from './lib/npcAtmosphereBehavior'
-import { findNearbyInteractiveProp } from './lib/worldInteractiveProps'
+import { createPropLookup } from './lib/worldInteractiveProps'
 import { extractNightLights } from './lib/sceneNightLights'
 import { ScenePerformanceHud } from './components/ScenePerformanceHud'
 import { createSceneFrameMeter } from './lib/sceneFrameMeter'
@@ -2463,10 +2463,11 @@ function App() {
     }).catch(error => { console.error('Group transform failed', error) }).finally(() => { groupEditPending.current = false })
   }
 
-  const nearbyInteractiveProp = useMemo(() => {
-    if (!controlledWorldEntity || firstPersonWatching) return undefined
-    return findNearbyInteractiveProp(controlledWorldEntity.transform, plan.bricks, plan.structures)
-  }, [controlledWorldEntity, firstPersonWatching, plan.bricks, plan.structures])
+  const canInteract = !!controlledWorldEntity && !firstPersonWatching
+  const lookupProp = useMemo(() => canInteract ? createPropLookup(plan.bricks, plan.structures) : undefined,
+    [canInteract, plan.bricks, plan.structures])
+  const nearbyInteractiveProp = useMemo(() => controlledWorldEntity && lookupProp?.(controlledWorldEntity.transform),
+    [controlledWorldEntity, lookupProp])
 
   const triggerNearbyPropInteraction = useCallback(() => {
     if (!nearbyInteractiveProp) return
@@ -2478,9 +2479,7 @@ function App() {
           brick.id === nearbyInteractiveProp.brickId
             ? {
                 ...brick,
-                emissiveLight: nextLit
-                  ? { enabled: true, radius: brick.emissiveLight?.radius ?? 16, tone: brick.emissiveLight?.tone ?? 'warm' }
-                  : { enabled: false },
+                emissiveLight: { ...brick.emissiveLight, enabled: nextLit },
               }
             : brick
         )),
@@ -2520,7 +2519,7 @@ function App() {
           delete copy.emissiveLight
           return copy
         }
-        return { ...brick, emissiveLight: { ...nextLight } }
+        return { ...brick, emissiveLight: { ...brick.emissiveLight, ...nextLight } }
       })
       return changed ? { ...current, bricks: nextBricks } : current
     })

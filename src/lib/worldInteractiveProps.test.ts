@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findNearbyInteractiveProp } from './worldInteractiveProps'
+import { createPropLookup } from './worldInteractiveProps'
 import type { BrickStructure, PlacedBrick } from '../types/bricks'
 
 const makeBrick = (id: string, brickId: string, color: PlacedBrick['color'], x: number, y: number, z: number, emissiveLight?: PlacedBrick['emissiveLight']): PlacedBrick => ({
@@ -8,6 +8,19 @@ const makeBrick = (id: string, brickId: string, color: PlacedBrick['color'], x: 
   color,
   pose: { xStud: x, yStud: y, zStud: z, rotationQuarterTurns: 0 },
   ...(emissiveLight ? { emissiveLight } : {}),
+})
+
+function findNearbyInteractiveProp(pos: { x: number; y: number; z: number }, ...args: Parameters<typeof createPropLookup>) {
+  return createPropLookup(...args)(pos)
+}
+
+it('queries across negative cell boundaries without rescanning bricks', () => {
+  const bricks = [makeBrick('lamp', 'brick-1x1', 'trans-orange', -1, 2, -1, { enabled: true })]
+  const lookup = createPropLookup(bricks)
+  bricks.length = 0
+  expect(lookup({ x: 1, y: 0, z: 1 })?.kind).toBe('lantern')
+  expect(lookup({ x: 1, y: 30, z: 1 })).toBeUndefined()
+  expect(lookup({ x: 10, y: 0, z: 1 })).toBeUndefined()
 })
 
 describe('findNearbyInteractiveProp', () => {

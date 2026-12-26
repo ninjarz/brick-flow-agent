@@ -99,7 +99,7 @@ export const useFirstPersonSession = ({
     }
   }, [controlledWorldEntity, controlledWorldEntityId, firstPersonWatching, releaseControl, world])
 
-  // Tab ally-switch & Q/E tactical squad commands
+  // Tab ally-switch & Q/G tactical squad commands
   useEffect(() => {
     if (!controlledWorldEntityId || firstPersonWatching) return
     const onSwitchAlly = () => {

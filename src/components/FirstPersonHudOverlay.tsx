@@ -160,8 +160,8 @@ export const FirstPersonHudOverlay = memo(({
             {watching
               ? (locale === 'zh-CN' ? '拖动环顾 · 可点剧情选项' : 'Drag to look · Click story choices')
               : locale === 'zh-CN'
-                ? `0 武器 · 1-9 搭砖 · Tab 切人 · Q/E 指挥${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
-                : `0 Weapon · 1-9 Build · Tab Switch · Q/E Squad${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
+                ? `0 武器 · 1-9 搭砖 · Tab 切人 · Q 集结 · G 标记 · E 互动${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
+                : `0 Weapon · 1-9 Build · Tab Switch · Q Rally · G Ping · E Interact${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
           </span>
           <button
             type="button"

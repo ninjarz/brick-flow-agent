@@ -537,7 +537,7 @@ export const ThirdPersonCharacterController = ({
         window.dispatchEvent(new CustomEvent('brick-flow-fp-squad-command', { detail: { kind: 'rally' } }))
         return
       }
-      if (event.code === 'KeyE') {
+      if (event.code === 'KeyG' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault()
         pingRequestedRef.current = true
         invalidate()

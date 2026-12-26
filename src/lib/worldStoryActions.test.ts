@@ -1205,13 +1205,13 @@ describe('player-facing story actions', () => {
     expect(multiLead.thirdPersonEntity?.id).toBe(bajie.id)
     expect(multiLead.playerEntities.map(e => e.id)).toEqual([wukong.id, bajie.id])
 
-    // Manual order & Q/E squad command checks respect playerControlScope
+    // Manual order & Q/G squad command checks respect playerControlScope
     expect(canPlayerIssueOrderToWorldEntity(wukong, playerOnly)).toBe(true)
     expect(canPlayerIssueOrderToWorldEntity(bajie, playerOnly)).toBe(false)
     expect(canPlayerIssueOrderToWorldEntity(bajie, whitelist)).toBe(true)
     expect(canPlayerIssueOrderToWorldEntity(tang, whitelist)).toBe(false)
 
-    // In player-only mode, Q/E squad commands only reach active party members (not non-party blue NPCs like Tang outside the party)
+    // In player-only mode, Q/G squad commands only reach active party members (not non-party blue NPCs like Tang outside the party)
     const withParty: WorldState = {
       ...jttw.world,
       parties: [{
