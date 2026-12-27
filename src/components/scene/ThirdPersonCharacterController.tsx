@@ -1,18 +1,19 @@
+import { pilgrimCast } from '../../lib/pilgrimCast'
 import { isActiveActor } from '../../lib/worldActorStatus'
 import { squadPing } from '../../lib/firstPersonSquad'
-import { defaultSkill, canEquipSkill, skillKey, priestCast, skillCooldown, type SkillChoice } from '../../lib/firstPersonSkills'
+import { arrowSpread, blessing, defaultSkill, canEquipSkill, skillKey, priestCast, skillCooldown, type SkillChoice } from '../../lib/firstPersonSkills'
 import { priestHit, revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
 import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
 import { allied, type Diplomacy } from '../../lib/worldCombatDiplomacy'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Box3, BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Euler, type Mesh, type Object3D } from 'three'
+import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Euler, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { findNearestWorldImpactBrick, getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
-import { hasWorldLineOfSight, canWorldLightningHit, createWorldClearSegmentTest, getWorldLightningChain } from '../../lib/worldSimulation'
+import { hasWorldLineOfSight, createWorldClearSegmentTest } from '../../lib/worldSimulation'
 import { getMeleeContact, meleeStyles } from '../../lib/worldMeleePresentation'
-import { getWorldEntityCollisionRadius } from '../../lib/worldEntityCollision'
+import { aimedStrikes } from '../../lib/firstPersonAim'
 import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { updateBlastReticleUniforms } from '../../lib/cameraPeekShader'
@@ -375,7 +376,7 @@ export const ThirdPersonCharacterController = ({
       (firstPersonHudStore.getState().skillReadyAt[skillKey(entityId, choice.current)] ?? 0) - performance.now() / 1000))
     const equip = (event: Event) => {
       const skill = (event as CustomEvent<unknown>).detail
-      if (!canEquipSkill(roleId, skill)) return
+      if (!canEquipSkill(roleId, skill, entityId ?? undefined)) return
       choice.current = skill
       skillRequestedRef.current = false
       releaseShieldBlock()
@@ -811,6 +812,10 @@ export const ThirdPersonCharacterController = ({
         updateBlastReticleUniforms(false)
         if (groundReticleRef.current) groundReticleRef.current.visible = false
       }
+    } else if (isPriest && isWeaponModeRef.current && (choice.current === 'blessing' || choice.current === 'mercy')) {
+      const { x, y, z } = syncedNext
+      updateBlastReticleUniforms(true, x, y, z, choice.current === 'mercy' ? 10 : blessing.radius, '#fef08a')
+      if (groundReticleRef.current) groundReticleRef.current.visible = false
     } else if (isPriest && isWeaponModeRef.current) {
       // Priest holy sanctuary ground/surface area preview (distinct 2.4-stud radius, supports casting at own feet)
       raycaster.setFromCamera(CENTER_NDC, camera)
@@ -841,7 +846,7 @@ export const ThirdPersonCharacterController = ({
         }
       }
       priestTargetRef.current = target
-      updateBlastReticleUniforms(true, target.x, target.y, target.z, priestCast.radius, priestCast.reticle[choice.current])
+      updateBlastReticleUniforms(true, target.x, target.y, target.z, priestCast.radius, priestCast.reticle[choice.current === 'revive' || choice.current === 'heal' ? choice.current : 'weapon'])
       if (groundReticleRef.current) {
         const groundRSq = priestCast.radius * priestCast.radius - target.y * target.y
         if (groundRSq > 0.04) {
@@ -963,18 +968,52 @@ export const ThirdPersonCharacterController = ({
         const reviving = isPriest && choice.current === 'revive'
         const fallen = reviving ? revivalTarget(activeEntity, worldEntitiesRef.current, diplomacy, elapsed, hiddenIds, priestTargetRef.current,
           candidate => hasWorldLineOfSight(activeEntity, candidate, bricksRef.current)) : undefined
+        const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
+        const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
+        const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
+        const facingYaw = Math.atan2(fx, fz)
+
+        const pilgrim = pilgrimCast(activeEntity, choice.current, facingYaw, worldEntitiesRef.current,
+          diplomacy, hiddenIds, elapsed, target => hasWorldLineOfSight(activeEntity, target, bricksRef.current))
+        const bash = choice.current === 'bash'
+        const focused = choice.current === 'bolt'
+        let strikes: ReturnType<typeof aimedStrikes> = []
+        let clearPath: ReturnType<typeof createWorldClearSegmentTest> | undefined
+        if (isMage || bash) {
+          raycaster.setFromCamera(CENTER_NDC, camera)
+          clearPath = createWorldClearSegmentTest(bricksRef.current)
+          strikes = aimedStrikes(activeEntity, choice.current, raycaster.ray,
+            worldEntitiesRef.current, diplomacy, hiddenIds, elapsed, clearPath)
+        }
         if (reviving && !fallen) {
           window.dispatchEvent(new Event('brick-flow-revive-miss'))
-        } else {
+        } else if (pilgrim === null) {
+          window.dispatchEvent(new Event('brick-flow-pilgrim-miss'))
+        } else if (!(bash || focused) || strikes.length > 0) {
           const cooldown = skillCooldown(definition, choice.current)
           firstPersonHudStore.startCooldown(key, now, cooldown)
           triggerHandSwing()
-          const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
-          const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(next.rotationRadians)
-          const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
-          const facingYaw = Math.atan2(fx, fz)
-
-          if (roleId === 'catapult') {
+          if (pilgrim) {
+            onCombatHitRef.current?.(pilgrim.hit)
+            for (const point of pilgrim.points) {
+              effectsRef.current.push({
+                id: nextProjectileIdRef.current++, kind: pilgrim.hit.healAllies ? 'heal' : 'arrow-hit',
+                ...point, color: pilgrim.color, yaw: facingYaw, radius: 1.4, age: 0,
+              })
+            }
+            if (pilgrim.hit.healAllies) playHealRepairSound()
+            else {
+              const sweep = choice.current === 'staffSweep'
+              effectsRef.current.push({
+                id: nextProjectileIdRef.current++, kind: sweep ? 'quake-slam' : 'pike-thrust',
+                x: syncedNext.x, y: syncedNext.y + (sweep ? 0 : eyeOffsetY * 0.7), z: syncedNext.z,
+                color: pilgrim.color, yaw: facingYaw, radius: 3.4, age: 0,
+              })
+              if (sweep) playHeavyContactSound()
+              else playSwordSwingSound()
+            }
+            visualsDirty = true
+          } else if (roleId === 'catapult') {
             const origin: CatapultVec3 = { x: next.x, y: next.y + characterHeight * 0.92, z: next.z }
             const launchVel = computeCatapultLaunchVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
             activeEntity.transform.rotationRadians = Math.atan2(launchVel.x, launchVel.z)
@@ -993,40 +1032,29 @@ export const ThirdPersonCharacterController = ({
             const arrowVel = computeArcherArrowVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
             activeEntity.transform.rotationRadians = Math.atan2(arrowVel.x, arrowVel.z)
             stateRef.current = { ...next, rotationRadians: activeEntity.transform.rotationRadians }
-            bouldersRef.current.push({
-              id: nextProjectileIdRef.current++,
-              kind: 'arrow',
-              x: origin.x, y: origin.y, z: origin.z,
-              vx: arrowVel.x, vy: arrowVel.y, vz: arrowVel.z,
-              age: 0,
-            })
+            for (const { x: vx, y: vy, z: vz } of arrowSpread(arrowVel, choice.current)) {
+              bouldersRef.current.push({
+                id: nextProjectileIdRef.current++, kind: 'arrow',
+                x: origin.x, y: origin.y, z: origin.z, vx, vy, vz, age: 0,
+              })
+            }
             playArrowShotSound()
             visualsDirty = true
+          } else if (bash) {
+            const { point, targetId, damage } = strikes[0]
+            onCombatHitRef.current?.({
+              actorId: activeEntity.id, roleId, impact: point, radius: 0, damage, splashRatio: 0,
+              lightningDamage: new Map([[targetId, damage]]),
+            })
+            effectsRef.current.push({
+              id: nextProjectileIdRef.current++, kind: 'shield-block', ...point,
+              yaw: facingYaw, radius: 1.3, age: 0,
+            })
+            playHeavyContactSound()
+            visualsDirty = true
           } else if (isMage) {
-            raycaster.setFromCamera(CENTER_NDC, camera)
             const ray = raycaster.ray
             const origin = ray.origin
-            const isClear = createWorldClearSegmentTest(bricksRef.current)
-            const bounds = new Box3()
-            const contact = new Vector3()
-            let primary: WorldEntity | undefined
-            let nearest = definition.combat.attackRangeStuds
-            const targets = worldEntitiesRef.current.filter(unit => isActiveActor(unit, hiddenIds, elapsed))
-            for (const enemy of targets) {
-              if (!canWorldLightningHit(activeEntity, enemy, diplomacy)) continue
-              const { x, y, z } = enemy.transform
-              const radius = getWorldEntityCollisionRadius(enemy)
-              const height = worldEntityDefinitionById.get(enemy.definitionId)?.body.heightStuds ?? 4.8
-              bounds.min.set(x - radius, y, z - radius)
-              bounds.max.set(x + radius, y + height, z + radius)
-              if (!ray.intersectBox(bounds, contact)) continue
-              const distance = origin.distanceTo(contact)
-              if (distance > nearest || !isClear(origin, contact)) continue
-              primary = enemy
-              nearest = distance
-            }
-            const chain = primary ? getWorldLightningChain(activeEntity, primary, definition.combat.damage,
-              () => targets, isClear, undefined, undefined, diplomacy) : []
             const staffTip = new Vector3(0.44, -0.34, -0.58).applyQuaternion(camera.quaternion).add(origin)
             const appendArc = (from: CatapultVec3, end: CatapultVec3, age: number) => {
               effectsRef.current.push({
@@ -1036,15 +1064,15 @@ export const ThirdPersonCharacterController = ({
                 end, age, yaw: 0, radius: 0,
               })
             }
-            if (chain.length > 0 && entityId) {
-              chain.forEach((strike, hop) => appendArc(hop === 0 ? staffTip : chain[hop - 1].point, strike.point, -hop * 0.045))
+            if (strikes.length > 0 && entityId) {
+              strikes.forEach((strike, hop) => appendArc(hop === 0 ? staffTip : strikes[hop - 1].point, strike.point, -hop * 0.045))
               onCombatHitRef.current?.({
-                actorId: entityId, roleId, impact: chain[0].point, radius: 0, damage: definition.combat.damage, splashRatio: 0,
-                lightningDamage: new Map(chain.map(strike => [strike.targetId, strike.damage])),
+                actorId: entityId, roleId, impact: strikes[0].point, radius: 0, damage: strikes[0].damage, splashRatio: 0,
+                lightningDamage: new Map(strikes.map(strike => [strike.targetId, strike.damage])),
               })
             } else {
               const end = ray.at(1.7, new Vector3())
-              if (isClear(origin, end)) appendArc(staffTip, end, 0)
+              if (clearPath?.(origin, end)) appendArc(staffTip, end, 0)
             }
             playSpellCastSound()
             visualsDirty = true
@@ -1052,7 +1080,8 @@ export const ThirdPersonCharacterController = ({
             const healing = choice.current === 'heal'
             const attacking = choice.current === 'weapon'
             const repaired = healing && onRepairBricksRef.current?.()
-            const aim = priestTargetRef.current
+            const praying = choice.current === 'blessing'
+            const aim = praying ? { x: syncedNext.x, y: syncedNext.y, z: syncedNext.z } : priestTargetRef.current
             const brickId = attacking ? findNearestWorldImpactBrick(bricksRef.current, aim, 0.6)?.id : undefined
             const hit = priestHit(activeEntity.id, choice.current, aim, fallen, brickId)
             const castTarget = hit.impact
@@ -1065,11 +1094,11 @@ export const ThirdPersonCharacterController = ({
               y: castTarget.y,
               z: castTarget.z,
               yaw: facingYaw,
-              radius: priestCast.radius,
+              radius: hit.radius,
               age: 0,
             })
             if (attacking) playSpellCastSound()
-            if (fallen || (healing && repaired !== false)) playHealRepairSound()
+            if (praying || fallen || (healing && repaired !== false)) playHealRepairSound()
             visualsDirty = true
           } else {
             // Knight sweeping 3D crescent sword cleave following full camera pitch (up/down/ground)

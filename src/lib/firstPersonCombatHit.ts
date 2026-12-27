@@ -1,11 +1,11 @@
 import { restoreRevivedUnit, withinReviveReach } from './worldRevival'
-import { priestCast, type SkillChoice } from './firstPersonSkills'
+import { blessing, priestCast, type SkillChoice } from './firstPersonSkills'
 import { hiddenActorIds, isActiveActor, isWorldEntityDowned } from './worldActorStatus'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldState } from '../types/world'
 import { addWorldCombatTotals } from './worldCombatTotals'
 import { recordWorldCombatNumber } from './worldCombatPresentation'
-import { allied, type Diplomacy } from './worldCombatDiplomacy'
+import { hostile, allied, type Diplomacy } from './worldCombatDiplomacy'
 
 export type FirstPersonCombatHit = {
   actorId: string
@@ -14,6 +14,7 @@ export type FirstPersonCombatHit = {
   radius: number
   damage: number
   splashRatio: number
+  selectedIds?: ReadonlySet<string>
   lightningDamage?: ReadonlyMap<string, number>
   reviveId?: string
   healAllies?: boolean
@@ -24,6 +25,10 @@ export type FirstPersonCombatHit = {
 
 export function priestHit(actorId: string, skill: SkillChoice, aim: FirstPersonCombatHit['impact'],
   fallen?: WorldEntity, brickId?: string): FirstPersonCombatHit {
+  if (skill === 'blessing') return {
+    actorId, roleId: 'priest', impact: aim, ...blessing, damage: 0, splashRatio: 0,
+    healAllies: true, canHealSelf: true,
+  }
   const attack = skill === 'weapon'
   const heal = skill === 'heal'
   return {
@@ -87,6 +92,8 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
     const dist = Math.hypot(dx, dz)
     if (!lightningDamage && dist > hit.radius + 0.9) continue
     const isAlly = isSelf || allied(current, actor, candidate)
+    if (hit.selectedIds && (!hit.selectedIds.has(candidate.id)
+      || (hit.healAllies ? !isAlly : !hostile(current, actor, candidate)))) continue
     candidates.set(candidate.id, { isAlly })
     if (!lightningDamage && !isAlly && dist < closestDist) {
       closestDist = dist

@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { HeartPulse, Swords, Users, Sparkles } from 'lucide-react'
+import { HeartPulse, Swords, Users, Sparkles, Shield, Crosshair, Zap, Sun } from 'lucide-react'
 import { useFirstPersonHudSelector } from '../stores/firstPersonHudStore'
 import './skillWheel.css'
 
@@ -9,7 +9,7 @@ import { defaultSkill, skillLoadout, skillKey, type SkillChoice } from '../lib/f
 export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: {
   actorId: string; role: string; zh: boolean; weapon: string; selectSlot: (slot: number) => void; equipped: boolean
 }) {
-  const loadout = skillLoadout(role)
+  const loadout = skillLoadout(role, actorId)
   const [selected, setSelected] = useState<SkillChoice>(defaultSkill(role))
   const [focus, setFocus] = useState<number | null>(null)
   const deadlines = useFirstPersonHudSelector(state => state.skillReadyAt)
@@ -20,34 +20,52 @@ export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: 
     const timer = window.setInterval(() => setNow(performance.now() / 1000), 100)
     return () => window.clearInterval(timer)
   }, [open])
-  const [miss, setMiss] = useState(false)
+  const [miss, setMiss] = useState('')
   useEffect(() => {
     let timer: number
-    const notify = () => {
-      setMiss(true)
+    const notify = (event: Event) => {
+      setMiss(event.type === 'brick-flow-revive-miss'
+        ? (zh ? '请靠近并瞄准倒下的队友' : 'Move closer and aim at a fallen ally')
+        : selected === 'mercy' ? (zh ? '附近没有可救治的队友' : 'No wounded ally in sight')
+          : (zh ? '攻击范围内没有可见敌人' : 'No visible enemy in range'))
       window.clearTimeout(timer)
-      timer = window.setTimeout(() => setMiss(false), 1500)
+      timer = window.setTimeout(() => setMiss(''), 1500)
     }
     window.addEventListener('brick-flow-revive-miss', notify)
+    window.addEventListener('brick-flow-pilgrim-miss', notify)
     return () => {
       window.clearTimeout(timer)
       window.removeEventListener('brick-flow-revive-miss', notify)
+      window.removeEventListener('brick-flow-pilgrim-miss', notify)
     }
-  }, [])
+  }, [selected, zh])
   const slot = useRef(selectSlot)
   slot.current = selectSlot
   const items = useMemo(() => {
     const presentation = {
       weapon: { label: weapon, Icon: Swords },
+      staffSweep: { label: zh ? '横扫千军' : 'Staff sweep', Icon: Sun },
+      rakeFan: { label: zh ? '九齿横耙' : 'Rake sweep', Icon: Swords },
+      riverPierce: { label: zh ? '破浪刺' : 'Wave thrust', Icon: Crosshair },
+      mercy: { label: zh ? '慈悲救急' : 'Mercy', Icon: Sparkles },
+      bash: { label: zh ? '盾击' : 'Shield bash', Icon: Shield },
+      volley: { label: zh ? '三连散射' : 'Volley', Icon: Crosshair },
+      bolt: { label: zh ? '聚雷' : 'Thunderbolt', Icon: Zap },
+      blessing: { label: zh ? '群体祈福' : 'Blessing', Icon: Sun },
       heal: { label: zh ? '恢复' : 'Heal', Icon: HeartPulse },
       revive: { label: zh ? '复活' : 'Revive', Icon: Sparkles },
     }
     return [
-      ...loadout.skills.map(id => ({ id, ...presentation[id] })),
+      ...loadout.skills.filter(id => id !== 'mercy').map(id => ({ id, ...presentation[id] })),
       { id: 'switch', label: zh ? '切换队友' : 'Switch ally', Icon: Users },
+      ...(loadout.skills.includes('mercy') ? [{ id: 'mercy' as const, ...presentation.mercy }] : []),
     ] as const
   }, [loadout, weapon, zh])
   const count = items.length
+  // Keep the priest's four original directions, adding blessing at lower left.
+  const angles = useMemo(() => role === 'priest' && (count === 5 || count === 6)
+    ? [0, Math.PI / 2, Math.PI, 1.25 * Math.PI, 1.5 * Math.PI, 1.75 * Math.PI].slice(0, count)
+    : items.map((_, i) => i * 2 * Math.PI / count), [count, items, role])
   useEffect(() => {
     let index: number | null = null
     let x = 0, y = 0
@@ -58,7 +76,7 @@ export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: 
       if (!id) return
       if (id === 'switch') return void window.dispatchEvent(new Event('brick-flow-fp-switch-ally'))
       slot.current(0)
-      setMiss(false)
+      setMiss('')
       setSelected(id)
       window.dispatchEvent(new CustomEvent('brick-flow-equip', { detail: id }))
     }
@@ -94,7 +112,9 @@ export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: 
         x = e.clientX - innerWidth / 2
         y = e.clientY - innerHeight / 2
       }
-      index = Math.hypot(x,y) < 18 ? -1 : (Math.round(Math.atan2(x,-y) * count / (2 * Math.PI)) + count) % count
+      const direction = Math.atan2(x, -y)
+      index = Math.hypot(x, y) < 18 ? -1 : angles.reduce((best, angle, i) =>
+        Math.cos(direction - angle) > Math.cos(direction - angles[best]) ? i : best, 0)
       setFocus(index)
     }
     const down = (e: MouseEvent) => {
@@ -121,17 +141,17 @@ export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: 
       window.removeEventListener('blur', close)
       document.removeEventListener('pointerlockchange', close)
     }
-  }, [count, items])
+  }, [angles, count, items])
   const active = items.find(item => item.id === selected)
   return <>
-    {equipped && loadout.skills.length > 1 && <span className="fp-equipped">{miss ? (zh ? '请靠近并瞄准倒下的队友' : 'Move closer and aim at a fallen ally') : active?.label}</span>}
+    {equipped && loadout.skills.length > 1 && <span className="fp-equipped">{miss || active?.label}</span>}
     {focus !== null && createPortal(<div className="fp-wheel">
       <div className="fp-ring">
         <strong>{focus < 0 ? (zh ? '选择技能' : 'Choose') : items[focus]?.label}</strong>
         <small>{zh ? '左键确认 · 右键取消' : 'Click · Right click cancels'}</small>
         {items.map(({ id, label, Icon }, i) => {
           const remaining = id === 'switch' ? 0 : (deadlines[skillKey(actorId, id)] ?? 0) - now
-          const angle = i * 2 * Math.PI / count
+          const angle = angles[i]
           return <div key={id} className="fp-choice" data-active={focus === i} style={{
             left: 50 + 35 * Math.sin(angle) + '%', top: 50 - 35 * Math.cos(angle) + '%',
           }}>
