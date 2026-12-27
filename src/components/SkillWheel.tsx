@@ -6,10 +6,10 @@ import './skillWheel.css'
 
 import { defaultSkill, skillLoadout, skillKey, type SkillChoice } from '../lib/firstPersonSkills'
 
-export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: {
-  actorId: string; role: string; zh: boolean; weapon: string; selectSlot: (slot: number) => void; equipped: boolean
+export function SkillWheel({ actorId, decisionKey, role, zh, weapon, selectSlot, equipped }: {
+  actorId: string; decisionKey?: string; role: string; zh: boolean; weapon: string; selectSlot: (slot: number) => void; equipped: boolean
 }) {
-  const loadout = skillLoadout(role, actorId)
+  const loadout = skillLoadout(role, decisionKey ?? actorId)
   const [selected, setSelected] = useState<SkillChoice>(defaultSkill(role))
   const [focus, setFocus] = useState<number | null>(null)
   const deadlines = useFirstPersonHudSelector(state => state.skillReadyAt)

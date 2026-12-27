@@ -16,7 +16,7 @@ export function pilgrimCast(actor: WorldEntity, skill: SkillChoice, yaw: number,
   units: readonly WorldEntity[], world: Diplomacy, hidden: ReadonlySet<string>, now: number,
   visible: (unit: WorldEntity) => boolean) {
   if (!(skill in spells)) return
-  if (!canEquipSkill(actor.definitionId, skill, actor.id) || !isActiveActor(actor, hidden, now)) return null
+  if (!canEquipSkill(actor.definitionId, skill, actor.autonomy.decisionKey ?? actor.id) || !isActiveActor(actor, hidden, now)) return null
   const spell = spells[skill as keyof typeof spells]
   const healing = skill === 'mercy'
   const { x, y, z } = actor.transform

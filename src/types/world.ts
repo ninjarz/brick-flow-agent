@@ -113,6 +113,7 @@ export type WorldEntity = {
   areaIds?: string[]
   combat: {
     cooldownRemainingSeconds: number
+    autoSkillReadyAt?: Record<string, number>
     /** Set while an essential entity is downed (extension E1). */
     downedUntilSeconds?: number
     /** Only the manually chosen, still-active story duel can resume after recovery. */
@@ -213,6 +214,7 @@ export type WorldEvent = {
 }
 
 export type WorldPendingImpact = {
+  hostileOnly?: boolean
   id: string
   actorId: string
   target: Extract<WorldTargetRef, { kind: 'entity' | 'brick' | 'structure' }>

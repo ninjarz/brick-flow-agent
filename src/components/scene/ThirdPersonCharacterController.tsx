@@ -376,7 +376,7 @@ export const ThirdPersonCharacterController = ({
       (firstPersonHudStore.getState().skillReadyAt[skillKey(entityId, choice.current)] ?? 0) - performance.now() / 1000))
     const equip = (event: Event) => {
       const skill = (event as CustomEvent<unknown>).detail
-      if (!canEquipSkill(roleId, skill, entityId ?? undefined)) return
+      if (!canEquipSkill(roleId, skill, activeEntity.autonomy.decisionKey ?? entityId)) return
       choice.current = skill
       skillRequestedRef.current = false
       releaseShieldBlock()

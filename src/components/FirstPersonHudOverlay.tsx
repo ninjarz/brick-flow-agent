@@ -88,7 +88,7 @@ export const FirstPersonHudOverlay = memo(({
 
   return (
     <>
-      {!watching && <SkillWheel key={controlledEntity.id + ':' + controlledEntity.definitionId} actorId={controlledEntity.id} role={controlledEntity.definitionId}
+      {!watching && <SkillWheel key={controlledEntity.id + ':' + controlledEntity.definitionId} actorId={controlledEntity.id} decisionKey={controlledEntity.autonomy.decisionKey} role={controlledEntity.definitionId}
         zh={locale === 'zh-CN'} weapon={t(`worldEntity.skill.${controlledEntity.definitionId}`)}
         selectSlot={onSelectHotbarIndex} equipped={hotbarIndex === 0} />}
       {!watching && <div className="fp-compass-bar" aria-hidden="true">

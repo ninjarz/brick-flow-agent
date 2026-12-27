@@ -215,6 +215,10 @@ const parseStoredEntity = (value: unknown, elapsedSeconds: number): WorldEntity 
           defeats: isFiniteNumber(totals.defeats) ? Math.max(0, Math.floor(totals.defeats)) : 0,
         },
       } : {}),
+      ...(isRecord(value.combat) && isRecord(value.combat.autoSkillReadyAt) ? {
+        autoSkillReadyAt: Object.fromEntries(Object.entries(value.combat.autoSkillReadyAt)
+          .filter((pair): pair is [string, number] => isFiniteNumber(pair[1]) && pair[1] >= 0)),
+      } : {}),
       cooldownRemainingSeconds: isRecord(value.combat) && isFiniteNumber(value.combat.cooldownRemainingSeconds)
         ? Math.max(0, value.combat.cooldownRemainingSeconds)
         : 0,

@@ -1,3 +1,4 @@
+import { chooseAutoAttack, chooseAutoHeal, spendAutoSkill } from './worldSkillPolicy'
 import { restoreRevivedUnit, reviveVerticalReach, withinReviveReach } from './worldRevival'
 import { allied, hostile, protectedAlly, type Diplomacy } from './worldCombatDiplomacy'
 import { getWorldStoryActions } from './worldStoryActions'
@@ -2675,6 +2676,12 @@ const stepWorldSimulationCore = (
    * Unified declarative combat skill resolver (splash, pierce, lifesteal, knockback/interrupt,
    * cooldown slow, ally pulse heal) shared by both melee strikes and projectile impacts.
    */
+  const collateralTarget = (actor: WorldEntity, other: WorldEntity) =>
+    actor.controller === 'rule'
+      ? hostile(world, actor, other) && sharesAutonomousStoryline(actor, other)
+        && !narrativeLockedEntityIds.has(other.id) && !reservePartyMemberIds.has(other.id)
+      : !allied(world, actor, other)
+
   const applyCombatSkillEffects = (
     actorIndex: number,
     primaryTargetIndex: number | undefined,
@@ -2769,7 +2776,7 @@ const stepWorldSimulationCore = (
         const dz = other.transform.z - center.z
         const dist3d = Math.hypot(dx, other.transform.y - center.y, dz)
         if (dist3d > splash.radiusStuds) continue
-        const isHostile = !allied(world, actor, other)
+        const isHostile = otherIndex === primaryTargetIndex ? !allied(world, actor, other) : collateralTarget(actor, other)
         if (!isHostile) {
           if (splash.allyHealAmount && splash.allyHealAmount > 0 && allied(world, actor, other)) {
             healAllyEntity(actorIndex, otherIndex, splash.allyHealAmount)
@@ -2803,7 +2810,7 @@ const stepWorldSimulationCore = (
           if (otherIndex === actorIndex || otherIndex === primaryTargetIndex) continue
           const other = entities[otherIndex]
           if (other.health <= 0 || isDownedAt(other, downedAtSeconds) || hiddenEntityIds.has(other.id)) continue
-          if (allied(world, actor, other)) continue
+          if (!collateralTarget(actor, other)) continue
           if (worldEntityDefinitionById.get(other.definitionId)?.combat.behavior?.untargetable) continue
           if (Math.abs(other.transform.y - impactPoint.y) > 2.2) continue
           const relX = other.transform.x - impactPoint.x
@@ -2842,7 +2849,7 @@ const stepWorldSimulationCore = (
       entities[actorIndex],
       primary,
       damage,
-      nearbyLightningTargets,
+      (point, range) => nearbyLightningTargets(point, range).filter(u => collateralTarget(entities[actorIndex], u)),
       isLightningPathClear,
       chainSpec?.jumpRangeStuds,
       chainSpec?.damageFactors,
@@ -2863,6 +2870,7 @@ const stepWorldSimulationCore = (
     const actorIndex = targetLookup.entityIndexById.get(impact.actorId)
     if (actorIndex === undefined) continue
     const aimedUnit = impact.target.kind === 'entity' ? targetLookup.entityById.get(impact.target.id) : undefined
+    if (impact.hostileOnly && (!aimedUnit || !hostile(world, entities[actorIndex], aimedUnit))) continue
     if (aimedUnit && protectedAlly(world, entities[actorIndex], aimedUnit)) continue
     if (impact.projectileKind === 'stone') {
       events.push({
@@ -2941,6 +2949,8 @@ const stepWorldSimulationCore = (
   const stepReplanDistance = entities.length > 24 ? 2.2 : navigationGridStuds
   const activeCombatFactions = new Set<string>()
   const meleeAttackersByTargetId = new Map<string, number>()
+  const skillContext = { world, now: timeSeconds, hidden: hiddenEntityIds, locks: commandLocks,
+    nearby: nearbyEntities, visible: hasLineOfSight }
   const healingAssignments = new Map<string, HealingAssignment>()
   const reviveAssignments = new Map<string, { id: string; explicit: boolean; distance: number }>()
   for (let i = 0; i < entities.length; i += 1) {
@@ -3366,10 +3376,15 @@ const stepWorldSimulationCore = (
             transform: { ...entity.transform, rotationRadians: healRotation },
           }
           if (entity.combat.cooldownRemainingSeconds <= 0) {
-            healingAssignments.set(ally.id, 'treated')
+            const heal = chooseAutoHeal(entity, ally, skillContext, healingAssignments)
             castHeal = true
-            entities[index] = entity
-            healAllyEntity(index, intent.allyIndex, supportHeal.amount)
+            entities[index] = heal && definition ? spendAutoSkill(entity, definition, heal.skill, timeSeconds) : entity
+            for (const id of heal?.targets ?? [ally.id]) {
+              const recipient = targetLookup.entityIndexById.get(id)
+              if (recipient === undefined) continue
+              healingAssignments.set(id, 'treated')
+              healAllyEntity(index, recipient, heal?.amount ?? supportHeal.amount)
+            }
             entity = {
               ...entities[index],
               combat: {
@@ -3978,6 +3993,48 @@ const stepWorldSimulationCore = (
             resolvedPendingPoint = intercepted.point
           }
         }
+        const special = !options.suspendAutomaticControllers && activeCommand.type === 'attack'
+          && activeCommand.autonomous && targetEntity && resolvedTarget.kind === 'entity'
+          ? chooseAutoAttack(entity, targetEntity, skillContext) : undefined
+        if (special && special.skill !== 'volley') {
+          entities[index] = spendAutoSkill(entity, definition, special.skill, timeSeconds)
+          events.push(makeEvent(timeSeconds, 'attack', entity.id, resolvedTarget.id, special.damage, {
+            projectileKind: activeProjectileKind, origin: attackOrigin, impactPoint: resolvedImpactPoint,
+          }))
+          for (const id of special.targets) {
+            const victimIndex = targetLookup.entityIndexById.get(id)
+            if (victimIndex === undefined) continue
+            const defeated = applyEntityDamage(index, victimIndex, special.damage, {
+              projectileKind: activeProjectileKind, origin: attackOrigin, impactPoint: resolvedImpactPoint,
+            })
+            if (defeated && id === resolvedTarget.id) entities[index] = { ...entities[index], activeCommand: undefined }
+          }
+          continue
+        }
+        let volley = false
+        if (special?.skill === 'volley' && activeProjectileKind === 'arrow') {
+          const extra = special.targets.slice(1).flatMap(id => {
+            const i = targetLookup.entityIndexById.get(id)
+            if (i === undefined) return []
+            const unit = entities[i]
+            const point = computeLeadAimPoint(entity, unit, unit.transform, 'arrow', groundBounds)
+            const end = { ...point, y: point.y + (worldEntityDefinitionById.get(unit.definitionId)?.body.heightStuds ?? 2) * 0.55 }
+            const arc = getWorldProjectileArcHeight('arrow', distance2d(attackOrigin, end))
+            if (findProjectileArcBrickImpact(attackOrigin, end, arc, bricks)) return []
+            return [{ id, point, end }]
+          })
+          if (extra.length === 2) {
+            volley = true
+            entity = spendAutoSkill(entity, definition, special.skill, timeSeconds)
+            for (const { id, point, end } of extra) {
+              const shot = makeEvent(timeSeconds, 'attack', entity.id, id, activeDamage,
+                { projectileKind: 'arrow', origin: attackOrigin, impactPoint: end })
+              events.push({ ...shot, id: shot.id + '-' + id })
+              pendingImpacts.push({ ...createPendingImpact(timeSeconds, entity,
+                { kind: 'entity', id }, activeDamage, 'arrow', point), hostileOnly: true })
+            }
+          }
+        }
         events.push(makeEvent(timeSeconds, 'attack', entity.id, resolvedTarget.id, activeDamage, {
           ...(activeProjectileKind ? { projectileKind: activeProjectileKind } : {}),
           origin: attackOrigin,
@@ -3996,14 +4053,16 @@ const stepWorldSimulationCore = (
               { projectileKind: activeProjectileKind ?? 'spell', impactPoint: resolvedImpactPoint }))
           }
         } else if (activeProjectileKind) {
-          pendingImpacts.push(createPendingImpact(
+          const impact = createPendingImpact(
             timeSeconds,
             entity,
             resolvedTarget,
             activeDamage,
             activeProjectileKind,
             resolvedPendingPoint,
-          ))
+          )
+          if (volley) impact.hostileOnly = true
+          pendingImpacts.push(impact)
         } else if (target.kind === 'entity') {
           const targetIndex = targetLookup.entityIndexById.get(target.id)
           if (targetIndex !== undefined) {
@@ -4035,7 +4094,7 @@ const stepWorldSimulationCore = (
                 if (otherIndex === index || otherIndex === targetIndex) continue
                 const other = entities[otherIndex]
                 if (other.health <= 0 || isDownedAt(other, downedAtSeconds) || hiddenEntityIds.has(other.id)) continue
-                if (allied(world, entity, other)) continue
+                if (!collateralTarget(entity, other)) continue
                 if (worldEntityDefinitionById.get(other.definitionId)?.combat.behavior?.untargetable) continue
                 if (distance2d(entity.transform, other.transform) <= effectiveAttackRange + getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(other)) {
                   applyEntityDamage(index, otherIndex, activeDamage, { ignoreBlock: activeEffects?.ignoreBlock })
@@ -4425,6 +4484,12 @@ const stepWorldSimulationCore = (
           ? brickName(target.id)
           : target.id,
   ))
+  // Simultaneous hits and heals need distinct ids for narrative processing and VFX.
+  const seenEvents = new Set<string>()
+  for (const event of events) {
+    if (seenEvents.has(event.id)) event.id += '-' + event.targetId + '-' + seenEvents.size
+    seenEvents.add(event.id)
+  }
   const enrichedEvents = events.map((event) => ({
     ...event,
     actorName: entityNameById.get(event.actorId) ?? event.actorName,
