@@ -1,17 +1,11 @@
 import type { WorldEntity, WorldEntityCommand, WorldState } from '../types/world'
 import { allied, type Diplomacy } from './worldCombatDiplomacy'
-import { isWorldEntityDowned } from './worldScenarioExtensions'
+import { hiddenActorIds, isActiveActor } from './worldActorStatus'
 import { canPlayerControlWorldEntity, canPlayerSquadCommandEntity, resolveWorldSettings } from './worldSettings'
 
 type Point = { x: number; y: number; z: number }
 export type SquadOrder = { kind: 'rally' } | { kind: 'attack'; targetEntityId: string; targetName: string }
   | ({ kind: 'move' } & Point)
-
-export const hiddenActorIds = (world: WorldState) =>
-  new Set(world.hiddenTargets.filter(t => t.kind === 'entity').map(t => t.id))
-
-export const isActiveActor = (actor: WorldEntity, hidden: ReadonlySet<string>, now: number) =>
-  actor.health > 0 && !hidden.has(actor.id) && !isWorldEntityDowned(actor, now)
 
 export function nextSquadAlly(world: WorldState, id: string) {
   const leader = world.entities.find(unit => unit.id === id)

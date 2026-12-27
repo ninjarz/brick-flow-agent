@@ -1,10 +1,11 @@
+import { isWorldEntityDowned } from './worldActorStatus'
 import type { WorldEntity, WorldEntityCommand, WorldState } from '../types/world'
 import { activeGraphDialogueSpeakerIds } from './worldScenarioGraph'
 
 export const isDownedAt = (entity: WorldEntity, nowSeconds: number) => (
   Boolean(entity.essential)
   && entity.health > 0
-  && (entity.combat.downedUntilSeconds ?? Number.NEGATIVE_INFINITY) > nowSeconds
+  && isWorldEntityDowned(entity, nowSeconds)
 )
 
 export const sharesAutonomousStoryline = (left: WorldEntity, right: WorldEntity) =>

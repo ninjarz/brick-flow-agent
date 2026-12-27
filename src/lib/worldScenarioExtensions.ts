@@ -1,3 +1,4 @@
+import { isWorldEntityDowned } from './worldActorStatus'
 /**
  * Scenario engine extensions v2 (docs/world_scenario_engine_extensions_zh.md).
  *
@@ -209,9 +210,7 @@ export const isScenarioExtensionAction = (action: WorldScenarioAction): action i
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-export const isWorldEntityDowned = (entity: Pick<WorldEntity, 'combat'>, nowSeconds: number) => (
-  (entity.combat.downedUntilSeconds ?? Number.NEGATIVE_INFINITY) > nowSeconds
-)
+export { isWorldEntityDowned }
 
 const isEntityHidden = (world: WorldState, entityId: string) => (
   world.hiddenTargets.some((target) => target.kind === 'entity' && target.id === entityId)

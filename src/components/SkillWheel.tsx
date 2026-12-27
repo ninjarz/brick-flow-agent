@@ -4,12 +4,12 @@ import { HeartPulse, Swords, Users, Sparkles } from 'lucide-react'
 import { useFirstPersonHudSelector } from '../stores/firstPersonHudStore'
 import './skillWheel.css'
 
-import { defaultSkill, skillKey, type SkillChoice } from '../lib/firstPersonSkills'
+import { defaultSkill, skillLoadout, skillKey, type SkillChoice } from '../lib/firstPersonSkills'
 
 export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: {
   actorId: string; role: string; zh: boolean; weapon: string; selectSlot: (slot: number) => void; equipped: boolean
 }) {
-  const priest = role === 'priest'
+  const loadout = skillLoadout(role)
   const [selected, setSelected] = useState<SkillChoice>(defaultSkill(role))
   const [focus, setFocus] = useState<number | null>(null)
   const deadlines = useFirstPersonHudSelector(state => state.skillReadyAt)
@@ -36,14 +36,17 @@ export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: 
   }, [])
   const slot = useRef(selectSlot)
   slot.current = selectSlot
-  const items = useMemo(() => [
-    { id: 'weapon', label: weapon, Icon: Swords },
-    ...(priest ? [
-      { id: 'heal', label: zh ? '恢复' : 'Heal', Icon: HeartPulse },
-      { id: 'revive', label: zh ? '复活' : 'Revive', Icon: Sparkles },
-    ] as const : []),
-    { id: 'switch', label: zh ? '切换队友' : 'Switch ally', Icon: Users },
-  ] as const, [priest, weapon, zh])
+  const items = useMemo(() => {
+    const presentation = {
+      weapon: { label: weapon, Icon: Swords },
+      heal: { label: zh ? '恢复' : 'Heal', Icon: HeartPulse },
+      revive: { label: zh ? '复活' : 'Revive', Icon: Sparkles },
+    }
+    return [
+      ...loadout.skills.map(id => ({ id, ...presentation[id] })),
+      { id: 'switch', label: zh ? '切换队友' : 'Switch ally', Icon: Users },
+    ] as const
+  }, [loadout, weapon, zh])
   const count = items.length
   useEffect(() => {
     let index: number | null = null
@@ -121,7 +124,7 @@ export function SkillWheel({ actorId, role, zh, weapon, selectSlot, equipped }: 
   }, [count, items])
   const active = items.find(item => item.id === selected)
   return <>
-    {equipped && priest && <span className="fp-equipped">{miss ? (zh ? '请靠近并瞄准倒下的队友' : 'Move closer and aim at a fallen ally') : active?.label}</span>}
+    {equipped && loadout.skills.length > 1 && <span className="fp-equipped">{miss ? (zh ? '请靠近并瞄准倒下的队友' : 'Move closer and aim at a fallen ally') : active?.label}</span>}
     {focus !== null && createPortal(<div className="fp-wheel">
       <div className="fp-ring">
         <strong>{focus < 0 ? (zh ? '选择技能' : 'Choose') : items[focus]?.label}</strong>

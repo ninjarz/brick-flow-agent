@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
-import { applyFirstPersonCombatHit } from './firstPersonCombatHit'
+import { applyFirstPersonCombatHit, priestHit, revivalTarget } from './firstPersonCombatHit'
 import { createEmptyWorldState, createWorldEntity } from './worldEntity'
 import { canWorldLightningHit, getWorldLightningChain } from './worldSimulation'
 import type { WorldState } from '../types/world'
@@ -36,6 +36,30 @@ describe('controlled priest', () => {
   const fallen = { ...entities[1], health: 0, behaviorState: 'dead' as const }
   const scene = { ...world, entities: [priest, fallen, { ...entities[3], health: 0 }] }
   const cast = { ...hit, roleId: 'priest', damage: 0, reviveId: fallen.id }
+
+  it('does not revive through walls, but can pick the next visible ally', () => {
+    const other = { ...fallen, id: 'other', transform: { ...fallen.transform, x: .2 } }
+    const pick = (visible: (target: typeof priest) => boolean) =>
+      revivalTarget(priest, [fallen, other], scene, 0, new Set(), hit.impact, visible)
+    expect(pick(() => false)).toBeUndefined()
+    expect(pick(unit => unit.id === other.id)).toBe(other)
+  })
+
+  it('preserves the intended ID on overlapping targets and honors a longer decision delay', () => {
+    const other = { ...fallen, id: 'other', autonomy: { ...fallen.autonomy, nextDecisionAtSeconds: 99 } }
+    const result = applyFirstPersonCombatHit({ ...scene, entities: [priest, fallen, other] },
+      priestHit(priest.id, 'revive', hit.impact, other))
+    expect(result.entities[1]).toBe(fallen)
+    expect(result.entities[2]).toMatchObject({ health: 45, autonomy: { nextDecisionAtSeconds: 99 } })
+  })
+
+  it('does not mix damage, healing and revival payloads', () => {
+    const build = (choice: 'weapon' | 'heal' | 'revive') => priestHit(priest.id, choice, hit.impact, fallen, 'wall')
+    expect(build('weapon')).toMatchObject({ healAllies: false, brickId: 'wall', reviveId: undefined })
+    expect(build('weapon').damage).toBeGreaterThan(0)
+    expect(build('heal')).toMatchObject({ damage: 0, healAllies: true, brickId: undefined, reviveId: undefined })
+    expect(build('revive')).toMatchObject({ damage: 0, healAllies: false, brickId: undefined, reviveId: fallen.id })
+  })
 
   it('revives one allied target with the configured health, once', () => {
     const result = applyFirstPersonCombatHit(scene, cast)

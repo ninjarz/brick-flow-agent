@@ -1,3 +1,4 @@
+import { restoreRevivedUnit, reviveVerticalReach, withinReviveReach } from './worldRevival'
 import { allied, hostile, protectedAlly, type Diplomacy } from './worldCombatDiplomacy'
 import { getWorldStoryActions } from './worldStoryActions'
 import { addWorldCombatTotals } from './worldCombatTotals'
@@ -1442,7 +1443,6 @@ const findNearestSocialTarget = (
   ),
 )
 
-const reviveVerticalReach = 2.5
 const reviveRetrySeconds = 2.5
 
 const findNearestReviveTarget = (
@@ -3547,7 +3547,7 @@ const stepWorldSimulationCore = (
       const targetIndex = targetLookup.entityIndexById.get(activeCommand.target.id)
       const reviveTarget = targetIndex === undefined ? undefined : entities[targetIndex]
       const needsRevive = Boolean(reviveTarget && (reviveTarget.health <= 0 || isDownedAt(reviveTarget, downedAtSeconds)))
-      if (!support || !reviveTarget || reviveTarget.id === entity.id || !needsRevive) {
+      if (!support || !reviveTarget || hiddenEntityIds.has(reviveTarget.id) || reviveTarget.id === entity.id || !needsRevive) {
         entities[index] = {
           ...entity,
           activeCommand: undefined,
@@ -3560,10 +3560,7 @@ const stepWorldSimulationCore = (
       }
 
       const combinedBodyRadius = getWorldEntityCollisionRadius(entity) + getWorldEntityCollisionRadius(reviveTarget)
-      const reviveDistance = Math.max(0, distance2d(entity.transform, reviveTarget.transform) - combinedBodyRadius)
-      if (reviveDistance <= support.reviveRangeStuds
-        && Math.abs(reviveTarget.transform.y - entity.transform.y) <= reviveVerticalReach
-        && hasLineOfSight(entity, reviveTarget)) {
+      if (withinReviveReach(entity, reviveTarget, support.reviveRangeStuds) && hasLineOfSight(entity, reviveTarget)) {
         const targetChanged = entity.combat.attackTargetId !== reviveTarget.id
         const definition = worldEntityDefinitionById.get(entity.definitionId)!
         const nextRotation = turnEntityToward(
@@ -3590,31 +3587,11 @@ const stepWorldSimulationCore = (
           },
         }
         if (entity.combat.cooldownRemainingSeconds <= 0 && aimError <= 0.22) {
-          const restoredHealth = Math.max(reviveTarget.health, Math.max(1, Math.round(reviveTarget.maxHealth * support.reviveHealthRatio)))
-          entities[targetIndex!] = {
-            ...reviveTarget,
-            health: restoredHealth,
-            activeCommand: undefined,
-            commandQueue: [],
-            behaviorState: 'idle',
-            navigation: { status: 'idle', path: [], pathIndex: 0 },
-            speech: {
-              message: 'revived',
-              targetName: entity.name,
-              expiresAtSeconds: timeSeconds + 3,
-            },
-            combat: recordWorldCombatNumber(
-              { ...reviveTarget.combat, cooldownRemainingSeconds: 0, attackTargetId: undefined, downedUntilSeconds: undefined },
-              'heal', restoredHealth, timeSeconds,
-            ),
-            autonomy: {
-              ...reviveTarget.autonomy,
-              nextDecisionAtSeconds: Math.max(reviveTarget.autonomy.nextDecisionAtSeconds, timeSeconds + 2),
-            },
-          }
+          const restored = restoreRevivedUnit(reviveTarget, entity, support.reviveHealthRatio, timeSeconds)
+          entities[targetIndex!] = restored
           updateWorldEntityOccupancy(entityOccupancy, entities[targetIndex!], downedAtSeconds)
-          recordCombatTotals(entity.id, { healing: restoredHealth })
-          events.push(makeEvent(timeSeconds, 'revive', entity.id, reviveTarget.id, restoredHealth, { impactPoint: reviveTarget.transform }))
+          recordCombatTotals(entity.id, { healing: restored.health - reviveTarget.health })
+          events.push(makeEvent(timeSeconds, 'revive', entity.id, reviveTarget.id, restored.health, { impactPoint: reviveTarget.transform }))
           entity = {
             ...entity,
             activeCommand: undefined,
@@ -4120,7 +4097,9 @@ const stepWorldSimulationCore = (
       max: definition.combat.attackRangeStuds + highGroundRangeBonus - 0.55,
     } : undefined
     const reinforcementTarget = activeCommand.type === 'guard' ? nearbyEnemy : undefined
-    const explicitPlayerAttack = entity.autonomy.raisedRoadRoutes && entity.autonomy.longPlayerRoutes && entity.controller === 'player'
+    // A blocked melee slot needs a reachable attack position even on flat maps.
+    // Only the larger navigation budget depends on the long-route settings.
+    const explicitPlayerAttack = entity.controller === 'player'
       && activeCommand.type === 'attack' && !activeCommand.autonomous && targetEntity && definition
       && !activeProjectileKind
     // Keep the alternative target through the entire walk. Switching back
@@ -4205,7 +4184,7 @@ const stepWorldSimulationCore = (
       entityOccupancy,
       deltaSeconds * chargeBoost,
       groundBounds,
-      playerGoal || explicitPlayerAttack ? maxNavigationNodes : stepMaxPathNodes,
+      playerGoal || (explicitPlayerAttack && entity.autonomy.raisedRoadRoutes && entity.autonomy.longPlayerRoutes) ? maxNavigationNodes : stepMaxPathNodes,
       stepReplanDistance,
       steeringContext,
       firingRange ?? supportRange ?? contactRange,

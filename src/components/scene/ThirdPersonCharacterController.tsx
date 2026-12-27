@@ -1,6 +1,7 @@
-import { isActiveActor, squadPing } from '../../lib/firstPersonSquad'
-import { defaultSkill, canEquipSkill, skillKey, type SkillChoice } from '../../lib/firstPersonSkills'
-import { revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
+import { isActiveActor } from '../../lib/worldActorStatus'
+import { squadPing } from '../../lib/firstPersonSquad'
+import { defaultSkill, canEquipSkill, skillKey, priestCast, skillCooldown, type SkillChoice } from '../../lib/firstPersonSkills'
+import { priestHit, revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
 import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
 import { allied, type Diplomacy } from '../../lib/worldCombatDiplomacy'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -9,7 +10,7 @@ import { Box3, BufferAttribute, BufferGeometry, LineBasicMaterial, Line as Three
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
 import { findNearestWorldImpactBrick, getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
-import { canWorldLightningHit, createWorldClearSegmentTest, getWorldLightningChain } from '../../lib/worldSimulation'
+import { hasWorldLineOfSight, canWorldLightningHit, createWorldClearSegmentTest, getWorldLightningChain } from '../../lib/worldSimulation'
 import { getMeleeContact, meleeStyles } from '../../lib/worldMeleePresentation'
 import { getWorldEntityCollisionRadius } from '../../lib/worldEntityCollision'
 import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
@@ -70,8 +71,6 @@ const MOUSE_LOOK_SENSITIVITY = 0.0024
 const MIN_PITCH_RAD = -Math.PI * 0.46
 const MAX_PITCH_RAD = Math.PI * 0.46
 const BUILD_REACH_STUDS = 14
-const PRIEST_CAST_RANGE_STUDS = 11
-const PRIEST_HOLY_RADIUS_STUDS = 2.4
 
 const CENTER_NDC = new Vector2(0, 0)
 const GROUND_PLANE = new Plane(new Vector3(0, 1, 0), 0)
@@ -816,7 +815,7 @@ export const ThirdPersonCharacterController = ({
       // Priest holy sanctuary ground/surface area preview (distinct 2.4-stud radius, supports casting at own feet)
       raycaster.setFromCamera(CENTER_NDC, camera)
       const priestHit = raycaster.intersectObjects(scene.children, true).find(
-        (hit) => hit.distance <= PRIEST_CAST_RANGE_STUDS && !shouldIgnoreRaycastObject(hit.object),
+        (hit) => hit.distance <= priestCast.range && !shouldIgnoreRaycastObject(hit.object),
       )
       let target: CatapultVec3
       if (priestHit) {
@@ -825,10 +824,10 @@ export const ThirdPersonCharacterController = ({
         const dx = tempGroundPoint.x - syncedNext.x
         const dz = tempGroundPoint.z - syncedNext.z
         const dist = Math.hypot(dx, dz)
-        if (dist <= PRIEST_CAST_RANGE_STUDS) {
+        if (dist <= priestCast.range) {
           target = { x: tempGroundPoint.x, y: 0, z: tempGroundPoint.z }
         } else {
-          const inv = PRIEST_CAST_RANGE_STUDS / Math.max(1e-4, dist)
+          const inv = priestCast.range / Math.max(1e-4, dist)
           target = { x: syncedNext.x + dx * inv, y: 0, z: syncedNext.z + dz * inv }
         }
       } else {
@@ -836,15 +835,15 @@ export const ThirdPersonCharacterController = ({
         const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(syncedNext.rotationRadians)
         const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(syncedNext.rotationRadians)
         target = {
-          x: syncedNext.x + fx * PRIEST_CAST_RANGE_STUDS,
+          x: syncedNext.x + fx * priestCast.range,
           y: Math.max(0, syncedNext.y),
-          z: syncedNext.z + fz * PRIEST_CAST_RANGE_STUDS,
+          z: syncedNext.z + fz * priestCast.range,
         }
       }
       priestTargetRef.current = target
-      updateBlastReticleUniforms(true, target.x, target.y, target.z, PRIEST_HOLY_RADIUS_STUDS, choice.current === 'revive' ? '#67e8f9' : choice.current === 'heal' ? '#86efac' : '#fde047')
+      updateBlastReticleUniforms(true, target.x, target.y, target.z, priestCast.radius, priestCast.reticle[choice.current])
       if (groundReticleRef.current) {
-        const groundRSq = PRIEST_HOLY_RADIUS_STUDS * PRIEST_HOLY_RADIUS_STUDS - target.y * target.y
+        const groundRSq = priestCast.radius * priestCast.radius - target.y * target.y
         if (groundRSq > 0.04) {
           const groundR = Math.sqrt(groundRSq)
           groundReticleRef.current.visible = true
@@ -960,13 +959,14 @@ export const ThirdPersonCharacterController = ({
       const now = performance.now() / 1000
       const key = skillKey(activeEntity.id, choice.current)
       const readyAt = firstPersonHudStore.getState().skillReadyAt[key] ?? 0
-      if (definition && isWeaponModeRef.current && activeEntity.health > 0 && now >= readyAt) {
+      if (definition && isWeaponModeRef.current && isActiveActor(activeEntity, hiddenIds, elapsed) && now >= readyAt) {
         const reviving = isPriest && choice.current === 'revive'
-        const fallen = reviving ? revivalTarget(activeEntity, worldEntitiesRef.current, diplomacy, elapsed, hiddenIds, priestTargetRef.current) : undefined
+        const fallen = reviving ? revivalTarget(activeEntity, worldEntitiesRef.current, diplomacy, elapsed, hiddenIds, priestTargetRef.current,
+          candidate => hasWorldLineOfSight(activeEntity, candidate, bricksRef.current)) : undefined
         if (reviving && !fallen) {
           window.dispatchEvent(new Event('brick-flow-revive-miss'))
         } else {
-          const cooldown = fallen && definition.support ? definition.support.reviveCooldownSeconds : definition.combat.cooldownSeconds
+          const cooldown = skillCooldown(definition, choice.current)
           firstPersonHudStore.startCooldown(key, now, cooldown)
           triggerHandSwing()
           const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
@@ -1052,23 +1052,11 @@ export const ThirdPersonCharacterController = ({
             const healing = choice.current === 'heal'
             const attacking = choice.current === 'weapon'
             const repaired = healing && onRepairBricksRef.current?.()
-            const priestDamage = worldEntityDefinitionById.get('priest')?.combat.damage ?? 8
-            const castTarget = fallen?.transform ?? priestTargetRef.current
-            if (entityId) {
-              onCombatHitRef.current?.({
-                actorId: entityId,
-                roleId: 'priest',
-                impact: { ...castTarget },
-                radius: PRIEST_HOLY_RADIUS_STUDS,
-                damage: attacking ? priestDamage : 0,
-                reviveId: fallen?.id,
-                splashRatio: 1,
-                healAllies: healing,
-                healAmount: 12,
-                canHealSelf: true,
-                brickId: !attacking ? undefined : findNearestWorldImpactBrick(bricksRef.current, castTarget, 0.6)?.id,
-              })
-            }
+            const aim = priestTargetRef.current
+            const brickId = attacking ? findNearestWorldImpactBrick(bricksRef.current, aim, 0.6)?.id : undefined
+            const hit = priestHit(activeEntity.id, choice.current, aim, fallen, brickId)
+            const castTarget = hit.impact
+            onCombatHitRef.current?.(hit)
             effectsRef.current.push({
               id: nextProjectileIdRef.current++,
               kind: fallen ? 'revive' : attacking ? 'arrow-hit' : 'heal',
@@ -1077,7 +1065,7 @@ export const ThirdPersonCharacterController = ({
               y: castTarget.y,
               z: castTarget.z,
               yaw: facingYaw,
-              radius: PRIEST_HOLY_RADIUS_STUDS,
+              radius: priestCast.radius,
               age: 0,
             })
             if (attacking) playSpellCastSound()

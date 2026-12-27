@@ -1,3 +1,4 @@
+import { stepWorldSimulation } from '../lib/worldSimulation'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { getAutoHiddenRoofBrickIds } from '../lib/brickArchitecture'
 import {
@@ -24,6 +25,23 @@ describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
     const parts = new Set(plan.bricks.map(b => b.brickId))
     await prepareAnalysisGeometry([...parts].map(id => brickById.get(id)!), [])
   }, 30_000)
+
+  it('repositions for a melee strike when the stable table blocks the preferred slot', () => {
+    const roland = world.entities.find(e => e.name === '罗兰')!
+    const envoy = world.entities.find(e => e.name === '黑岩使者')!
+    const target = { kind: 'entity' as const, id: envoy.id }
+    let state: typeof world = { ...world, paused: false, scenarios: [], entities: [
+      { ...roland, transform: { ...roland.transform, x: 11, z: 2.28 },
+        activeCommand: { type: 'attack', target }, commandQueue: [],
+        navigation: { status: 'idle', target, path: [], pathIndex: 0 } },
+      { ...envoy, controller: 'player', factionId: 'red', commandQueue: [],
+        transform: { ...envoy.transform, x: 14.98, z: .876 } },
+    ] }
+    for (let i = 0; i < 100 && state.entities[1].health === envoy.health; i++) {
+      state = stepWorldSimulation(state, plan.bricks)
+    }
+    expect(state.entities[1].health).toBeLessThan(envoy.health)
+  })
 
   it('keeps all four original target centres and independently supported models', () => {
     expect(getBlockingBuildPlanIssues(validateBuildPlan(plan))).toEqual([])

@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { createEmptyWorldState, createWorldEntity } from './worldEntity'
-import { hiddenActorIds, issueSquadOrder, nextSquadAlly, squadPing } from './firstPersonSquad'
+import { hiddenActorIds } from './worldActorStatus'
+import { issueSquadOrder, nextSquadAlly, squadPing } from './firstPersonSquad'
 import { applyFirstPersonCombatHit } from './firstPersonCombatHit'
 import type { WorldState } from '../types/world'
 

@@ -1,9 +1,10 @@
-import { hiddenActorIds, isActiveActor } from './firstPersonSquad'
+import { restoreRevivedUnit, withinReviveReach } from './worldRevival'
+import { priestCast, type SkillChoice } from './firstPersonSkills'
+import { hiddenActorIds, isActiveActor, isWorldEntityDowned } from './worldActorStatus'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldState } from '../types/world'
 import { addWorldCombatTotals } from './worldCombatTotals'
 import { recordWorldCombatNumber } from './worldCombatPresentation'
-import { isWorldEntityDowned } from './worldScenarioExtensions'
 import { allied, type Diplomacy } from './worldCombatDiplomacy'
 
 export type FirstPersonCombatHit = {
@@ -21,19 +22,35 @@ export type FirstPersonCombatHit = {
   brickId?: string
 }
 
+export function priestHit(actorId: string, skill: SkillChoice, aim: FirstPersonCombatHit['impact'],
+  fallen?: WorldEntity, brickId?: string): FirstPersonCombatHit {
+  const attack = skill === 'weapon'
+  const heal = skill === 'heal'
+  return {
+    actorId, roleId: 'priest', impact: { ...(skill === 'revive' && fallen ? fallen.transform : aim) },
+    radius: priestCast.radius, splashRatio: 1,
+    damage: attack ? worldEntityDefinitionById.get('priest')!.combat.damage : 0,
+    brickId: attack ? brickId : undefined,
+    healAllies: heal, healAmount: heal ? priestCast.healAmount : undefined, canHealSelf: heal,
+    reviveId: skill === 'revive' ? fallen?.id : undefined,
+  }
+}
+
 export function revivalTarget(actor: WorldEntity, entities: readonly WorldEntity[], diplomacy: Diplomacy,
-  now: number, hidden: ReadonlySet<string>, point: {x: number; z: number}) {
+  now: number, hidden: ReadonlySet<string>, point: {x: number; z: number},
+  visible?: (candidate: WorldEntity) => boolean) {
   const support = worldEntityDefinitionById.get(actor.definitionId)?.support
-  if (!support || actor.definitionId !== 'priest' || actor.health <= 0 || isWorldEntityDowned(actor, now)) return
+  if (!support || actor.definitionId !== 'priest' || !isActiveActor(actor, hidden, now)) return
   let best: WorldEntity | undefined
   let distance = Infinity
   for (const unit of entities) {
     if (unit.id === actor.id || hidden.has(unit.id) || (unit.health > 0 && !isWorldEntityDowned(unit, now))) continue
     if (!allied(diplomacy, actor, unit)) continue
-    const { x, y, z } = unit.transform
-    if (Math.abs(y - actor.transform.y) > 2.5 || Math.hypot(x - actor.transform.x, z - actor.transform.z) > support.reviveRangeStuds + 0.9) continue
-    const d = Math.hypot(x - point.x, z - point.z)
-    if (d <= 2.4 && d < distance) { best = unit; distance = d }
+    const d = Math.hypot(unit.transform.x - point.x, unit.transform.z - point.z)
+    if (d > priestCast.radius || d >= distance || !withinReviveReach(actor, unit, support.reviveRangeStuds)) continue
+    if (visible && !visible(unit)) continue
+    best = unit
+    distance = d
   }
   return best
 }
@@ -44,20 +61,16 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
   if (!actor || !isActiveActor(actor, hidden, current.elapsedSeconds)) return current
   const timeSeconds = current.elapsedSeconds
   if (hit.reviveId) {
-    const target = revivalTarget(actor, current.entities, current, timeSeconds, hidden, hit.impact)
+    const intended = current.entities.find(unit => unit.id === hit.reviveId)
+    if (!intended) return current
+    const target = revivalTarget(actor, [intended], current, timeSeconds, hidden, hit.impact)
     const support = worldEntityDefinitionById.get(actor.definitionId)?.support
     if (!target || target.id !== hit.reviveId || !support) return current
-    const health = Math.max(target.health, 1, Math.round(target.maxHealth * support.reviveHealthRatio))
-    const entities = current.entities.map((unit): WorldEntity => {
-      if (unit === actor) return { ...unit, combat: { ...unit.combat,
-        totals: addWorldCombatTotals(unit.combat.totals, { healing: health - target.health }) } }
-      if (unit !== target) return unit
-      return { ...unit, health, behaviorState: 'idle', activeCommand: undefined, commandQueue: [],
-        navigation: { status: 'idle', path: [], pathIndex: 0 },
-        speech: { message: 'revived', targetName: actor.name, expiresAtSeconds: timeSeconds + 3 },
-        autonomy: { ...unit.autonomy, nextDecisionAtSeconds: timeSeconds + 2 },
-        combat: recordWorldCombatNumber({ ...unit.combat, attackTargetId: undefined,
-          cooldownRemainingSeconds: 0, downedUntilSeconds: undefined }, 'heal', health, timeSeconds) }
+    const restored = restoreRevivedUnit(target, actor, support.reviveHealthRatio, timeSeconds)
+    const entities = current.entities.map(unit => {
+      if (unit !== actor) return unit === target ? restored : unit
+      const totals = addWorldCombatTotals(unit.combat.totals, { healing: restored.health - target.health })
+      return { ...unit, combat: { ...unit.combat, totals } }
     })
     return { ...current, entities }
   }
