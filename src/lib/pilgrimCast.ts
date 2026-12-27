@@ -1,15 +1,8 @@
 import type { WorldEntity } from '../types/world'
 import type { FirstPersonCombatHit } from './firstPersonCombatHit'
-import { canEquipSkill, type SkillChoice } from './firstPersonSkills'
+import { spells, canEquipSkill, type SkillChoice } from './firstPersonSkills'
 import { isActiveActor } from './worldActorStatus'
 import { allied, hostile, type Diplomacy } from './worldCombatDiplomacy'
-
-const spells = {
-  staffSweep: { range: 5, amount: 32, color: '#ffc83d' },
-  rakeFan: { range: 6, amount: 36, color: '#fb923c' },
-  riverPierce: { range: 9, amount: 30, color: '#38bdf8' },
-  mercy: { range: 10, amount: 36, color: '#fde68a' },
-}
 
 // undefined delegates to ordinary weapons. null means no valid cast, keeping the cooldown ready.
 export function pilgrimCast(actor: WorldEntity, skill: SkillChoice, yaw: number,

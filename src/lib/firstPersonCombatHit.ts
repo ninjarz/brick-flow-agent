@@ -60,7 +60,7 @@ export function revivalTarget(actor: WorldEntity, entities: readonly WorldEntity
   return best
 }
 
-export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonCombatHit, onHitEnemy?: () => void): WorldState {
+export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonCombatHit, onHitEnemy?: (damage: number, defeats: number) => void): WorldState {
   const actor = current.entities.find((e) => e.id === hit.actorId)
   const hidden = hiddenActorIds(current)
   if (!actor || !isActiveActor(actor, hidden, current.elapsedSeconds)) return current
@@ -142,7 +142,7 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
       combat: recordWorldCombatNumber({ ...entity.combat, lastAttackerId: actor.id }, 'damage', amount, timeSeconds),
     }
   })
-  if (hitEnemy) onHitEnemy?.()
+  if (hitEnemy) onHitEnemy?.(totals.damage, totals.defeats)
   if (!changed) return current
   const actorIndex = updatedEntities.findIndex((entity) => entity.id === actor.id)
   const updatedActor = updatedEntities[actorIndex]

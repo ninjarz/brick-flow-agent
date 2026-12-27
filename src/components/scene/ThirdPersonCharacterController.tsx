@@ -1,7 +1,7 @@
 import { pilgrimCast } from '../../lib/pilgrimCast'
 import { isActiveActor } from '../../lib/worldActorStatus'
 import { squadPing } from '../../lib/firstPersonSquad'
-import { arrowSpread, blessing, defaultSkill, canEquipSkill, skillKey, priestCast, skillCooldown, type SkillChoice } from '../../lib/firstPersonSkills'
+import { spells, arrowSpread, blessing, defaultSkill, canEquipSkill, skillKey, priestCast, skillCooldown, type SkillChoice } from '../../lib/firstPersonSkills'
 import { priestHit, revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
 import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
 import { allied, type Diplomacy } from '../../lib/worldCombatDiplomacy'
@@ -285,6 +285,7 @@ export const ThirdPersonCharacterController = ({
   const pingRequestedRef = useRef(false)
   const isBlockingRef = useRef(false)
   const lastCompassEmitRef = useRef(0)
+  const areaRef = useRef<import('three').Group>(null)
   const groundReticleRef = useRef<Mesh>(null)
   const priestTargetRef = useRef<CatapultVec3>({ x: 0, y: 0, z: 0 })
 
@@ -775,6 +776,13 @@ export const ThirdPersonCharacterController = ({
       }
     }
 
+    if (areaRef.current) {
+      const area = areaRef.current
+      area.position.set(syncedNext.x, syncedNext.y + 0.06, syncedNext.z)
+      area.rotation.y = lookYaw
+      for (const marker of area.children) marker.visible = isWeaponModeRef.current && marker.name === choice.current
+    }
+
     // Catapult & Priest live area preview (only shown in weapon slot 0)
     if (isCatapult && isWeaponModeRef.current) {
       const origin: CatapultVec3 = {
@@ -814,7 +822,7 @@ export const ThirdPersonCharacterController = ({
       }
     } else if (isPriest && isWeaponModeRef.current && (choice.current === 'blessing' || choice.current === 'mercy')) {
       const { x, y, z } = syncedNext
-      updateBlastReticleUniforms(true, x, y, z, choice.current === 'mercy' ? 10 : blessing.radius, '#fef08a')
+      updateBlastReticleUniforms(true, x, y, z, choice.current === 'mercy' ? spells.mercy.range : blessing.radius, '#fef08a')
       if (groundReticleRef.current) groundReticleRef.current.visible = false
     } else if (isPriest && isWeaponModeRef.current) {
       // Priest holy sanctuary ground/surface area preview (distinct 2.4-stud radius, supports casting at own feet)
@@ -1251,6 +1259,20 @@ export const ThirdPersonCharacterController = ({
           <meshBasicMaterial color={isPriest ? '#facc15' : '#f59e0b'} transparent opacity={0.65} depthWrite={false} />
         </mesh>
       )}
+      <group ref={areaRef}>
+        <mesh name="staffSweep" visible={false} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+          <ringGeometry args={[spells.staffSweep.range - .14, spells.staffSweep.range, 64]} />
+          <meshBasicMaterial color="#ffc83d" transparent opacity={0.8} depthWrite={false} />
+        </mesh>
+        <mesh name="rakeFan" visible={false} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+          <circleGeometry args={[spells.rakeFan.range, 48, -5 * Math.PI / 6, 2 * Math.PI / 3]} />
+          <meshBasicMaterial color="#fb923c" transparent opacity={0.25} depthWrite={false} />
+        </mesh>
+        <mesh name="riverPierce" visible={false} position={[0, 0, spells.riverPierce.range / 2]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+          <planeGeometry args={[2, spells.riverPierce.range]} />
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.25} depthWrite={false} />
+        </mesh>
+      </group>
       <ThirdPersonSkillVfx
         projectiles={emptyPlayerProjectiles}
         effects={renderPings}

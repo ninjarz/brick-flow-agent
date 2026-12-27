@@ -75,3 +75,15 @@ it('coordinates group healing across allied factions, skipping claimed or deferr
   expect(chooseAutoHeal(tang, a, context(w), new Map())?.skill).toBe('mercy')
   expect(chooseAutoHeal(tang, { ...a, combat: { ...a.combat, deferSupportUntilSeconds: 9 } }, context(w), new Map())).toBeUndefined()
 })
+
+it('drops an autonomous pursuit when a recent attacker becomes neutral', () => {
+  const fighter = unit('bajie', 'rake-warrior', 'blue', 0, 0)
+  const target = unit('fan', 'fan-princess', 'neutral', 0, 2.5)
+  fighter.combat.lastAttackerId = target.id
+  fighter.combat.lastDamagedAtSeconds = 0
+  fighter.activeCommand = { type: 'attack', autonomous: true, target: { kind: 'entity', id: target.id } }
+  let state = world(fighter, target)
+  for (let i = 0; i < 20; i++) state = stepWorldSimulation(state, [])
+  expect(state.entities[0].activeCommand?.type).not.toBe('attack')
+  expect(state.entities[1].health).toBe(target.health)
+})

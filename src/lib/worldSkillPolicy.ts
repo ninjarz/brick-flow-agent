@@ -1,6 +1,6 @@
 import type { WorldEntity, WorldEntityDefinition } from '../types/world'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
-import { blessing, canEquipSkill, skillCooldown, skillLoadout, type SkillChoice } from './firstPersonSkills'
+import { spells, blessing, canEquipSkill, skillCooldown, skillLoadout, type SkillChoice } from './firstPersonSkills'
 import { pilgrimCast } from './pilgrimCast'
 import { allied, hostile, type Diplomacy } from './worldCombatDiplomacy'
 import { sharesAutonomousStoryline, type CommandLocks } from './worldCommandPolicy'
@@ -65,7 +65,7 @@ export function chooseAutoAttack(actor: WorldEntity, primary: WorldEntity, c: Co
     }
     return
   }
-  const result = pilgrimCast(actor, skill, yaw, c.nearby(actor.transform, 9).filter(enemy),
+  const result = pilgrimCast(actor, skill, yaw, c.nearby(actor.transform, spells.riverPierce.range).filter(enemy),
     c.world, c.hidden, c.now, unit => c.visible(actor, unit))
   const ids = result?.hit.selectedIds
   if (result && ids && ids.size >= 2 && ids.has(primary.id)) {
@@ -82,7 +82,7 @@ export function chooseAutoHeal(actor: WorldEntity, primary: WorldEntity, c: Cont
   if (!canTreat(primary)) return
   if (primary.health <= primary.maxHealth * 0.4 && canEquipSkill(actor.definitionId, 'mercy', actor.autonomy.decisionKey ?? actor.id)
     && available(actor, 'mercy', c.now) && c.visible(actor, primary)) {
-    return { skill: 'mercy' as const, targets: [primary.id], amount: 36 }
+    return { skill: 'mercy' as const, targets: [primary.id], amount: spells.mercy.amount }
   }
   if (!available(actor, 'blessing', c.now)) return
   const targets = c.nearby(actor.transform, blessing.radius).filter(u => canTreat(u)

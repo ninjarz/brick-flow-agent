@@ -1277,6 +1277,8 @@ const findBestEnemy = (
     && (entity.combat.lastDamagedAtSeconds ?? -Infinity) + 8 >= timeSeconds
     ? entities.find((candidate) => (
         candidate.id === entity.combat.lastAttackerId
+        && sharesAutonomousStoryline(entity, candidate)
+        && (entity.factionId === 'neutral' || hostile(world, entity, candidate))
         && !protectedAlly(world, entity, candidate)
         && candidate.health > 0
         && !isDownedAt(candidate, downedAtSeconds)
@@ -3105,7 +3107,9 @@ const stepWorldSimulationCore = (
     let castHeal = false
     const canChooseReviveTarget = (candidate: WorldEntity) => {
       const assigned = reviveAssignments.get(candidate.id)
-      return canAutoRevive(entity, candidate, timeSeconds, world)
+      return (entity.combat.autoSkillReadyAt?.revive ?? 0) <= timeSeconds
+        && !reservePartyMemberIds.has(candidate.id)
+        && canAutoRevive(entity, candidate, timeSeconds, world)
         && !hiddenEntityIds.has(candidate.id)
         && !narrativeLockedEntityIds.has(candidate.id)
         && (!assigned || assigned.id === entity.id)
@@ -3204,7 +3208,7 @@ const stepWorldSimulationCore = (
       && (entity.factionId !== 'neutral' || neutralSupport)
     ) {
       const needsRevive = Boolean(findNearestReviveTarget(entity, entities, canChooseReviveTarget, downedAtSeconds))
-      const needsHeal = hasUrgentHealingNeed(entity, entities, hiddenEntityIds, supportHeal, timeSeconds, world)
+      const needsHeal = hasUrgentHealingNeed(entity, entities, hiddenEntityIds, supportHeal, timeSeconds, world, commandLocks, healingAssignments)
       if (needsRevive || needsHeal) {
         activeCommand = undefined
       }
@@ -3601,7 +3605,8 @@ const stepWorldSimulationCore = (
               : entity.combat.cooldownRemainingSeconds,
           },
         }
-        if (entity.combat.cooldownRemainingSeconds <= 0 && aimError <= 0.22) {
+        if (entity.combat.cooldownRemainingSeconds <= 0 && aimError <= 0.22
+          && (entity.combat.autoSkillReadyAt?.revive ?? 0) <= timeSeconds) {
           const restored = restoreRevivedUnit(reviveTarget, entity, support.reviveHealthRatio, timeSeconds)
           entities[targetIndex!] = restored
           updateWorldEntityOccupancy(entityOccupancy, entities[targetIndex!], downedAtSeconds)
@@ -3619,6 +3624,7 @@ const stepWorldSimulationCore = (
             },
             combat: {
               ...entity.combat,
+              autoSkillReadyAt: { ...entity.combat.autoSkillReadyAt, revive: timeSeconds + support.reviveCooldownSeconds },
               cooldownRemainingSeconds: support.reviveCooldownSeconds,
               attackTargetId: undefined,
             },
@@ -3677,7 +3683,11 @@ const stepWorldSimulationCore = (
       ? getSiegeImpactPoint(assignedTarget.id, entity.transform, targetLookup)
       : getTargetPoint(assignedTarget, entities, targetLookup)
     const assignedEntity = assignedTarget.kind === 'entity' ? targetLookup.entityById.get(assignedTarget.id) : undefined
-    if (!assignedTargetPoint || (activeCommand.type === 'attack' && assignedEntity && (isDownedAt(assignedEntity, downedAtSeconds) || protectedAlly(world, entity, assignedEntity)))) {
+    const staleAttack = activeCommand.type === 'attack' && assignedTarget.kind === 'entity' && (
+      !assignedEntity || assignedEntity.health <= 0 || isDownedAt(assignedEntity, downedAtSeconds)
+      || protectedAlly(world, entity, assignedEntity)
+      || (activeCommand.autonomous && entity.factionId !== 'neutral' && !hostile(world, entity, assignedEntity)))
+    if (!assignedTargetPoint || staleAttack) {
       entities[index] = {
         ...entity,
         activeCommand: undefined,
@@ -4061,7 +4071,9 @@ const stepWorldSimulationCore = (
             activeProjectileKind,
             resolvedPendingPoint,
           )
-          if (volley) impact.hostileOnly = true
+          if (volley || (activeProjectileKind === 'arrow' && activeCommand.type === 'attack'
+            && activeCommand.autonomous && targetEntity && resolvedTarget.kind === 'entity'
+            && hostile(world, entity, targetEntity))) impact.hostileOnly = true
           pendingImpacts.push(impact)
         } else if (target.kind === 'entity') {
           const targetIndex = targetLookup.entityIndexById.get(target.id)

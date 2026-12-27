@@ -30,9 +30,16 @@ export const hasUrgentHealingNeed = (
   heal: HealingSpec,
   timeSeconds: number,
   world: Diplomacy = {},
+  locks?: CommandLocks,
+  assignments?: ReadonlyMap<string, HealingAssignment>,
 ) => entities.some(ally => (
   ally.id !== entity.id
   && ally.health > 0
+  && sharesAutonomousStoryline(entity, ally)
+  && !isDownedAt(ally, timeSeconds)
+  && !locks?.narrativeLockedEntityIds.has(ally.id)
+  && !locks?.reservePartyMemberIds.has(ally.id)
+  && assignments?.get(ally.id) !== 'treated'
   && allied(world, ally, entity)
   && !hiddenEntityIds.has(ally.id)
   && !isSupportDeferred(ally, timeSeconds)
@@ -124,7 +131,8 @@ export const chooseSupportIntent = (supportHeal: HealingSpec, {
       }
     }
     if (d > detectRange || Math.abs(ally.transform.y - entity.transform.y) >= 3.2) continue
-    if (isSupportDeferred(ally, timeSeconds)) continue
+    if (isSupportDeferred(ally, timeSeconds) || isDownedAt(ally, downedAtSeconds)
+      || locks.narrativeLockedEntityIds.has(ally.id) || locks.reservePartyMemberIds.has(ally.id)) continue
     const ratio = ally.health / Math.max(1, ally.maxHealth)
     const inRange = d <= healRange
     const assignment = healingAssignments.get(ally.id)

@@ -16,6 +16,8 @@ export type DebrisBurstCue = {
 
 export type FirstPersonHudState = {
   compassPose: FirstPersonCompassPose
+  hitDamage?: number
+  hitDefeats?: number
   hitmarkerTone: FirstPersonHitmarkerTone
   skillReadyAt: Readonly<Record<string, number>>
   weaponCooldown: FirstPersonWeaponCooldown
@@ -52,6 +54,10 @@ export const firstPersonHudStore = {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
   },
+  replaceCooldowns: (skillReadyAt: Record<string, number>) => {
+    state = { ...state, skillReadyAt }
+    emit()
+  },
   startCooldown: (key: string, now: number, durationSeconds: number) => {
     const active = Object.entries(state.skillReadyAt).filter(([, deadline]) => deadline > now)
     state = {
@@ -70,8 +76,8 @@ export const firstPersonHudStore = {
     state = { ...state, compassPose: pose }
     emit()
   },
-  triggerHitmarker: (enemy: boolean) => {
-    state = { ...state, hitmarkerTone: enemy ? 'enemy' : 'brick' }
+  triggerHitmarker: (enemy: boolean, hitDamage = 0, hitDefeats = 0) => {
+    state = { ...state, hitDamage, hitDefeats, hitmarkerTone: enemy ? 'enemy' : 'brick' }
     emit()
     if (typeof window !== 'undefined') {
       window.clearTimeout(hitmarkerTimer)

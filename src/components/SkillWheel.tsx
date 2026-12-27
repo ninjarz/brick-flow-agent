@@ -1,10 +1,11 @@
+import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { HeartPulse, Swords, Users, Sparkles, Shield, Crosshair, Zap, Sun } from 'lucide-react'
 import { useFirstPersonHudSelector } from '../stores/firstPersonHudStore'
 import './skillWheel.css'
 
-import { defaultSkill, skillLoadout, skillKey, type SkillChoice } from '../lib/firstPersonSkills'
+import { skillInfo, defaultSkill, skillLoadout, skillKey, type SkillChoice } from '../lib/firstPersonSkills'
 
 export function SkillWheel({ actorId, decisionKey, role, zh, weapon, selectSlot, equipped }: {
   actorId: string; decisionKey?: string; role: string; zh: boolean; weapon: string; selectSlot: (slot: number) => void; equipped: boolean
@@ -142,12 +143,16 @@ export function SkillWheel({ actorId, decisionKey, role, zh, weapon, selectSlot,
       document.removeEventListener('pointerlockchange', close)
     }
   }, [angles, count, items])
+  const definition = worldEntityDefinitionById.get(role)
+  const hovered = focus !== null ? items[focus]?.id : undefined
+  const info = definition && hovered && hovered !== 'switch' ? skillInfo(definition, hovered, zh) : undefined
   const active = items.find(item => item.id === selected)
   return <>
     {equipped && loadout.skills.length > 1 && <span className="fp-equipped">{miss || active?.label}</span>}
     {focus !== null && createPortal(<div className="fp-wheel">
       <div className="fp-ring">
         <strong>{focus < 0 ? (zh ? '选择技能' : 'Choose') : items[focus]?.label}</strong>
+        {info?.map(line => <small key={line}>{line}</small>)}
         <small>{zh ? '左键确认 · 右键取消' : 'Click · Right click cancels'}</small>
         {items.map(({ id, label, Icon }, i) => {
           const remaining = id === 'switch' ? 0 : (deadlines[skillKey(actorId, id)] ?? 0) - now

@@ -1,3 +1,4 @@
+import { transferSkills } from '../lib/skillHandoff'
 import { issueSquadOrder, nextSquadAlly, type SquadOrder } from '../lib/firstPersonSquad'
 import { applyFirstPersonCombatHit, type FirstPersonCombatHit } from '../lib/firstPersonCombatHit'
 import { getFirstPersonActor } from '../lib/firstPersonWatch'
@@ -35,6 +36,16 @@ const suspendUnitOrders = (entity: WorldEntity): WorldEntity => ({
   navigation: { status: 'idle', path: [], pathIndex: 0 },
   combat: { ...entity.combat, attackTargetId: undefined, isBlocking: false },
 })
+
+function handoff(next: WorldEntity | undefined, elapsed: number) {
+  const clock = performance.now() / 1000
+  const previous = firstPersonHudStore.getState().skillReadyAt
+  firstPersonHudStore.replaceCooldowns(next ? transferSkills(next, next.combat.autoSkillReadyAt ?? {}, elapsed, clock, true) : {})
+  return (entity: WorldEntity, orders: ControlledUnitOrders, pose?: UnitPose): WorldEntity => {
+    const autoSkillReadyAt = transferSkills(entity, previous, clock, elapsed, false)
+    return resumeUnitOrders({ ...entity, combat: { ...entity.combat, autoSkillReadyAt } }, orders, pose)
+  }
+}
 
 const resumeUnitOrders = (entity: WorldEntity, orders: ControlledUnitOrders, pose?: UnitPose): WorldEntity => {
   const resumeSavedOrders = entity.health > 0 && !entity.activeCommand && entity.commandQueue.length === 0
@@ -76,11 +87,12 @@ export const useFirstPersonSession = ({
     const saved = suspendedOrders.current
     if (saved?.id !== entityId) return
     suspendedOrders.current = undefined
+    const resume = handoff(undefined, worldRef.current.elapsedSeconds)
     setWorld(current => current.planId !== saved.planId ? current : ({
       ...current,
-      entities: current.entities.map(entity => entity.id === entityId ? resumeUnitOrders(entity, saved, pose) : entity),
+      entities: current.entities.map(entity => entity.id === entityId ? resume(entity, saved, pose) : entity),
     }))
-  }, [setWorld])
+  }, [setWorld, worldRef])
 
   useEffect(() => {
     if (!controlledWorldEntityId) {
@@ -111,13 +123,14 @@ export const useFirstPersonSession = ({
         return
       }
       const previous = suspendedOrders.current
+      const resume = handoff(nextAlly, currentWorld.elapsedSeconds)
       const { id, controller, activeCommand, commandQueue } = nextAlly
       suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: currentWorld.planId }
       setWorld(prev => prev.planId !== currentWorld.planId ? prev : ({
         ...prev,
         entities: prev.entities.map(entity => {
           if (entity.id === currentId && previous?.id === currentId && previous.planId === prev.planId) {
-            return resumeUnitOrders(entity, previous)
+            return resume(entity, previous)
           }
           return entity.id === nextAlly.id && entity.health > 0 ? suspendUnitOrders(entity) : entity
         }),
@@ -182,13 +195,14 @@ export const useFirstPersonSession = ({
     if (!target || suspendedOrders.current?.id === entityId && suspendedOrders.current.planId === current.planId) return
     if (!canPlayerControlWorldEntity(target, resolveWorldSettings(current))) return
     const previous = suspendedOrders.current
+    const resume = handoff(target, current.elapsedSeconds)
     const { id, controller, activeCommand, commandQueue } = target
     suspendedOrders.current = { id, controller, activeCommand, commandQueue, planId: current.planId }
     setWorld(next => next.planId !== current.planId ? next : ({
       ...next,
       entities: next.entities.map(entity => {
         if (entity.id === target.id && entity.health > 0) return suspendUnitOrders(entity)
-        if (previous?.id === entity.id && previous.planId === next.planId) return resumeUnitOrders(entity, previous)
+        if (previous?.id === entity.id && previous.planId === next.planId) return resume(entity, previous)
         return entity
       }),
     }))
@@ -278,7 +292,7 @@ export const useFirstPersonSession = ({
 
   const handleThirdPersonCombatHit = useCallback((hit: FirstPersonCombatHit) => {
     setWorld((current) => {
-      return applyFirstPersonCombatHit(current, hit, () => queueMicrotask(() => firstPersonHudStore.triggerHitmarker(true)))
+      return applyFirstPersonCombatHit(current, hit, (damage, defeats) => queueMicrotask(() => firstPersonHudStore.triggerHitmarker(true, damage, defeats)))
     })
   }, [setWorld])
 

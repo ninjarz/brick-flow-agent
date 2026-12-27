@@ -50,3 +50,31 @@ export function skillCooldown(definition: WorldEntityDefinition, skill: SkillCho
     ? definition.support.reviveCooldownSeconds
     : cooldowns[skill] ?? definition.combat.cooldownSeconds
 }
+
+export const spells = {
+  staffSweep: { range: 5, amount: 32, color: '#ffc83d' },
+  rakeFan: { range: 6, amount: 36, color: '#fb923c' },
+  riverPierce: { range: 9, amount: 30, color: '#38bdf8' },
+  mercy: { range: 10, amount: 36, color: '#fde68a' },
+}
+
+export function skillInfo(def: WorldEntityDefinition, id: SkillChoice, zh: boolean) {
+  const { damage, attackRangeStuds: range } = def.combat
+  const heal = zh ? '治疗' : 'Heal'
+  const hit = zh ? '伤害' : 'Damage'
+  const details = {
+    weapon: [hit, damage, range],
+    heal: [heal, priestCast.healAmount, priestCast.range],
+    revive: [zh ? '复活队友' : 'Revive ally', '', def.support?.reviveRangeStuds],
+    blessing: [zh ? '群疗' : 'Area heal', blessing.healAmount, blessing.radius],
+    bash: [hit, damage * 2, 3.5],
+    bolt: [hit, damage * 2, range],
+    volley: [hit, '3×' + damage, range],
+    staffSweep: [zh ? '周身' : 'Sweep', spells.staffSweep.amount, spells.staffSweep.range],
+    rakeFan: ['120°', spells.rakeFan.amount, spells.rakeFan.range],
+    riverPierce: [zh ? '穿透' : 'Pierce', spells.riverPierce.amount, spells.riverPierce.range],
+    mercy: [zh ? '救急' : 'Triage', spells.mercy.amount, spells.mercy.range],
+  }
+  const [label, amount, reach] = details[id]
+  return [label + ' ' + amount, (zh ? '范围 ' : 'Range ') + reach + ' · ' + skillCooldown(def, id) + 's']
+}

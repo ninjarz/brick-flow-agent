@@ -5,3 +5,4 @@
 .fp-choice[data-active=true] { background: #99f6e4; color: #10283c; box-shadow: 0 0 22px #5eead466; }
 .fp-equipped { position: fixed; top: 55%; left: 50%; transform: translateX(-50%); pointer-events: none; color: white; background: #112536bc; border-radius: 16px; padding: 3px 10px; font-size: 12px; }
 .fp-remaining { position: absolute; top: 7px; min-width: 46px; padding: 4px; background: #111c30; color: #ffdd92; border-radius: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.fp-damage { position: fixed; top: calc(50% - 38px); left: calc(50% + 18px); color: #ffe4a0; text-shadow: 0 1px 3px #101720; font-weight: 800; pointer-events: none; }

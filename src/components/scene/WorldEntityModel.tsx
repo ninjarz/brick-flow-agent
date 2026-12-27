@@ -1,3 +1,4 @@
+import { createVisualCooldown } from '../../lib/worldMotion'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Box3, Matrix4, Mesh, MeshStandardMaterial, Vector3, type Group, type Material, type Object3D } from 'three'
@@ -79,6 +80,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   const invalidate = useThree(state => state.invalidate)
   const batchAnchor = useRef<Group>(null)
   const time = useRef(0)
+  const visualCooldown = useMemo(createVisualCooldown, [id])
   const rightArmAngle = useRef(0)
   const leftArmAngle = useRef(0)
   const previousCartPosition = useRef<Vector3>()
@@ -198,9 +200,9 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     const alive = actor.health > 0
     const { behaviorState, speech, combat } = actor
     const blocking = Boolean(combat.isBlocking)
-    const cooldown = combat.cooldownRemainingSeconds
     const paused = frame?.paused ?? initialPaused
     const elapsed = frame?.elapsedSeconds ?? elapsedSeconds
+    const cooldown = visualCooldown(elapsed, combat.cooldownRemainingSeconds, delta, paused)
     const hurt = alive && combat.lastDamagedAtSeconds !== undefined && elapsed - combat.lastDamagedAtSeconds < .75
     const speaking = alive && speech && speech.expiresAtSeconds > elapsed && speech.message !== 'combat-hurt'
     const nextRand = () => {

@@ -13,3 +13,11 @@ it.each([30, 60, 120])('spreads ten simulation updates evenly at %i fps', fps =>
     expect(displayed).toBeCloseTo(frame * 10 / fps, 6)
   }
 })
+
+it('spreads batched worker steps over two ticks', () => {
+  const blend = createMotionBlend()
+  const pose = { x: 0, y: 0, z: 0, rotationRadians: 0 }
+  blend(pose, 0, .02, false, .1)
+  pose.x = 2
+  expect(blend(pose, .2, .02, true, .1)).toBeCloseTo(.1)
+})

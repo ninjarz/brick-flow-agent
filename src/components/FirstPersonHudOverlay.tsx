@@ -68,6 +68,8 @@ export const FirstPersonHudOverlay = memo(({
 }: FirstPersonHudOverlayProps) => {
   const { locale, t } = useI18n()
   const compassPose = useFirstPersonHudSelector((hud) => hud.compassPose)
+  const damage = useFirstPersonHudSelector(hud => hud.hitDamage)
+  const defeats = useFirstPersonHudSelector(hud => hud.hitDefeats)
   const hitmarkerTone = useFirstPersonHudSelector((hud) => hud.hitmarkerTone)
   const weaponCooldown = useFirstPersonHudSelector((hud) => hud.weaponCooldown)
   const isShieldBlocking = useFirstPersonHudSelector((hud) => hud.isShieldBlocking)
@@ -131,6 +133,9 @@ export const FirstPersonHudOverlay = memo(({
 
       {!watching && isPointerLocked && (
         <div className="third-person-crosshair" aria-hidden="true">
+          {hitmarkerTone === 'enemy' && !!damage && <span className="fp-damage">
+            {Math.round(damage)}{!!defeats && (locale === 'zh-CN' ? ' 击败 ×' : ' KO ×') + defeats}
+          </span>}
           {hitmarkerTone !== 'none' && (
             <span className={`third-person-hitmarker tone-${hitmarkerTone}`} />
           )}
