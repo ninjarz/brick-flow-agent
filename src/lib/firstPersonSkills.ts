@@ -1,21 +1,24 @@
+import { techniques, isTechnique, type Technique } from './battleEffects'
 import type { WorldEntityDefinition } from '../types/world'
 
-export type SkillChoice = 'weapon' | 'heal' | 'revive' | 'bash' | 'volley' | 'bolt' | 'blessing' | 'staffSweep' | 'rakeFan' | 'riverPierce' | 'mercy'
+export type SkillChoice = Technique | 'weapon' | 'heal' | 'revive' | 'bash' | 'volley' | 'bolt' | 'blessing' | 'staffSweep' | 'rakeFan' | 'riverPierce' | 'mercy'
 
 type Loadout = { skills: readonly SkillChoice[]; initial: SkillChoice }
 const standard: Loadout = { skills: ['weapon'], initial: 'weapon' }
 const loadouts = new Map<string, Loadout>([
-  ['knight', { skills: ['weapon', 'bash'], initial: 'weapon' }],
-  ['archer', { skills: ['weapon', 'volley'], initial: 'weapon' }],
-  ['mage', { skills: ['weapon', 'bolt'], initial: 'weapon' }],
-  ['priest', { skills: ['weapon', 'heal', 'revive', 'blessing'], initial: 'heal' }],
+  ['bull-demon-king', { skills: ['weapon', 'rush'], initial: 'weapon' }],
+  ['fan-princess', { skills: ['weapon', 'wind'], initial: 'weapon' }],
+  ['knight', { skills: ['weapon', 'bash', 'wall'], initial: 'weapon' }],
+  ['archer', { skills: ['weapon', 'volley', 'pierce'], initial: 'weapon' }],
+  ['mage', { skills: ['weapon', 'bolt', 'frost'], initial: 'weapon' }],
+  ['priest', { skills: ['weapon', 'heal', 'revive', 'blessing', 'barrier'], initial: 'heal' }],
 ])
 
 const pilgrims = new Map<string, Loadout>([
-  ['xy-wukong:monkey-king', { skills: ['weapon', 'staffSweep'], initial: 'weapon' }],
-  ['xy-bajie:rake-warrior', { skills: ['weapon', 'rakeFan'], initial: 'weapon' }],
-  ['xy-wujing:pikeman', { skills: ['weapon', 'riverPierce'], initial: 'weapon' }],
-  ['xy-tang:priest', { skills: [...loadouts.get('priest')!.skills, 'mercy'], initial: 'heal' }],
+  ['xy-wukong:monkey-king', { skills: ['weapon', 'staffSweep', 'cloud'], initial: 'weapon' }],
+  ['xy-bajie:rake-warrior', { skills: ['weapon', 'rakeFan', 'quake'], initial: 'weapon' }],
+  ['xy-wujing:pikeman', { skills: ['weapon', 'riverPierce', 'defend'], initial: 'weapon' }],
+  ['xy-tang:priest', { skills: [...loadouts.get('priest')!.skills, 'mercy', 'cleanse'], initial: 'heal' }],
 ])
 
 export const skillLoadout = (role: string, actorId?: string) =>
@@ -46,6 +49,7 @@ export function arrowSpread(v: { x: number; y: number; z: number }, skill: Skill
 }
 
 export function skillCooldown(definition: WorldEntityDefinition, skill: SkillChoice) {
+  if (isTechnique(skill)) return techniques[skill][4]
   return skill === 'revive' && definition.support
     ? definition.support.reviveCooldownSeconds
     : cooldowns[skill] ?? definition.combat.cooldownSeconds
@@ -62,6 +66,10 @@ export function skillInfo(def: WorldEntityDefinition, id: SkillChoice, zh: boole
   const { damage, attackRangeStuds: range } = def.combat
   const heal = zh ? '治疗' : 'Heal'
   const hit = zh ? '伤害' : 'Damage'
+  if (isTechnique(id)) {
+    const [, , reach, amount, cd] = techniques[id]
+    return [(zh ? '范围 ' : 'Range ') + reach, (amount ? (['wall','defend','barrier'].includes(id) ? (zh ? '护盾 ' : 'Shield ') : hit + ' ') + amount + ' · ' : '') + cd + 's']
+  }
   const details = {
     weapon: [hit, damage, range],
     heal: [heal, priestCast.healAmount, priestCast.range],

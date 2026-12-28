@@ -1,3 +1,4 @@
+import { icons, type Effect } from '../lib/battleEffects'
 import { SkillWheel } from './SkillWheel'
 import { getFactionRelation } from '../lib/worldFactions'
 import type { Diplomacy } from '../lib/worldCombatDiplomacy'
@@ -210,6 +211,8 @@ export const FirstPersonHudOverlay = memo(({
                 <i className={`faction-${controlledEntity.factionId}`} style={{backgroundColor:factions?.find(f=>f.id===controlledEntity.factionId)?.color}} />
                 {localizeWorldEntityDefinition(controlledDef, locale).displayName}
               </span>
+              {controlledEntity.combat.buffs && Object.entries(controlledEntity.combat.buffs).map(([id, buff]) =>
+                <span key={id} className="fp-stat-chip">{icons[id as Effect]} {Math.max(0, Math.ceil(buff.until - elapsedSeconds))}s</span>)}
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>
               {controlledDef.support?.heal && (
                 <span className="fp-stat-chip heal-chip">{locale === 'zh-CN' ? '治疗' : 'HEAL'} <strong>+{controlledDef.support.heal.amount}</strong></span>

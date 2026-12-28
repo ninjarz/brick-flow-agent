@@ -104,7 +104,7 @@ export const FirstPersonWeaponViewmodel = ({
     }
 
     if (moveSpeed > 0.35) {
-      walkPhaseRef.current += dt * 9.5
+      walkPhaseRef.current += dt * Math.min(15, moveSpeed * 1.65)
     }
     const bobAmp = Math.min(1, moveSpeed / 6) * 0.011
     const bobX = Math.cos(walkPhaseRef.current) * bobAmp

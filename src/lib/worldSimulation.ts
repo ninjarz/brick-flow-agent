@@ -1,3 +1,7 @@
+import { projectileLead } from './battleProjectile'
+import { findBestEnemy } from './battleTarget'
+import { absorb, enchant, friendly, selectTechnique, techniques, isTechnique, type Technique } from './battleEffects'
+import { skillLoadout } from './firstPersonSkills'
 import { chooseAutoAttack, chooseAutoHeal, spendAutoSkill } from './worldSkillPolicy'
 import { restoreRevivedUnit, reviveVerticalReach, withinReviveReach } from './worldRevival'
 import { allied, hostile, protectedAlly, type Diplomacy } from './worldCombatDiplomacy'
@@ -1256,108 +1260,6 @@ const findNearestEntity = (
   return nearest
 }
 
-const findBestEnemy = (
-  world: Diplomacy,
-  entity: WorldEntity,
-  entities: WorldEntity[],
-  entityById: ReadonlyMap<string, WorldEntity>,
-  timeSeconds: number,
-  meleeAttackersByTargetId?: ReadonlyMap<string, number>,
-  allEntities?: WorldEntity[],
-  canTarget?: (candidate: WorldEntity) => boolean,
-  getLightningClusterBonus?: (candidate: WorldEntity) => number,
-  downedAtSeconds = Number.POSITIVE_INFINITY,
-) => {
-  const entityDef = worldEntityDefinitionById.get(entity.definitionId)
-  if (entityDef?.combat.behavior?.nonCombatant) return undefined
-  const detectionRange = entityDef?.perception.detectionRangeStuds ?? 0
-  const isCatapult = entity.definitionId === 'catapult'
-  const isWallArcher = entity.definitionId === 'archer' && entity.transform.y >= 1.5
-  const recentAttacker = !isCatapult && entity.combat.lastAttackerId
-    && (entity.combat.lastDamagedAtSeconds ?? -Infinity) + 8 >= timeSeconds
-    ? entities.find((candidate) => (
-        candidate.id === entity.combat.lastAttackerId
-        && sharesAutonomousStoryline(entity, candidate)
-        && (entity.factionId === 'neutral' || hostile(world, entity, candidate))
-        && !protectedAlly(world, entity, candidate)
-        && candidate.health > 0
-        && !isDownedAt(candidate, downedAtSeconds)
-        && !worldEntityDefinitionById.get(candidate.definitionId)?.combat.behavior?.untargetable
-        && (!canTarget || canTarget(candidate))
-        && distance2d(entity.transform, candidate.transform) <= detectionRange * 1.5
-      ))
-    : undefined
-  if (recentAttacker) return recentAttacker
-
-  let best: WorldEntity | undefined
-  let bestScore = Infinity
-  const clusterSource = isCatapult ? (allEntities ?? entities) : undefined
-  for (const candidate of entities) {
-    const candidateDef = worldEntityDefinitionById.get(candidate.definitionId)
-    if (
-      candidate.id === entity.id
-      || candidate.health <= 0
-      || isDownedAt(candidate, downedAtSeconds)
-      || candidateDef?.combat.behavior?.untargetable
-      || !sharesAutonomousStoryline(entity, candidate)
-      || !hostile(world, entity, candidate)
-      || (canTarget && !canTarget(candidate))
-    ) continue
-    const distance = distance2d(entity.transform, candidate.transform)
-    if (distance > detectionRange) continue
-    const candidateTarget = candidate.activeCommand && 'target' in candidate.activeCommand
-      ? candidate.activeCommand.target
-      : undefined
-    const threateningSelf = candidate.activeCommand?.type === 'attack'
-      && candidateTarget?.kind === 'entity'
-      && candidateTarget.id === entity.id
-    const threateningTarget = candidateTarget?.kind === 'entity'
-      ? entityById.get(candidateTarget.id)
-      : undefined
-    const threateningAlly = candidate.activeCommand?.type === 'attack'
-      && threateningTarget && allied(world, threateningTarget, entity)
-    const healthRatio = candidate.health / Math.max(1, candidate.maxHealth)
-    const isMelee = !entityDef?.combat.projectileKind
-    // TABS anti-clumping: outer melee units peel off to flank/engage less-crowded enemies
-    const crowdingCount = isMelee && meleeAttackersByTargetId
-      ? (meleeAttackersByTargetId.get(candidate.id) ?? 0)
-      : 0
-    const crowdingPenalty = crowdingCount >= 3 ? (crowdingCount - 2) * 3.5 : 0
-    // TABS catapult targeting: prioritize dense enemy clusters and wall-perched defenders
-    let clusterBonus = getLightningClusterBonus?.(candidate) ?? 0
-    if (isCatapult && clusterSource) {
-      let nearbyEnemies = 0
-      for (let i = 0; i < clusterSource.length; i += 1) {
-        const other = clusterSource[i]
-        if (other.id === candidate.id || other.health <= 0 || isDownedAt(other, downedAtSeconds) || !allied(world, other, candidate)) continue
-        if (distance2d(candidate.transform, other.transform) <= 3.6) {
-          nearbyEnemies += 1
-          if (nearbyEnemies >= 4) break
-        }
-      }
-      clusterBonus = nearbyEnemies * 4.5 + (candidate.transform.y >= 1.5 ? 3.5 : 0)
-    }
-    // Wall archers prioritize high-value siege/support/ranged targets
-    const highValueBonus = isWallArcher
-      ? (candidateDef?.role === 'siege' ? 4.0 : candidateDef?.role === 'utility' ? 2.5 : candidateDef?.role === 'ranged' ? 1.5 : 0)
-      : 0
-    const lowThreatPenalty = candidateDef?.combat.behavior?.lowThreatPriority ? detectionRange * 1.5 : 0
-    const score = distance
-      + healthRatio * 1.5
-      + (isMelee ? Math.abs(candidate.transform.y - entity.transform.y) * 1.5 : 0)
-      + crowdingPenalty
-      + lowThreatPenalty
-      - clusterBonus
-      - highValueBonus
-      - (threateningSelf ? detectionRange * 2 : 0)
-      - (threateningAlly ? detectionRange : 0)
-    if (score > bestScore || (score === bestScore && best && compareByDecisionKey(candidate, best) >= 0)) continue
-    best = candidate
-    bestScore = score
-  }
-  return best
-}
-
 const findPartyCombatTarget = (
   world: Diplomacy,
   entity: WorldEntity,
@@ -1711,28 +1613,9 @@ const computeLeadAimPoint = (
   groundBounds: WorldGroundBounds,
 ): Point => {
   if (!targetEntity) return targetPoint
-  const targetDef = worldEntityDefinitionById.get(targetEntity.definitionId)
-  let tvx = targetEntity.physics?.vx ?? 0
-  let tvz = targetEntity.physics?.vz ?? 0
-  if (Math.hypot(tvx, tvz) < 0.25 && targetEntity.behaviorState === 'moving' && targetDef) {
-    tvx = Math.sin(targetEntity.transform.rotationRadians) * targetDef.movement.speedStudsPerSecond
-    tvz = Math.cos(targetEntity.transform.rotationRadians) * targetDef.movement.speedStudsPerSecond
-  }
-  const speed = Math.hypot(tvx, tvz)
-  if (speed < 0.25) return targetPoint
-  const dist = distance2d(actor.transform, targetPoint)
-  const flightSeconds = getWorldProjectileFlightSeconds(projectileKind, dist)
-  const leadFactor = projectileKind === 'stone' ? 0.65 : 0.72
-  const maxLead = projectileKind === 'stone' ? 5.5 : 4.5
-  const rawDx = tvx * flightSeconds * leadFactor
-  const rawDz = tvz * flightSeconds * leadFactor
-  const rawLen = Math.hypot(rawDx, rawDz)
-  const scale = rawLen > maxLead ? maxLead / rawLen : 1
-  const clamped = clampEntityPointToGround(targetEntity, {
-    x: targetPoint.x + rawDx * scale,
-    z: targetPoint.z + rawDz * scale,
-  }, groundBounds)
-  return { x: clamped.x, y: targetPoint.y, z: clamped.z }
+  const point = projectileLead(actor, targetEntity, targetPoint, projectileKind)
+  if (point === targetPoint) return point
+  return { ...point, ...clampEntityPointToGround(targetEntity, point, groundBounds) }
 }
 
 const applyKnockbackImpulse = (
@@ -1743,7 +1626,7 @@ const applyKnockbackImpulse = (
   knockdown?: { timeSeconds: number; duration: number; directionX: number; directionZ: number },
 ): WorldEntity => {
   if (
-    entity.definitionId === 'catapult'
+    entity.combat.buffs?.armor || entity.definitionId === 'catapult'
     || worldEntityDefinitionById.get(entity.definitionId)?.combat.knockbackImmune
     || entity.controller === 'player'
   ) return entity
@@ -2006,6 +1889,7 @@ const moveEntityToward = (
   isUnsafeStep?: (x: number, z: number) => boolean,
   playerGoalRadius?: number,
 ) => {
+  if (entity.combat.buffs?.slow) deltaSeconds *= .5
   const definition = worldEntityDefinitionById.get(entity.definitionId)
   if (!definition) return { entity: { ...entity, behaviorState: 'blocked' as const }, arrived: false }
   const boundedTargetPoint = goalRange ? targetPoint : { ...targetPoint, ...clampEntityPointToGround(entity, targetPoint, groundBounds) }
@@ -2494,7 +2378,7 @@ const stepWorldSimulationCore = (
     options?: Pick<WorldEvent, 'projectileKind' | 'origin' | 'impactPoint'> & { ignoreBlock?: boolean },
   ) => {
     const actor = entities[actorIndex]
-    const victim = entities[targetIndex]
+    let victim = entities[targetIndex]
     if (!actor || !victim || protectedAlly(world, actor, victim) || victim.health <= 0 || isDownedAt(victim, downedAtSeconds)) return false
     const victimDef = worldEntityDefinitionById.get(victim.definitionId)
     const defense = victimDef?.combat.defense
@@ -2518,11 +2402,14 @@ const stepWorldSimulationCore = (
       || (Boolean(defense?.autoBlock) && !isTumbling && victim.behaviorState !== 'attacking' && facingDot >= 0.35)
     )
     const isShieldBlocked = frontalArrowBlocked || activeBlock
-    const effectiveDamage = frontalArrowBlocked
+    const rawDamage = frontalArrowBlocked
       ? Math.max(1, Math.round(damage * defense!.frontalArrowDamageScale!))
       : activeBlock
         ? Math.max(1, Math.round(damage * (defense?.blockDamageScale ?? 0.5)))
         : damage
+    const { unit, damage: effectiveDamage } = absorb(victim, rawDamage)
+    victim = unit
+    if (!effectiveDamage) { entities[targetIndex] = victim; return false }
     const nextHealth = Math.max(0, victim.health - effectiveDamage)
     const defeated = nextHealth <= 0
     recordCombatTotals(actor.id, { damage: victim.health - nextHealth, defeats: defeated ? 1 : 0 })
@@ -2544,7 +2431,7 @@ const stepWorldSimulationCore = (
           speech: undefined,
           behaviorState: 'dead',
           navigation: { status: 'idle', path: [], pathIndex: 0 },
-          combat: { ...combat, isBlocking: false },
+          combat: { ...combat, buffs: undefined, isBlocking: false },
         }
       : {
           ...victim,
@@ -2840,6 +2727,30 @@ const stepWorldSimulationCore = (
     }
   }
 
+  for (let i = 0; i < entities.length; i++) {
+    const u = entities[i]
+    if (!u.combat.buffs) continue
+    const buffs = { ...u.combat.buffs }
+    for (const key of Object.keys(buffs) as (keyof typeof buffs)[]) {
+      const effect = buffs[key]!
+      const source = targetLookup.entityIndexById.get(effect.source)
+      if (source !== undefined && effect.tick <= timeSeconds + 1e-6 && effect.tick <= effect.until + 1e-6
+        && !narrativeLockedEntityIds.has(u.id) && !isDownedAt(u, downedAtSeconds)) {
+        if (key === 'regen' && allied(world, entities[source], u)) healAllyEntity(source, i, effect.power)
+        if (key === 'burn' && hostile(world, entities[source], u)) applyEntityDamage(source, i, effect.power, { ignoreBlock: true })
+        buffs[key] = { ...effect, tick: effect.tick + 1 }
+      }
+      if (effect.until <= timeSeconds + 1e-6) delete buffs[key]
+    }
+    const current = entities[i]
+    if (current.combat.buffs?.ward !== u.combat.buffs.ward && buffs.ward) {
+      if (current.combat.buffs?.ward) buffs.ward = current.combat.buffs.ward
+      else delete buffs.ward
+    }
+    entities[i] = { ...current, combat: { ...current.combat,
+      buffs: current.health > 0 && Object.keys(buffs).length ? buffs : undefined } }
+  }
+
   const isLightningPathClear = createWorldClearSegmentTest(bricks)
   const nearbyLightningTargets = (point: Point, range: number) => nearbyEntities(point, range)
     .filter(target => !narrativeLockedEntityIds.has(target.id) && !isDownedAt(target, downedAtSeconds)
@@ -3095,6 +3006,10 @@ const stepWorldSimulationCore = (
     const locked = getLockedActorState(entity, downedAtSeconds, commandLocks)
     if (locked) {
       entities[index] = locked
+      continue
+    }
+    if (entity.combat.buffs?.stun) {
+      entities[index] = { ...entity, behaviorState: 'idle', combat: { ...entity.combat, isBlocking: false } }
       continue
     }
     let activeCommand = entity.activeCommand
@@ -3380,6 +3295,13 @@ const stepWorldSimulationCore = (
             transform: { ...entity.transform, rotationRadians: healRotation },
           }
           if (entity.combat.cooldownRemainingSeconds <= 0) {
+            const rescue: Technique = decisionKey(entity) === 'xy-tang' && (ally.combat.buffs?.slow || ally.combat.buffs?.burn || ally.combat.buffs?.stun) ? 'cleanse' : 'barrier'
+            if (definition && entity.definitionId === 'priest' && ally.health < ally.maxHealth * .5
+              && !ally.combat.buffs?.ward && (entity.combat.autoSkillReadyAt?.[rescue] ?? 0) <= timeSeconds
+              && hasLineOfSight(entity, ally)) {
+              entities[intent.allyIndex] = enchant(ally, entity, rescue, timeSeconds)
+              entity = spendAutoSkill(entity, definition, rescue, timeSeconds)
+            }
             const heal = chooseAutoHeal(entity, ally, skillContext, healingAssignments)
             castHeal = true
             entities[index] = heal && definition ? spendAutoSkill(entity, definition, heal.skill, timeSeconds) : entity
@@ -4003,6 +3925,32 @@ const stepWorldSimulationCore = (
             resolvedPendingPoint = intercepted.point
           }
         }
+        if (!options.suspendAutomaticControllers && entity.controller === 'rule' && targetEntity
+          && resolvedTarget.kind === 'entity' && activeCommand.type === 'attack' && activeCommand.autonomous
+          && hostile(world, entity, targetEntity) && nextCastCount % 3 === 0) {
+          const tech = entity.definitionId === 'priest' ? undefined : skillLoadout(entity.definitionId, decisionKey(entity)).skills.find(isTechnique)
+          if (tech && (entity.combat.autoSkillReadyAt?.[tech] ?? 0) <= timeSeconds) {
+            const [, , range, power] = techniques[tech]
+            const pool = nearbyLightningTargets(entity.transform, range).filter(u => !reservePartyMemberIds.has(u.id))
+            const ids = selectTechnique(tech, entity, entity.transform.rotationRadians, pool, world,
+              hiddenEntityIds, timeSeconds, u => hasLineOfSight(entity, u))
+            if (ids.length && (friendly(tech) || ids.includes(targetEntity.id))) {
+              entities[index] = spendAutoSkill(entity, definition, tech, timeSeconds)
+              events.push(makeEvent(timeSeconds, 'attack', entity.id, ids[0], friendly(tech) ? 0 : power,
+                { origin: attackOrigin, impactPoint: entities[targetLookup.entityIndexById.get(ids[0])!].transform }))
+              for (const id of ids) {
+                const i = targetLookup.entityIndexById.get(id)!
+                entities[i] = enchant(entities[i], entity, tech, timeSeconds)
+                if (!friendly(tech)) applyEntityDamage(index, i, power)
+              }
+              if (tech === 'cloud' || tech === 'rush') {
+                const yaw = entity.transform.rotationRadians
+                entities[index] = { ...entities[index], physics: { vx: 11*Math.sin(yaw), vy: 4, vz: 11*Math.cos(yaw) } }
+              }
+              continue
+            }
+          }
+        }
         const special = !options.suspendAutomaticControllers && activeCommand.type === 'attack'
           && activeCommand.autonomous && targetEntity && resolvedTarget.kind === 'entity'
           ? chooseAutoAttack(entity, targetEntity, skillContext) : undefined
@@ -4197,7 +4145,17 @@ const stepWorldSimulationCore = (
           ...entity, transform: { ...entity.transform, x, z },
         }, reinforcementTarget),
       } : undefined
-    if ((firingRange || contactRange) && entity.navigation.status === 'blocked'
+    // Stagger expensive retries. Keep following existing routes and never delay a ready strike.
+    const crowdRetry = entities.length >= 100 && entity.controller === 'rule'
+      && (activeCommand.type === 'guard' || (activeCommand.type === 'attack' && activeCommand.autonomous))
+    if (crowdRetry && (firingRange || contactRange || (entity.navigation.status === 'blocked' && activeProjectileKind))
+      && (entity.navigation.status === 'blocked' || entity.navigation.pathIndex >= entity.navigation.path.length)) {
+      const interval = contactRange ? 8 : 5
+      if ((Math.round(timeSeconds / worldSimulationStepSeconds) + index) % interval !== 0) {
+        entities[index] = entity
+        continue
+      }
+    } else if ((firingRange || contactRange) && entity.navigation.status === 'blocked'
       && entity.navigation.target?.kind === target.kind && entity.navigation.target.id === target.id) {
       const retryRate = contactRange ? 1 : 2
       if (Math.floor(timeSeconds * retryRate) === Math.floor((timeSeconds - deltaSeconds) * retryRate)) {

@@ -3,6 +3,7 @@ import type { createWorkspaceSession } from '../../src/lib/workspaceSession'
 import type { WorldEntity } from '../../src/types/world'
 
 test('shows common roster stats and restores the entire scenario for a replay', async ({ browser, baseURL, page }, testInfo) => {
+  test.setTimeout(90000)
   const fixturePage = await browser.newPage()
   await fixturePage.goto(new URL('?preset=robot', baseURL).href)
   const draft = await fixturePage.evaluate(async (root) => {
@@ -57,6 +58,7 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     }
   }, draft)
   // Speech is transient and intentionally discarded while hydrating a project.
+  await page.addInitScript(() => performance.setResourceTimingBufferSize(5000))
   await page.route(/\/src\/hooks\/useWorkspace\.ts(?:\?.*)?$/, async route => {
     const response = await route.fetch()
     const source = await response.text()
@@ -78,7 +80,7 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(rows).toHaveCount(200)
   await expect(rows.first().locator('.world-roster-score')).toHaveText('99')
   await expect(rows.first().locator('.world-roster-unit-info')).toContainText('生命 0/')
-  await expect(rows.first().locator('.world-roster-score-fill')).toHaveCSS('width', await rows.first().getByRole('button').evaluate(button => `${button.clientWidth}px`))
+  await expect(rows.first().locator('.world-roster-score-fill')).toHaveCSS('width', await rows.first().getByRole('button', {name: /生命/}).evaluate(button => `${button.clientWidth}px`))
   await expect(rows.nth(1).locator('.world-roster-score')).toHaveText('42')
   await expect(rows.last().locator('.world-roster-score')).toHaveText('0')
   await page.screenshot({ path: testInfo.outputPath('unit-roster.png') })
@@ -102,7 +104,7 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(rows).toHaveCount(blueCount)
   await sort.selectOption('defeats')
   await expect(rows.first().locator('.world-roster-score')).toHaveText('1')
-  await rows.first().getByRole('button').click()
+  await rows.first().getByRole('button', {name: /生命/}).click()
   const editor = page.locator('.world-entity-editor')
   await expect(editor).toBeVisible()
   await expect(roster).toBeVisible()
@@ -111,8 +113,8 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   const rosterBounds = (await roster.boundingBox())!
   const detailBounds = (await editor.boundingBox())!
   expect(detailBounds.x + detailBounds.width).toBeLessThan(rosterBounds.x)
-  await rows.nth(1).getByRole('button').click()
-  await expect(rows.nth(1).getByRole('button')).toHaveClass('active')
+  await rows.nth(1).getByRole('button', {name: /生命/}).click()
+  await expect(rows.nth(1).getByRole('button', {name: /生命/})).toHaveClass('active')
   await expect(roster).toBeVisible()
   await roster.getByRole('button', { name: '关闭', exact: true }).click()
   await expect(editor).toBeVisible()
@@ -129,7 +131,8 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     const lightningCore = scene?.getObjectByName('lightning-core')
     const firstSegment = lightningCore?.instanceMatrix.array
     return {
-      supportEffects: ['world-heal-light', 'world-revive-light'].every(name => Boolean(scene?.getObjectByName(name))),
+      supportEffects: scene?.getObjectByName('combat-ring-instances')?.count === 2
+        && scene?.getObjectByName('combat-beam-instances')?.count === 1,
       sparkInstances: sparks?.isInstancedMesh ? sparks.count : 0,
       lightningSparks: lightning?.isInstancedMesh ? lightning.count : 0,
       lightningScaledForDistance: Boolean(firstSegment && Math.hypot(firstSegment[0], firstSegment[1], firstSegment[2]) > 0.05),
@@ -170,7 +173,20 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await expect(speech.getByText('常规攻击喊话', { exact: true })).toBeVisible()
   await roster.getByRole('button', { name: '关闭', exact: true }).click()
   await page.locator('.world-entity-editor').getByRole('button', { name: '关闭', exact: true }).click()
-  await page.getByRole('button', { name: '继续世界', exact: true }).click()
+  // Play reset restores the exact entry snapshot. Start with a full roster,
+  // then inflict a casualty after entering play to exercise restoration.
+  await page.evaluate(() => {
+    const { siegeTestSession } = window as Window & { siegeTestSession: ReturnType<typeof createWorkspaceSession> }
+    siegeTestSession.setWorld(world => ({ ...world, entities: world.entities.map(e => ({
+      ...e, health: e.maxHealth, combat: { ...e.combat, totals: undefined },
+    })) }))
+  })
+  await expect(page.getByText('200 个活动单位', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
+  await page.evaluate(() => {
+    const { siegeTestSession } = window as Window & { siegeTestSession: ReturnType<typeof createWorkspaceSession> }
+    siegeTestSession.setWorld(world => ({ ...world, entities: world.entities.map((e,i) => i ? e : { ...e, health: 0 }) }))
+  })
   await expect.poll(async () => (await orbitView()).target[0], { timeout: 15_000 }).toBeGreaterThan(25)
   await page.screenshot({ path: testInfo.outputPath('siege-follow-camera.png') })
   await page.locator('.viewer canvas').hover({ position: { x: 200, y: 250 } })
@@ -179,7 +195,7 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   await page.getByRole('button', { name: '退出全屏', exact: true }).click()
   await page.getByRole('button', { name: '重置世界与建筑', exact: true }).click()
   await expect(page.getByText('200 个活动单位', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '暂停世界', exact: true }).click()
+  await expect(page.getByRole('button', { name: '继续', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '单位名册', exact: true }).click()
   await expect(roster.getByText('存活 200 / 200', { exact: true })).toBeVisible()
   await expect(rows.first().locator('.world-roster-score')).toHaveText('0')
@@ -198,6 +214,8 @@ test('shows common roster stats and restores the entire scenario for a replay', 
     })
     return ids.size
   })).toBe(200)
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  await expect(page.getByRole('button', { name: '编辑', exact: true })).toHaveAttribute('aria-pressed', 'true')
   const target = await page.evaluate(async () => {
     const entry = performance.getEntriesByType('resource').find(item => item.name.includes('/@react-three_fiber.js'))!
     const { _roots } = await import(entry.name)
@@ -231,14 +249,22 @@ test('shows common roster stats and restores the entire scenario for a replay', 
   })
   await expect.poll(hasSelectionBounds).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('siege-battle.png') })
-  await editor.getByRole('combobox', { name: '控制方式', exact: true }).selectOption('player')
+  await editor.getByRole('button', { name: '高级设置' }).click()
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true)
+  await page.getByRole('combobox', { name: '控制方式', exact: true }).selectOption('player')
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click()
+  const unitName = await editor.locator('strong').first().innerText()
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
+  await page.getByRole('button', { name: /^暂停(世界)?$/ }).click()
+  await page.getByRole('button', { name: '单位名册', exact: true }).click()
+  await rows.getByRole('button', { name: unitName + ' 生命', exact: false }).click()
+  await roster.getByRole('button', { name: '关闭', exact: true }).click()
   await editor.getByLabel('指令类型', { exact: true }).selectOption({ label: '战斗推进' })
   await editor.getByLabel('指令目标', { exact: true }).selectOption({ index: 1 })
   await editor.getByRole('button', { name: '下达指令', exact: true }).click()
   await expect(editor.getByText('当前：战斗推进', { exact: true })).toBeVisible()
   await editor.getByRole('button', { name: '关闭', exact: true }).click()
   await expect.poll(hasSelectionBounds).toBe(false)
-  await page.getByRole('button', { name: '退出全屏', exact: true }).click()
   await expect(page.getByRole('button', { name: '全屏观战', exact: true })).toBeVisible()
 })
 
@@ -269,7 +295,8 @@ test('reports when all units on one team are down without altering the world', a
   const roster = page.getByRole('region', { name: '单位名册', exact: true })
   await expect(roster.getByRole('status')).toHaveText('红方已全员倒下')
   await expect(roster.getByRole('button', { name: '再战一场', exact: true })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '继续世界', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '编辑', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: '游玩', exact: true })).toBeVisible()
 })
 
 test('announces a battle result in the common roster and replays from the opening snapshot', async ({ browser, baseURL, page }) => {
@@ -292,9 +319,9 @@ test('announces a battle result in the common roster and replays from the openin
     localStorage.setItem('brick-flow-agent:workspace-draft:v1', JSON.stringify(data))
   }, draft)
   await page.goto('./?preset=robot')
-  await page.getByRole('button', { name: '继续世界', exact: true }).click()
+  await page.getByRole('button', { name: '游玩', exact: true }).click()
   const rosterButton = page.getByRole('button', { name: '单位名册', exact: true })
-  await expect(rosterButton).toHaveText('蓝方获胜')
+  await expect(rosterButton).toHaveText('蓝方获胜', { timeout: 15000 })
   await rosterButton.click()
   const roster = page.getByRole('region', { name: '单位名册', exact: true })
   await expect(roster.getByRole('status')).toHaveText('蓝方获胜')

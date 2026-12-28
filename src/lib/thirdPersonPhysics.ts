@@ -52,6 +52,7 @@ export type ThirdPersonInput = {
   left: boolean
   right: boolean
   jump: boolean
+  speedScale?: number
   sprint: boolean
   cameraForwardX: number
   cameraForwardZ: number
@@ -369,7 +370,7 @@ export const stepThirdPersonPhysics = (
   if (moving) {
     moveX /= moveLen
     moveZ /= moveLen
-    const speed = input.sprint ? THIRD_PERSON_SPRINT_SPEED : THIRD_PERSON_WALK_SPEED
+    const speed = (input.sprint ? THIRD_PERSON_SPRINT_SPEED : THIRD_PERSON_WALK_SPEED) * (input.speedScale ?? 1)
     const dx = moveX * speed * dt
     const dz = moveZ * speed * dt
 

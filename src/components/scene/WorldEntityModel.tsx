@@ -79,6 +79,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   const [ready, setReady] = useState(false)
   const invalidate = useThree(state => state.invalidate)
   const batchAnchor = useRef<Group>(null)
+  const stride = useRef({ x: 0, z: 0, phase: 0, ready: false })
   const time = useRef(0)
   const visualCooldown = useMemo(createVisualCooldown, [id])
   const rightArmAngle = useRef(0)
@@ -290,7 +291,16 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     joints[2].rotation.z = 0
     joints[3].rotation.z = 0
     const walking = alive && behaviorState === 'moving'
-    const swing = alive ? Math.sin(time.current * 9) * .38 * (gait.current ?? 0) : 0
+    const pos = motionRoot.current?.position
+    const step = stride.current
+    if (pos) {
+      const d = Math.hypot(pos.x - step.x, pos.z - step.z)
+      if (step.ready && d < 2 && walking) step.phase += d * 2.15
+      step.ready = true
+      step.x = pos.x
+      step.z = pos.z
+    }
+    const swing = alive ? Math.sin(step.phase) * .38 * (gait.current ?? 0) : 0
     joints[0].rotation.x = swing
     joints[1].rotation.x = -swing
     joints[2].rotation.x = (definitionId === 'knight' || definitionId === 'heavy-knight') && blocking

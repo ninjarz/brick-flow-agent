@@ -1,3 +1,4 @@
+import { techniques, isTechnique } from '../lib/battleEffects'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { useMemo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -27,7 +28,7 @@ export function SkillWheel({ actorId, decisionKey, role, zh, weapon, selectSlot,
     const notify = (event: Event) => {
       setMiss(event.type === 'brick-flow-revive-miss'
         ? (zh ? '请靠近并瞄准倒下的队友' : 'Move closer and aim at a fallen ally')
-        : selected === 'mercy' ? (zh ? '附近没有可救治的队友' : 'No wounded ally in sight')
+        : (selected === 'mercy' || selected === 'cleanse' || selected === 'defend') ? (zh ? '附近没有可救治的队友' : 'No wounded ally in sight')
           : (zh ? '攻击范围内没有可见敌人' : 'No visible enemy in range'))
       window.clearTimeout(timer)
       timer = window.setTimeout(() => setMiss(''), 1500)
@@ -56,16 +57,16 @@ export function SkillWheel({ actorId, decisionKey, role, zh, weapon, selectSlot,
       heal: { label: zh ? '恢复' : 'Heal', Icon: HeartPulse },
       revive: { label: zh ? '复活' : 'Revive', Icon: Sparkles },
     }
-    return [
-      ...loadout.skills.filter(id => id !== 'mercy').map(id => ({ id, ...presentation[id] })),
-      { id: 'switch', label: zh ? '切换队友' : 'Switch ally', Icon: Users },
-      ...(loadout.skills.includes('mercy') ? [{ id: 'mercy' as const, ...presentation.mercy }] : []),
-    ] as const
-  }, [loadout, weapon, zh])
+    const skills = loadout.skills.map(id => isTechnique(id)
+      ? { id, label: techniques[id][zh ? 0 : 1], Icon: Sparkles } : { id, ...presentation[id] })
+    const pivot = role === 'priest' ? 4 : skills.length
+    return [...skills.slice(0, pivot), { id: 'switch' as const, label: zh ? '切换队友' : 'Switch ally', Icon: Users },
+      ...skills.slice(pivot)]
+  }, [loadout, weapon, zh, role])
   const count = items.length
   // Keep the priest's four original directions, adding blessing at lower left.
-  const angles = useMemo(() => role === 'priest' && (count === 5 || count === 6)
-    ? [0, Math.PI / 2, Math.PI, 1.25 * Math.PI, 1.5 * Math.PI, 1.75 * Math.PI].slice(0, count)
+  const angles = useMemo(() => role === 'priest' && count >= 5
+    ? [0, Math.PI / 2, Math.PI, 1.25 * Math.PI, 1.5 * Math.PI, 1.75 * Math.PI, .25 * Math.PI, .75 * Math.PI].slice(0, count)
     : items.map((_, i) => i * 2 * Math.PI / count), [count, items, role])
   useEffect(() => {
     let index: number | null = null

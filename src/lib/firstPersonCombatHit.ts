@@ -1,3 +1,4 @@
+import { absorb, enchant, type Technique } from './battleEffects'
 import { restoreRevivedUnit, withinReviveReach } from './worldRevival'
 import { blessing, priestCast, type SkillChoice } from './firstPersonSkills'
 import { hiddenActorIds, isActiveActor, isWorldEntityDowned } from './worldActorStatus'
@@ -14,6 +15,7 @@ export type FirstPersonCombatHit = {
   radius: number
   damage: number
   splashRatio: number
+  technique?: Technique
   selectedIds?: ReadonlySet<string>
   lightningDamage?: ReadonlyMap<string, number>
   reviveId?: string
@@ -108,6 +110,11 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
   const updatedEntities = current.entities.map((entity) => {
     const entry = candidates.get(entity.id)
     if (!entry) return entity
+    if (hit.technique) {
+      entity = enchant(entity, actor, hit.technique, timeSeconds)
+      changed = true
+      if (entry.isAlly) return entity
+    }
     if (entry.isAlly) {
       if (!hit.healAllies || entity.health >= entity.maxHealth) return entity
       changed = true
@@ -126,8 +133,12 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
     const baseDamage = lightningDamage ? (lightningDamage.get(entity.id) ?? 0)
       : entity.id === closestId ? hit.damage : Math.round(hit.damage * hit.splashRatio)
     if (baseDamage <= 0) return entity
-    const amount = lightningDamage && entity.combat.isBlocking ? Math.max(1, Math.round(baseDamage * 0.5)) : baseDamage
+    const raw = lightningDamage && entity.combat.isBlocking ? Math.max(1, Math.round(baseDamage * 0.5)) : baseDamage
+    const absorbed = absorb(entity, raw)
+    entity = absorbed.unit
+    const amount = absorbed.damage
     changed = true
+    if (!amount) return entity
     hitEnemy = true
     const nextHealth = Math.max(0, entity.health - amount)
     const defeated = nextHealth <= 0
@@ -139,7 +150,7 @@ export function applyFirstPersonCombatHit(current: WorldState, hit: FirstPersonC
       behaviorState: defeated ? ('dead' as const) : entity.behaviorState,
       activeCommand: defeated ? undefined : entity.activeCommand,
       commandQueue: defeated ? [] : entity.commandQueue,
-      combat: recordWorldCombatNumber({ ...entity.combat, lastAttackerId: actor.id }, 'damage', amount, timeSeconds),
+      combat: recordWorldCombatNumber({ ...entity.combat, buffs: defeated ? undefined : entity.combat.buffs, lastAttackerId: actor.id }, 'damage', amount, timeSeconds),
     }
   })
   if (hitEnemy) onHitEnemy?.(totals.damage, totals.defeats)

@@ -1,3 +1,4 @@
+import { selectTechnique, techniques, isTechnique, friendly } from '../../lib/battleEffects'
 import { pilgrimCast } from '../../lib/pilgrimCast'
 import { isActiveActor } from '../../lib/worldActorStatus'
 import { squadPing } from '../../lib/firstPersonSquad'
@@ -5,7 +6,7 @@ import { spells, arrowSpread, blessing, defaultSkill, canEquipSkill, skillKey, p
 import { priestHit, revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
 import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
 import { allied, type Diplomacy } from '../../lib/worldCombatDiplomacy'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Euler, type Mesh, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
@@ -280,10 +281,20 @@ export const ThirdPersonCharacterController = ({
   const nextProjectileIdRef = useRef(1)
   const choice = useRef<SkillChoice>('weapon')
   const footstepTimerRef = useRef(0)
+  const dash = useRef({ seconds: 0, yaw: 0 })
   const skillRequestedRef = useRef(false)
   const placeRequestedRef = useRef(false)
   const pingRequestedRef = useRef(false)
   const isBlockingRef = useRef(false)
+  const releaseShieldBlock = useCallback(() => {
+      if (!isBlockingRef.current) return
+      isBlockingRef.current = false
+      if (entityRef.current) entityRef.current.combat.isBlocking = false
+      firstPersonHudStore.setShieldBlocking(false)
+      window.dispatchEvent(new CustomEvent('brick-flow-fp-shield-block', { detail: { blocking: false } }))
+      invalidate()
+  }, [invalidate])
+
   const lastCompassEmitRef = useRef(0)
   const areaRef = useRef<import('three').Group>(null)
   const groundReticleRef = useRef<Mesh>(null)
@@ -372,6 +383,7 @@ export const ThirdPersonCharacterController = ({
       onPointerLockChangeRef.current?.(false)
       return
     }
+    dash.current.seconds = 0
     choice.current = defaultSkill(roleId)
     const refreshCooldown = () => firstPersonHudStore.triggerWeaponCooldown(Math.max(0,
       (firstPersonHudStore.getState().skillReadyAt[skillKey(entityId, choice.current)] ?? 0) - performance.now() / 1000))
@@ -467,15 +479,6 @@ export const ThirdPersonCharacterController = ({
           invalidate()
         }
       }
-    }
-
-    const releaseShieldBlock = () => {
-      if (!isBlockingRef.current) return
-      isBlockingRef.current = false
-      if (entityRef.current) entityRef.current.combat.isBlocking = false
-      firstPersonHudStore.setShieldBlocking(false)
-      window.dispatchEvent(new CustomEvent('brick-flow-fp-shield-block', { detail: { blocking: false } }))
-      invalidate()
     }
 
     const onWindowMouseUp = (event: MouseEvent) => {
@@ -607,7 +610,7 @@ export const ThirdPersonCharacterController = ({
       onPreviewSurfaceChangeRef.current?.(undefined)
       onPointerLockChangeRef.current?.(false)
     }
-  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, roleId])
+  }, [camera, entityId, eyeOffsetY, gl.domElement, invalidate, roleId, releaseShieldBlock])
 
   useFrame((_threeState, deltaSeconds) => {
     const activeEntity = entityRef.current
@@ -643,18 +646,27 @@ export const ThirdPersonCharacterController = ({
     camera.getWorldDirection(forwardVec)
 
     const keys = keysRef.current
+    const stunned = Boolean(activeEntity.combat.buffs?.stun)
+    if (stunned) {
+      dash.current.seconds = 0
+      skillRequestedRef.current = false
+      releaseShieldBlock()
+    }
+    const rushing = dash.current.seconds > 0
+    dash.current.seconds -= Math.min(.05, deltaSeconds)
     const wasGrounded = current.grounded
     const motion = stepThirdPersonPhysics(
       current,
       {
-        forward: keys.forward,
-        backward: keys.backward,
-        left: keys.left,
-        right: keys.right,
-        jump: ride?.phase !== 'sailing' && keys.jump,
-        sprint: keys.sprint,
-        cameraForwardX: forwardVec.x,
-        cameraForwardZ: forwardVec.z,
+        speedScale: stunned ? 0 : rushing ? 1.4 : activeEntity.combat.buffs?.slow ? .5 : 1,
+        forward: rushing || keys.forward,
+        backward: !rushing && keys.backward,
+        left: !rushing && keys.left,
+        right: !rushing && keys.right,
+        jump: !stunned && ride?.phase !== 'sailing' && keys.jump,
+        sprint: rushing || keys.sprint,
+        cameraForwardX: rushing ? Math.sin(dash.current.yaw) : forwardVec.x,
+        cameraForwardZ: rushing ? Math.cos(dash.current.yaw) : forwardVec.z,
       },
       collider,
       deltaSeconds,
@@ -820,6 +832,11 @@ export const ThirdPersonCharacterController = ({
         updateBlastReticleUniforms(false)
         if (groundReticleRef.current) groundReticleRef.current.visible = false
       }
+    } else if (isWeaponModeRef.current && isTechnique(choice.current)) {
+      const id = choice.current
+      const circle = ['frost', 'quake', 'cleanse', 'wall'].includes(id)
+      updateBlastReticleUniforms(circle, syncedNext.x, syncedNext.y, syncedNext.z, techniques[id][2], friendly(id) ? '#86efac' : '#7dd3fc')
+      if (groundReticleRef.current) groundReticleRef.current.visible = false
     } else if (isPriest && isWeaponModeRef.current && (choice.current === 'blessing' || choice.current === 'mercy')) {
       const { x, y, z } = syncedNext
       updateBlastReticleUniforms(true, x, y, z, choice.current === 'mercy' ? spells.mercy.range : blessing.radius, '#fef08a')
@@ -981,13 +998,16 @@ export const ThirdPersonCharacterController = ({
         const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(next.rotationRadians)
         const facingYaw = Math.atan2(fx, fz)
 
+        const tech = isTechnique(choice.current) ? choice.current : undefined
+        const ids = tech ? selectTechnique(tech, activeEntity, facingYaw, worldEntitiesRef.current,
+          diplomacy, hiddenIds, elapsed, u => hasWorldLineOfSight(activeEntity, u, bricksRef.current)) : []
         const pilgrim = pilgrimCast(activeEntity, choice.current, facingYaw, worldEntitiesRef.current,
           diplomacy, hiddenIds, elapsed, target => hasWorldLineOfSight(activeEntity, target, bricksRef.current))
         const bash = choice.current === 'bash'
         const focused = choice.current === 'bolt'
         let strikes: ReturnType<typeof aimedStrikes> = []
         let clearPath: ReturnType<typeof createWorldClearSegmentTest> | undefined
-        if (isMage || bash) {
+        if (!tech && (isMage || bash)) {
           raycaster.setFromCamera(CENTER_NDC, camera)
           clearPath = createWorldClearSegmentTest(bricksRef.current)
           strikes = aimedStrikes(activeEntity, choice.current, raycaster.ray,
@@ -995,13 +1015,33 @@ export const ThirdPersonCharacterController = ({
         }
         if (reviving && !fallen) {
           window.dispatchEvent(new Event('brick-flow-revive-miss'))
-        } else if (pilgrim === null) {
+        } else if (pilgrim === null || (tech && !ids.length)) {
           window.dispatchEvent(new Event('brick-flow-pilgrim-miss'))
         } else if (!(bash || focused) || strikes.length > 0) {
           const cooldown = skillCooldown(definition, choice.current)
           firstPersonHudStore.startCooldown(key, now, cooldown)
           triggerHandSwing()
-          if (pilgrim) {
+          if (tech) {
+            const [, , range, amount] = techniques[tech]
+            const help = friendly(tech)
+            onCombatHitRef.current?.({ actorId: activeEntity.id, roleId, technique: tech,
+              impact: { x: next.x, y: next.y, z: next.z }, radius: range, damage: help ? 0 : amount,
+              selectedIds: new Set(ids), splashRatio: 1, healAllies: help, canHealSelf: help })
+            if (tech === 'rush' || tech === 'cloud') dash.current = { seconds: .3, yaw: facingYaw }
+            for (const target of worldEntitiesRef.current) {
+              if (!ids.includes(target.id)) continue
+              const { x, y, z } = target.transform
+              effectsRef.current.push({ id: nextProjectileIdRef.current++, x, y, z,
+                kind: help ? 'heal' : tech === 'pierce' ? 'arrow-hit' : 'quake-slam',
+                yaw: facingYaw, color: help ? '#86efac' : tech === 'frost' ? '#7dd3fc' : '#ffbb55',
+                radius: 1.6, age: 0 })
+            }
+            if (help) playHealRepairSound()
+            else if (tech === 'pierce') playArrowShotSound()
+            else if (tech === 'quake' || tech === 'rush') playHeavyContactSound()
+            else playSpellCastSound()
+            visualsDirty = true
+          } else if (pilgrim) {
             onCombatHitRef.current?.(pilgrim.hit)
             for (const point of pilgrim.points) {
               effectsRef.current.push({

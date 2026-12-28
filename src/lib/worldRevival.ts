@@ -18,7 +18,7 @@ export function restoreRevivedUnit(target: WorldEntity, healer: WorldEntity, rat
     navigation: { status: 'idle', path: [], pathIndex: 0 },
     speech: { message: 'revived', targetName: healer.name, expiresAtSeconds: now + 3 },
     combat: recordWorldCombatNumber({
-      ...target.combat, cooldownRemainingSeconds: 0, attackTargetId: undefined, downedUntilSeconds: undefined,
+      ...target.combat, buffs: undefined, cooldownRemainingSeconds: 0, attackTargetId: undefined, downedUntilSeconds: undefined,
     }, 'heal', health - target.health, now),
     autonomy: { ...target.autonomy, nextDecisionAtSeconds: Math.max(target.autonomy.nextDecisionAtSeconds, now + 2) },
   }

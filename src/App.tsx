@@ -440,6 +440,10 @@ function App() {
   const storyLead = useRef<{ planId: string; actorId?: string }>()
   const [tavernCharacterId, setTavernCharacterId] = useState<string>()
   const openTavern = (entityId?: string) => {
+    // The dialog lives outside the fullscreen viewer, so the browser would hide it.
+    if (document.fullscreenElement && document.fullscreenElement === viewerRef.current) {
+      toggleViewerFullscreen()
+    }
     setTavernCharacterId(entityId)
     setIsTavernOpen(true)
   }

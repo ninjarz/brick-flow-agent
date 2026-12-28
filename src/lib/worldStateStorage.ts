@@ -1,3 +1,4 @@
+import { readBuffs } from './battleEffects'
 import { normalizeWorldFactions, normalizeFactionRelations } from './worldFactions'
 import { ceasefire } from './worldCeasefire'
 import { isJourneyWestAsset, migrateJourneyWestExile } from './journeyWestExile'
@@ -219,6 +220,7 @@ const parseStoredEntity = (value: unknown, elapsedSeconds: number): WorldEntity 
         autoSkillReadyAt: Object.fromEntries(Object.entries(value.combat.autoSkillReadyAt)
           .filter((pair): pair is [string, number] => isFiniteNumber(pair[1]) && pair[1] >= 0)),
       } : {}),
+      buffs: isRecord(value.combat) ? readBuffs(value.combat.buffs, elapsedSeconds) : undefined,
       cooldownRemainingSeconds: isRecord(value.combat) && isFiniteNumber(value.combat.cooldownRemainingSeconds)
         ? Math.max(0, value.combat.cooldownRemainingSeconds)
         : 0,

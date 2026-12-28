@@ -113,6 +113,7 @@ export type WorldEntity = {
   areaIds?: string[]
   combat: {
     cooldownRemainingSeconds: number
+    buffs?: import('../lib/battleEffects').Buffs
     autoSkillReadyAt?: Record<string, number>
     /** Set while an essential entity is downed (extension E1). */
     downedUntilSeconds?: number

@@ -1,3 +1,4 @@
+import { icons, type Effect } from '../../lib/battleEffects'
 import { createActorAudio } from '../../lib/worldActorAudio'
 import { createMotionBlend } from '../../lib/worldMotion'
 import { worldSimulationStepSeconds } from '../../lib/worldSimulation'
@@ -34,6 +35,9 @@ const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; col
       transparent opacity={inner ? 0.48 : 0.74} depthWrite={false} forceSinglePass />
   </mesh>
 )
+
+const statusIcons = (u: WorldEntity) => u.combat.buffs
+  ? Object.keys(u.combat.buffs).map(key => icons[key as Effect]).join('') : ''
 
 const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, factionColor, teleport, ghost = false, revealSelectable = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
   entity: WorldEntity
@@ -215,7 +219,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
       {!ghost && showNameplate && (entity.health > 0 || selected || hovered) && (
         <SceneLabel entityId={entity.id} sprites={sprites} name="world-entity-nameplate" position={[0, definition.visual.heightStuds + 0.65, 0]}
           plate={selected ? 'selected' : hovered ? 'hovered' : 'normal'}
-          text={entity.name} size={0.4} color={faction.nameplate} />
+          text={entity.name + statusIcons(entity)} size={0.4} color={faction.nameplate} />
       )}
     </group>
   )
@@ -229,7 +233,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
   // Batched actors receive the live simulation state in their frame callbacks.
   const previous = before.entity
   const next = after.entity
-  return previous.id === next.id && previous.definitionId === next.definitionId
+  return statusIcons(previous) === statusIcons(next) && previous.id === next.id && previous.definitionId === next.definitionId
     && previous.autonomy.decisionKey === next.autonomy.decisionKey
     && previous.factionId === next.factionId && previous.name === next.name
     && (!(after.selected || after.hovered || after.showNameplate) || (previous.health > 0) === (next.health > 0))
@@ -476,9 +480,9 @@ const StoryFocusOverlay = ({ colors, entities, line, speaker, viewerId, names, s
     const sprite = sprites.get(entity.id)
     if (sprite) sprite.visible = false
     if (node.dataset.placement !== label.placement) node.dataset.placement = label.placement
-    if (node.dataset.entityId !== entity.id || node.textContent !== entity.name) {
+    if (node.dataset.entityId !== entity.id || node.textContent !== entity.name + statusIcons(entity)) {
       node.dataset.entityId = entity.id
-      node.textContent = entity.name
+      node.textContent = entity.name + statusIcons(entity)
     }
     const ink = getWorldFactionPalette(entity.factionId, colors.get(entity.factionId)).nameplate
     if (node.dataset.factionInk !== ink) { node.dataset.factionInk = ink; node.style.color = ink }
