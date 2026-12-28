@@ -127,7 +127,10 @@ export function SkillWheel({ actorId, decisionKey, role, zh, weapon, selectSlot,
       else close()
     }
     const release = (e: KeyboardEvent) => {
-      if (e.code === 'Tab') close()
+      if (e.code !== 'Tab' || index === null) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      choose()
     }
     window.addEventListener('keyup', release, true)
     window.addEventListener('keydown', key, true)
@@ -154,7 +157,7 @@ export function SkillWheel({ actorId, decisionKey, role, zh, weapon, selectSlot,
       <div className="fp-ring">
         <strong>{focus < 0 ? (zh ? '选择技能' : 'Choose') : items[focus]?.label}</strong>
         {info?.map(line => <small key={line}>{line}</small>)}
-        <small>{zh ? '左键确认 · 右键取消' : 'Click · Right click cancels'}</small>
+        <small>{zh ? '松开确认 · 右键取消' : 'Release · Right click cancels'}</small>
         {items.map(({ id, label, Icon }, i) => {
           const remaining = id === 'switch' ? 0 : (deadlines[skillKey(actorId, id)] ?? 0) - now
           const angle = angles[i]
