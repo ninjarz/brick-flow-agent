@@ -45,7 +45,7 @@ export const meadowTimeOfDayPalettes: Record<SceneTimeOfDay, MeadowTimePalette> 
     sunTint: '#fff0b8',
     ambientTint: '#84be7c',
     shadowTint: '#2d504b',
-    horizonTint: '#c4d8d8',
+    horizonTint: '#b8d6df',
     backlight: 0.42,
     windStrength: 1.0,
     groundBrightness: 1.0,

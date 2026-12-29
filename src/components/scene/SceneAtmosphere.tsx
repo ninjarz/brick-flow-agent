@@ -32,7 +32,7 @@ const horizonPaletteFor: Record<SceneTimeOfDay, {
     nearForest: [0.31, 0.50, 0.41],
     cloudLit: [1.00, 0.99, 0.96],
     cloudShade: [0.74, 0.83, 0.90],
-    mist: [0.85, 0.90, 0.86],
+    mist: [0.74, 0.86, 0.90],
   },
   dusk: {
     farMountain: [0.52, 0.42, 0.56],
@@ -161,41 +161,41 @@ const fragment = `
     }
 
     // Layered storybook distant mountain peaks, rolling wooded hills & valley mist (meadow/clay).
-    if (uShowLandscape > 0.5 && ray.y > -0.12 && ray.y < 0.18) {
+    // Strictly anchored above the true horizon (ray.y >= 0) with smooth lower fade so high-altitude
+    // overviews never show a clipped dark shelf below the ground plane.
+    if (uShowLandscape > 0.5 && ray.y > -0.02 && ray.y < 0.24) {
       float az = atan(ray.z, ray.x);
       float sunHaze = pow(glow, 3.0) * (1.0 - uNightFactor * 0.75);
+      float horizonSoft = smoothstep(-0.018, 0.002, ray.y);
 
-      // Layer 1: Ultra-far atmospheric alpine/ink-wash peaks.
-      float hFar = 0.026 + 0.078 * pow(ridgeProfile(az, 1.15), 1.35);
-      float mFar = 1.0 - smoothstep(hFar - 0.0025, hFar + 0.0025, ray.y);
-      float farMist = smoothstep(hFar, -0.008, ray.y);
-      vec3 farCol = mix(uFarMountain, uMistColor, 0.32 + 0.34 * farMist);
-      farCol += uSunGlow * (sunHaze * 0.32);
+      // Layer 1: Ultra-far atmospheric alpine peaks with luminous aerial blue-mist depth.
+      float hFar = 0.032 + 0.096 * pow(ridgeProfile(az, 1.15), 1.32);
+      float mFar = (1.0 - smoothstep(hFar - 0.0025, hFar + 0.0025, ray.y)) * horizonSoft;
+      float farMist = smoothstep(hFar, -0.004, ray.y);
+      vec3 farCol = mix(uFarMountain, uMistColor, 0.30 + 0.40 * farMist);
+      farCol += uSunGlow * (sunHaze * 0.34);
       sky = mix(sky, farCol, mFar * 0.90);
 
       // Layer 2: Mid-distance rolling wooded hills with gentle sunlit ridge rim.
-      float hMid = 0.012 + 0.044 * ridgeProfile(az + 0.7, 3.45);
-      float mMid = 1.0 - smoothstep(hMid - 0.002, hMid + 0.002, ray.y);
-      float midRim = smoothstep(hMid - 0.008, hMid, ray.y) * mMid;
-      float midMist = smoothstep(hMid, -0.006, ray.y);
-      vec3 midCol = mix(uMidHill, uMistColor, 0.20 + 0.38 * midMist);
-      midCol += uSunGlow * (sunHaze * 0.26 + midRim * 0.18 * (1.0 - uNightFactor));
+      float hMid = 0.015 + 0.052 * ridgeProfile(az + 0.7, 3.45);
+      float mMid = (1.0 - smoothstep(hMid - 0.002, hMid + 0.002, ray.y)) * horizonSoft;
+      float midRim = smoothstep(hMid - 0.009, hMid, ray.y) * mMid;
+      float midMist = smoothstep(hMid, -0.004, ray.y);
+      vec3 midCol = mix(uMidHill, uMistColor, 0.22 + 0.44 * midMist);
+      midCol += uSunGlow * (sunHaze * 0.28 + midRim * 0.22 * (1.0 - uNightFactor));
       sky = mix(sky, midCol, mMid * 0.95);
 
-      // Layer 3: Near-horizon scalloped forest treeline & soft valley floor below y=0
-      // so the distant grass ocean melts seamlessly into wooded foothills with zero bright seam.
-      float treeBump = 0.0036 * (0.5 + 0.5 * sin(az * 54.0 + sin(az * 13.0) * 2.0));
-      float hNear = 0.004 + 0.022 * ridgeProfile(az - 1.3, 6.2) + treeBump;
-      float mNear = 1.0 - smoothstep(hNear - 0.0018, hNear + 0.0018, ray.y);
-      float nearMist = smoothstep(hNear, -0.012, ray.y);
-      vec3 valleyFloor = mix(uNearForest * 1.08, uMistColor, 0.38);
-      vec3 nearCol = mix(uNearForest, valleyFloor, 0.16 + 0.54 * nearMist);
-      sky = mix(sky, nearCol, mNear * 0.97);
+      // Layer 3: Near-horizon scalloped forest treeline melting cleanly into horizon mist.
+      float treeBump = 0.0038 * (0.5 + 0.5 * sin(az * 54.0 + sin(az * 13.0) * 2.0));
+      float hNear = 0.004 + 0.024 * ridgeProfile(az - 1.3, 6.2) + treeBump;
+      float mNear = (1.0 - smoothstep(hNear - 0.0018, hNear + 0.0018, ray.y)) * horizonSoft;
+      float nearMist = smoothstep(hNear, -0.003, ray.y);
+      vec3 nearCol = mix(uNearForest, uMistColor, 0.18 + 0.56 * nearMist);
+      sky = mix(sky, nearCol, mNear * 0.96);
 
-      // Soft low valley mist ribbon gently unifying the grass horizon with the foothills.
-      float valleyMist = exp(-abs(ray.y - 0.003) * 42.0) * (0.24 + 0.18 * sunHaze);
-      vec3 mistTint = mix(uMistColor, valleyFloor, 0.32) + uSunGlow * (sunHaze * 0.22);
-      sky = mix(sky, mistTint, clamp(valleyMist, 0.0, 0.42));
+      // Luminous horizon mist band unifying the infinite meadow plane with the distant mountains.
+      float valleyMist = exp(-abs(ray.y - 0.002) * 38.0) * (0.42 + 0.22 * sunHaze);
+      sky = mix(sky, uMistColor + uSunGlow * (sunHaze * 0.22), clamp(valleyMist, 0.0, 0.62));
     }
 
     gl_FragColor = vec4(sky, 1.);

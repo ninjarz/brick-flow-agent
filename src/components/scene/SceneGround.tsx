@@ -118,12 +118,10 @@ const fragmentShader = `
     float distanceFromCenter = length(vWorldGridPosition - uCenter);
     float eyeSlope = abs(ray.y);
     float fade = 1.0 - smoothstep(uFadeStart, uFadeEnd, distanceFromCenter);
-    // Analytic ray-plane meadow and desert sand stretch seamlessly to the atmospheric
-    // horizon without ever getting clipped by camera.far, even when zoomed far out.
+    // Analytic ray-plane meadow and desert sand stretch infinitely all the way to the true
+    // geometric horizon (eyeSlope -> 0) with zero circular cutoff ring or bright halo!
     if ((uGroundMode == 3 || uGroundMode == 2) && cameraPosition.y > 0.) {
-      float horizonAngleFade = smoothstep(0.0008, 0.018, eyeSlope);
-      float worldFade = 1.0 - smoothstep(max(280., uFadeEnd * 3.4), max(680., uFadeEnd * 7.5), distanceFromCenter);
-      fade = worldFade * horizonAngleFade;
+      fade = smoothstep(0.0004, 0.014, eyeSlope);
     }
     if (fade <= 0.001) discard;
     vec2 uv = (vWorldGridPosition - uCenter) / (2. * uFadeEnd) + .5;
@@ -219,6 +217,36 @@ const fragmentShader = `
       float cloudField = fieldNoise(p * .0072 + cloudDrift) * 0.68
         + fieldNoise(p * .0175 + cloudDrift * 1.45 + vec2(11.3, 5.7)) * 0.32;
       float cloudDapple = smoothstep(0.45, 0.78, cloudField) * smoothstep(0.30, 0.88, uMeadowGroundBrightness);
+
+      // Continental-scale painted countryside for high-altitude & ultra-far overviews
+      // (fades in only when pixel > 0.35 so close-up grass-to-ground matching stays 100% seamless).
+      float farView = smoothstep(0.35, 2.4, pixel);
+      if (farView > 0.01) {
+        float contA = fieldNoise(p * 0.0017 + vec2(6.4, 19.2));
+        float contB = fieldNoise(p * 0.0046 + vec2(27.1, 3.8));
+        float contElev = contA * 0.65 + contB * 0.35;
+        float contSunElev = fieldNoise((p + uMeadowSunDir.xz * 42.0) * 0.0017 + vec2(6.4, 19.2)) * 0.65
+          + fieldNoise((p + uMeadowSunDir.xz * 18.0) * 0.0046 + vec2(27.1, 3.8)) * 0.35;
+        float contSlopeSun = clamp(0.54 + (contElev - contSunElev) * 3.6, 0.0, 1.0);
+
+        // Soft organic world biomes: sunlit golden plains, emerald rolling hills, deep pine groves.
+        float biomeField = fieldNoise(p * 0.0023 + vec2(43.5, 11.8));
+        float goldenPlain = smoothstep(0.60, 0.84, biomeField) * smoothstep(0.30, 0.72, contElev);
+        float pineGrove = smoothstep(0.58, 0.82, 1.0 - biomeField * 0.72 - contA * 0.28);
+        float canopyGrain = 0.86 + 0.28 * fieldNoise(p * 0.065 + vec2(15.2, 8.9));
+
+        vec3 contCol = surface;
+        contCol = mix(contCol, vec3(0.58, 0.61, 0.27), goldenPlain * 0.52);
+        contCol = mix(contCol, vec3(0.145, 0.325, 0.225) * canopyGrain, pineGrove * 0.62);
+        contCol *= 0.82 + 0.34 * contSlopeSun;
+
+        // Broad sweeping continent-scale cloud shadows gliding slowly across the hills.
+        float macroCloud = fieldNoise(p * 0.0022 + cloudDrift * 0.45 + vec2(5.1, 21.4));
+        float macroShadow = smoothstep(0.48, 0.78, macroCloud) * smoothstep(0.30, 0.88, uMeadowGroundBrightness);
+        cloudDapple = max(cloudDapple, macroShadow * farView * 0.92);
+
+        surface = mix(surface, contCol, farView * 0.86);
+      }
       surface = mix(surface, surface * vec3(0.66, 0.78, 0.84), cloudDapple * 0.44);
 
       // Subtle warm earth flecks where grass cover thins.
@@ -287,11 +315,11 @@ const fragmentShader = `
         surface += (surface + vec3(0.085, 0.062, 0.032)) * lanternPool * (1.85 * min(1.5, uLanternGlow));
       }
 
-      // Smooth aerial perspective melting seamlessly into the sky horizon haze.
-      float aerialDist = smoothstep(max(45., uFadeStart * .45), max(260., uFadeEnd * 2.4), rayT);
-      float aerialAngle = 1.0 - smoothstep(0.005, 0.13, eyeSlope);
-      float aerial = max(aerialDist * 0.68, aerialAngle * 0.88);
-      surface = mix(surface, uMeadowHorizonColor, clamp(aerial, 0.0, 0.94));
+      // Crisp blue-sage aerial perspective melting seamlessly into SceneAtmosphere's distant hills.
+      float aerialDist = smoothstep(max(180., uFadeStart * 1.1), max(900., uFadeEnd * 4.2), rayT);
+      float aerialAngle = 1.0 - smoothstep(0.002, 0.115, eyeSlope);
+      float aerial = max(aerialDist * 0.56, aerialAngle * 0.94);
+      surface = mix(surface, uMeadowHorizonColor, clamp(aerial, 0.0, 0.97));
       outColor = vec4(surface, fade);
       return;
     }
@@ -620,7 +648,7 @@ export const SceneGround = memo(function SceneGround({
     if (mode !== 'clay') sandTrail.clear()
     if (material.current) material.current.uniformsNeedUpdate = true
     invalidate()
-  }, [fade.centerX, fade.centerZ, fade.start, fade.end, mode, timeOfDay, sunlit, uniforms, sandTrail, invalidate])
+  }, [fade.centerX, fade.centerZ, fade.start, fade.end, mode, timeOfDay, sunlit, variant, uniforms, sandTrail, invalidate])
   useFrame(({ camera }) => {
     if (group.current) {
       group.current.position.set(camera.position.x, 0, camera.position.z)
@@ -699,9 +727,11 @@ export const SceneGround = memo(function SceneGround({
   return <>
     {/* Full-screen analytical ray-plane ground shader: never clipped by camera.far,
         keeping background models grounded and melting smoothly into the horizon. */}
-    <mesh renderOrder={-1000} frustumCulled={false} raycast={() => null}>
+    {/* Key the mesh (not the child shaderMaterial) by variant so R3F never clobbers
+        mesh.material via attach/detach ordering when switching between scene shadow variants. */}
+    <mesh key={variant} renderOrder={-1000} frustumCulled={false} raycast={() => null}>
       <planeGeometry args={[2, 2]} />
-      <shaderMaterial key={variant} ref={material} uniforms={uniforms} vertexShader={vertexShader} glslVersion={GLSL3}
+      <shaderMaterial ref={material} uniforms={uniforms} vertexShader={vertexShader} glslVersion={GLSL3}
         fragmentShader={(hasVessel ? '#define VESSEL_SHADOW\n' : '') + (sunlit ? '#define SUNLIT\n' : '') + (softModelShadows ? '#define SOFT_MODEL_SHADOWS\n' : '') + fragmentShader}
         transparent={false} blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={OneFactor} blendDstAlpha={OneMinusSrcAlphaFactor} depthTest={false} depthWrite={false} side={DoubleSide} toneMapped={false} />
     </mesh>
