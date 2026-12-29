@@ -184,20 +184,19 @@ export const SceneMeadow = memo(function SceneMeadow({
       const focusX = smoothFocusRef.current.x
       const focusZ = smoothFocusRef.current.z
 
-      // Position 3-tier GPU toroidal clipmap smoothly around the view anchor:
-      // Shifted one tier outward: Tier 0 (135x135), Tier 1 (360x360), Tier 2 (720x720).
+      // Position 3-tier GPU toroidal clipmap anchored directly to the camera's nearest visible ground:
+      // fx/fz already scale by cos(pitch), so Tier 0 covers right up to the bottom edge of the
+      // screen at low angles and smoothly centers beneath the camera when looking straight down.
       if (usingClipmapRef.current) {
         const fx = forward.current.x
         const fz = forward.current.z
-        const anchorX = orbit?.enabled ? orbit.target.x : camera.position.x
-        const anchorZ = orbit?.enabled ? orbit.target.z : camera.position.z
-        const t0Fade = 1 - smoothFade(165, 240, effectiveDistance)
-        const t0Ahead = orbit?.enabled ? 24 : Math.min(54, Math.max(24, camHeight * 0.95 + 22))
-        const t1Ahead = orbit?.enabled ? 88 : Math.min(140, Math.max(72, camHeight * 1.45 + 68))
-        const t2Ahead = orbit?.enabled ? 210 : Math.min(310, Math.max(185, camHeight * 2.1 + 170))
-        meadowEnv.uClipTier0.value.set(anchorX + fx * t0Ahead, anchorZ + fz * t0Ahead, 135, t0Fade)
-        meadowEnv.uClipTier1.value.set(anchorX + fx * t1Ahead, anchorZ + fz * t1Ahead, 360, 0)
-        meadowEnv.uClipTier2.value.set(anchorX + fx * t2Ahead, anchorZ + fz * t2Ahead, 720, 0)
+        const t0Fade = 1 - smoothFade(195, 285, effectiveDistance)
+        const t0Ahead = Math.min(54, 42 + camHeight * 0.25)
+        const t1Ahead = Math.min(148, 118 + camHeight * 0.45)
+        const t2Ahead = Math.min(295, 240 + camHeight * 0.75)
+        meadowEnv.uClipTier0.value.set(camera.position.x + fx * t0Ahead, camera.position.z + fz * t0Ahead, 150, t0Fade)
+        meadowEnv.uClipTier1.value.set(camera.position.x + fx * t1Ahead, camera.position.z + fz * t1Ahead, 360, 0)
+        meadowEnv.uClipTier2.value.set(camera.position.x + fx * t2Ahead, camera.position.z + fz * t2Ahead, 720, 0)
       }
 
       // Responsive fade-in (~0.35s) + 3.0s lingering hold delay + slow silky fade-out (~2.5s)

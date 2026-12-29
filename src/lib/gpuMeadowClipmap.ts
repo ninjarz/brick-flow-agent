@@ -91,7 +91,7 @@ function createClipmapGrassGeometry(rows: number, blades: number): BufferGeometr
       const w = baseW * (1 - t * t * 0.76)
       const px = ox + dirX * (arch * t * t)
       const pz = oz + dirZ * (arch * t * t)
-      const py = h * (t - 0.10 * t * t)
+      const py = h * (t - 0.13 * t * t)
       // Spherical dome normal: mostly up with soft outward tilt for velvety plush shading!
       const dnx = ox * 1.3 + dirX * (0.35 + 0.45 * t)
       const dny = 1.42 - 0.18 * t
@@ -103,20 +103,20 @@ function createClipmapGrassGeometry(rows: number, blades: number): BufferGeometr
     }
     const tipX = ox + dirX * arch
     const tipZ = oz + dirZ * arch
-    const tipY = h * 0.90
+    const tipY = h * 0.87
     const tipIdx = addPoint(tipX, tipY, tipZ, 1, 0, ox * 1.3 + dirX * 0.76, 1.32, oz * 1.3 + dirZ * 0.76)
     indices.push(last, last + 1, tipIdx)
   }
 
-  // Dense 5- or 7-blade tall slender tuft interlocking seamlessly across the meadow.
-  addPlushBlade(0.00, 0.00, 1.16, 0.32, 0.22, 0.062)
-  addPlushBlade(-0.12, 0.09, 0.98, 0.28, 1.18, 0.058)
-  addPlushBlade(0.13, 0.08, 0.92, 0.26, -0.78, 0.056)
-  addPlushBlade(-0.11, -0.11, 1.06, 0.30, 2.38, 0.060)
-  addPlushBlade(0.12, -0.10, 0.86, 0.24, -2.05, 0.056)
+  // Dense 5- or 7-blade slender arching tuft: preserves tuned height while gently curving outer blades over gaps.
+  addPlushBlade(0.00, 0.00, 2.16, 0.44+0.5, 0.22, 0.064)
+  addPlushBlade(-0.13, 0.10, 1.98, 0.50+0.5, 1.18, 0.060)
+  addPlushBlade(0.14, 0.09, 1.92, 0.52+0.5, -0.78, 0.058)
+  addPlushBlade(-0.12, -0.12, 2.06, 0.48+0.5, 2.38, 0.062)
+  addPlushBlade(0.13, -0.11, 1.86, 0.54+0.5, -2.05, 0.058)
   if (blades >= 7) {
-    addPlushBlade(0.02, 0.15, 0.94, 0.29, 0.68, 0.055)
-    addPlushBlade(-0.16, -0.01, 0.88, 0.27, -2.85, 0.055)
+    addPlushBlade(0.02, 0.16, 1.94, 0.56+0.5, 0.68, 0.056)
+    addPlushBlade(-0.17, -0.01, 1.88, 0.58+0.5, -2.85, 0.056)
   }
 
   const geo = new BufferGeometry()
@@ -396,43 +396,56 @@ const clipmapVertexShader = (isFlower: boolean) => `
       }
     }
 
-    // Smooth elliptical edge fade inside the toroidal tile box (zero edge popping).
+    // Match SceneGround's EXACT world-space noise & biomes so grass roots melt
+    // 100% seamlessly into sunlit and cloud-shadowed ground with zero dark smudges!
+    float broad = fieldNoise(worldXZ * 0.078 + vec2(8.7, 4.0));
+    float banks = fieldNoise(vec2(worldXZ.x + worldXZ.y * 0.28, worldXZ.y - worldXZ.x * 0.28) * 0.036 + vec2(21.0, 14.0));
+    float moss = fieldNoise(worldXZ * 0.29 + vec2(4.3, 11.2));
+
+    // Per-tuft stochastic boundary jitter breaks up geometric clipmap rings into an organic meadow blend.
+    float seamJitter = (aSlot.w - 0.5) * 0.16 + (broad - 0.5) * 0.08;
+
+    // Unified elliptical metric for all tiers + overlapping full-height transition bands:
+    // outer tier reaches 1.0 BEFORE inner tier drops below 1.0, eliminating hollow seam moats.
     vec2 rel = abs(worldXZ - tierCenter) / max(1.0, tierSize * 0.5);
     float edgeDist = max(max(rel.x, rel.y), length(rel) * 0.88);
-    float tierEdgeFade = 1.0 - smoothstep(0.62, 0.98, edgeDist);
+    float outerStart = 0.72 + seamJitter * 0.85;
+    float outerEnd = min(0.985, outerStart + 0.18);
+    float tierEdgeFade = 1.0 - smoothstep(outerStart, outerEnd, edgeDist);
 
     float camDist = length(vec3(worldXZ.x, 0.0, worldXZ.y) - cameraPosition);
     ${isFlower ? '' : `
-      // Smooth seamless cross-fade with early-out inner overlap culling to save GPU fillrate.
+      // Smooth seamless cross-fade with overlapping plateau + early-out inner overlap culling.
       if (tierId < 0.5) {
-        tierEdgeFade *= uClipTier0.w * (1.0 - smoothstep(115.0, 175.0, camDist));
+        tierEdgeFade *= uClipTier0.w * (1.0 - smoothstep(160.0, 240.0, camDist));
       } else if (tierId < 1.5) {
         vec2 rel0 = abs(worldXZ - uClipTier0.xy) / max(1.0, uClipTier0.z * 0.5);
-        float insideT0 = (1.0 - smoothstep(0.62, 0.96, max(rel0.x, rel0.y))) * uClipTier0.w * (1.0 - smoothstep(105.0, 165.0, camDist));
-        if (insideT0 > 0.94) {
+        float edgeDist0 = max(max(rel0.x, rel0.y), length(rel0) * 0.88);
+        float innerStart0 = 0.56 + seamJitter * 0.85;
+        float innerEnd0 = innerStart0 + 0.18;
+        float insideT0 = (1.0 - smoothstep(innerStart0, innerEnd0, edgeDist0)) * uClipTier0.w * (1.0 - smoothstep(130.0, 200.0, camDist));
+        if (insideT0 > 0.98) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
-        tierEdgeFade *= (1.0 - insideT0 * 0.92);
+        tierEdgeFade *= (1.0 - insideT0);
       } else {
         vec2 rel1 = abs(worldXZ - uClipTier1.xy) / max(1.0, uClipTier1.z * 0.5);
-        float insideT1 = 1.0 - smoothstep(0.64, 0.96, max(rel1.x, rel1.y));
-        if (insideT1 > 0.94) {
+        float edgeDist1 = max(max(rel1.x, rel1.y), length(rel1) * 0.88);
+        float innerStart1 = 0.56 + seamJitter * 0.85;
+        float innerEnd1 = innerStart1 + 0.18;
+        float insideT1 = 1.0 - smoothstep(innerStart1, innerEnd1, edgeDist1);
+        if (insideT1 > 0.98) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
-        tierEdgeFade *= (1.0 - insideT1 * 0.94);
+        tierEdgeFade *= (1.0 - insideT1);
       }
     `}
 
     float distFade = 1.0 - smoothstep(420.0, 680.0, camDist);
     float zoomFade = clamp(uMeadowLiveFocus.z, 0.0, 1.0);
 
-    // Match SceneGround's EXACT world-space noise & biomes so grass roots melt
-    // 100% seamlessly into sunlit and cloud-shadowed ground with zero dark smudges!
-    float broad = fieldNoise(worldXZ * 0.078 + vec2(8.7, 4.0));
-    float banks = fieldNoise(vec2(worldXZ.x + worldXZ.y * 0.28, worldXZ.y - worldXZ.x * 0.28) * 0.036 + vec2(21.0, 14.0));
-    float moss = fieldNoise(worldXZ * 0.29 + vec2(4.3, 11.2));
     float dry = smoothstep(0.62, 0.86, fieldNoise(worldXZ * 0.14 + vec2(37.0, 11.0)) * 0.71 + moss * 0.29);
     float growth = smoothstep(0.18, 0.78, moss * 0.58 + fieldNoise(worldXZ * 0.84 + vec2(9.4, 4.5)) * 0.42);
     float randA = fieldHash(floor(worldXZ * 4.1) + vec2(aSlot.w * 19.3, 7.1));
@@ -461,9 +474,9 @@ const clipmapVertexShader = (isFlower: boolean) => `
       return;
     }
 
-    // Spacing-matched fullness across shifted tiers (135 / 360 / 720):
+    // Spacing-matched fullness across shifted tiers (150 / 360 / 720):
     // each tier widens smoothly to interlock edge-to-edge with zero bare-ground gaps.
-    float tierScaleW = tierId < 0.5 ? 1.38 : (tierId < 1.5 ? 2.75 : 5.20);
+    float tierScaleW = tierId < 0.5 ? 1.42 : (tierId < 1.5 ? 3.20 : 5.50);
     float tierScaleH = tierId < 0.5 ? 1.02 : (tierId < 1.5 ? 1.12 : 1.28);
     float distFatten = (1.0 + smoothstep(48.0, 380.0, camDist) * 1.10) * tierScaleW;
     float distLift = (1.0 + smoothstep(65.0, 380.0, camDist) * 0.30) * tierScaleH;
