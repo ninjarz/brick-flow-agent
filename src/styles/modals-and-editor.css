@@ -2253,6 +2253,7 @@ details.world-character-spark:not([open]) > summary::after {
 }
 
 .fp-health-track {
+  position: relative;
   width: 148px;
   height: 10px;
   border-radius: 999px;

@@ -2,15 +2,18 @@ import { icons, type Effect } from '../lib/battleEffects'
 import { SkillWheel } from './SkillWheel'
 import { getFactionRelation } from '../lib/worldFactions'
 import type { Diplomacy } from '../lib/worldCombatDiplomacy'
-import { Eye, Gamepad2, Swords, Volume2, VolumeX } from 'lucide-react'
-import { memo } from 'react'
+import { Eye, Gamepad2, Volume2, VolumeX } from 'lucide-react'
+import { memo, useEffect, useState } from 'react'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import { skillKey, skillLoadout } from '../lib/firstPersonSkills'
+import { getBuffMeta, getSkillMeta, getSkillTooltipLines } from '../lib/skillPresentation'
 import { getVisibleWorldCombatNumbers } from '../lib/worldCombatPresentation'
 import { useI18n } from '../lib/i18n'
 import { useFirstPersonHudSelector } from '../stores/firstPersonHudStore'
 import type { BrickColor, BrickDefinition } from '../types/bricks'
 import type { WorldEntity } from '../types/world'
 import { CombatNumbers } from './CombatNumbers'
+import { HoverTip } from './HoverTip'
 import { LazyBrickGlyph } from './LazyBrickGlyph'
 
 export type FirstPersonHotbarSlot = {
@@ -32,6 +35,9 @@ type FirstPersonHudOverlayProps = Diplomacy & {
   onControl: () => void
   isPointerLocked: boolean
   sfxMuted: boolean
+  mode?: 'combat' | 'build'
+  onSetMode?: (mode: 'combat' | 'build') => void
+  brickRotationDegrees?: number
   hotbarIndex: number
   hotbar: FirstPersonHotbarSlot[]
   onToggleSfxMute: () => void
@@ -61,6 +67,9 @@ export const FirstPersonHudOverlay = memo(({
   onControl,
   isPointerLocked,
   sfxMuted,
+  mode = 'combat',
+  onSetMode,
+  brickRotationDegrees = 0,
   hotbarIndex,
   hotbar,
   onToggleSfxMute,
@@ -68,13 +77,27 @@ export const FirstPersonHudOverlay = memo(({
   onExit,
 }: FirstPersonHudOverlayProps) => {
   const { locale, t } = useI18n()
+  const zh = locale === 'zh-CN'
   const compassPose = useFirstPersonHudSelector((hud) => hud.compassPose)
   const damage = useFirstPersonHudSelector(hud => hud.hitDamage)
   const defeats = useFirstPersonHudSelector(hud => hud.hitDefeats)
   const hitmarkerTone = useFirstPersonHudSelector((hud) => hud.hitmarkerTone)
   const weaponCooldown = useFirstPersonHudSelector((hud) => hud.weaponCooldown)
+  const skillReadyAt = useFirstPersonHudSelector((hud) => hud.skillReadyAt)
+  const equippedSkill = useFirstPersonHudSelector((hud) => hud.equippedSkill)
+  const brickBreakProgress = useFirstPersonHudSelector((hud) => hud.brickBreakProgress)
   const isShieldBlocking = useFirstPersonHudSelector((hud) => hud.isShieldBlocking)
   const squadCommandToast = useFirstPersonHudSelector((hud) => hud.squadCommandToast)
+  const loadout = skillLoadout(controlledEntity.definitionId, controlledEntity.autonomy.decisionKey ?? controlledEntity.id)
+  const weaponLabel = t(`worldEntity.skill.${controlledEntity.definitionId}`)
+  const hasActiveCooldown = mode === 'combat' && loadout.skills.some((id) => (skillReadyAt[skillKey(controlledEntity.id, id)] ?? 0) > performance.now() / 1000)
+  const [cdNow, setCdNow] = useState(() => performance.now() / 1000)
+  useEffect(() => {
+    if (!hasActiveCooldown) return
+    setCdNow(performance.now() / 1000)
+    const timer = window.setInterval(() => setCdNow(performance.now() / 1000), 100)
+    return () => window.clearInterval(timer)
+  }, [hasActiveCooldown, skillReadyAt])
 
   const relPercent = (angle: number) => {
     const delta = Math.atan2(Math.sin(angle - compassPose.yaw), Math.cos(angle - compassPose.yaw))
@@ -92,8 +115,13 @@ export const FirstPersonHudOverlay = memo(({
   return (
     <>
       {!watching && <SkillWheel key={controlledEntity.id + ':' + controlledEntity.definitionId} actorId={controlledEntity.id} decisionKey={controlledEntity.autonomy.decisionKey} role={controlledEntity.definitionId}
-        zh={locale === 'zh-CN'} weapon={t(`worldEntity.skill.${controlledEntity.definitionId}`)}
-        selectSlot={onSelectHotbarIndex} equipped={hotbarIndex === 0} />}
+        zh={zh} weapon={weaponLabel}
+        equipped={mode === 'combat'} mode={mode} onSetMode={onSetMode} />}
+      {!watching && mode === 'build' && hotbar[hotbarIndex] && (
+        <span className="fp-equipped" data-build-hud="true">
+          {hotbar[hotbarIndex].name} · {hotbar[hotbarIndex].footprint.width}×{hotbar[hotbarIndex].footprint.depth} · {brickRotationDegrees}°
+        </span>
+      )}
       {!watching && <div className="fp-compass-bar" aria-hidden="true">
         {COMPASS_CARDINALS.map((c) => {
           const left = relPercent(c.angle)
@@ -140,6 +168,19 @@ export const FirstPersonHudOverlay = memo(({
           {hitmarkerTone !== 'none' && (
             <span className={`third-person-hitmarker tone-${hitmarkerTone}`} />
           )}
+          {mode === 'build' && brickBreakProgress > 0 && (
+            <svg className="fp-break-ring" viewBox="0 0 36 36" aria-hidden="true">
+              <circle className="fp-break-track" cx="18" cy="18" r="14" />
+              <circle
+                className="fp-break-fill"
+                cx="18"
+                cy="18"
+                r="14"
+                strokeDasharray={87.96}
+                strokeDashoffset={87.96 * (1 - brickBreakProgress)}
+              />
+            </svg>
+          )}
         </div>
       )}
 
@@ -168,10 +209,12 @@ export const FirstPersonHudOverlay = memo(({
           </div>
           <span className="first-person-hint">
             {watching
-              ? (locale === 'zh-CN' ? '拖动环顾 · 可点剧情选项' : 'Drag to look · Click story choices')
-              : locale === 'zh-CN'
-                ? `0 武器 · 1-9 搭砖 · 按住 Tab 圆盘 · Q 集结 · G 标记 · E 互动${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
-                : `0 Weapon · 1-9 Build · Hold Tab: Wheel · Q Rally · G Ping · E Interact${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
+              ? (zh ? '拖动环顾 · 可点剧情选项' : 'Drag to look · Click story choices')
+              : mode === 'build'
+                ? (zh ? '1-9 积木 · 左键放砖 / 长按拆砖 · 右键/R 旋转 · 按住 Tab 轮盘' : '1-9 Build · Click place / Hold break · RMB/R rotate · Hold Tab: Wheel')
+                : zh
+                  ? `${loadout.skills.length > 1 ? `1 普攻 · 2-${loadout.skills.length} 技能` : '1 普攻'} · 按住 Tab 轮盘 · Q 集结 · G 标记 · E 互动${controlledEntity.definitionId === 'knight' ? ' · 右键举盾' : ''}`
+                  : `${loadout.skills.length > 1 ? `1 Attack · 2-${loadout.skills.length} Skills` : '1 Attack'} · Hold Tab: Wheel · Q Rally · G Ping · E Interact${controlledEntity.definitionId === 'knight' ? ' · RMB Block' : ''}`}
           </span>
           <button
             type="button"
@@ -196,8 +239,17 @@ export const FirstPersonHudOverlay = memo(({
             <span className="fp-health-label">HP</span>
             <div className="fp-health-track">
               <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
+              {controlledEntity.combat.buffs?.ward && controlledEntity.combat.buffs.ward.power > 0 && (
+                <div
+                  className="fp-shield-fill"
+                  style={{ width: `${Math.min(100, (controlledEntity.combat.buffs.ward.power / Math.max(24, controlledEntity.maxHealth * 0.4)) * 100).toFixed(1)}%` }}
+                />
+              )}
             </div>
             <strong className="fp-health-value">{Math.ceil(controlledEntity.health)} / {controlledEntity.maxHealth}</strong>
+            {controlledEntity.combat.buffs?.ward && controlledEntity.combat.buffs.ward.power > 0 && (
+              <span className="fp-shield-badge">⬡ {Math.ceil(controlledEntity.combat.buffs.ward.power)}</span>
+            )}
             <div className="fp-combat-number-anchor" key={controlledEntity.id}>
               <CombatNumbers entries={combatNumbers} elapsedSeconds={elapsedSeconds} paused={paused} />
             </div>
@@ -211,8 +263,20 @@ export const FirstPersonHudOverlay = memo(({
                 <i className={`faction-${controlledEntity.factionId}`} style={{backgroundColor:factions?.find(f=>f.id===controlledEntity.factionId)?.color}} />
                 {localizeWorldEntityDefinition(controlledDef, locale).displayName}
               </span>
-              {controlledEntity.combat.buffs && Object.entries(controlledEntity.combat.buffs).map(([id, buff]) =>
-                <span key={id} className="fp-stat-chip">{icons[id as Effect]} {Math.max(0, Math.ceil(buff.until - elapsedSeconds))}s</span>)}
+              {controlledEntity.combat.buffs && Object.entries(controlledEntity.combat.buffs).map(([id, buff]) => {
+                const bMeta = getBuffMeta(id as Effect, zh)
+                const remain = Math.max(0, Math.ceil(buff.until - elapsedSeconds))
+                const detail = id === 'ward'
+                  ? (zh ? `剩余护盾 ${Math.ceil(buff.power)} · ${remain}s` : `Shield ${Math.ceil(buff.power)} · ${remain}s`)
+                  : (zh ? `剩余 ${remain}s` : `${remain}s left`)
+                return (
+                  <HoverTip key={id} title={`${bMeta.icon} ${bMeta.label}`} description={bMeta.description} meta={detail}>
+                    <span className="fp-stat-chip">
+                      {icons[id as Effect]} {remain}s
+                    </span>
+                  </HoverTip>
+                )
+              })}
               <span className="fp-stat-chip">{locale === 'zh-CN' ? '攻击' : 'ATK'} <strong>{controlledDef.combat.damage}</strong></span>
               {controlledDef.support?.heal && (
                 <span className="fp-stat-chip heal-chip">{locale === 'zh-CN' ? '治疗' : 'HEAL'} <strong>+{controlledDef.support.heal.amount}</strong></span>
@@ -224,44 +288,60 @@ export const FirstPersonHudOverlay = memo(({
           )}
         </div>}
 
-        {!watching && <div className="third-person-hotbar" aria-label={t('worldEntity.hotbarAria')}>
-          <button
-            type="button"
-            className={`third-person-hotbar-slot weapon-slot${hotbarIndex === 0 ? ' active' : ''}`}
-            title={`0: ${t(`worldEntity.skill.${controlledEntity.definitionId}`)}`}
-            onClick={() => onSelectHotbarIndex(0)}
-          >
-            <span className="hotbar-index">0</span>
-            <Swords size={18} />
-            {weaponCooldown.durationSeconds > 0 && (
-              <span
-                key={weaponCooldown.key}
-                className="hotbar-cooldown-sweep"
-                style={{ animationDuration: `${weaponCooldown.durationSeconds}s` }}
-                aria-hidden="true"
-              />
-            )}
-          </button>
-          {hotbar.length > 0 && <span className="third-person-hotbar-divider" aria-hidden="true" />}
-          {hotbar.map((slot, index) => (
-            <button
-              key={`${index}:${slot.brickId}`}
-              type="button"
-              data-hotbar-brick-slot={index}
-              className={`third-person-hotbar-slot${hotbarIndex === index + 1 ? ' active' : ''}`}
-              title={`${index + 1}: ${slot.name}`}
-              onClick={() => onSelectHotbarIndex(index + 1)}
-            >
-              <span className="hotbar-index">{index + 1}</span>
-              <LazyBrickGlyph
-                brickId={slot.brickId}
-                kind={slot.kind}
-                footprint={slot.footprint}
-                color={slot.color}
-                className="hotbar-glyph"
-              />
-            </button>
-          ))}
+        {!watching && <div className="third-person-hotbar" data-mode={mode} aria-label={t('worldEntity.hotbarAria')}>
+          {mode === 'combat' ? (
+            loadout.skills.map((skillId, index) => {
+              const meta = getSkillMeta(skillId, weaponLabel, zh)
+              const tip = getSkillTooltipLines(skillId, controlledDef, weaponLabel, zh)
+              const Icon = meta.Icon
+              const active = equippedSkill === skillId
+              const remaining = (skillReadyAt[skillKey(controlledEntity.id, skillId)] ?? 0) - cdNow
+              return (
+                <HoverTip key={skillId} title={`${index + 1}. ${tip.title}`} description={tip.description} meta={tip.stats || undefined}>
+                  <button
+                    type="button"
+                    data-hotbar-skill={skillId}
+                    className={`third-person-hotbar-slot weapon-slot${active ? ' active' : ''}`}
+                    onClick={() => window.dispatchEvent(new CustomEvent('brick-flow-equip', { detail: skillId }))}
+                  >
+                    <span className="hotbar-index">{index + 1}</span>
+                    <Icon size={18} style={{ color: active ? undefined : meta.accent }} />
+                    {active && weaponCooldown.durationSeconds > 0 && (
+                      <span
+                        key={weaponCooldown.key}
+                        className="hotbar-cooldown-sweep"
+                        style={{ animationDuration: `${weaponCooldown.durationSeconds}s` }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {remaining > 0 && (
+                      <span className="hotbar-skill-cd">{remaining >= 1 ? Math.ceil(remaining) : remaining.toFixed(1)}</span>
+                    )}
+                  </button>
+                </HoverTip>
+              )
+            })
+          ) : (
+            hotbar.map((slot, index) => (
+              <button
+                key={`${index}:${slot.brickId}`}
+                type="button"
+                data-hotbar-brick-slot={index}
+                className={`third-person-hotbar-slot${hotbarIndex === index ? ' active' : ''}`}
+                title={`${index + 1}: ${slot.name}`}
+                onClick={() => onSelectHotbarIndex(index)}
+              >
+                <span className="hotbar-index">{index + 1}</span>
+                <LazyBrickGlyph
+                  brickId={slot.brickId}
+                  kind={slot.kind}
+                  footprint={slot.footprint}
+                  color={slot.color}
+                  className="hotbar-glyph"
+                />
+              </button>
+            ))
+          )}
         </div>}
       </div>
     </>

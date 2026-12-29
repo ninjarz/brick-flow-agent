@@ -1,14 +1,20 @@
 import { Bot, CircleStop, Eye, Gamepad2, Send, Sparkles, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { localizeWorldEntityDefinition, worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import type { Effect } from '../lib/battleEffects'
+import { skillLoadout } from '../lib/firstPersonSkills'
+import { getBuffMeta, getSkillMeta, getSkillTooltipLines } from '../lib/skillPresentation'
 import { useI18n } from '../lib/i18n'
+import { HoverTip } from './HoverTip'
 import { useWorldFactionOptions } from './WorldFactionContext'
 import type { WorldEntity, WorldEntityCommand, WorldTargetRef } from '../types/world'
+import './skillWheel.css'
 
 export type WorldCommandTargetOption = WorldTargetRef & { label: string; health?: number; downed?: boolean }
 
 type WorldEntityEditorPanelProps = {
   entity?: WorldEntity
+  elapsedSeconds?: number
   commandTargets: WorldCommandTargetOption[]
   mode?: 'edit' | 'play'
   canControlEntity?: boolean
@@ -22,7 +28,7 @@ type WorldEntityEditorPanelProps = {
   onClose: () => void
 }
 
-export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', canControlEntity = true, canIssueOrders, onUpdate, onIssueCommand, onEnterThirdPerson, onWatchFirstPerson, onOpenAdvanced, onDelete, onClose }: WorldEntityEditorPanelProps) => {
+export const WorldEntityEditorPanel = ({ entity, elapsedSeconds = 0, commandTargets, mode = 'edit', canControlEntity = true, canIssueOrders, onUpdate, onIssueCommand, onEnterThirdPerson, onWatchFirstPerson, onOpenAdvanced, onDelete, onClose }: WorldEntityEditorPanelProps) => {
   const { t, locale } = useI18n()
   const factions = useWorldFactionOptions()
   const [draftName, setDraftName] = useState(entity?.name ?? '')
@@ -136,6 +142,11 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', 
       )}
       <div className="world-entity-stats">
         <span>{t('worldEntity.health', { current: entity.health, max: entity.maxHealth })}</span>
+        {entity.combat.buffs?.ward && entity.combat.buffs.ward.power > 0 && (
+          <span className="entity-buff-chip" data-tone="buff">
+            {locale === 'zh-CN' ? `护盾 ${Math.ceil(entity.combat.buffs.ward.power)}` : `Shield ${Math.ceil(entity.combat.buffs.ward.power)}`}
+          </span>
+        )}
         {definition && (
           <span>{t('worldEntity.combatStats', {
             damage: definition.combat.damage,
@@ -149,6 +160,67 @@ export const WorldEntityEditorPanel = ({ entity, commandTargets, mode = 'edit', 
         <span>{t(`worldEntity.behavior.${entity.behaviorState}`)}</span>
         {visibleOrder && <span>{t('worldEntity.currentOrder', { order: t(`worldEntity.order.${visibleOrder}`) })}</span>}
       </div>
+      {(() => {
+        const zh = locale === 'zh-CN'
+        const weaponLabel = t(`worldEntity.skill.${entity.definitionId}`)
+        const skills = skillLoadout(entity.definitionId, entity.autonomy.decisionKey ?? entity.id).skills
+        const activeBuffs = entity.combat.buffs
+          ? (Object.entries(entity.combat.buffs) as Array<[Effect, NonNullable<NonNullable<WorldEntity['combat']['buffs']>[Effect]>]>)
+              .filter(([, b]) => b && b.until > elapsedSeconds)
+          : []
+        return (
+          <div className="entity-panel-skills-section" aria-label={zh ? '技能与状态' : 'Skills and status effects'}>
+            <span className="entity-panel-row-label">{zh ? '技能（悬浮查看说明）' : 'Skills (hover for details)'}</span>
+            <div className="entity-panel-chip-list">
+              {skills.map((skillId) => {
+                const meta = getSkillMeta(skillId, weaponLabel, zh)
+                const tip = getSkillTooltipLines(skillId, definition, weaponLabel, zh)
+                const Icon = meta.Icon
+                const readyAt = entity.combat.autoSkillReadyAt?.[skillId] ?? 0
+                const cd = Math.max(0, readyAt - elapsedSeconds)
+                return (
+                  <HoverTip key={skillId} title={tip.title} description={tip.description} meta={tip.stats || undefined}>
+                    <span
+                      className="entity-skill-chip"
+                      data-cd={cd > 0.05 ? 'true' : undefined}
+                      tabIndex={0}
+                    >
+                      <Icon size={14} style={{ color: meta.accent === '#e2e8f0' ? '#475569' : meta.accent }} />
+                      {meta.label}
+                      {cd > 0.05 && <span className="entity-skill-cd">{cd.toFixed(1)}s</span>}
+                    </span>
+                  </HoverTip>
+                )
+              })}
+            </div>
+            <span className="entity-panel-row-label">{zh ? '当前状态' : 'Active effects'}</span>
+            <div className="entity-panel-chip-list">
+              {activeBuffs.length > 0 ? activeBuffs.map(([effectId, buff]) => {
+                const bMeta = getBuffMeta(effectId, zh)
+                const remain = Math.max(0, Math.ceil(buff.until - elapsedSeconds))
+                const detail = effectId === 'ward'
+                  ? (zh ? `剩余护盾 ${Math.ceil(buff.power)} · ${remain}s` : `Shield ${Math.ceil(buff.power)} · ${remain}s`)
+                  : (zh ? `剩余 ${remain}s` : `${remain}s left`)
+                return (
+                  <HoverTip key={effectId} title={`${bMeta.icon} ${bMeta.label}`} description={bMeta.description} meta={detail}>
+                    <span
+                      className="entity-buff-chip"
+                      data-tone={bMeta.tone}
+                      tabIndex={0}
+                    >
+                      <span>{bMeta.icon}</span>
+                      {bMeta.label}
+                      <span>{effectId === 'ward' ? `${Math.ceil(buff.power)} · ` : ''}{remain}s</span>
+                    </span>
+                  </HoverTip>
+                )
+              }) : (
+                <span style={{ fontSize: 12, color: '#64748b' }}>{zh ? '无生效状态' : 'No active effects'}</span>
+              )}
+            </div>
+          </div>
+        )
+      })()}
       {isPlay && (
         <section className="world-command-panel" aria-label={t('worldEntity.orders')}>
           <div className="section-title">

@@ -2,6 +2,7 @@ import { createContext, useContext, useLayoutEffect, useMemo } from 'react'
 import { Data3DTexture, DataTexture, FloatType, LinearFilter, MeshStandardMaterial, NearestFilter, RGBAFormat, RGFormat, Vector2, Vector3, Vector4, type InstancedMesh, type WebGLProgramParametersWithUniforms } from 'three'
 import { getBrickLightField } from '../../lib/brickLightField'
 import { applyBuildingShadow } from '../../lib/buildingShadow'
+import { cameraPeekUniforms } from '../../lib/cameraPeekShader'
 import { sceneAtmospherePresets, type SceneTimeOfDay } from '../../lib/sceneLighting'
 import type { PlacedBrick } from '../../types/bricks'
 
@@ -201,6 +202,12 @@ export const applyLanternGlow = (
   shader.uniforms.uWaterRipples = rig.uWaterRipples
   shader.uniforms.uWaterRippleCount = rig.uWaterRippleCount
   shader.uniforms.uFocusActorLight = rig.uFocusActorLight
+  if (isCharacter) {
+    shader.uniforms.uReticleActive = cameraPeekUniforms.uReticleActive
+    shader.uniforms.uReticleCenter = cameraPeekUniforms.uReticleCenter
+    shader.uniforms.uReticleRadius = cameraPeekUniforms.uReticleRadius
+    shader.uniforms.uReticleColor = cameraPeekUniforms.uReticleColor
+  }
   if (shader.fragmentShader.includes('evalTiledNightLamps')) return
 
   const header = TILED_NIGHT_LAMP_GLSL + `
@@ -214,6 +221,12 @@ export const applyLanternGlow = (
     uniform vec4 uWaterRipples[${MAX_WATER_RIPPLES}];
     uniform int uWaterRippleCount;
     uniform vec4 uFocusActorLight;
+    ${isCharacter ? `
+    uniform float uReticleActive;
+    uniform vec3 uReticleCenter;
+    uniform float uReticleRadius;
+    uniform vec3 uReticleColor;
+    ` : ''}
 
     float snowHash2(vec2 p) {
       vec3 k = fract(vec3(p.xyx) * 0.1031);
@@ -387,6 +400,23 @@ export const applyLanternGlow = (
     frag = frag.replace('#include <emissivemap_fragment>', emissivePatch)
   }
   frag = frag.replace('#include <lights_fragment_end>', bouncePatch)
+  if (isCharacter) {
+    frag = frag.replace('#include <dithering_fragment>', `
+      #include <dithering_fragment>
+      if (uReticleActive > 0.5) {
+        vec3 retWorldPos = cameraPosition - vViewPosition * mat3(viewMatrix);
+        float retDist = length(retWorldPos - uReticleCenter);
+        if (retDist <= uReticleRadius + 0.14) {
+          float retRing = smoothstep(uReticleRadius - 0.34, uReticleRadius - 0.16, retDist)
+            * (1.0 - smoothstep(uReticleRadius - 0.04, uReticleRadius + 0.08, retDist));
+          float retCore = 1.0 - smoothstep(0.0, 0.28, retDist);
+          float retFill = (1.0 - smoothstep(0.0, uReticleRadius, retDist)) * 0.22;
+          float retBlend = clamp(retRing * 0.88 + retCore * 0.78 + retFill, 0.0, 0.92);
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, uReticleColor, retBlend);
+        }
+      }
+    `)
+  }
   shader.fragmentShader = header + frag
 }
 
@@ -398,7 +428,7 @@ export const cloneMaterialWithLanternGlow = <T extends MeshStandardMaterial>(
   const copy = source.clone() as T
   const prevCompile = source.onBeforeCompile
   const prevCacheKey = source.customProgramCacheKey
-  const suffix = options?.isCharacter ? '-char-lamp-v4' : '-lamp-v4'
+  const suffix = options?.isCharacter ? '-char-lamp-v5' : '-lamp-v4'
   copy.onBeforeCompile = (shader, renderer) => {
     prevCompile?.call(copy, shader, renderer)
     applyLanternGlow(shader, rig, options)

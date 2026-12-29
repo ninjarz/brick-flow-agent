@@ -812,6 +812,69 @@ export const playTacticalPingSound = (isAttack = false) => {
   })
 }
 
+/** Crystalline shatter chime when a ward/shield breaks. */
+export const playShieldBreakSound = (gainScale = 1, pan = 0) => {
+  if (gainScale <= 0.01) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const out = spatialOutput(ctx, pan)
+  const t0 = ctx.currentTime
+  ;[1180, 860, 540].forEach((freq, i) => {
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(freq, t0 + i * 0.03)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.62, t0 + i * 0.03 + 0.14)
+    gain.gain.setValueAtTime(0.1 * gainScale, t0 + i * 0.03)
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + i * 0.03 + 0.16)
+    osc.connect(gain)
+    gain.connect(out)
+    osc.start(t0 + i * 0.03)
+    osc.stop(t0 + i * 0.03 + 0.18)
+  })
+  playNoiseBurst(ctx, 0.09, 0.08 * gainScale, 2600, 'highpass')
+}
+
+/** Low ominous charge swell when a boss/elite starts a telegraphed skill. */
+export const playTelegraphWarningSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  const osc = ctx.createOscillator()
+  const gain = ctx.createGain()
+  osc.type = 'sawtooth'
+  osc.frequency.setValueAtTime(115, t0)
+  osc.frequency.exponentialRampToValueAtTime(210, t0 + 0.36)
+  gain.gain.setValueAtTime(0.001, t0)
+  gain.gain.linearRampToValueAtTime(0.08 * gainScale, t0 + 0.12)
+  gain.gain.exponentialRampToValueAtTime(0.001, t0 + 0.42)
+  osc.connect(gain)
+  gain.connect(channel('master', ctx.destination))
+  osc.start(t0)
+  osc.stop(t0 + 0.45)
+}
+
+/** Crisp double-chime when a telegraphed skill is interrupted. */
+export const playInterruptSound = (gainScale = 1) => {
+  if (gainScale <= 0.01) return
+  const ctx = getAudioContext()
+  if (!ctx) return
+  const t0 = ctx.currentTime
+  ;[660, 990].forEach((freq, i) => {
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(freq, t0 + i * 0.055)
+    gain.gain.setValueAtTime(0.11 * gainScale, t0 + i * 0.055)
+    gain.gain.exponentialRampToValueAtTime(0.001, t0 + i * 0.055 + 0.14)
+    osc.connect(gain)
+    gain.connect(channel('master', ctx.destination))
+    osc.start(t0 + i * 0.055)
+    osc.stop(t0 + i * 0.055 + 0.16)
+  })
+}
+
 // Short, independently panned cues. Only one syllable is scheduled at a time.
 const actorSounds = {
   step: [138, 76, .085, .19], click: [520, 175, .056, .14],

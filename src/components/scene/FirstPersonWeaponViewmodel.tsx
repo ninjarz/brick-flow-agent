@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { Group, Mesh, Object3D, PerspectiveCamera, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Group, Line, LineBasicMaterial, Mesh, Object3D, PerspectiveCamera, Vector3 } from 'three'
+import { skillKey, type SkillChoice } from '../../lib/firstPersonSkills'
 import { createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
+import { useFirstPersonHudSelector } from '../../stores/firstPersonHudStore'
 
 const disableRaycastRecursive = (obj: Object3D) => {
   obj.traverse((child) => {
@@ -23,11 +25,64 @@ const cloneEquipment = (entityVisual: Group, name: string, yaw = Math.PI) => {
   return equipment
 }
 
+function makeLightningBolts(): Group {
+  const group = new Group()
+  const mat = new LineBasicMaterial({ color: '#e9d5ff', transparent: true, opacity: 0.95 })
+  const matCore = new LineBasicMaterial({ color: '#c084fc', transparent: true, opacity: 0.85 })
+  const arcs: Array<Array<[number, number, number]>> = [
+    [[0, -0.5, 0], [0.22, -0.1, 0.14], [-0.18, 0.25, -0.12], [0.16, 0.62, 0.16], [0, 0.95, 0]],
+    [[0.12, -0.4, -0.1], [-0.24, 0.05, 0.18], [0.2, 0.4, -0.18], [-0.1, 0.82, 0.12]],
+    [[-0.14, -0.35, 0.12], [0.2, 0.12, -0.2], [-0.22, 0.48, 0.14], [0.08, 0.88, -0.08]],
+  ]
+  arcs.forEach((pts, idx) => {
+    const geom = new BufferGeometry()
+    const flat = pts.flatMap(p => p)
+    geom.setAttribute('position', new Float32BufferAttribute(flat, 3))
+    const line = new Line(geom, idx === 0 ? mat : matCore)
+    line.raycast = () => null
+    group.add(line)
+  })
+  return group
+}
+
+type IdleStyle = {
+  kind: 'none' | 'lightning' | 'frost' | 'arrows3' | 'pierceArrow' | 'halo' | 'wind' | 'aura'
+  color: string
+  secondary: string
+  anchor: [number, number, number]
+  shieldGlow?: string
+}
+
+function resolveIdleStyle(roleId: string, skill: SkillChoice): IdleStyle {
+  if (skill === 'weapon') return { kind: 'none', color: '#ffffff', secondary: '#ffffff', anchor: [0, 0, 0] }
+  if (skill === 'bolt') return { kind: 'lightning', color: '#c084fc', secondary: '#fef08a', anchor: [0, 1.85, 0] }
+  if (skill === 'frost') return { kind: 'frost', color: '#38bdf8', secondary: '#e0f2fe', anchor: [0, 1.85, 0] }
+  if (skill === 'volley') return { kind: 'arrows3', color: '#fbbf24', secondary: '#fef3c7', anchor: [0.15, 0.25, 0] }
+  if (skill === 'pierce') return { kind: 'pierceArrow', color: '#fb923c', secondary: '#fde047', anchor: [0.15, 0.25, 0] }
+  if (skill === 'wind') return { kind: 'wind', color: '#34d399', secondary: '#a7f3d0', anchor: [0, 1.35, 0] }
+  if (skill === 'heal') return { kind: 'halo', color: '#86efac', secondary: '#dcfce7', anchor: [0, 1.85, 0] }
+  if (skill === 'revive') return { kind: 'halo', color: '#67e8f9', secondary: '#cffafe', anchor: [0, 1.85, 0] }
+  if (skill === 'blessing' || skill === 'mercy') return { kind: 'halo', color: '#fde047', secondary: '#fef9c3', anchor: [0, 1.85, 0] }
+  if (skill === 'barrier') return { kind: 'halo', color: '#facc15', secondary: '#ffffff', anchor: [0, 1.85, 0] }
+  if (skill === 'cleanse') return { kind: 'halo', color: '#38bdf8', secondary: '#e0f2fe', anchor: [0, 1.85, 0] }
+  if (skill === 'bash') return { kind: 'aura', color: '#93c5fd', secondary: '#dbeafe', anchor: [0, 1.1, 0], shieldGlow: '#60a5fa' }
+  if (skill === 'wall') return { kind: 'aura', color: '#60a5fa', secondary: '#bfdbfe', anchor: [0, 1.1, 0], shieldGlow: '#93c5fd' }
+  if (skill === 'staffSweep' || skill === 'cloud') return { kind: 'aura', color: '#facc15', secondary: '#fef08a', anchor: [0, 1.35, 0] }
+  if (skill === 'rakeFan' || skill === 'quake' || skill === 'rush') return { kind: 'aura', color: '#fb923c', secondary: '#ef4444', anchor: [0, 1.25, 0] }
+  if (skill === 'riverPierce' || skill === 'defend') return { kind: 'aura', color: '#38bdf8', secondary: '#bae6fd', anchor: [0, 1.35, 0] }
+  return { kind: 'aura', color: '#e2e8f0', secondary: '#ffffff', anchor: [0, roleId === 'priest' || roleId === 'mage' ? 1.85 : 1.2, 0] }
+}
+
+const FROST_ANGLES = [0, 1, 2, 3, 4, 5].map(i => (i * Math.PI) / 3)
+const VOLLEY_ANGLES = [-0.22, 0, 0.22]
+
 export const FirstPersonWeaponViewmodel = ({
+  actorId,
   roleId,
   factionId = 'blue',
   watching = false,
 }: {
+  actorId?: string
   roleId: string
   factionId?: string
   watching?: boolean
@@ -35,13 +90,33 @@ export const FirstPersonWeaponViewmodel = ({
   const rootRef = useRef<Group>(null)
   const rightMountRef = useRef<Group>(null)
   const leftMountRef = useRef<Group>(null)
+  const fxGroupRef = useRef<Group>(null)
+  const fxSpinRef = useRef<Group>(null)
+  const shieldFxRef = useRef<Group>(null)
   const prevCamPosRef = useRef<Vector3>()
   const walkPhaseRef = useRef(0)
+  const fxPhaseRef = useRef(0)
   const swingProgressRef = useRef(1)
   const isBlockingRef = useRef(false)
   const blockBlendRef = useRef(0)
   const [mouldsReady, setMouldsReady] = useState(false)
   const { camera, invalidate } = useThree()
+
+  const equippedSkill = useFirstPersonHudSelector(hud => hud.equippedSkill)
+  const skillReadyAt = useFirstPersonHudSelector(hud => hud.skillReadyAt)
+  const activeSkill: SkillChoice = watching ? 'weapon' : equippedSkill
+  const idleStyle = useMemo(() => resolveIdleStyle(roleId, activeSkill), [roleId, activeSkill])
+  const lightningGroup = useMemo(() => makeLightningBolts(), [])
+
+  useEffect(() => () => {
+    lightningGroup.traverse((obj) => {
+      if (obj instanceof Line) {
+        obj.geometry.dispose()
+        if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose())
+        else obj.material.dispose()
+      }
+    })
+  }, [lightningGroup])
 
   useEffect(() => {
     let canceled = false
@@ -83,6 +158,10 @@ export const FirstPersonWeaponViewmodel = ({
       window.removeEventListener('brick-flow-fp-shield-block', onBlock)
     }
   }, [invalidate, watching])
+
+  useEffect(() => {
+    invalidate()
+  }, [activeSkill, invalidate])
 
   const syncPose = useCallback((deltaSeconds: number) => {
     const root = rootRef.current
@@ -177,7 +256,29 @@ export const FirstPersonWeaponViewmodel = ({
         -0.06 + b * 0.04,
       )
     }
-  }, [camera, invalidate, roleId])
+
+    // Animate per-skill idle attachment (dimmed while on cooldown)
+    if (idleStyle.kind !== 'none' && fxGroupRef.current) {
+      const nowSec = performance.now() / 1000
+      const onCooldown = Boolean(actorId && (skillReadyAt[skillKey(actorId, activeSkill)] ?? 0) > nowSec)
+      fxPhaseRef.current += dt * (idleStyle.kind === 'lightning' ? 11 : idleStyle.kind === 'wind' ? 8 : 3.2)
+      const pulse = onCooldown ? 0.55 : 0.92 + Math.sin(fxPhaseRef.current * 1.4) * 0.1
+      fxGroupRef.current.scale.setScalar(pulse)
+      if (fxSpinRef.current) {
+        if (idleStyle.kind === 'lightning') {
+          fxSpinRef.current.rotation.y = Math.floor(fxPhaseRef.current) * 1.37
+          fxSpinRef.current.rotation.z = Math.sin(fxPhaseRef.current * 2.1) * 0.25
+        } else if (idleStyle.kind === 'frost' || idleStyle.kind === 'wind' || idleStyle.kind === 'halo' || idleStyle.kind === 'aura') {
+          fxSpinRef.current.rotation.y = fxPhaseRef.current * 0.7
+        } else if (idleStyle.kind === 'pierceArrow') {
+          fxSpinRef.current.rotation.z = fxPhaseRef.current * 1.4
+        }
+      }
+      if (shieldFxRef.current) {
+        shieldFxRef.current.scale.setScalar(onCooldown ? 0.6 : 0.96 + Math.sin(fxPhaseRef.current * 1.6) * 0.07)
+      }
+    }
+  }, [activeSkill, actorId, camera, idleStyle.kind, invalidate, roleId, skillReadyAt])
 
   // On a paused, demand-rendered scene the loader can finish after the
   // last frame. Position the new mounts before publishing the next frame.
@@ -195,10 +296,128 @@ export const FirstPersonWeaponViewmodel = ({
     <group ref={rootRef} name="first-person-weapon" renderOrder={42} userData={{ ignoreFirstPersonRaycast: true }}>
       <group ref={rightMountRef} position={[0.25, -0.14, -0.58]} scale={[scale, scale, scale]}>
         <primitive object={rightVisual} dispose={null} />
+        {idleStyle.kind !== 'none' && (
+          <group
+            ref={fxGroupRef}
+            name="skill-idle-fx"
+            position={idleStyle.anchor}
+            userData={{ skill: activeSkill, kind: idleStyle.kind, ignoreFirstPersonRaycast: true }}
+          >
+            {idleStyle.kind === 'lightning' && (
+              <group ref={fxSpinRef}>
+                <primitive object={lightningGroup} dispose={null} />
+                <mesh raycast={() => null}>
+                  <octahedronGeometry args={[0.24, 0]} />
+                  <meshBasicMaterial color={idleStyle.secondary} transparent opacity={0.85} depthWrite={false} />
+                </mesh>
+              </group>
+            )}
+            {idleStyle.kind === 'frost' && (
+              <group ref={fxSpinRef}>
+                <mesh raycast={() => null}>
+                  <icosahedronGeometry args={[0.22, 0]} />
+                  <meshBasicMaterial color={idleStyle.color} transparent opacity={0.78} depthWrite={false} />
+                </mesh>
+                {FROST_ANGLES.map((angle, i) => (
+                  <mesh key={i} position={[Math.cos(angle) * 0.5, 0.06 * (i % 2 === 0 ? 1 : -1), Math.sin(angle) * 0.5]} raycast={() => null}>
+                    <octahedronGeometry args={[0.11, 0]} />
+                    <meshBasicMaterial color={idleStyle.secondary} transparent opacity={0.88} depthWrite={false} />
+                  </mesh>
+                ))}
+              </group>
+            )}
+            {idleStyle.kind === 'arrows3' && (
+              <group rotation={[0, -Math.PI / 2, 0]}>
+                {VOLLEY_ANGLES.map((spread, i) => (
+                  <group key={i} rotation={[0, spread, 0]} position={[0, (i - 1) * 0.07, 0]}>
+                    <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.35]} raycast={() => null}>
+                      <cylinderGeometry args={[0.032, 0.032, 1.5, 6]} />
+                      <meshBasicMaterial color="#92400e" />
+                    </mesh>
+                    <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 1.18]} raycast={() => null}>
+                      <coneGeometry args={[0.095, 0.28, 6]} />
+                      <meshBasicMaterial color={idleStyle.color} />
+                    </mesh>
+                    <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, -0.35]} raycast={() => null}>
+                      <coneGeometry args={[0.08, 0.22, 4]} />
+                      <meshBasicMaterial color={idleStyle.secondary} />
+                    </mesh>
+                  </group>
+                ))}
+              </group>
+            )}
+            {idleStyle.kind === 'pierceArrow' && (
+              <group rotation={[0, -Math.PI / 2, 0]}>
+                <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 0.42]} raycast={() => null}>
+                  <cylinderGeometry args={[0.045, 0.045, 1.85, 8]} />
+                  <meshBasicMaterial color={idleStyle.color} />
+                </mesh>
+                <mesh rotation={[Math.PI / 2, 0, 0]} position={[0, 0, 1.42]} raycast={() => null}>
+                  <coneGeometry args={[0.13, 0.36, 6]} />
+                  <meshBasicMaterial color={idleStyle.secondary} />
+                </mesh>
+                <group ref={fxSpinRef} position={[0, 0, 0.72]}>
+                  <mesh raycast={() => null}>
+                    <torusGeometry args={[0.24, 0.035, 6, 16]} />
+                    <meshBasicMaterial color={idleStyle.color} transparent opacity={0.85} depthWrite={false} />
+                  </mesh>
+                </group>
+              </group>
+            )}
+            {idleStyle.kind === 'halo' && (
+              <group ref={fxSpinRef}>
+                <mesh raycast={() => null}>
+                  <sphereGeometry args={[0.22, 12, 10]} />
+                  <meshBasicMaterial color={idleStyle.color} transparent opacity={0.76} depthWrite={false} />
+                </mesh>
+                <mesh rotation={[Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <torusGeometry args={[0.46, 0.045, 8, 24]} />
+                  <meshBasicMaterial color={idleStyle.secondary} transparent opacity={0.88} depthWrite={false} />
+                </mesh>
+                <mesh rotation={[Math.PI / 3, 0, Math.PI / 4]} raycast={() => null}>
+                  <torusGeometry args={[0.38, 0.03, 6, 20]} />
+                  <meshBasicMaterial color={idleStyle.color} transparent opacity={0.65} depthWrite={false} />
+                </mesh>
+              </group>
+            )}
+            {idleStyle.kind === 'wind' && (
+              <group ref={fxSpinRef}>
+                <mesh rotation={[Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <torusGeometry args={[0.48, 0.05, 8, 24]} />
+                  <meshBasicMaterial color={idleStyle.color} transparent opacity={0.82} depthWrite={false} />
+                </mesh>
+                <mesh rotation={[Math.PI / 2.6, 0.4, 0]} position={[0, 0.16, 0]} raycast={() => null}>
+                  <torusGeometry args={[0.34, 0.04, 6, 20]} />
+                  <meshBasicMaterial color={idleStyle.secondary} transparent opacity={0.75} depthWrite={false} />
+                </mesh>
+              </group>
+            )}
+            {idleStyle.kind === 'aura' && (
+              <group ref={fxSpinRef}>
+                <mesh rotation={[Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <torusGeometry args={[0.38, 0.045, 8, 22]} />
+                  <meshBasicMaterial color={idleStyle.color} transparent opacity={0.84} depthWrite={false} />
+                </mesh>
+                <mesh raycast={() => null}>
+                  <octahedronGeometry args={[0.17, 0]} />
+                  <meshBasicMaterial color={idleStyle.secondary} transparent opacity={0.78} depthWrite={false} />
+                </mesh>
+              </group>
+            )}
+          </group>
+        )}
       </group>
       {leftVisual && (
         <group ref={leftMountRef} position={[-0.29, -0.16, -0.62]} scale={[scale, scale, scale]}>
           <primitive object={leftVisual} dispose={null} />
+          {idleStyle.shieldGlow && (
+            <group ref={shieldFxRef} position={[0, 0.1, 0.25]} userData={{ ignoreFirstPersonRaycast: true }}>
+              <mesh raycast={() => null}>
+                <torusGeometry args={[0.72, 0.055, 8, 24]} />
+                <meshBasicMaterial color={idleStyle.shieldGlow} transparent opacity={0.82} depthWrite={false} />
+              </mesh>
+            </group>
+          )}
         </group>
       )}
     </group>

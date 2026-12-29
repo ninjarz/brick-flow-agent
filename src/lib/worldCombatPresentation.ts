@@ -47,21 +47,30 @@ export const recordWorldCombatNumber = (
   kind: WorldCombatNumber['kind'],
   amount: number,
   timeSeconds: number,
+  label?: string,
 ): WorldEntity['combat'] => {
-  if (!Number.isFinite(amount) || amount <= 0) return combat
+  if (kind !== 'status' && (!Number.isFinite(amount) || amount <= 0)) return combat
   const previous = combat.numbers ?? []
   const sequence = (previous[previous.length - 1]?.sequence ?? -1) + 1
   return {
     ...combat,
     ...(kind === 'damage'
       ? { lastDamagedAtSeconds: timeSeconds, lastDamageAmount: amount, damageIndicatorExpiresAtSeconds: timeSeconds + 1.1 }
-      : { lastHealAmount: amount, healIndicatorExpiresAtSeconds: timeSeconds + 1.1 }),
+      : kind === 'heal'
+        ? { lastHealAmount: amount, healIndicatorExpiresAtSeconds: timeSeconds + 1.1 }
+        : {}),
     numbers: [
       ...previous.filter(entry => timeSeconds - entry.timeSeconds < worldCombatNumberSeconds).slice(1 - maximumCombatNumbers),
-      { sequence, kind, amount, timeSeconds },
+      { sequence, kind, amount, ...(label ? { label } : {}), timeSeconds },
     ],
   }
 }
+
+export const recordWorldCombatCallout = (
+  combat: WorldEntity['combat'],
+  label: string,
+  timeSeconds: number,
+): WorldEntity['combat'] => recordWorldCombatNumber(combat, 'status', 0, timeSeconds, label)
 
 export const getVisibleWorldCombatNumbers = (combat: WorldEntity['combat'], timeSeconds: number) =>
   combat.numbers?.filter(entry => timeSeconds >= entry.timeSeconds && timeSeconds - entry.timeSeconds < worldCombatNumberSeconds) ?? []

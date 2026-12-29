@@ -7,7 +7,7 @@ import { restoreRevivedUnit, reviveVerticalReach, withinReviveReach } from './wo
 import { allied, hostile, protectedAlly, type Diplomacy } from './worldCombatDiplomacy'
 import { getWorldStoryActions } from './worldStoryActions'
 import { addWorldCombatTotals } from './worldCombatTotals'
-import { getWorldKnockdownRecoveryAt, recordWorldCombatNumber } from './worldCombatPresentation'
+import { getWorldKnockdownRecoveryAt, recordWorldCombatCallout, recordWorldCombatNumber } from './worldCombatPresentation'
 import { stableEntityNumber } from './worldEntityCore'
 import { worldWalkingStepStuds } from './worldCoordinates'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
@@ -2407,8 +2407,13 @@ const stepWorldSimulationCore = (
       : activeBlock
         ? Math.max(1, Math.round(damage * (defense?.blockDamageScale ?? 0.5)))
         : damage
+    const hadWard = Boolean(victim.combat.buffs?.ward && victim.combat.buffs.ward.power > 0)
     const { unit, damage: effectiveDamage } = absorb(victim, rawDamage)
     victim = unit
+    const wardBroken = hadWard && !victim.combat.buffs?.ward
+    if (wardBroken) {
+      victim = { ...victim, combat: recordWorldCombatCallout(victim.combat, '破盾!', timeSeconds) }
+    }
     if (!effectiveDamage) { entities[targetIndex] = victim; return false }
     const nextHealth = Math.max(0, victim.health - effectiveDamage)
     const defeated = nextHealth <= 0
@@ -2938,7 +2943,9 @@ const stepWorldSimulationCore = (
         let vz = phys?.vz ?? 0
         let nextX = entity.transform.x
         let nextZ = entity.transform.z
+        let wallSlammed = false
         if (Math.abs(vx) > 0.05 || Math.abs(vz) > 0.05) {
+          const speedBeforeHit = Math.hypot(vx, vz)
           const candidatePoint = clampEntityPointToGround(entity, {
             x: entity.transform.x + vx * deltaSeconds,
             z: entity.transform.z + vz * deltaSeconds,
@@ -2947,6 +2954,9 @@ const stepWorldSimulationCore = (
             nextX = candidatePoint.x
             nextZ = candidatePoint.z
           } else {
+            if (speedBeforeHit >= 8.5 && entity.health > 0 && !entity.combat.buffs?.armor) {
+              wallSlammed = true
+            }
             vx *= -0.15
             vz *= -0.15
           }
@@ -2979,6 +2989,11 @@ const stepWorldSimulationCore = (
           || nextY > nextSupportY + 0.05
           || (tumbleUntilSeconds ?? 0) > timeSeconds
         const nextHealth = fallDamage > 0 ? Math.max(0, entity.health - fallDamage) : entity.health
+        let nextCombat = recordWorldCombatNumber({ ...entity.combat, knockdown }, 'damage', fallDamage, timeSeconds)
+        if (wallSlammed && nextHealth > 0) {
+          const buffs = { ...nextCombat.buffs, stun: { source: entity.id, power: 1, until: Math.max(timeSeconds + 1.0, nextCombat.buffs?.stun?.until ?? 0), tick: timeSeconds + 1 } }
+          nextCombat = recordWorldCombatCallout({ ...nextCombat, buffs, telegraph: undefined }, '撞墙!', timeSeconds)
+        }
         entity = {
           ...entity,
           health: nextHealth,
@@ -2987,7 +3002,7 @@ const stepWorldSimulationCore = (
           physics: stillActivePhysics
             ? { vx, vy, vz, tumbleUntilSeconds }
             : undefined,
-          combat: recordWorldCombatNumber({ ...entity.combat, knockdown }, 'damage', fallDamage, timeSeconds),
+          combat: nextCombat,
         }
         entities[index] = entity
         if (nextY > nextSupportY + 0.15 || (tumbleUntilSeconds ?? 0) > timeSeconds) {
@@ -3009,13 +3024,71 @@ const stepWorldSimulationCore = (
       continue
     }
     if (entity.combat.buffs?.stun) {
-      entities[index] = { ...entity, behaviorState: 'idle', combat: { ...entity.combat, isBlocking: false } }
+      const interrupted = Boolean(entity.combat.telegraph)
+      const baseCombat = { ...entity.combat, isBlocking: false, telegraph: undefined }
+      entities[index] = {
+        ...entity,
+        behaviorState: 'idle',
+        combat: interrupted ? recordWorldCombatCallout(baseCombat, '打断!', timeSeconds) : baseCombat,
+      }
+      continue
+    }
+    if (entity.combat.telegraph) {
+      const tele = entity.combat.telegraph
+      if (timeSeconds < tele.resolvesAtSeconds) {
+        entities[index] = { ...entity, behaviorState: 'attack', transform: { ...entity.transform, rotationRadians: tele.yaw } }
+        continue
+      }
+      const teleDef = worldEntityDefinitionById.get(entity.definitionId)
+      const cleared: WorldEntity = { ...entity, combat: { ...entity.combat, telegraph: undefined } }
+      if (teleDef) {
+        const [, , range, power] = techniques[tele.skill]
+        const pool = nearbyLightningTargets(cleared.transform, range).filter(u => !reservePartyMemberIds.has(u.id))
+        const ids = selectTechnique(tele.skill, cleared, tele.yaw, pool, world,
+          hiddenEntityIds, timeSeconds, u => hasLineOfSight(cleared, u))
+        entities[index] = spendAutoSkill(cleared, teleDef, tele.skill, timeSeconds)
+        if (ids.length) {
+          const origin = { x: cleared.transform.x, y: cleared.transform.y + teleDef.body.attackOriginHeightStuds, z: cleared.transform.z }
+          events.push(makeEvent(timeSeconds, 'attack', cleared.id, ids[0], friendly(tele.skill) ? 0 : power,
+            { origin, impactPoint: entities[targetLookup.entityIndexById.get(ids[0])!].transform }))
+          for (const id of ids) {
+            const i = targetLookup.entityIndexById.get(id)!
+            entities[i] = enchant(entities[i], cleared, tele.skill, timeSeconds)
+            if (!friendly(tele.skill)) applyEntityDamage(index, i, power)
+          }
+        }
+        if (tele.skill === 'rush') {
+          entities[index] = { ...entities[index], physics: { vx: 11 * Math.sin(tele.yaw), vy: 4, vz: 11 * Math.cos(tele.yaw) } }
+        }
+      } else {
+        entities[index] = cleared
+      }
       continue
     }
     let activeCommand = entity.activeCommand
     let commandQueue = entity.commandQueue
     let commandStarted = false
     const unitDefinition = worldEntityDefinitionById.get(entity.definitionId)
+    if (!options.suspendAutomaticControllers && entity.controller === 'rule' && entity.definitionId === 'knight'
+      && unitDefinition && !entity.combat.buffs?.ward && (entity.combat.autoSkillReadyAt?.wall ?? 0) <= timeSeconds) {
+      const recentlyHit = entity.combat.lastDamagedAtSeconds !== undefined && timeSeconds - entity.combat.lastDamagedAtSeconds <= 1.2
+      const wounded = entity.health < entity.maxHealth * 0.85
+      const engaged = Boolean(activeCommand && (activeCommand.type === 'attack' || activeCommand.type === 'move' || activeCommand.type === 'guard'))
+      if ((recentlyHit || wounded) && engaged) {
+        const wallRange = techniques.wall[2]
+        const pool = nearbyLightningTargets(entity.transform, wallRange).filter(u => !reservePartyMemberIds.has(u.id))
+        const ids = selectTechnique('wall', entity, entity.transform.rotationRadians, pool, world,
+          hiddenEntityIds, timeSeconds, u => hasLineOfSight(entity, u))
+        if (ids.length) {
+          entities[index] = spendAutoSkill(entity, unitDefinition, 'wall', timeSeconds)
+          for (const id of ids) {
+            const i = targetLookup.entityIndexById.get(id)!
+            entities[i] = enchant(entities[i], entity, 'wall', timeSeconds)
+          }
+          entity = entities[index]
+        }
+      }
+    }
     const previousSupportFollow = activeCommand?.type === 'follow' && activeCommand.autonomous
       ? activeCommand : undefined
     let supportFollowRange: number | undefined
@@ -3295,11 +3368,18 @@ const stepWorldSimulationCore = (
             transform: { ...entity.transform, rotationRadians: healRotation },
           }
           if (entity.combat.cooldownRemainingSeconds <= 0) {
-            const rescue: Technique = decisionKey(entity) === 'xy-tang' && (ally.combat.buffs?.slow || ally.combat.buffs?.burn || ally.combat.buffs?.stun) ? 'cleanse' : 'barrier'
-            if (definition && entity.definitionId === 'priest' && ally.health < ally.maxHealth * .5
-              && !ally.combat.buffs?.ward && (entity.combat.autoSkillReadyAt?.[rescue] ?? 0) <= timeSeconds
+            const hasDebuff = Boolean(ally.combat.buffs?.slow || ally.combat.buffs?.burn || ally.combat.buffs?.stun)
+            const rescue: Technique = decisionKey(entity) === 'xy-tang' && hasDebuff ? 'cleanse' : 'barrier'
+            const shouldRescue = rescue === 'cleanse'
+              ? hasDebuff
+              : ally.health < ally.maxHealth * .55 && !ally.combat.buffs?.ward
+            if (definition && entity.definitionId === 'priest' && shouldRescue
+              && (entity.combat.autoSkillReadyAt?.[rescue] ?? 0) <= timeSeconds
               && hasLineOfSight(entity, ally)) {
-              entities[intent.allyIndex] = enchant(ally, entity, rescue, timeSeconds)
+              const cleansed = rescue === 'cleanse' && hasDebuff
+              let rescued = enchant(ally, entity, rescue, timeSeconds)
+              if (cleansed) rescued = { ...rescued, combat: recordWorldCombatCallout(rescued.combat, '净化', timeSeconds) }
+              entities[intent.allyIndex] = rescued
               entity = spendAutoSkill(entity, definition, rescue, timeSeconds)
             }
             const heal = chooseAutoHeal(entity, ally, skillContext, healingAssignments)
@@ -3935,6 +4015,23 @@ const stepWorldSimulationCore = (
             const ids = selectTechnique(tech, entity, entity.transform.rotationRadians, pool, world,
               hiddenEntityIds, timeSeconds, u => hasLineOfSight(entity, u))
             if (ids.length && (friendly(tech) || ids.includes(targetEntity.id))) {
+              if (tech === 'rush' || tech === 'wind' || tech === 'frost' || tech === 'quake') {
+                entities[index] = {
+                  ...entity,
+                  behaviorState: 'attack',
+                  combat: {
+                    ...entity.combat,
+                    telegraph: {
+                      skill: tech,
+                      startedAtSeconds: timeSeconds,
+                      resolvesAtSeconds: timeSeconds + 0.65,
+                      yaw: entity.transform.rotationRadians,
+                      range,
+                    },
+                  },
+                }
+                continue
+              }
               entities[index] = spendAutoSkill(entity, definition, tech, timeSeconds)
               events.push(makeEvent(timeSeconds, 'attack', entity.id, ids[0], friendly(tech) ? 0 : power,
                 { origin: attackOrigin, impactPoint: entities[targetLookup.entityIndexById.get(ids[0])!].transform }))

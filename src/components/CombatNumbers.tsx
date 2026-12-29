@@ -15,7 +15,7 @@ export const CombatNumber = ({ entry, onFinish }: { entry: WorldCombatNumber; on
 
   return (
     <span className="combat-number" data-kind={entry.kind} style={style} onAnimationEnd={onFinish}>
-      {entry.kind === 'damage' ? '−' : '+'}{Math.round(entry.amount)}
+      {entry.kind === 'status' ? (entry.label ?? '') : `${entry.kind === 'damage' ? '−' : '+'}${Math.round(entry.amount)}`}
     </span>
   )
 }

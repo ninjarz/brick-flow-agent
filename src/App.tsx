@@ -146,6 +146,7 @@ import { useFirstPersonSession } from './hooks/useFirstPersonSession'
 import { useWorldDestruction } from './hooks/useWorldDestruction'
 import { useWorldSettings } from './hooks/useWorldSettings'
 import { firstPersonHudStore } from './stores/firstPersonHudStore'
+import { skillLoadout } from './lib/firstPersonSkills'
 import './App.css'
 
 const loadBrickScene = () => import('./components/BrickScene').then((module) => ({ default: module.BrickScene }))
@@ -628,6 +629,8 @@ function App() {
     setControlledWorldEntityId,
     controlledWorldEntity,
     activeControlledWorldEntityId,
+    firstPersonMode,
+    setFirstPersonMode,
     thirdPersonHotbarIndex,
     setThirdPersonHotbarIndex,
     thirdPersonHotbar,
@@ -2728,8 +2731,8 @@ function App() {
   const backgroundDropAnchor = placementSession?.anchorBrickId
   const backgroundDropPoint = placementSession?.backgroundDropPoint
 
-  const activeHotbarSlot = !firstPersonWatching && thirdPersonHotbarIndex > 0
-    ? thirdPersonHotbar[Math.min(thirdPersonHotbarIndex - 1, Math.max(0, thirdPersonHotbar.length - 1))]
+  const activeHotbarSlot = !firstPersonWatching && firstPersonMode === 'build' && thirdPersonHotbar.length > 0
+    ? thirdPersonHotbar[Math.min(thirdPersonHotbarIndex, thirdPersonHotbar.length - 1)]
     : undefined
 
   const firstPersonHeldBrick = useMemo<PlacedBrick | undefined>(() => {
@@ -5363,6 +5366,7 @@ function App() {
               controlledWorldEntityId={activeControlledWorldEntityId || undefined}
               firstPersonWatching={firstPersonWatching}
               firstPersonStoryPromptKey={firstPersonStoryPromptKey}
+              firstPersonMode={firstPersonMode}
               firstPersonHeldBrick={firstPersonHeldBrick}
               onThirdPersonDestroyBricks={handleThirdPersonDestroyBricks}
               onThirdPersonCombatHit={handleThirdPersonSceneCombatHit}
@@ -5371,14 +5375,38 @@ function App() {
               onFirstPersonPreviewSurfaceChange={setFirstPersonPreviewSurface}
               onFirstPersonPlacePreviewBrick={handleFirstPersonPlacePreviewBrick}
               onFirstPersonRotateHeldBrick={handleFirstPersonRotateHeldBrick}
-              onThirdPersonSelectHotbarSlot={(index) => {
-                if (index >= 0 && index <= thirdPersonHotbar.length) setThirdPersonHotbarIndex(index)
+              onFirstPersonPickBrick={(brickId, color) => {
+                handleAssignHotbarSlot(thirdPersonHotbarIndex, brickId, color)
+                const pickedDef = brickById.get(brickId)
+                firstPersonHudStore.showSquadToast(
+                  locale === 'zh-CN'
+                    ? `已吸取：${pickedDef?.name ?? brickId}`
+                    : `Picked: ${pickedDef?.name ?? brickId}`,
+                )
+              }}
+              onThirdPersonSelectHotbarSlot={(digit) => {
+                if (digit < 1 || digit > 9) return
+                if (firstPersonMode === 'combat') {
+                  if (!controlledWorldEntity) return
+                  const skills = skillLoadout(controlledWorldEntity.definitionId, controlledWorldEntity.autonomy.decisionKey ?? controlledWorldEntity.id).skills
+                  const skill = skills[digit - 1]
+                  if (skill) window.dispatchEvent(new CustomEvent('brick-flow-equip', { detail: skill }))
+                } else if (digit <= thirdPersonHotbar.length) {
+                  setThirdPersonHotbarIndex(digit - 1)
+                }
               }}
               onThirdPersonCycleHotbarSlot={(delta) => {
-                setThirdPersonHotbarIndex((current) => {
-                  const len = 1 + thirdPersonHotbar.length
-                  return (current + delta + len) % len
-                })
+                if (firstPersonMode === 'combat') {
+                  if (!controlledWorldEntity) return
+                  const skills = skillLoadout(controlledWorldEntity.definitionId, controlledWorldEntity.autonomy.decisionKey ?? controlledWorldEntity.id).skills
+                  if (skills.length <= 1) return
+                  const currentSkill = firstPersonHudStore.getState().equippedSkill
+                  const currentIdx = Math.max(0, skills.indexOf(currentSkill))
+                  const nextSkill = skills[(currentIdx + delta + skills.length) % skills.length]
+                  window.dispatchEvent(new CustomEvent('brick-flow-equip', { detail: nextSkill }))
+                } else if (thirdPersonHotbar.length > 0) {
+                  setThirdPersonHotbarIndex((current) => (current + delta + thirdPersonHotbar.length) % thirdPersonHotbar.length)
+                }
               }}
               onThirdPersonPointerLockChange={setIsThirdPersonPointerLocked}
               onExitThirdPersonControl={exitThirdPersonControl}
@@ -5597,6 +5625,9 @@ function App() {
               paused={world.paused}
               isPointerLocked={isThirdPersonPointerLocked}
               sfxMuted={sfxMuted}
+              mode={firstPersonMode}
+              onSetMode={setFirstPersonMode}
+              brickRotationDegrees={firstPersonBrickRotation * 90}
               hotbarIndex={thirdPersonHotbarIndex}
               hotbar={thirdPersonHotbar}
               onToggleSfxMute={() => {
@@ -5612,6 +5643,7 @@ function App() {
             <Suspense fallback={null}>
               <WorldEntityEditorPanel
                 entity={selectedWorldEntity}
+                elapsedSeconds={world.elapsedSeconds}
                 commandTargets={worldCommandTargets}
                 mode={isPlayMode ? 'play' : 'edit'}
                 canControlEntity={canPlayerControlWorldEntity(selectedWorldEntity, worldSettings)}

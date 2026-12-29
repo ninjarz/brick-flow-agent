@@ -10,8 +10,8 @@ import type { ThirdPersonCollider } from './thirdPersonPhysics'
 export const CATAPULT_LAUNCH_SPEED = 32
 export const CATAPULT_GRAVITY = -24
 export const CATAPULT_BLAST_RADIUS = 3.2
-export const ARCHER_ARROW_SPEED = 42
-export const ARCHER_GRAVITY = -9
+export const ARCHER_ARROW_SPEED = 24
+export const ARCHER_GRAVITY = -20
 export const KNIGHT_CLEAVE_RANGE = 2.6
 export const KNIGHT_CLEAVE_RADIUS = 1.6
 
@@ -130,6 +130,7 @@ export const sampleCatapultTrajectory = (
   collider: ThirdPersonCollider,
   maxSteps = 44,
   stepSeconds = 0.06,
+  gravity = CATAPULT_GRAVITY,
 ): [number, number, number][] => {
   const points: [number, number, number][] = [[origin.x, origin.y, origin.z]]
   let x = origin.x
@@ -138,9 +139,9 @@ export const sampleCatapultTrajectory = (
   let vy = velocity.y
   for (let i = 0; i < maxSteps; i++) {
     x += velocity.x * stepSeconds
-    y += vy * stepSeconds + 0.5 * CATAPULT_GRAVITY * stepSeconds * stepSeconds
+    y += vy * stepSeconds + 0.5 * gravity * stepSeconds * stepSeconds
     z += velocity.z * stepSeconds
-    vy += CATAPULT_GRAVITY * stepSeconds
+    vy += gravity * stepSeconds
     if (y <= 0) {
       points.push([x, 0.05, z])
       break

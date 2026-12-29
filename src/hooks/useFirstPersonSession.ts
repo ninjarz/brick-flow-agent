@@ -7,6 +7,7 @@ import { brickById, brickDefinitions, getDefaultBrickColor } from '../data/basic
 import type { Locale } from '../lib/i18n'
 import { isSoundMuted, playShieldBlockSound } from '../lib/soundEffects'
 import { canPlayerControlWorldEntity, resolveWorldSettings } from '../lib/worldSettings'
+import { defaultSkill } from '../lib/firstPersonSkills'
 import { firstPersonHudStore } from '../stores/firstPersonHudStore'
 import type { BrickColor, BuildPlan } from '../types/bricks'
 import type { WorldEntity, WorldState } from '../types/world'
@@ -73,6 +74,7 @@ export const useFirstPersonSession = ({
   const [watching, setWatching] = useState(false)
   const firstPersonWatching = Boolean(controlledWorldEntityId) && watching
   const suspendedOrders = useRef<ControlledUnitOrders>()
+  const [firstPersonMode, setFirstPersonMode] = useState<'combat' | 'build'>('combat')
   const [thirdPersonHotbarIndex, setThirdPersonHotbarIndex] = useState(0)
   const [thirdPersonHotbarSlots, setThirdPersonHotbarSlots] = useState<Array<{ brickId: string; color: BrickColor }>>([])
   const hotbarInitializedPlanIdRef = useRef('')
@@ -186,6 +188,7 @@ export const useFirstPersonSession = ({
     setWatching(true)
     setControlledWorldEntityId(entityId)
     firstPersonHudStore.setShieldBlocking(false)
+    firstPersonHudStore.setBrickBreakProgress(0)
     onClearSelections()
   }, [controlledWorldEntityId, onClearSelections, releaseControl, worldRef])
 
@@ -207,9 +210,12 @@ export const useFirstPersonSession = ({
       }),
     }))
     setWatching(false)
+    if (!controlledWorldEntityId) setFirstPersonMode('combat')
+    firstPersonHudStore.setEquippedSkill(defaultSkill(target.definitionId))
+    firstPersonHudStore.setBrickBreakProgress(0)
     setControlledWorldEntityId(entityId)
     onClearSelections()
-  }, [onClearSelections, setWorld, worldRef])
+  }, [controlledWorldEntityId, onClearSelections, setWorld, worldRef])
 
   const switchThirdPersonControlTarget = useCallback((entityId: string) => {
     const current = worldRef.current
@@ -229,7 +235,9 @@ export const useFirstPersonSession = ({
     if (targetId !== controlledWorldEntityId) return
     if (targetId) releaseControl(targetId, finalTransform)
     setControlledWorldEntityId('')
+    setFirstPersonMode('combat')
     firstPersonHudStore.setShieldBlocking(false)
+    firstPersonHudStore.setBrickBreakProgress(0)
   }, [controlledWorldEntityId, releaseControl])
 
   // Populate default 1-9 hotbar slots once per plan so building/breaking never reshuffles slots
@@ -287,7 +295,8 @@ export const useFirstPersonSession = ({
       }
       return next
     })
-    setThirdPersonHotbarIndex(slotIndex + 1)
+    setThirdPersonHotbarIndex(slotIndex)
+    setFirstPersonMode('build')
   }, [])
 
   const handleThirdPersonCombatHit = useCallback((hit: FirstPersonCombatHit) => {
@@ -301,6 +310,8 @@ export const useFirstPersonSession = ({
     setControlledWorldEntityId,
     controlledWorldEntity,
     activeControlledWorldEntityId,
+    firstPersonMode,
+    setFirstPersonMode,
     thirdPersonHotbarIndex,
     setThirdPersonHotbarIndex,
     thirdPersonHotbar,

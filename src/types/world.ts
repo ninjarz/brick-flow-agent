@@ -44,8 +44,9 @@ export type WorldCombatTotals = {
 
 export type WorldCombatNumber = {
   sequence: number
-  kind: 'damage' | 'heal'
+  kind: 'damage' | 'heal' | 'status'
   amount: number
+  label?: string
   timeSeconds: number
 }
 
@@ -115,6 +116,13 @@ export type WorldEntity = {
     cooldownRemainingSeconds: number
     buffs?: import('../lib/battleEffects').Buffs
     autoSkillReadyAt?: Record<string, number>
+    telegraph?: {
+      skill: import('../lib/battleEffects').Technique
+      startedAtSeconds: number
+      resolvesAtSeconds: number
+      yaw: number
+      range: number
+    }
     /** Set while an essential entity is downed (extension E1). */
     downedUntilSeconds?: number
     /** Only the manually chosen, still-active story duel can resume after recovery. */

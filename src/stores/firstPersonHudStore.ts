@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { SkillChoice } from '../lib/firstPersonSkills'
 import type { PlacedBrick } from '../types/bricks'
 
 export type FirstPersonCompassPose = { yaw: number; x: number; z: number }
@@ -20,6 +21,8 @@ export type FirstPersonHudState = {
   hitDefeats?: number
   hitmarkerTone: FirstPersonHitmarkerTone
   skillReadyAt: Readonly<Record<string, number>>
+  equippedSkill: SkillChoice
+  brickBreakProgress: number
   weaponCooldown: FirstPersonWeaponCooldown
   isShieldBlocking: boolean
   squadCommandToast: string
@@ -29,6 +32,8 @@ const initialState: FirstPersonHudState = {
   compassPose: { yaw: 0, x: 0, z: 0 },
   hitmarkerTone: 'none',
   skillReadyAt: {},
+  equippedSkill: 'weapon',
+  brickBreakProgress: 0,
   weaponCooldown: { key: 0, durationSeconds: 0 },
   isShieldBlocking: false,
   squadCommandToast: '',
@@ -56,6 +61,17 @@ export const firstPersonHudStore = {
   },
   replaceCooldowns: (skillReadyAt: Record<string, number>) => {
     state = { ...state, skillReadyAt }
+    emit()
+  },
+  setEquippedSkill: (equippedSkill: SkillChoice) => {
+    if (state.equippedSkill === equippedSkill) return
+    state = { ...state, equippedSkill }
+    emit()
+  },
+  setBrickBreakProgress: (progress: number) => {
+    const clamped = progress <= 0.005 ? 0 : Math.min(1, progress)
+    if (Math.abs(state.brickBreakProgress - clamped) < 0.01 && (clamped === 0) === (state.brickBreakProgress === 0)) return
+    state = { ...state, brickBreakProgress: clamped }
     emit()
   },
   startCooldown: (key: string, now: number, durationSeconds: number) => {

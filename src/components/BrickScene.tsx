@@ -177,6 +177,7 @@ export type BrickSceneProps = {
   controlledWorldEntityId?: string
   firstPersonWatching?: boolean
   firstPersonStoryPromptKey?: string
+  firstPersonMode?: 'combat' | 'build'
   firstPersonHeldBrick?: PlacedBrick
   onThirdPersonDestroyBricks?: (brickIds: Set<string>) => void
   onThirdPersonCombatHit?: (hit: FirstPersonCombatHit) => void
@@ -185,6 +186,7 @@ export type BrickSceneProps = {
   onFirstPersonPreviewSurfaceChange?: (surface: VoxelPlacementSurface | undefined) => void
   onFirstPersonPlacePreviewBrick?: () => void
   onFirstPersonRotateHeldBrick?: () => void
+  onFirstPersonPickBrick?: (brickId: string, color: BrickColor) => void
   onThirdPersonSelectHotbarSlot?: (index: number) => void
   onThirdPersonCycleHotbarSlot?: (delta: -1 | 1) => void
   onThirdPersonPointerLockChange?: (locked: boolean) => void
@@ -2746,6 +2748,7 @@ export const BrickScene = ({
   controlledWorldEntityId,
   firstPersonWatching = false,
   firstPersonStoryPromptKey,
+  firstPersonMode = 'combat',
   firstPersonHeldBrick,
   onThirdPersonDestroyBricks,
   onThirdPersonCombatHit,
@@ -2754,6 +2757,7 @@ export const BrickScene = ({
   onFirstPersonPreviewSurfaceChange,
   onFirstPersonPlacePreviewBrick,
   onFirstPersonRotateHeldBrick,
+  onFirstPersonPickBrick,
   onThirdPersonSelectHotbarSlot,
   onThirdPersonCycleHotbarSlot,
   onThirdPersonPointerLockChange,
@@ -3512,7 +3516,7 @@ export const BrickScene = ({
         bricks={visibleBricks}
         groundMode={groundMode}
         selectedId={selectedId}
-        isWeaponMode={!firstPersonHeldBrick}
+        isWeaponMode={firstPersonMode === 'combat'}
         onDeleteSelected={sceneCallbacks.onDeleteSelected}
         onDestroyBricks={onThirdPersonDestroyBricks}
         onCombatHit={onThirdPersonCombatHit}
@@ -3521,18 +3525,20 @@ export const BrickScene = ({
         onPreviewSurfaceChange={onFirstPersonPreviewSurfaceChange}
         onPlacePreviewBrick={onFirstPersonPlacePreviewBrick}
         onRotateHeldBrick={onFirstPersonRotateHeldBrick}
+        onPickBrick={onFirstPersonPickBrick}
         onSelectHotbarSlot={onThirdPersonSelectHotbarSlot}
         onCycleHotbarSlot={onThirdPersonCycleHotbarSlot}
         onPointerLockChange={onThirdPersonPointerLockChange}
         onExit={onExitThirdPersonControl}
       />
       <CameraDepthPrecision enabled={sunlit && !firstPersonTarget} />
-      {firstPersonTarget && !firstPersonWatching && firstPersonHeldBrick && (
+      {firstPersonTarget && !firstPersonWatching && firstPersonMode === 'build' && firstPersonHeldBrick && (
         <FirstPersonHeldBrick brick={firstPersonHeldBrick} />
       )}
-      {firstPersonTarget && (firstPersonWatching || !firstPersonHeldBrick) && (
+      {firstPersonTarget && (firstPersonWatching || firstPersonMode === 'combat') && (
         <FirstPersonWeaponViewmodel
           key={`${firstPersonTarget.id}:${firstPersonWatching ? 'watch' : 'control'}`}
+          actorId={firstPersonTarget.id}
           roleId={firstPersonTarget.definitionId}
           factionId={firstPersonTarget.factionId}
           watching={firstPersonWatching}

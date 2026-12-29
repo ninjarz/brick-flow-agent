@@ -13,6 +13,7 @@ import { firstPersonNameplate } from '../../lib/firstPersonNameplate'
 import { getWorldKnockdownPose } from '../../lib/worldCombatPresentation'
 import { createIdlePose, updateIdlePose } from '../../lib/worldEntityIdlePose'
 import { createWorldIndicatorWriter, maxEntityIndicators } from '../../lib/worldEntityIndicators'
+import { playInterruptSound, playShieldBreakSound, playTelegraphWarningSound } from '../../lib/soundEffects'
 import { buildSceneFactionColors, getWorldFactionPalette, type SceneFaction } from '../../lib/worldFactionStyle'
 import { crowdedBattleEntityThreshold } from '../../lib/scenePerformance'
 import { chooseCrowdedBattleSpeaker, getWorldBattleSpeechPriority, isWorldActionSpeech, isWorldActionSpeechClose, layoutFirstPersonSpeech, layoutStorySpeech, layoutWorldSpeechBubbles, selectWorldSpeechEntities, type SpeechExclusion, type VisibleBattleSpeaker } from '../../lib/worldSpeechLayout'
@@ -37,7 +38,7 @@ const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; col
 )
 
 const statusIcons = (u: WorldEntity) => u.combat.buffs
-  ? Object.keys(u.combat.buffs).map(key => icons[key as Effect]).join('') : ''
+  ? ' ' + Object.keys(u.combat.buffs).map(key => icons[key as Effect]).join('') : ''
 
 const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, factionColor, teleport, ghost = false, revealSelectable = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
   entity: WorldEntity
@@ -247,11 +248,17 @@ const WorldEntityIndicatorsBatch = ({ colors, entities, selectedId, teleport }: 
   const bgRef = useRef<InstancedMesh>(null)
   const fillRef = useRef<InstancedMesh>(null)
   const ringRef = useRef<InstancedMesh>(null)
+  const shieldRef = useRef<InstancedMesh>(null)
+  const auraRef = useRef<InstancedMesh>(null)
   const writeIndicators = useMemo(createWorldIndicatorWriter, [])
 
   useFrame(({ camera }, deltaSeconds) => {
     if (bgRef.current && fillRef.current && ringRef.current) {
-      writeIndicators(entities, selectedId, camera.quaternion, deltaSeconds, bgRef.current, fillRef.current, ringRef.current, teleport, colors)
+      writeIndicators(
+        entities, selectedId, camera.quaternion, deltaSeconds,
+        bgRef.current, fillRef.current, ringRef.current, teleport, colors,
+        shieldRef.current ?? undefined, auraRef.current ?? undefined,
+      )
     }
   })
 
@@ -265,10 +272,92 @@ const WorldEntityIndicatorsBatch = ({ colors, entities, selectedId, teleport }: 
         <planeGeometry args={[1, 1]} />
         <meshBasicMaterial color="#ffffff" transparent opacity={1} depthTest={false} depthWrite={false} />
       </instancedMesh>
+      <instancedMesh ref={shieldRef} args={[undefined, undefined, maxEntityIndicators]} frustumCulled={false} renderOrder={12} raycast={() => null}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial color="#22d3ee" transparent opacity={1} depthTest={false} depthWrite={false} />
+      </instancedMesh>
       <instancedMesh ref={ringRef} args={[undefined, undefined, maxEntityIndicators]} frustumCulled={false} raycast={() => null}>
         <ringGeometry args={[0.74, 0.92, 24]} />
         <meshBasicMaterial color="#ffffff" transparent opacity={0.58} depthWrite={false} />
       </instancedMesh>
+      <instancedMesh ref={auraRef} args={[undefined, undefined, maxEntityIndicators]} frustumCulled={false} renderOrder={12} raycast={() => null}>
+        <ringGeometry args={[0.70, 1.0, 28]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.92} depthWrite={false} />
+      </instancedMesh>
+    </group>
+  )
+}
+
+const BossTelegraphMarkers = ({ entities, elapsedSeconds }: { entities: WorldEntity[]; elapsedSeconds: number }) => {
+  const seenTelegraphs = useRef(new Map<string, number>())
+  const seenCallouts = useRef(new Map<string, number>())
+  useEffect(() => {
+    for (const entity of entities) {
+      const tele = entity.combat.telegraph
+      if (entity.health > 0 && tele) {
+        if (seenTelegraphs.current.get(entity.id) !== tele.startedAtSeconds) {
+          seenTelegraphs.current.set(entity.id, tele.startedAtSeconds)
+          playTelegraphWarningSound(0.75)
+        }
+      }
+      const nums = entity.combat.numbers
+      const latest = nums?.[nums.length - 1]
+      if (latest && latest.kind === 'status' && seenCallouts.current.get(entity.id) !== latest.sequence) {
+        seenCallouts.current.set(entity.id, latest.sequence)
+        if (latest.label === '破盾!') playShieldBreakSound(0.8)
+        else if (latest.label === '打断!' || latest.label === '撞墙!') playInterruptSound(0.8)
+      }
+    }
+  }, [entities])
+  const telegraphed = entities.filter(e => e.health > 0 && e.combat.telegraph)
+  if (telegraphed.length === 0) return null
+  return (
+    <group userData={{ ignoreFirstPersonRaycast: true }}>
+      {telegraphed.map((entity) => {
+        const tele = entity.combat.telegraph!
+        const dur = Math.max(0.1, tele.resolvesAtSeconds - tele.startedAtSeconds)
+        const progress = Math.max(0, Math.min(1, (elapsedSeconds - tele.startedAtSeconds) / dur))
+        const { x, y, z } = entity.transform
+        const range = tele.range
+        return (
+          <group key={entity.id} position={[x, y + 0.08, z]} rotation={[0, tele.yaw, 0]}>
+            {tele.skill === 'rush' ? (
+              <>
+                <mesh position={[0, 0, range / 2]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <planeGeometry args={[2.4, range]} />
+                  <meshBasicMaterial color="#ef4444" transparent opacity={0.22} depthWrite={false} />
+                </mesh>
+                <mesh position={[0, 0.01, (range * progress) / 2]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <planeGeometry args={[2.3, Math.max(0.1, range * progress)]} />
+                  <meshBasicMaterial color="#f97316" transparent opacity={0.48} depthWrite={false} />
+                </mesh>
+              </>
+            ) : tele.skill === 'wind' ? (
+              <>
+                <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <circleGeometry args={[range, 36, -5 * Math.PI / 6, 2 * Math.PI / 3]} />
+                  <meshBasicMaterial color="#ef4444" transparent opacity={0.2} depthWrite={false} />
+                </mesh>
+                <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <circleGeometry args={[Math.max(0.2, range * progress), 36, -5 * Math.PI / 6, 2 * Math.PI / 3]} />
+                  <meshBasicMaterial color="#f97316" transparent opacity={0.42} depthWrite={false} />
+                </mesh>
+              </>
+            ) : (
+              <>
+                <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <ringGeometry args={[Math.max(0.1, range - 0.18), range, 48]} />
+                  <meshBasicMaterial color="#ef4444" transparent opacity={0.82} depthWrite={false} />
+                </mesh>
+                <mesh position={[0, 0.01, 0]} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null}>
+                  <circleGeometry args={[Math.max(0.15, range * progress), 40]} />
+                  <meshBasicMaterial color={tele.skill === 'frost' ? '#38bdf8' : '#ef4444'} transparent opacity={0.32} depthWrite={false} />
+                </mesh>
+              </>
+            )}
+          </group>
+        )
+      })}
     </group>
   )
 }
@@ -834,6 +923,7 @@ export const WorldEntityScene = ({ factions, entities, events, elapsedSeconds, p
         onSelect={placementActive ? undefined : onSelect}
         onHover={hoverNameplateEnabled ? handleEntityHover : undefined} />}
       <WorldEntityIndicatorsBatch colors={colors} teleport={teleport} entities={solidRenderedEntities} selectedId={selectedId} />
+      <BossTelegraphMarkers entities={solidRenderedEntities} elapsedSeconds={elapsedSeconds} />
       <WorldCombatNumbersLayer entities={solidRenderedEntities} selectedId={selectedId} elapsedSeconds={elapsedSeconds} paused={paused} />
       {(storySpeaker || (controlledEntityId && showNameplates)) && (
         <StoryFocusOverlay colors={colors} teleport={teleport} sprites={sprites} line={storyDialogueLine} speaker={storySpeaker} viewerId={controlledEntityId}
