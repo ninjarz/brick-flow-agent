@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
+import type { ActiveBoulder } from './catapultBallistics'
 import { createThirdPersonCollider } from './thirdPersonPhysics'
 import { createWorldEntity } from './worldEntityCore'
 import { stepFirstPersonProjectiles } from './firstPersonProjectiles'
@@ -12,7 +13,7 @@ describe('firstPersonProjectiles', () => {
     const ally = createWorldEntity(archer, { id: 'a1', factionId: 'blue', transform: { x: 0, z: 2 } })
     const enemy = createWorldEntity(archer, { id: 'e1', factionId: 'red', transform: { x: 0, z: 4 } })
     const collider = createThirdPersonCollider([])
-    let projectiles = [{ id: 1, kind: 'arrow' as const, x: 0, y: 2.5, z: 1.5, vx: 0, vy: 0, vz: 24, age: 0.08 }]
+    let projectiles: ActiveBoulder[] = [{ id: 1, kind: 'arrow', x: 0, y: 2.5, z: 1.5, vx: 0, vy: 0, vz: 24, age: 0.08 }]
 
     // Step past ally at z=2 -> no impact
     const step1 = stepFirstPersonProjectiles(projectiles, collider, 0.04, shooter, [shooter, ally, enemy], undefined, new Set(), 1)

@@ -173,7 +173,8 @@ export function createWorldIndicatorWriter() {
             : priority === 'ward' || priority === 'armor' || priority === 'burn'
               ? pos.y + def.visual.heightStuds * 0.52
               : pos.y + 0.08
-          const auraRadius = priority === 'stun' ? 0.62 : Math.max(0.95, def.body.radiusStuds * 1.45)
+          const bodyRadius = 'radiusStuds' in def.body ? def.body.radiusStuds : Math.max(def.body.widthStuds, def.body.depthStuds) * 0.5
+          const auraRadius = priority === 'stun' ? 0.62 : Math.max(0.95, bodyRadius * 1.45)
           const oldAura = auraSlots[auraCount]
           if (newAuras || !oldAura || !Object.is(pos.x, oldAura.x) || !Object.is(auraY, oldAura.y)
             || !Object.is(pos.z, oldAura.z) || !Object.is(auraRadius, oldAura.radius)) {

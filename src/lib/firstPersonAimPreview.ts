@@ -32,14 +32,14 @@ export function clipTrajectoryToHostileActor(
 
 export function computeBreakHighlightBox(
   brick: PlacedBrick,
-  footprint: { width: number; depth: number; height: number } | undefined,
+  footprint: { widthStuds: number; depthStuds: number; heightStuds: number } | undefined,
   progress: number,
   nowMs: number,
 ) {
   const rot = Math.abs(brick.pose.rotationQuarterTurns ?? 0) % 2
-  const sx = (rot ? footprint?.depth : footprint?.width) ?? 1
-  const sz = (rot ? footprint?.width : footprint?.depth) ?? 1
-  const sy = footprint?.height ?? 1.2
+  const sx = (rot ? footprint?.depthStuds : footprint?.widthStuds) ?? 1
+  const sz = (rot ? footprint?.widthStuds : footprint?.depthStuds) ?? 1
+  const sy = footprint?.heightStuds ?? 1.2
   const jitter = Math.sin(nowMs * 0.07) * 0.045 * progress
   return {
     x: brick.pose.xStud + sx / 2 + jitter,

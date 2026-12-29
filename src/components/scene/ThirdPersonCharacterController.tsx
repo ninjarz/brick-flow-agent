@@ -2,34 +2,29 @@ import { selectTechnique, techniques, isTechnique, friendly } from '../../lib/ba
 import { pilgrimCast } from '../../lib/pilgrimCast'
 import { isActiveActor } from '../../lib/worldActorStatus'
 import { squadPing } from '../../lib/firstPersonSquad'
-import { spells, arrowSpread, blessing, defaultSkill, canEquipSkill, skillKey, priestCast, skillCooldown, type SkillChoice } from '../../lib/firstPersonSkills'
+import { spells, arrowSpread, defaultSkill, canEquipSkill, skillKey, skillCooldown, type SkillChoice } from '../../lib/firstPersonSkills'
 import { priestHit, revivalTarget, type FirstPersonCombatHit } from '../../lib/firstPersonCombatHit'
-import { clipTrajectoryToHostileActor, computeBreakHighlightBox } from '../../lib/firstPersonAimPreview'
 import { stepFirstPersonProjectiles } from '../../lib/firstPersonProjectiles'
 import { firstPersonRayActor } from '../../lib/firstPersonRayActor'
 import { allied, type Diplomacy } from '../../lib/worldCombatDiplomacy'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, LineBasicMaterial, Line as ThreeLine, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Euler, type Mesh, type Object3D } from 'three'
+import { PerspectiveCamera, Plane, Raycaster, Vector2, Vector3, type Euler, type Object3D } from 'three'
 import type { OrbitControls } from 'three-stdlib'
 import { worldEntityDefinitionById } from '../../data/worldEntityDefinitions'
-import { brickById } from '../../data/basicBricks'
 import { findNearestWorldImpactBrick, getWorldMasonryDust, worldMasonryDustSeconds } from '../../lib/worldDestruction'
 import { hasWorldLineOfSight, createWorldClearSegmentTest } from '../../lib/worldSimulation'
 import { getMeleeContact, meleeStyles } from '../../lib/worldMeleePresentation'
 import { aimedStrikes } from '../../lib/firstPersonAim'
 import { worldLightningEffectSeconds } from '../../lib/worldProjectiles'
 import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
-import { updateBlastReticleUniforms } from '../../lib/cameraPeekShader'
 import {
-  ARCHER_GRAVITY,
   CATAPULT_BLAST_RADIUS,
   KNIGHT_CLEAVE_RADIUS,
   KNIGHT_CLEAVE_RANGE,
   computeArcherArrowVelocity,
   computeCatapultLaunchVelocity,
   computeDestructionWithCollapse,
-  sampleCatapultTrajectory,
   spawnDebrisFromBricks,
   stepDebrisFragments,
   type ActiveBoulder,
@@ -70,12 +65,12 @@ import { FIRST_PERSON_VERTICAL_FOV, isPointerLockOriginReset } from '../../lib/f
 import type { TeleportPlayback } from '../../lib/teleportPlayback'
 import { FirstPersonWatchCamera } from './FirstPersonWatchCamera'
 import { ThirdPersonSkillVfx, type SkillVfxEvent } from './ThirdPersonSkillVfx'
+import { useFirstPersonAimPreview } from './useFirstPersonAimPreview'
+import { useFirstPersonBuildMode } from './useFirstPersonBuildMode'
 
-const MAX_TRAJECTORY_POINTS = 46
 const MOUSE_LOOK_SENSITIVITY = 0.0024
 const MIN_PITCH_RAD = -Math.PI * 0.46
 const MAX_PITCH_RAD = Math.PI * 0.46
-const BUILD_REACH_STUDS = 14
 
 const CENTER_NDC = new Vector2(0, 0)
 const GROUND_PLANE = new Plane(new Vector3(0, 1, 0), 0)
@@ -273,21 +268,15 @@ export const ThirdPersonCharacterController = ({
   const raycaster = useMemo(() => new Raycaster(), [])
   const tempHitNormal = useMemo(() => new Vector3(), [])
   const tempGroundPoint = useMemo(() => new Vector3(), [])
-  const buildLeftDownRef = useRef(false)
-  const buildLeftDownAtRef = useRef(0)
-  const pickBrickRequestedRef = useRef(false)
-  const breakHighlightRef = useRef<Mesh>(null)
-  const buildBreakStateRef = useRef<{ brickId?: string; startedAt: number; triggered: boolean; lastSwingAt: number }>({
-    startedAt: 0,
-    triggered: false,
-    lastSwingAt: 0,
-  })
+  const buildMode = useFirstPersonBuildMode()
+  const { lastPreviewKeyRef, placeRequestedRef, breakHighlightRef } = buildMode
+  const aimPreview = useFirstPersonAimPreview()
+  const { aimingLines, areaRef, groundReticleRef, priestTargetRef } = aimPreview
 
   // First-person eye orientation (YXZ Euler: yaw around Y, pitch around X)
   const yawRef = useRef(0)
   const pitchRef = useRef(-0.08)
   const isPointerLockedRef = useRef(false)
-  const lastPreviewKeyRef = useRef('')
 
   // Combat, debris & VFX state
   const bouldersRef = useRef<ActiveBoulder[]>([])
@@ -299,7 +288,6 @@ export const ThirdPersonCharacterController = ({
   const footstepTimerRef = useRef(0)
   const dash = useRef({ seconds: 0, yaw: 0 })
   const skillRequestedRef = useRef(false)
-  const placeRequestedRef = useRef(false)
   const pingRequestedRef = useRef(false)
   const isBlockingRef = useRef(false)
   const releaseShieldBlock = useCallback(() => {
@@ -312,9 +300,6 @@ export const ThirdPersonCharacterController = ({
   }, [invalidate])
 
   const lastCompassEmitRef = useRef(0)
-  const areaRef = useRef<import('three').Group>(null)
-  const groundReticleRef = useRef<Mesh>(null)
-  const priestTargetRef = useRef<CatapultVec3>({ x: 0, y: 0, z: 0 })
 
   const entityId = entity?.id
   const roleId = entity?.definitionId ?? 'knight'
@@ -350,28 +335,6 @@ export const ThirdPersonCharacterController = ({
     isBlockingRef.current = false
     firstPersonHudStore.setShieldBlocking(false)
   }, [entityId, gl.domElement, storyPromptKey])
-
-  // Pre-allocated aiming trajectory lines (up to 3 for archer volley spread, plus catapult/pierce/mage)
-  const aimingLines = useMemo(() => {
-    return [0, 1, 2].map(() => {
-      const geometry = new BufferGeometry()
-      const positions = new Float32Array(MAX_TRAJECTORY_POINTS * 3)
-      geometry.setAttribute('position', new BufferAttribute(positions, 3))
-      geometry.setDrawRange(0, 0)
-      const material = new LineBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.78 })
-      const line = new ThreeLine(geometry, material)
-      line.frustumCulled = false
-      line.raycast = () => undefined
-      return line
-    })
-  }, [])
-  useEffect(() => () => {
-    for (const line of aimingLines) {
-      line.geometry.dispose()
-      line.material.dispose()
-    }
-    updateBlastReticleUniforms(false)
-  }, [aimingLines])
 
   useEffect(() => {
     if (!sessionActive || !(camera instanceof PerspectiveCamera)) return
@@ -480,9 +443,7 @@ export const ThirdPersonCharacterController = ({
         if (isWeaponModeRef.current) {
           skillRequestedRef.current = true
         } else {
-          buildLeftDownRef.current = true
-          buildLeftDownAtRef.current = performance.now()
-          buildBreakStateRef.current = { brickId: undefined, startedAt: 0, triggered: false, lastSwingAt: 0 }
+          buildMode.beginLeftPress()
         }
         invalidate()
       } else if (event.button === 2) {
@@ -502,16 +463,7 @@ export const ThirdPersonCharacterController = ({
     }
 
     const onWindowMouseUp = (event: MouseEvent) => {
-      if (event.button === 0 && buildLeftDownRef.current) {
-        buildLeftDownRef.current = false
-        firstPersonHudStore.setBrickBreakProgress(0)
-        if (!isWeaponModeRef.current && !buildBreakStateRef.current.triggered) {
-          placeRequestedRef.current = true
-          triggerHandSwing()
-          invalidate()
-        }
-        buildBreakStateRef.current = { brickId: undefined, startedAt: 0, triggered: false, lastSwingAt: 0 }
-      }
+      if (event.button === 0) buildMode.endLeftPress(isWeaponModeRef.current, triggerHandSwing, invalidate)
       if (event.button === 2) releaseShieldBlock()
     }
 
@@ -596,8 +548,7 @@ export const ThirdPersonCharacterController = ({
       requestCanvasPointerLock(canvas)
     }
     const onCustomPickBrick = () => {
-      pickBrickRequestedRef.current = true
-      invalidate()
+      buildMode.requestPickBrick(invalidate)
     }
     const onBlur = () => {
       keys.forward = false
@@ -606,9 +557,7 @@ export const ThirdPersonCharacterController = ({
       keys.right = false
       keys.jump = false
       keys.sprint = false
-      buildLeftDownRef.current = false
-      buildBreakStateRef.current = { brickId: undefined, startedAt: 0, triggered: false, lastSwingAt: 0 }
-      firstPersonHudStore.setBrickBreakProgress(0)
+      buildMode.cancelBuildState()
       releaseShieldBlock()
     }
 
@@ -767,316 +716,49 @@ export const ThirdPersonCharacterController = ({
       firstPersonHudStore.setCompassPose({ yaw: lookYaw, x: syncedNext.x, z: syncedNext.z })
     }
 
-    // Continuous center-crosshair raycast only in build mode
-    let previewSurface: VoxelPlacementSurface | undefined
-    let buildTargetHitPoint: { x: number; y: number; z: number } | undefined
-    if (!isWeaponModeRef.current) {
-      raycaster.setFromCamera(CENTER_NDC, camera)
-      const hits = raycaster.intersectObjects(scene.children, true).filter(
-        (hit) => hit.distance <= BUILD_REACH_STUDS && !shouldIgnoreRaycastObject(hit.object),
-      )
-      const hit = hits[0]
-      if (hit) {
-        buildTargetHitPoint = { x: hit.point.x, y: hit.point.y, z: hit.point.z }
-        if (hit.face) {
-          tempHitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize()
-        } else {
-          tempHitNormal.set(0, 1, 0)
-        }
-        const isSideHit = Math.abs(tempHitNormal.y) < 0.5
-        previewSurface = {
-          x: hit.point.x + (isSideHit ? tempHitNormal.x * 0.42 : 0),
-          y: Math.max(0, hit.point.y + (tempHitNormal.y < -0.5 ? -0.4 : 0)),
-          z: hit.point.z + (isSideHit ? tempHitNormal.z * 0.42 : 0),
-          normalX: tempHitNormal.x,
-          normalY: tempHitNormal.y,
-          normalZ: tempHitNormal.z,
-          viewDirectionX: forwardVec.x,
-          viewDirectionZ: forwardVec.z,
-        }
-      } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
-        const groundDist = Math.hypot(tempGroundPoint.x - syncedNext.x, tempGroundPoint.z - syncedNext.z)
-        if (groundDist <= BUILD_REACH_STUDS && groundDist >= 0.8) {
-          previewSurface = {
-            x: tempGroundPoint.x,
-            y: 0,
-            z: tempGroundPoint.z,
-            normalX: 0,
-            normalY: 1,
-            normalZ: 0,
-            viewDirectionX: forwardVec.x,
-            viewDirectionZ: forwardVec.z,
-          }
-        }
-      }
-    }
+    buildMode.stepBuildModeFrame({
+      isWeaponMode: isWeaponModeRef.current,
+      perfNow,
+      camera,
+      scene,
+      raycaster,
+      forwardVec,
+      tempHitNormal,
+      tempGroundPoint,
+      syncedNext,
+      bricks: bricksRef.current,
+      shouldIgnoreRaycastObject,
+      invalidate,
+      triggerHandSwing,
+      onPreviewSurfaceChange: onPreviewSurfaceChangeRef.current,
+      onPlacePreviewBrick: onPlacePreviewBrickRef.current,
+      onPlaceBrickAt: onPlaceBrickAtRef.current,
+      onDestroyBricks: onDestroyBricksRef.current,
+      onPickBrick: onPickBrickRef.current,
+    })
 
-    // Build-mode eyedropper via Tab wheel
-    if (pickBrickRequestedRef.current) {
-      pickBrickRequestedRef.current = false
-      if (!isWeaponModeRef.current && buildTargetHitPoint) {
-        const picked = findNearestWorldImpactBrick(bricksRef.current, buildTargetHitPoint, 0.75)
-        if (picked) {
-          onPickBrickRef.current?.(picked.brickId, picked.color)
-          playTacticalPingSound(false)
-        }
-      }
-    }
-
-    // Minecraft-style left-click hold-to-break in build mode
-    let breakingBrick: PlacedBrick | undefined
-    let breakingProgress = 0
-    if (!isWeaponModeRef.current && buildLeftDownRef.current) {
-      invalidate()
-      const heldMs = perfNow - buildLeftDownAtRef.current
-      const targetBrick = buildTargetHitPoint
-        ? findNearestWorldImpactBrick(bricksRef.current, buildTargetHitPoint, 0.75)
-        : undefined
-      if (targetBrick && heldMs >= 160) {
-        const breakState = buildBreakStateRef.current
-        if (breakState.brickId !== targetBrick.id) {
-          breakState.brickId = targetBrick.id
-          breakState.startedAt = perfNow
-          breakState.triggered = true
-          breakState.lastSwingAt = perfNow
-          triggerHandSwing()
-        }
-        const progress = Math.min(1, (perfNow - breakState.startedAt) / 480)
-        if (perfNow - breakState.lastSwingAt >= 190) {
-          breakState.lastSwingAt = perfNow
-          triggerHandSwing()
-        }
-        if (progress >= 1) {
-          const destroyedIds = new Set([targetBrick.id])
-          onDestroyBricksRef.current?.(destroyedIds)
-          firstPersonHudStore.emitDebrisBurst({
-            bricks: bricksRef.current,
-            destroyedIds,
-            impact: buildTargetHitPoint!,
-            maxDebris: 18,
-          })
-          playBrickBreakSound()
-          firstPersonHudStore.triggerHitmarker(false)
-          firstPersonHudStore.setBrickBreakProgress(0)
-          breakState.brickId = undefined
-          breakState.startedAt = perfNow
-          breakState.triggered = true
-        } else {
-          breakingBrick = targetBrick
-          breakingProgress = progress
-          firstPersonHudStore.setBrickBreakProgress(progress)
-        }
-      } else {
-        buildBreakStateRef.current.brickId = undefined
-        firstPersonHudStore.setBrickBreakProgress(0)
-      }
-    } else if (isWeaponModeRef.current && buildLeftDownRef.current) {
-      buildLeftDownRef.current = false
-      buildBreakStateRef.current = { brickId: undefined, startedAt: 0, triggered: false, lastSwingAt: 0 }
-      firstPersonHudStore.setBrickBreakProgress(0)
-    }
-    if (breakHighlightRef.current) {
-      if (breakingBrick && breakingProgress > 0) {
-        const box = computeBreakHighlightBox(breakingBrick, brickById.get(breakingBrick.brickId)?.footprint, breakingProgress, perfNow)
-        breakHighlightRef.current.visible = true
-        breakHighlightRef.current.position.set(box.x, box.y, box.z)
-        breakHighlightRef.current.scale.set(box.sx, box.sy, box.sz)
-      } else {
-        breakHighlightRef.current.visible = false
-      }
-    }
-
-    const previewKey = previewSurface
-      ? `${Math.round(previewSurface.x * 4)}:${Math.round(previewSurface.y * 5)}:${Math.round(previewSurface.z * 4)}:${Math.round(previewSurface.normalX)}:${Math.round(previewSurface.normalY)}:${Math.round(previewSurface.normalZ)}`
-      : ''
-    if (previewKey !== lastPreviewKeyRef.current) {
-      lastPreviewKeyRef.current = previewKey
-      onPreviewSurfaceChangeRef.current?.(previewSurface)
-    }
-
-    // Left-click in brick mode places the exact previewed brick
-    if (placeRequestedRef.current) {
-      placeRequestedRef.current = false
-      if (onPlacePreviewBrickRef.current) {
-        onPlacePreviewBrickRef.current()
-      } else if (previewSurface) {
-        onPlaceBrickAtRef.current?.({ x: previewSurface.x, y: previewSurface.y, z: previewSurface.z })
-      }
-    }
-
-    if (areaRef.current) {
-      const area = areaRef.current
-      area.position.set(syncedNext.x, syncedNext.y + 0.06, syncedNext.z)
-      area.rotation.y = lookYaw
-      for (const marker of area.children) marker.visible = isWeaponModeRef.current && marker.name === choice.current
-    }
-
-    const writeAimLine = (lineIdx: number, points: ReadonlyArray<[number, number, number]>, color: string, opacity = 0.78) => {
-      const line = aimingLines[lineIdx]
-      const posAttr = line.geometry.getAttribute('position') as BufferAttribute
-      const arr = posAttr.array as Float32Array
-      const count = Math.min(points.length, MAX_TRAJECTORY_POINTS)
-      for (let i = 0; i < count; i++) {
-        arr[i * 3] = points[i][0]
-        arr[i * 3 + 1] = points[i][1]
-        arr[i * 3 + 2] = points[i][2]
-      }
-      posAttr.needsUpdate = true
-      line.geometry.setDrawRange(0, count)
-      ;(line.material as LineBasicMaterial).color.set(color)
-      ;(line.material as LineBasicMaterial).opacity = opacity
-    }
-    const clearAimLines = (fromIdx = 0) => {
-      for (let i = fromIdx; i < aimingLines.length; i++) aimingLines[i].geometry.setDrawRange(0, 0)
-    }
-
-    // Per-skill live trajectory & area previews (combat mode only)
-    if (isCatapult && isWeaponModeRef.current) {
-      const origin: CatapultVec3 = {
-        x: next.x,
-        y: next.y + characterHeight * 0.92,
-        z: next.z,
-      }
-      const launchVel = computeCatapultLaunchVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
-      const arcPoints = sampleCatapultTrajectory(origin, launchVel, collider, MAX_TRAJECTORY_POINTS - 1)
-      writeAimLine(0, arcPoints, '#f59e0b', 0.8)
-      clearAimLines(1)
-      const count = Math.min(arcPoints.length, MAX_TRAJECTORY_POINTS)
-      if (count > 0) {
-        const last = arcPoints[count - 1]
-        updateBlastReticleUniforms(true, last[0], last[1], last[2], CATAPULT_BLAST_RADIUS, '#ffad1f')
-        if (groundReticleRef.current) {
-          const groundRSq = CATAPULT_BLAST_RADIUS * CATAPULT_BLAST_RADIUS - last[1] * last[1]
-          if (groundRSq > 0.04) {
-            const groundR = Math.sqrt(groundRSq)
-            groundReticleRef.current.visible = true
-            groundReticleRef.current.position.set(last[0], 0.04, last[2])
-            groundReticleRef.current.scale.set(groundR, groundR, 1)
-          } else {
-            groundReticleRef.current.visible = false
-          }
-        }
-      } else {
-        updateBlastReticleUniforms(false)
-        if (groundReticleRef.current) groundReticleRef.current.visible = false
-      }
-    } else if (roleId === 'archer' && isWeaponModeRef.current) {
-      const origin: CatapultVec3 = { x: next.x, y: next.y + characterHeight * 0.78, z: next.z }
-      if (choice.current === 'pierce') {
-        const reach = techniques.pierce[2]
-        const end: [number, number, number] = [
-          origin.x + Math.sin(lookYaw) * reach,
-          origin.y,
-          origin.z + Math.cos(lookYaw) * reach,
-        ]
-        writeAimLine(0, [[origin.x, origin.y, origin.z], end], '#fb923c', 0.88)
-        clearAimLines(1)
-        updateBlastReticleUniforms(false)
-        if (groundReticleRef.current) groundReticleRef.current.visible = false
-      } else {
-        const arrowVel = computeArcherArrowVelocity({ x: forwardVec.x, y: forwardVec.y, z: forwardVec.z })
-        const velocities = arrowSpread(arrowVel, choice.current)
-        const color = choice.current === 'volley' ? '#fde047' : '#fbbf24'
-        let centerEnd: [number, number, number] | undefined
-        const others = worldEntitiesRef.current
-        velocities.forEach((vel, idx) => {
-          const arcPoints = sampleCatapultTrajectory(origin, vel, collider, MAX_TRAJECTORY_POINTS - 1, 0.06, ARCHER_GRAVITY)
-          const clipped = clipTrajectoryToHostileActor(arcPoints, activeEntity, others, diplomacy, hiddenIds, elapsed)
-          writeAimLine(idx, clipped, color, idx === 0 ? 0.78 : 0.62)
-          if (idx === 0 && clipped.length > 0) centerEnd = clipped[clipped.length - 1]
-        })
-        clearAimLines(velocities.length)
-        const impactRadius = 1.15
-        if (centerEnd) {
-          updateBlastReticleUniforms(true, centerEnd[0], centerEnd[1], centerEnd[2], impactRadius, color)
-          if (groundReticleRef.current) {
-            const groundRSq = impactRadius * impactRadius - centerEnd[1] * centerEnd[1]
-            if (groundRSq > 0.04) {
-              const groundR = Math.sqrt(groundRSq)
-              groundReticleRef.current.visible = true
-              groundReticleRef.current.position.set(centerEnd[0], 0.04, centerEnd[2])
-              groundReticleRef.current.scale.set(groundR, groundR, 1)
-            } else {
-              groundReticleRef.current.visible = false
-            }
-          }
-        } else {
-          updateBlastReticleUniforms(false)
-          if (groundReticleRef.current) groundReticleRef.current.visible = false
-        }
-      }
-    } else if (isMage && isWeaponModeRef.current && choice.current !== 'frost') {
-      const range = definition?.combat.attackRangeStuds ?? 12
-      raycaster.setFromCamera(CENTER_NDC, camera)
-      const hit = raycaster.intersectObjects(scene.children, true).find(
-        (h) => h.distance <= range && !shouldIgnoreRaycastObject(h.object),
-      )
-      const tip = new Vector3(0.32, -0.22, -0.58).applyQuaternion(camera.quaternion).add(camera.position)
-      const end = hit ? hit.point : raycaster.ray.at(range, new Vector3())
-      const isBolt = choice.current === 'bolt'
-      writeAimLine(0, [[tip.x, tip.y, tip.z], [end.x, end.y, end.z]], isBolt ? '#c084fc' : '#93c5fd', isBolt ? 0.85 : 0.55)
-      clearAimLines(1)
-      updateBlastReticleUniforms(isBolt, end.x, Math.max(0.05, end.y), end.z, 1.4, '#c084fc')
-      if (groundReticleRef.current) groundReticleRef.current.visible = false
-    } else if (isWeaponModeRef.current && isTechnique(choice.current)) {
-      clearAimLines(0)
-      const id = choice.current
-      const circle = ['frost', 'quake', 'cleanse', 'wall', 'barrier', 'defend'].includes(id)
-      updateBlastReticleUniforms(circle, syncedNext.x, syncedNext.y, syncedNext.z, techniques[id][2], friendly(id) ? '#86efac' : '#7dd3fc')
-      if (groundReticleRef.current) groundReticleRef.current.visible = false
-    } else if (isPriest && isWeaponModeRef.current && (choice.current === 'blessing' || choice.current === 'mercy')) {
-      clearAimLines(0)
-      const { x, y, z } = syncedNext
-      updateBlastReticleUniforms(true, x, y, z, choice.current === 'mercy' ? spells.mercy.range : blessing.radius, '#fef08a')
-      if (groundReticleRef.current) groundReticleRef.current.visible = false
-    } else if (isPriest && isWeaponModeRef.current) {
-      clearAimLines(0)
-      // Priest holy sanctuary ground/surface area preview (distinct 2.4-stud radius, supports casting at own feet)
-      raycaster.setFromCamera(CENTER_NDC, camera)
-      const priestHit = raycaster.intersectObjects(scene.children, true).find(
-        (hit) => hit.distance <= priestCast.range && !shouldIgnoreRaycastObject(hit.object),
-      )
-      let target: CatapultVec3
-      if (priestHit) {
-        target = { x: priestHit.point.x, y: Math.max(0, priestHit.point.y), z: priestHit.point.z }
-      } else if (raycaster.ray.intersectPlane(GROUND_PLANE, tempGroundPoint)) {
-        const dx = tempGroundPoint.x - syncedNext.x
-        const dz = tempGroundPoint.z - syncedNext.z
-        const dist = Math.hypot(dx, dz)
-        if (dist <= priestCast.range) {
-          target = { x: tempGroundPoint.x, y: 0, z: tempGroundPoint.z }
-        } else {
-          const inv = priestCast.range / Math.max(1e-4, dist)
-          target = { x: syncedNext.x + dx * inv, y: 0, z: syncedNext.z + dz * inv }
-        }
-      } else {
-        const horizLen = Math.hypot(forwardVec.x, forwardVec.z)
-        const fx = horizLen > 1e-6 ? forwardVec.x / horizLen : Math.sin(syncedNext.rotationRadians)
-        const fz = horizLen > 1e-6 ? forwardVec.z / horizLen : Math.cos(syncedNext.rotationRadians)
-        target = {
-          x: syncedNext.x + fx * priestCast.range,
-          y: Math.max(0, syncedNext.y),
-          z: syncedNext.z + fz * priestCast.range,
-        }
-      }
-      priestTargetRef.current = target
-      updateBlastReticleUniforms(true, target.x, target.y, target.z, priestCast.radius, priestCast.reticle[choice.current === 'revive' || choice.current === 'heal' ? choice.current : 'weapon'])
-      if (groundReticleRef.current) {
-        const groundRSq = priestCast.radius * priestCast.radius - target.y * target.y
-        if (groundRSq > 0.04) {
-          const groundR = Math.sqrt(groundRSq)
-          groundReticleRef.current.visible = true
-          groundReticleRef.current.position.set(target.x, 0.04, target.z)
-          groundReticleRef.current.scale.set(groundR, groundR, 1)
-        } else {
-          groundReticleRef.current.visible = false
-        }
-      }
-    } else {
-      clearAimLines(0)
-      updateBlastReticleUniforms(false)
-      if (groundReticleRef.current) groundReticleRef.current.visible = false
-    }
+    aimPreview.updateAimPreview({
+      isWeaponMode: isWeaponModeRef.current,
+      roleId,
+      choice: choice.current,
+      activeEntity,
+      definition,
+      characterHeight,
+      next,
+      syncedNext,
+      lookYaw,
+      forwardVec,
+      camera,
+      scene,
+      raycaster,
+      tempGroundPoint,
+      collider,
+      worldEntities: worldEntitiesRef.current,
+      diplomacy,
+      hiddenIds,
+      elapsed,
+      shouldIgnoreRaycastObject,
+    })
 
     const triggerImpactDestruction = (
       impact: CatapultVec3,

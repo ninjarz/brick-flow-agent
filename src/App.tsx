@@ -78,8 +78,8 @@ import {
   type WorldEntityFactionOption,
 } from './lib/worldEntityClipboard'
 import { createEmptyBuildPlan, generateBuildPlan, robotTemplateTitle } from './lib/localGenerator'
-import { buildLlmUserPrompt, generateLlmBuildPlan, llmSystemPrompt, requestLlmJsonContent, requestLlmTextStream, testLlmConnection } from './lib/llmGenerator'
-import { clearLlmConnection, normalizeMaxRepairAttempts, saveLlmConnection } from './lib/llmConfig'
+import { buildLlmUserPrompt, generateLlmBuildPlan, llmSystemPrompt, requestLlmJsonContent } from './lib/llmGenerator'
+import { normalizeMaxRepairAttempts } from './lib/llmConfig'
 import { defaultFinishedAssets, getFinishedAssetCounts, hogwartsAssetId, isFinishedAssetPlanDeferred, needsFinishedAssetsRecovery, isDefaultFinishedAsset, mergeRecoveredFinishedAssets, loadAllDefaultFinishedAssets, loadFinishedAssets, loadFinishedAssetsFromIndexedDb, mergeWithDefaultAssets, resolveFinishedAssetPlan, saveFinishedAssets } from './lib/finishedAssets'
 import { preparePlanGeometry } from './lib/planGeometry'
 import { formatBuildManualMarkdown, getAssemblyGuide, type BuildManual } from './lib/manualSerializer'
@@ -97,15 +97,7 @@ import { playBrickAssembleChord, playBrickPlaceSound, playBrickRemoveSound, play
 import { dissolveBrickStructure, getBrickStructure, getExactSelectionStructure, pruneBrickStructures, solidifyBrickSelection, updateBrickStructure } from './lib/brickStructures'
 import { changeAllWorldEntityControllers, createEmptyWorldState, createWorldEntity, issueWorldEntityCommand, issueWorldPartyOrder, leaveWorldParty, setWorldPartyMemberStatus } from './lib/worldEntity'
 import { getWorldGroundBounds, isWorldEntityGroundPointBlockedByBricks } from './lib/worldSimulation'
-import { beginWorldDirectorPlayback, finishWorldDirectorPlayback, isWorldDirectorDialogueVisible, isWorldDirectorPlaybackSettledIgnoringSpeech, prepareWorldForDirectorPlayback, type WorldDirectorPlaybackSession } from './lib/worldDirectorPlayback'
-import { createWorldDirectorSequenceRunner } from './lib/worldDirectorSequence'
-import { getWorldDirectorReplayEntries, replaceWorldDirectorTurnEntry, restoreWorldDirectorCheckpoint } from './lib/worldDirectorReplay'
-import { buildDirectorCompactionPrompt, buildDirectorMessages, createDirectorMemoryCheckpoint, createFallbackDirectorSummary, estimateDirectorMessagesTokens, getDirectorTurnsAfterMemory, parseDirectorCompactionSummary, planDirectorCompaction } from './lib/worldDirectorContext'
-import { addWorldStory, createLocalTavernStory } from './lib/worldNarrative'
-import { playTavernActivity, type TavernActivityKind } from './lib/worldTavernActivities'
-import { applyTavernAiResponse, requestTavernAiActivity } from './lib/worldTavernAi'
-import { buildTavernDirectorPrompt, createTavernDirectorStreamParser, tavernDirectorSystemPrompt, type TavernDirectorEntry, type TavernDirectorEvent, type TavernDirectorStreamPreview } from './lib/worldTavernDirector'
-import { createWorldAiSnapshot } from './lib/worldAi'
+import { prepareWorldForDirectorPlayback } from './lib/worldDirectorPlayback'
 import type { StabilityAnalysis } from './lib/stabilityAnalysis'
 import { canBackgroundDrop, getEditorDrop, getEditorStability } from './lib/editorAnalysisClient'
 import { ldrawImportLimits, parseLDrawPlan } from './lib/ldrawPlan'
@@ -116,9 +108,9 @@ import { isWorldEntityDowned, isWorldScenarioHalted } from './lib/worldScenarioE
 import { canPlayerControlWorldEntity, canPlayerIssueOrderToWorldEntity, resolveWorldSettings } from './lib/worldSettings'
 import { createAutoRoofCutawayQuery } from './lib/brickArchitecture'
 import { buildWorldScenarioAiPrompt, parseWorldScenarioAiResolution, worldScenarioAiSystemPrompt } from './lib/worldScenarioAi'
-import { getStoryDockDialogue, graphHasDialogueToken, graphPendingAi } from './lib/worldScenarioGraph'
+import { getStoryDockDialogue, graphPendingAi } from './lib/worldScenarioGraph'
 import { advanceWorldScenarioDialogue, advanceWorldScenarios, resolveWorldScenarioAi } from './lib/worldScenarioRuntime'
-import { getWorldScenarioObjectives, scenarioTriggerActorIds } from './lib/worldScenarioObjectives'
+import { getWorldScenarioObjectives } from './lib/worldScenarioObjectives'
 import { stageWorldScenarioRehearsal } from './lib/worldScenarioPlaytest'
 import { prepareNodeRehearsal, type NodeRehearsalPreparation } from './lib/nodeRehearsalPreparation'
 import { NodeRehearsalDialog } from './components/NodeRehearsalDialog'
@@ -140,9 +132,11 @@ import { loadImportDiagnostics, saveImportDiagnostic, type ImportDiagnostic } fr
 import type { BrickColor, BrickEmissiveLight, BrickStructure, BuildPlan, FinishedAsset, PlacedBrick } from './types/bricks'
 import type { AssemblyIssue, AssemblyModuleProgress } from './lib/llmAssembly'
 import type { AgenticStatus } from './lib/agenticBuild/loop'
-import type { WorldDirectorTurn, WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from './types/world'
+import type { WorldEntity, WorldEntityCommand, WorldEntityControllerKind, WorldState } from './types/world'
 import { FirstPersonHudOverlay } from './components/FirstPersonHudOverlay'
 import { useFirstPersonSession } from './hooks/useFirstPersonSession'
+import { useFirstPersonBuilding } from './hooks/useFirstPersonBuilding'
+import { useTavernDirector } from './hooks/useTavernDirector'
 import { useWorldDestruction } from './hooks/useWorldDestruction'
 import { useWorldSettings } from './hooks/useWorldSettings'
 import { firstPersonHudStore } from './stores/firstPersonHudStore'
@@ -206,8 +200,6 @@ type ScenarioPlaytestSession = {
   linked?: boolean
   openingShot?: BattleFocusShot
 }
-const tavernDirectorPlaybackTimeoutMs = 15_000
-const tavernScenarioDialogueTimeoutMs = 60_000
 // The robot's eyes and grille are on its negative-Z side.
 const robotFrontCameraAzimuthDegrees = 198
 const ignoreSceneInteraction = () => {}
@@ -472,18 +464,38 @@ function App() {
     setScenarioCameraFocus((current) => current?.manual && current.shot === shot ? undefined : current)
   }, [])
   const [isWorldRosterOpen, setIsWorldRosterOpen] = useState(false)
-  const [isTavernAiThinking, setIsTavernAiThinking] = useState(false)
-  const [isTavernDirectorThinking, setIsTavernDirectorThinking] = useState(false)
   const [isContinuousAiDirectorEnabled, setIsContinuousAiDirectorEnabled] = useState(false)
-  const tavernAiAbortRef = useRef<AbortController>()
-  const tavernDirectorAbortRef = useRef<AbortController>()
   const worldScenarioAiAbortRef = useRef<AbortController>()
   const worldScenarioAiRequestKeyRef = useRef('')
-  const tavernDirectorPlaybackRef = useRef<{
-    controller: AbortController
-    session: WorldDirectorPlaybackSession
-    simulationStarted: boolean
-  }>()
+  const {
+    isTavernAiThinking,
+    isTavernDirectorThinking,
+    tavernAiAbortRef,
+    tavernDirectorPlaybackRef,
+    abortAllTavernTasks,
+    generateTavernStory,
+    runTavernActivity,
+    runAiTavernActivity,
+    runTavernDirectorTurn,
+    stopTavernDirector,
+    replayTavernDirectorTurn,
+    commitTavernDirectorTurn,
+    clearTavernHistory,
+  } = useTavernDirector({
+    worldRef,
+    setWorld,
+    planRef,
+    locale,
+    t,
+    llmConfig,
+    llmConfigComplete,
+    isLlmConnectionVerified,
+    setIsLlmConnectionVerified,
+    setIsTestingLlmConfig,
+    setLlmConfigFeedback,
+    workspaceSession,
+    aiTasks,
+  })
   const manualRequest = useRef(0)
   const [isManualPreparing, setIsManualPreparing] = useState(false)
   const exportPending = useRef(false)
@@ -615,8 +627,6 @@ function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [paintToolMode])
-  const [firstPersonPreviewSurface, setFirstPersonPreviewSurface] = useState<VoxelPlacementSurface | undefined>()
-  const [firstPersonBrickRotation, setFirstPersonBrickRotation] = useState<0 | 1 | 2 | 3>(0)
   const worldResetSnapshotRef = useRef<SceneSnapshot | null>(null)
   const clearFirstPersonSelections = useCallback(() => {
     setBattleFocus(undefined)
@@ -738,25 +748,18 @@ function App() {
     const unsubscribe = workspaceSession.onInvalidate(() => {
       generationAbortRef.current?.abort()
       generationAbortRef.current = undefined
-      tavernAiAbortRef.current?.abort()
-      tavernAiAbortRef.current = undefined
-      tavernDirectorAbortRef.current?.abort()
-      tavernDirectorAbortRef.current = undefined
-      tavernDirectorPlaybackRef.current?.controller.abort()
-      tavernDirectorPlaybackRef.current = undefined
+      abortAllTavernTasks()
       worldScenarioAiAbortRef.current?.abort()
       worldScenarioAiAbortRef.current = undefined
       worldScenarioAiRequestKeyRef.current = ''
       cancelConfigTest()
       setIsGenerating(false)
       setGenerationPreview(undefined)
-      setIsTavernAiThinking(false)
-      setIsTavernDirectorThinking(false)
       setIsTestingLlmConfig(false)
       setIsContinuousAiDirectorEnabled(false)
     })
     return () => { workspaceSession.invalidate(); unsubscribe() }
-  }, [cancelConfigTest, setIsTestingLlmConfig, workspaceSession])
+  }, [abortAllTavernTasks, cancelConfigTest, setIsTestingLlmConfig, workspaceSession])
 
   const closeManual = useCallback(() => {
     manualRequest.current++
@@ -2035,12 +2038,7 @@ function App() {
 
     generationAbortRef.current?.abort()
     generationAbortRef.current = undefined
-    tavernAiAbortRef.current?.abort()
-    tavernAiAbortRef.current = undefined
-    tavernDirectorAbortRef.current?.abort()
-    tavernDirectorAbortRef.current = undefined
-    tavernDirectorPlaybackRef.current?.controller.abort()
-    tavernDirectorPlaybackRef.current = undefined
+    abortAllTavernTasks()
     worldScenarioAiAbortRef.current?.abort()
     worldScenarioAiAbortRef.current = undefined
     worldScenarioAiRequestKeyRef.current = ''
@@ -2063,8 +2061,6 @@ function App() {
     setImageName(undefined)
     setImagePreview(undefined)
     setIsGenerating(false)
-    setIsTavernAiThinking(false)
-    setIsTavernDirectorThinking(false)
     setIsContinuousAiDirectorEnabled(false)
     closeManual()
     clearGenerationFeedback()
@@ -2731,128 +2727,26 @@ function App() {
   const backgroundDropAnchor = placementSession?.anchorBrickId
   const backgroundDropPoint = placementSession?.backgroundDropPoint
 
-  const activeHotbarSlot = !firstPersonWatching && firstPersonMode === 'build' && thirdPersonHotbar.length > 0
-    ? thirdPersonHotbar[Math.min(thirdPersonHotbarIndex, thirdPersonHotbar.length - 1)]
-    : undefined
-
-  const firstPersonHeldBrick = useMemo<PlacedBrick | undefined>(() => {
-    if (!activeControlledWorldEntityId || !activeHotbarSlot) return undefined
-    const base = makeBrick(activeHotbarSlot.brickId, activeHotbarSlot.color, 0, 0, 0, firstPersonBrickRotation)
-    return synchronizeVoxelBlockStates([base])[0]
-  }, [activeControlledWorldEntityId, activeHotbarSlot, firstPersonBrickRotation])
-
-  const firstPersonPreviewBricks = useMemo<PlacedBrick[]>(() => {
-    if (!activeControlledWorldEntityId || !firstPersonHeldBrick || !firstPersonPreviewSurface) return []
-    const stationaryData = getStationarySpatialState(plan.bricks, new Set())
-    const surfaceY = normalizeYStud(firstPersonPreviewSurface.normalY < -0.5 ? 0 : firstPersonPreviewSurface.y)
-    const def = brickById.get(firstPersonHeldBrick.brickId)
-
-    // For LEGO bricks aimed at an existing structure, try exact connector/stud snapping
-    // directly at the unrounded raycast hit point first so angled & off-grid studs align flush.
-    if (def?.pack === 'lego' && firstPersonPreviewSurface.y > 0.02) {
-      const heldFrame = getBrickWorldFrame(def, firstPersonHeldBrick.pose)
-      for (const yOffset of [0, -0.12]) {
-        const rawCandidate: PlacedBrick = {
-          ...firstPersonHeldBrick,
-          pose: {
-            ...firstPersonHeldBrick.pose,
-            xStud: firstPersonPreviewSurface.x - heldFrame.x,
-            yStud: Math.max(0, firstPersonPreviewSurface.y + yOffset),
-            zStud: firstPersonPreviewSurface.z - heldFrame.z,
-          },
-        }
-        const snapped = snapBrickToPlan(rawCandidate, stationaryData.stationaryBricks, {
-          spatialState: stationaryData.spatialState,
-        })
-        if (
-          snapped !== rawCandidate
-          && isBrickAboveGround(snapped)
-          && !hasBrickCollision(snapped, stationaryData.stationaryBricks, stationaryData.spatialState.collisionIndex)
-        ) {
-          return [snapped]
-        }
-      }
-    }
-
-    const dropPoint = def?.pack === 'lego'
-      ? { x: firstPersonPreviewSurface.x, z: firstPersonPreviewSurface.z, surfaceY }
-      : { x: firstPersonPreviewSurface.x, z: firstPersonPreviewSurface.z }
-    const dropped = dropBrickGroupAtPoint([firstPersonHeldBrick], firstPersonHeldBrick.id, dropPoint, stationaryData)
-    if (!dropped || dropped.length === 0) return []
-    if (def?.pack === 'lego' && dropped.length === 1) {
-      const snappedDropped = snapBrickToPlan(dropped[0], stationaryData.stationaryBricks, {
-        spatialState: stationaryData.spatialState,
-      })
-      if (
-        snappedDropped !== dropped[0]
-        && isBrickAboveGround(snappedDropped)
-        && !hasBrickCollision(snappedDropped, stationaryData.stationaryBricks, stationaryData.spatialState.collisionIndex)
-      ) {
-        return [snappedDropped]
-      }
-    }
-    const adjusted = applyVoxelPlacementSurface(dropped, firstPersonPreviewSurface)
-    const previewIdSet = new Set(adjusted.map((brick) => brick.id))
-    const contextual = synchronizeVoxelBlockStates([
-      ...stationaryData.stationaryBricks,
-      ...adjusted,
-    ]).filter((brick) => previewIdSet.has(brick.id))
-    return contextual.length === adjusted.length ? contextual : adjusted
-  }, [activeControlledWorldEntityId, firstPersonHeldBrick, firstPersonPreviewSurface, getStationarySpatialState, plan.bricks])
-
-  const firstPersonPreviewBricksRef = useRef<PlacedBrick[]>([])
-  firstPersonPreviewBricksRef.current = firstPersonPreviewBricks
-
-  const handleFirstPersonPlacePreviewBrick = useCallback(() => {
-    const preview = firstPersonPreviewBricksRef.current[0]
-    if (!preview) return
-    const placed: PlacedBrick = {
-      ...preview,
-      id: makeBrick(preview.brickId, preview.color, 0, 0, 0).id,
-    }
-    setPlan((current) => ({
-      ...current,
-      bricks: [...current.bricks, placed],
-      steps: [
-        ...current.steps,
-        ...createSingleBrickSteps([placed]),
-      ],
-    }))
-    const placedDef = brickById.get(placed.brickId)
-    playBrickPlaceSound(placedDef ? placedDef.footprint.widthStuds * placedDef.footprint.depthStuds : 4)
-  }, [setPlan])
-
-  const handleFirstPersonRotateHeldBrick = useCallback(() => {
-    setFirstPersonBrickRotation((current) => ((current + 1) % 4) as 0 | 1 | 2 | 3)
-    playBrickRotateSound()
-  }, [])
-
-  const handleThirdPersonPlaceBrickAt = useCallback((point: { x: number; y: number; z: number }) => {
-    const slot = activeHotbarSlot
-    if (!slot) return
-    const nextBrick = synchronizeVoxelBlockStates([
-      makeBrick(slot.brickId, slot.color, 0, 0, 0, firstPersonBrickRotation),
-    ])[0]
-    const stationaryData = getStationarySpatialState(planRef.current.bricks, new Set())
-    const dropped = dropBrickGroupAtPoint(
-      [nextBrick],
-      nextBrick.id,
-      { x: point.x, z: point.z, surfaceY: normalizeYStud(point.y) },
-      stationaryData,
-    )
-    if (!dropped || dropped.length === 0) return
-    const placed = dropped[0]
-    setPlan((current) => ({
-      ...current,
-      bricks: [...current.bricks, placed],
-      steps: [
-        ...current.steps,
-        ...createSingleBrickSteps([placed]),
-      ],
-    }))
-    const placedDef = brickById.get(placed.brickId)
-    playBrickPlaceSound(placedDef ? placedDef.footprint.widthStuds * placedDef.footprint.depthStuds : 4)
-  }, [activeHotbarSlot, firstPersonBrickRotation, getStationarySpatialState, planRef, setPlan])
+  const {
+    setFirstPersonPreviewSurface,
+    firstPersonBrickRotation,
+    firstPersonHeldBrick,
+    firstPersonPreviewBricks,
+    handleFirstPersonPlacePreviewBrick,
+    handleFirstPersonRotateHeldBrick,
+    handleThirdPersonPlaceBrickAt,
+  } = useFirstPersonBuilding({
+    activeControlledWorldEntityId,
+    firstPersonWatching,
+    firstPersonMode,
+    thirdPersonHotbar,
+    thirdPersonHotbarIndex,
+    planBricks: plan.bricks,
+    planRef,
+    setPlan,
+    getStationarySpatialState,
+    dropBrickGroupAtPoint,
+  })
 
   const placementGhostOffset = useMemo(() => {
     if (!placementSession?.backgroundDropPoint) return undefined
@@ -3106,480 +3000,6 @@ function App() {
     setWorld(advanceWorldScenarios(result.world, { enableAi: llmConfigComplete, plan: planRef.current }))
     return true
   }, [llmConfigComplete, planRef, setWorld, worldRef])
-
-  const generateTavernStory = useCallback((focusEntityId?: string) => {
-    setWorld((current) => addWorldStory(current, createLocalTavernStory(current, locale, focusEntityId)))
-  }, [locale, setWorld])
-
-  const runTavernActivity = useCallback((activity: TavernActivityKind, focusEntityId?: string) => {
-    const result = playTavernActivity(worldRef.current, activity, locale, focusEntityId)
-    if (!result) return undefined
-
-    setWorld(result.world)
-    return result
-  }, [locale, setWorld, worldRef])
-
-  const runAiTavernActivity = useCallback(async (activity: TavernActivityKind, focusEntityId?: string) => {
-    if (!llmConfigComplete || isTavernAiThinking) return undefined
-    const requestEpoch = workspaceSession.getEpoch()
-    const startingWorld = worldRef.current
-    const base = playTavernActivity(startingWorld, activity, locale, focusEntityId)
-    if (!base) return undefined
-
-    setWorld(base.world)
-    tavernAiAbortRef.current?.abort()
-    const controller = new AbortController()
-    tavernAiAbortRef.current = controller
-    setIsTavernAiThinking(true)
-    try {
-      const response = await requestTavernAiActivity({
-        world: startingWorld,
-        activity,
-        base,
-        config: llmConfig,
-        locale,
-        signal: controller.signal,
-      })
-      if (controller.signal.aborted || workspaceSession.getEpoch() !== requestEpoch || worldRef.current.id !== startingWorld.id) return undefined
-      const result = applyTavernAiResponse(worldRef.current, base, response)
-
-      setWorld(result.world)
-      return result
-    } catch {
-      if (controller.signal.aborted) return undefined
-      return {
-        ...base,
-        world: worldRef.current,
-        notice: locale === 'zh-CN'
-          ? 'AI 主持暂时离席，已保留本地结果。'
-          : 'The AI host stepped away; the local result was kept.',
-      }
-    } finally {
-      if (tavernAiAbortRef.current === controller) {
-        tavernAiAbortRef.current = undefined
-        setIsTavernAiThinking(false)
-      }
-    }
-  }, [isTavernAiThinking, llmConfig, llmConfigComplete, locale, setWorld, workspaceSession, worldRef])
-
-  const compactTavernDirectorHistory = useCallback(async ({
-    currentRequest = '',
-    signal,
-  }: {
-    currentRequest?: string
-    signal?: AbortSignal
-  } = {}) => {
-    const requestEpoch = workspaceSession.getEpoch()
-    const contextWorld = worldRef.current
-    const compactionPlan = planDirectorCompaction({
-      systemPrompt: tavernDirectorSystemPrompt,
-      memory: contextWorld.narrative.directorMemory,
-      turns: contextWorld.narrative.directorTurns,
-      currentRequest,
-    })
-    if (!compactionPlan?.candidateTurns.length) return { compactedTurns: 0, triggered: false }
-    let summary = ''
-    if (llmConfigComplete) {
-      try {
-        const compacted = await requestLlmJsonContent({
-          config: llmConfig,
-          systemPrompt: 'You compact interactive story history into durable factual memory. Return JSON only.',
-          userPrompt: buildDirectorCompactionPrompt(
-            contextWorld.narrative.directorMemory,
-            compactionPlan.candidateTurns,
-            locale,
-          ),
-          locale,
-          signal,
-          temperature: 0.1,
-          maxTokens: 1_600,
-        })
-        summary = parseDirectorCompactionSummary(compacted)
-      } catch (error) {
-        if (signal?.aborted) throw error
-      }
-    }
-    if (!summary) {
-      summary = createFallbackDirectorSummary(
-        contextWorld.narrative.directorMemory,
-        compactionPlan.candidateTurns,
-        locale,
-      )
-    }
-    if (signal?.aborted || workspaceSession.getEpoch() !== requestEpoch || worldRef.current.id !== contextWorld.id) return { compactedTurns: 0, triggered: false }
-    const throughTurn = compactionPlan.candidateTurns[compactionPlan.candidateTurns.length - 1]
-    if (!summary || !throughTurn) return { compactedTurns: 0, triggered: false }
-    const latestWorld = worldRef.current
-    const previousMemory = latestWorld.narrative.directorMemory
-    const memory = createDirectorMemoryCheckpoint({
-      memory: previousMemory,
-      summary,
-      throughTurnId: throughTurn.id,
-      compactedTurnCount: compactionPlan.candidateTurns.length,
-      updatedAtSeconds: latestWorld.elapsedSeconds,
-    })
-    const compactedWorld = {
-      ...latestWorld,
-      narrative: {
-        ...latestWorld.narrative,
-        directorMemory: memory,
-      },
-    }
-
-    setWorld(compactedWorld)
-    return { compactedTurns: compactionPlan.candidateTurns.length, triggered: true, memory }
-  }, [llmConfig, llmConfigComplete, locale, setWorld, workspaceSession, worldRef])
-
-  const runTavernDirectorTurn = useCallback(async (
-    playerText: string,
-    recentEntries: TavernDirectorEntry[],
-    onEntry: (entry: TavernDirectorEntry) => void,
-    onProgress: (progress: { reasoningDelta?: string; preview?: TavernDirectorStreamPreview }) => void,
-  ) => {
-    if (!llmConfigComplete) throw new Error(locale === 'zh-CN' ? 'LLM 配置不完整。' : 'LLM configuration is incomplete.')
-    if (isTavernDirectorThinking) throw new Error(locale === 'zh-CN' ? '上一轮剧情仍在演绎。' : 'The previous story turn is still running.')
-    void recentEntries
-    const previousPlayback = tavernDirectorPlaybackRef.current
-    tavernDirectorAbortRef.current?.abort()
-    const controller = new AbortController()
-    tavernDirectorAbortRef.current = controller
-    return aiTasks.run('director', controller.signal, async taskSignal => {
-    taskSignal.addEventListener('abort', () => controller.abort(), { once: true })
-    aiTasks.bind(taskSignal, controller.signal)
-    const playbackStart = previousPlayback
-      ? {
-          world: worldRef.current.paused ? worldRef.current : { ...worldRef.current, paused: true },
-          session: previousPlayback.session,
-        }
-      : beginWorldDirectorPlayback(worldRef.current)
-    const playback = {
-      controller,
-      session: playbackStart.session,
-      simulationStarted: false,
-    }
-    tavernDirectorPlaybackRef.current = playback
-    if (playbackStart.world !== worldRef.current) {
-
-      setWorld(playbackStart.world)
-    }
-    setIsTavernDirectorThinking(true)
-    const requestPlan = planRef.current
-    let eventCount = 0
-    let requestMessage = ''
-    let responseMessage = ''
-    let contextStats: WorldDirectorTurn['contextStats']
-    let validationIssues: WorldDirectorTurn['validationIssues']
-    let streamFinished = false
-    let lastDialogueEntryIndex = 0
-    let lastDialogue: Extract<TavernDirectorEvent, { type: 'dialogue' }> | undefined
-    const sequenceRunner = createWorldDirectorSequenceRunner({
-      getWorld: () => worldRef.current,
-      setWorld: (nextWorld) => {
-        if (controller.signal.aborted) return
-        setWorld(nextWorld)
-      },
-      readPlan: () => planRef.current,
-      signal: controller.signal,
-      timeoutMs: tavernDirectorPlaybackTimeoutMs,
-      onSimulationStartedChange: (started) => {
-        playback.simulationStarted = started
-      },
-    })
-    const parser = createTavernDirectorStreamParser(
-      (event) => {
-        eventCount += 1
-        const entryIndex = eventCount
-        if (event.type === 'dialogue') {
-          lastDialogueEntryIndex = entryIndex
-          lastDialogue = event
-        }
-        void sequenceRunner.enqueue(event, {
-          id: `director-entry-${Date.now().toString(36)}-${entryIndex}`,
-          finishDialogueWhenVisible: () => streamFinished && entryIndex === lastDialogueEntryIndex,
-          onEntry,
-        })
-      },
-      (preview) => onProgress({ preview }),
-    )
-    try {
-      if (!isLlmConnectionVerified) {
-        setIsTestingLlmConfig(true)
-        setLlmConfigFeedback(undefined)
-        try {
-          await testLlmConnection(llmConfig, locale, controller.signal)
-          controller.signal.throwIfAborted()
-          saveLlmConnection(llmConfig)
-          setIsLlmConnectionVerified(true)
-          setLlmConfigFeedback({ tone: 'success', text: t('config.success') })
-        } catch (error) {
-          if (controller.signal.aborted) throw error
-          clearLlmConnection()
-          setIsLlmConnectionVerified(false)
-          setLlmConfigFeedback({
-            tone: 'error',
-            text: error instanceof Error ? error.message : t('config.failed'),
-          })
-          throw error
-        } finally {
-          if (!controller.signal.aborted) setIsTestingLlmConfig(false)
-        }
-      }
-      let contextWorld = worldRef.current
-      let contextSnapshot = createWorldAiSnapshot(contextWorld, requestPlan.bricks, requestPlan.structures)
-      let protagonist = contextWorld.scenarios
-        .flatMap(scenarioTriggerActorIds)
-        .map((actorId) => contextWorld.entities.find((entity) => entity.id === actorId))
-        .find((entity) => Boolean(entity))
-        ?? contextWorld.entities.find((entity) => entity.controller === 'player')
-      let prospectiveRequest = buildTavernDirectorPrompt(
-        contextSnapshot,
-        playerText,
-        [],
-        locale,
-        protagonist ? { id: protagonist.id, name: protagonist.name } : undefined,
-      )
-      const compactionResult = await compactTavernDirectorHistory({
-        currentRequest: prospectiveRequest,
-        signal: controller.signal,
-      })
-      contextWorld = worldRef.current
-      contextSnapshot = createWorldAiSnapshot(contextWorld, requestPlan.bricks, requestPlan.structures)
-      protagonist = contextWorld.scenarios
-        .flatMap(scenarioTriggerActorIds)
-        .map((actorId) => contextWorld.entities.find((entity) => entity.id === actorId))
-        .find((entity) => Boolean(entity))
-        ?? contextWorld.entities.find((entity) => entity.controller === 'player')
-      prospectiveRequest = buildTavernDirectorPrompt(
-        contextSnapshot,
-        playerText,
-        [],
-        locale,
-        protagonist ? { id: protagonist.id, name: protagonist.name } : undefined,
-      )
-      requestMessage = prospectiveRequest
-      const directorMessages = buildDirectorMessages({
-        systemPrompt: tavernDirectorSystemPrompt,
-        memory: contextWorld.narrative.directorMemory,
-        turns: contextWorld.narrative.directorTurns,
-        currentRequest: requestMessage,
-      })
-      const streamResult = await requestLlmTextStream({
-        config: llmConfig,
-        messages: directorMessages,
-        locale,
-        signal: controller.signal,
-        temperature: 0.65,
-        maxTokens: 8_192,
-        onDelta: (delta) => parser.push(delta),
-        onReasoningDelta: (reasoningDelta) => onProgress({ reasoningDelta }),
-      })
-      responseMessage = streamResult.content
-      contextStats = {
-        messageCount: directorMessages.length,
-        estimatedInputTokens: estimateDirectorMessagesTokens(directorMessages),
-        rawTurnCount: getDirectorTurnsAfterMemory(
-          contextWorld.narrative.directorTurns,
-          contextWorld.narrative.directorMemory,
-        ).length,
-        memoryTurnCount: contextWorld.narrative.directorMemory?.sourceTurnCount ?? 0,
-        ...(compactionResult.triggered ? { compactionTriggered: true } : {}),
-        ...streamResult.usage,
-        maxOutputTokens: streamResult.maxTokens,
-        responseRetryCount: streamResult.retryCount,
-        ...(streamResult.finishReason ? { finishReason: streamResult.finishReason } : {}),
-      }
-      aiTasks.usage(controller.signal, streamResult.usage?.outputTokens)
-      aiTasks.phase(controller.signal, 'validating')
-      validationIssues = parser.finish()
-      streamFinished = true
-      aiTasks.phase(controller.signal, 'executing')
-      await sequenceRunner.drain()
-      if (eventCount === 0) {
-        throw new Error(locale === 'zh-CN' ? 'AI 没有返回可执行的剧情事件。' : 'The AI returned no usable story events.')
-      }
-      const playbackDeadline = performance.now() + tavernDirectorPlaybackTimeoutMs
-      const playbackEntityIds = sequenceRunner.getEntityIds()
-      const preservedDialogueSpeakerIds = lastDialogue
-        && isWorldDirectorDialogueVisible(worldRef.current, lastDialogue.speakerId, lastDialogue.text)
-        ? new Set([lastDialogue.speakerId])
-        : new Set<string>()
-      while (
-        !controller.signal.aborted
-        && !worldRef.current.paused
-        && performance.now() < playbackDeadline
-        && !isWorldDirectorPlaybackSettledIgnoringSpeech(
-          worldRef.current,
-          playbackEntityIds,
-          preservedDialogueSpeakerIds,
-        )
-      ) {
-        await new Promise((resolve) => window.setTimeout(resolve, 100))
-      }
-      if (
-        !controller.signal.aborted
-        && !worldRef.current.paused
-        && playback.session.suspendedScenarioIds.length === 0
-      ) {
-        const scenarioWorld = advanceWorldScenarios(worldRef.current, { enableAi: llmConfigComplete, plan: planRef.current })
-        if (scenarioWorld !== worldRef.current) {
-
-          setWorld(scenarioWorld)
-        }
-        const scenarioDeadline = performance.now() + tavernScenarioDialogueTimeoutMs
-        while (
-          !controller.signal.aborted
-          && !worldRef.current.paused
-          && performance.now() < scenarioDeadline
-          && worldRef.current.scenarios.some((scenario) => graphHasDialogueToken(scenario) || Boolean(graphPendingAi(scenario)))
-        ) {
-          await new Promise((resolve) => window.setTimeout(resolve, 100))
-        }
-      }
-      controller.signal.throwIfAborted()
-      return { requestMessage, responseMessage, contextStats, validationIssues }
-    } finally {
-      if (tavernDirectorAbortRef.current === controller) {
-        tavernDirectorAbortRef.current = undefined
-        setIsTavernDirectorThinking(false)
-      }
-      if (tavernDirectorPlaybackRef.current === playback) {
-        tavernDirectorPlaybackRef.current = undefined
-        const restoredWorld = finishWorldDirectorPlayback(worldRef.current, playback.session, {
-          plan: planRef.current,
-          enableAi: llmConfigComplete,
-        })
-        if (restoredWorld !== worldRef.current) {
-
-          setWorld(restoredWorld)
-        }
-      }
-    }
-    })
-  }, [compactTavernDirectorHistory, isLlmConnectionVerified, isTavernDirectorThinking, llmConfig, llmConfigComplete, locale, planRef, setIsLlmConnectionVerified, setIsTestingLlmConfig, setLlmConfigFeedback, setWorld, t, worldRef])
-
-  const stopTavernDirector = useCallback(() => {
-    tavernDirectorAbortRef.current?.abort()
-  }, [])
-
-  const replayTavernDirectorTurn = useCallback(async (turn: WorldDirectorTurn, targetEntryId?: string) => {
-    if (!turn.checkpoint || isTavernDirectorThinking) return
-    tavernDirectorAbortRef.current?.abort()
-    const controller = new AbortController()
-    tavernDirectorAbortRef.current = controller
-    const restoredCheckpoint = restoreWorldDirectorCheckpoint(worldRef.current, turn.checkpoint)
-    const restoredWorld = {
-      ...restoredCheckpoint,
-      narrative: {
-        ...restoredCheckpoint.narrative,
-        directorTurns: [...restoredCheckpoint.narrative.directorTurns, turn].slice(-100),
-      },
-    }
-    const playbackStart = beginWorldDirectorPlayback(restoredWorld)
-    const playback = {
-      controller,
-      session: playbackStart.session,
-      simulationStarted: false,
-    }
-    tavernDirectorPlaybackRef.current = playback
-
-    setWorld(playbackStart.world)
-    setIsTavernDirectorThinking(true)
-
-    const playableEntries = getWorldDirectorReplayEntries(turn, targetEntryId)
-    const lastDialogueIndex = playableEntries.findLastIndex((entry) => entry.type === 'dialogue')
-    const lastDialogue = lastDialogueIndex >= 0 && playableEntries[lastDialogueIndex].type === 'dialogue'
-      ? playableEntries[lastDialogueIndex]
-      : undefined
-    let replayedTargetEntry: WorldDirectorTurn['entries'][number] | undefined
-    const sequenceRunner = createWorldDirectorSequenceRunner({
-      getWorld: () => worldRef.current,
-      setWorld: (nextWorld) => {
-        if (controller.signal.aborted) return
-        setWorld(nextWorld)
-      },
-      readPlan: () => planRef.current,
-      signal: controller.signal,
-      timeoutMs: tavernDirectorPlaybackTimeoutMs,
-      onSimulationStartedChange: (started) => {
-        playback.simulationStarted = started
-      },
-    })
-
-    try {
-      for (let index = 0; index < playableEntries.length; index += 1) {
-        if (controller.signal.aborted) break
-        const entry = playableEntries[index]
-        const replayedEntry = await sequenceRunner.enqueue(entry, {
-          id: entry.id,
-          finishDialogueWhenVisible: () => index === lastDialogueIndex,
-        })
-        const isTargetEntry = entry.id === targetEntryId
-        if (isTargetEntry && replayedEntry) replayedTargetEntry = replayedEntry
-        if (sequenceRunner.isBlocked()) break
-      }
-
-      const playbackEntityIds = sequenceRunner.getEntityIds()
-      const preservedDialogueSpeakerIds = lastDialogue
-        && isWorldDirectorDialogueVisible(worldRef.current, lastDialogue.speakerId, lastDialogue.text)
-        ? new Set([lastDialogue.speakerId])
-        : new Set<string>()
-      const playbackDeadline = performance.now() + tavernDirectorPlaybackTimeoutMs
-      while (
-        !controller.signal.aborted
-        && !worldRef.current.paused
-        && performance.now() < playbackDeadline
-        && !isWorldDirectorPlaybackSettledIgnoringSpeech(
-          worldRef.current,
-          playbackEntityIds,
-          preservedDialogueSpeakerIds,
-        )
-      ) {
-        await new Promise((resolve) => window.setTimeout(resolve, 100))
-      }
-      if (replayedTargetEntry && !controller.signal.aborted) {
-        const updatedWorld = replaceWorldDirectorTurnEntry(
-          worldRef.current,
-          turn.id,
-          replayedTargetEntry,
-        )
-
-        setWorld(updatedWorld)
-      }
-    } finally {
-      if (tavernDirectorAbortRef.current === controller) {
-        tavernDirectorAbortRef.current = undefined
-        setIsTavernDirectorThinking(false)
-      }
-      if (tavernDirectorPlaybackRef.current === playback) {
-        tavernDirectorPlaybackRef.current = undefined
-        const restoredAfterReplay = finishWorldDirectorPlayback(worldRef.current, playback.session, {
-          plan: planRef.current,
-          enableAi: llmConfigComplete,
-        })
-        if (restoredAfterReplay !== worldRef.current) {
-
-          setWorld(restoredAfterReplay)
-        }
-      }
-    }
-  }, [isTavernDirectorThinking, llmConfigComplete, planRef, setWorld, worldRef])
-
-  const directorCommitEpoch = workspaceSession.getEpoch()
-  const commitTavernDirectorTurn = useCallback((turn: WorldDirectorTurn) => {
-    workspaceSession.commitDirectorTurn(directorCommitEpoch, turn)
-  }, [directorCommitEpoch, workspaceSession])
-
-  const clearTavernHistory = useCallback(() => {
-    setWorld((current) => {
-      const next = {
-        ...current,
-        events: [],
-        narrative: { processedEventIds: [], memoriesByEntityId: {}, cluesByEntityId: {}, relationshipsByEntityId: {}, stories: [], directorTurns: [] },
-      }
-
-      return next
-    })
-  }, [setWorld])
 
   const showClipboardNotice = useCallback((notice: ClipboardNotice) => {
     setClipboardNotice(notice)

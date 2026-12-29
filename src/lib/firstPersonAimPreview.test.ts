@@ -23,7 +23,7 @@ describe('firstPersonAimPreview', () => {
 
   it('computes rotated break highlight bounds with subtle shake', () => {
     const brick = makeBrick('brick-2x4', 'red', 2, 0, 4, 1)
-    const box = computeBreakHighlightBox(brick, { width: 2, depth: 4, height: 1.2 }, 0.5, 0)
+    const box = computeBreakHighlightBox(brick, { widthStuds: 2, depthStuds: 4, heightStuds: 1.2 }, 0.5, 0)
     expect(box.sx).toBeCloseTo(4.06, 2)
     expect(box.sz).toBeCloseTo(2.06, 2)
     expect(box.sy).toBeCloseTo(1.26, 2)

@@ -119,7 +119,7 @@ export const FirstPersonHudOverlay = memo(({
         equipped={mode === 'combat'} mode={mode} onSetMode={onSetMode} />}
       {!watching && mode === 'build' && hotbar[hotbarIndex] && (
         <span className="fp-equipped" data-build-hud="true">
-          {hotbar[hotbarIndex].name} · {hotbar[hotbarIndex].footprint.width}×{hotbar[hotbarIndex].footprint.depth} · {brickRotationDegrees}°
+          {hotbar[hotbarIndex].name} · {hotbar[hotbarIndex].footprint.widthStuds}×{hotbar[hotbarIndex].footprint.depthStuds} · {brickRotationDegrees}°
         </span>
       )}
       {!watching && <div className="fp-compass-bar" aria-hidden="true">

@@ -3036,7 +3036,7 @@ const stepWorldSimulationCore = (
     if (entity.combat.telegraph) {
       const tele = entity.combat.telegraph
       if (timeSeconds < tele.resolvesAtSeconds) {
-        entities[index] = { ...entity, behaviorState: 'attack', transform: { ...entity.transform, rotationRadians: tele.yaw } }
+        entities[index] = { ...entity, behaviorState: 'attacking', transform: { ...entity.transform, rotationRadians: tele.yaw } }
         continue
       }
       const teleDef = worldEntityDefinitionById.get(entity.definitionId)
@@ -4018,7 +4018,7 @@ const stepWorldSimulationCore = (
               if (tech === 'rush' || tech === 'wind' || tech === 'frost' || tech === 'quake') {
                 entities[index] = {
                   ...entity,
-                  behaviorState: 'attack',
+                  behaviorState: 'attacking',
                   combat: {
                     ...entity.combat,
                     telegraph: {
@@ -4040,7 +4040,7 @@ const stepWorldSimulationCore = (
                 entities[i] = enchant(entities[i], entity, tech, timeSeconds)
                 if (!friendly(tech)) applyEntityDamage(index, i, power)
               }
-              if (tech === 'cloud' || tech === 'rush') {
+              if (tech === 'cloud') {
                 const yaw = entity.transform.rotationRadians
                 entities[index] = { ...entities[index], physics: { vx: 11*Math.sin(yaw), vy: 4, vz: 11*Math.cos(yaw) } }
               }

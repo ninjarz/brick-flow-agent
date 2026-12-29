@@ -91,7 +91,7 @@ import {
   createInvertedSlope45Geometry,
   createSlope45Geometry,
 } from '../lib/slopeGeometries'
-import type { BrickDefinition, BrickPose, BrickStructure, PlacedBrick } from '../types/bricks'
+import type { BrickColor, BrickDefinition, BrickPose, BrickStructure, PlacedBrick } from '../types/bricks'
 import type { WorldEntity, WorldEvent, WorldScenarioDialogueLine, WorldTeleportCue, WorldVoyage } from '../types/world'
 
 export type BrickSceneViewMode = 'border' | 'borderless' | 'xray' | 'voxel'
