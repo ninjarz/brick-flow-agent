@@ -281,8 +281,8 @@ const WorldEntityIndicatorsBatch = ({ colors, entities, selectedId, teleport }: 
         <meshBasicMaterial color="#ffffff" transparent opacity={0.58} depthWrite={false} />
       </instancedMesh>
       <instancedMesh ref={auraRef} args={[undefined, undefined, maxEntityIndicators]} frustumCulled={false} renderOrder={12} raycast={() => null}>
-        <ringGeometry args={[0.70, 1.0, 28]} />
-        <meshBasicMaterial color="#ffffff" transparent opacity={0.92} depthWrite={false} />
+        <ringGeometry args={[0.91, 1.0, 32]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.68} depthWrite={false} />
       </instancedMesh>
     </group>
   )

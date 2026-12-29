@@ -21,8 +21,11 @@ import {
   type MeadowProjectedShade,
 } from './sceneGround'
 import { TILED_NIGHT_LAMP_GLSL, type LanternLightRigUniforms } from '../components/scene/useBrickLighting'
+import { createMeadowDynamicField } from './meadowDynamicField'
 
 type Footprint = NonNullable<ReturnType<typeof getBrickBounds>>
+
+export type MeadowClipmapQuality = 'ultra' | 'balanced'
 
 export type GpuMeadowClipmapProps = {
   centerX: number
@@ -33,26 +36,24 @@ export type GpuMeadowClipmapProps = {
   meadowShadows?: MeadowProjectedShade
   lanternRig?: LanternLightRigUniforms
   openWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>
+  quality?: MeadowClipmapQuality
 }
 
-// 3-tier GPU toroidal clipmap (1 single draw call, vertex-shader frustum & distance culled):
-// - Tier 0: 34x34 ultra-dense close-up plush velvet carpet (~0.35-stud spacing, ~40 blades/sq stud!)
-// - Tier 1: 118x118 courtyard/foreground carpet (~1.45-stud spacing)
-// - Tier 2: 255x255 mid-far valley carpet (~4.2-stud spacing)
-const TIER0_GRID = 96 // 9,216 plush 5-blade tufts (auto-culled when camera is >45 studs away!)
-const TIER1_GRID = 80 // 6,400 foreground/courtyard tufts
-const TIER2_GRID = 60 // 3,600 mid-far valley tufts
-const FLOWER_GRID = 26 // 676 toroidal multi-color wildflowers
+const QUALITY_PRESETS: Record<MeadowClipmapQuality, {
+  tier0: number
+  tier1: number
+  tier2: number
+  flowers: number
+  rows: number
+  blades: number
+}> = {
+  ultra: { tier0: 240, tier1: 224, tier2: 180, flowers: 36, rows: 3, blades: 7 },
+  balanced: { tier0: 160, tier1: 148, tier2: 120, flowers: 24, rows: 2, blades: 5 },
+}
 
 const tau = Math.PI * 2
 
-/**
- * Builds a plush, softly-arched 5-blade rosette tuft (15 triangles) with smooth
- * spherical dome normals (`aDomeNorm`) and blade UV (`aBladeUv`: across, heightT)
- * so close-up grass shades like a continuous velvety Tiny Glade pillow instead of
- * sharp dark polygon shards.
- */
-function createClipmapGrassGeometry(): BufferGeometry {
+function createClipmapGrassGeometry(rows: number, blades: number): BufferGeometry {
   const positions: number[] = []
   const colors: number[] = []
   const domeNormals: number[] = []
@@ -65,9 +66,9 @@ function createClipmapGrassGeometry(): BufferGeometry {
     nx: number, ny: number, nz: number,
   ) => {
     positions.push(x, y, z)
-    // Gentle root-to-tip lightness curve (matched to ground at root, soft fuzzy lift at tip).
-    const lift = 0.88 + 0.34 * Math.pow(heightT, 0.78)
-    colors.push(lift * (0.94 + 0.08 * heightT), lift * (0.97 + 0.05 * heightT), lift * (0.96 - 0.14 * heightT))
+    // Deep shadowed root AO -> luminous sunlit tips (fieldwork-style depth contrast).
+    const lift = 0.62 + 0.62 * Math.pow(heightT, 0.74)
+    colors.push(lift * (0.90 + 0.14 * heightT), lift * (0.96 + 0.08 * heightT), lift * (0.94 - 0.18 * heightT))
     const nLen = Math.hypot(nx, ny, nz) || 1
     domeNormals.push(nx / nLen, ny / nLen, nz / nLen)
     bladeUvs.push(across, heightT)
@@ -83,19 +84,18 @@ function createClipmapGrassGeometry(): BufferGeometry {
     const dirZ = Math.sin(azimuth)
     const sideX = -dirZ
     const sideZ = dirX
-    const rows = 2
     let last = 0
     for (let row = 0; row < rows; row += 1) {
       const t = row / rows
-      // Slightly fuller rounded mid-ribbon tapering softly toward the tip.
-      const w = baseW * (1 - t * t * 0.58)
+      // Slender, sharply-tapered fieldwork blade with graceful 4-stage parabolic arch.
+      const w = baseW * (1 - t * t * 0.76)
       const px = ox + dirX * (arch * t * t)
       const pz = oz + dirZ * (arch * t * t)
-      const py = h * (t - 0.06 * t * t)
+      const py = h * (t - 0.10 * t * t)
       // Spherical dome normal: mostly up with soft outward tilt for velvety plush shading!
-      const dnx = ox * 1.4 + dirX * (0.35 + 0.35 * t)
-      const dny = 1.45
-      const dnz = oz * 1.4 + dirZ * (0.35 + 0.35 * t)
+      const dnx = ox * 1.3 + dirX * (0.35 + 0.45 * t)
+      const dny = 1.42 - 0.18 * t
+      const dnz = oz * 1.3 + dirZ * (0.35 + 0.45 * t)
       const left = addPoint(px - sideX * w, py, pz - sideZ * w, t, -1, dnx - sideX * 0.22, dny, dnz - sideZ * 0.22)
       addPoint(px + sideX * w, py, pz + sideZ * w, t, 1, dnx + sideX * 0.22, dny, dnz + sideZ * 0.22)
       if (row > 0) indices.push(last, last + 1, left, left, last + 1, left + 1)
@@ -103,17 +103,21 @@ function createClipmapGrassGeometry(): BufferGeometry {
     }
     const tipX = ox + dirX * arch
     const tipZ = oz + dirZ * arch
-    const tipY = h * 0.94
-    const tipIdx = addPoint(tipX, tipY, tipZ, 1, 0, ox * 1.4 + dirX * 0.65, 1.5, oz * 1.4 + dirZ * 0.65)
+    const tipY = h * 0.90
+    const tipIdx = addPoint(tipX, tipY, tipZ, 1, 0, ox * 1.3 + dirX * 0.76, 1.32, oz * 1.3 + dirZ * 0.76)
     indices.push(last, last + 1, tipIdx)
   }
 
-  // Tight cozy 5-blade rosette fanning softly outward in 360 degrees (15 tris total).
-  addPlushBlade(0.00, 0.00, 0.62, 0.16, 0.22, 0.072)
-  addPlushBlade(-0.08, 0.06, 0.50, 0.17, 1.48, 0.068)
-  addPlushBlade(0.09, 0.05, 0.46, 0.16, -0.92, 0.066)
-  addPlushBlade(-0.07, -0.08, 0.54, 0.18, 2.68, 0.070)
-  addPlushBlade(0.08, -0.07, 0.42, 0.14, -2.18, 0.064)
+  // Dense 5- or 7-blade tall slender tuft interlocking seamlessly across the meadow.
+  addPlushBlade(0.00, 0.00, 1.16, 0.32, 0.22, 0.062)
+  addPlushBlade(-0.12, 0.09, 0.98, 0.28, 1.18, 0.058)
+  addPlushBlade(0.13, 0.08, 0.92, 0.26, -0.78, 0.056)
+  addPlushBlade(-0.11, -0.11, 1.06, 0.30, 2.38, 0.060)
+  addPlushBlade(0.12, -0.10, 0.86, 0.24, -2.05, 0.056)
+  if (blades >= 7) {
+    addPlushBlade(0.02, 0.15, 0.94, 0.29, 0.68, 0.055)
+    addPlushBlade(-0.16, -0.01, 0.88, 0.27, -2.85, 0.055)
+  }
 
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(positions, 3))
@@ -207,23 +211,19 @@ function buildClipmapInstancedGeometry(base: BufferGeometry, tiers: Array<{ grid
 }
 
 /**
- * Rasterizes all ground-level bricks and open water once into a 1024² RGBA texture:
- * - Red channel (R): blocked footprint (0.75-stud pad) — zero grass pokes through bricks/water.
- * - Green channel (G): outer 2.6-stud wall-hugging ring — grass grows lusher hugging walls.
+ * Rasterizes all ground-level bricks and open water once into a 2048² RGBA texture:
+ * - Red channel (R): tight blocked footprint (0.18-stud pad) — hugs brick edges tightly with minimal bare gap.
+ * - Green channel (G): outer 2.2-stud wall-hugging ring — grass grows naturally up to walls & paths.
  */
-function buildExclusionMaskTexture(
+function paintExclusionMaskCanvas(
+  ctx: CanvasRenderingContext2D,
+  pixels: number,
   bricks: readonly PlacedBrick[],
   cx: number,
   cz: number,
   radius: number,
   openWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>,
-): CanvasTexture | null {
-  if (typeof document === 'undefined') return null
-  const pixels = 1024
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = pixels
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
+) {
   ctx.fillStyle = '#000000'
   ctx.fillRect(0, 0, pixels, pixels)
 
@@ -240,29 +240,51 @@ function buildExclusionMaskTexture(
 
   ctx.fillStyle = '#00ff00'
   for (const b of footprints) {
-    ctx.fillRect(b.minX - 2.6, b.minZ - 2.6, b.maxX - b.minX + 5.2, b.maxZ - b.minZ + 5.2)
+    ctx.fillRect(b.minX - 2.2, b.minZ - 2.2, b.maxX - b.minX + 4.4, b.maxZ - b.minZ + 4.4)
   }
 
   ctx.fillStyle = '#ff0000'
   for (const b of footprints) {
-    ctx.fillRect(b.minX - 0.75, b.minZ - 0.75, b.maxX - b.minX + 1.5, b.maxZ - b.minZ + 1.5)
+    ctx.fillRect(b.minX - 0.18, b.minZ - 0.18, b.maxX - b.minX + 0.36, b.maxZ - b.minZ + 0.36)
   }
   if (openWater) {
     ctx.fillRect(
-      openWater.minX - 0.8,
-      openWater.minZ - 0.8,
-      openWater.maxX - openWater.minX + 1.6,
-      openWater.maxZ - openWater.minZ + 1.6,
+      openWater.minX - 0.45,
+      openWater.minZ - 0.45,
+      openWater.maxX - openWater.minX + 0.9,
+      openWater.maxZ - openWater.minZ + 0.9,
     )
   }
   ctx.restore()
+}
 
-  const tex = new CanvasTexture(canvas)
-  tex.flipY = false
-  tex.minFilter = LinearFilter
-  tex.magFilter = LinearFilter
-  tex.needsUpdate = true
-  return tex
+function createExclusionMaskHandle(
+  bricks: readonly PlacedBrick[],
+  cx: number,
+  cz: number,
+  radius: number,
+  openWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>,
+) {
+  if (typeof document === 'undefined') return null
+  const pixels = 2048
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = pixels
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  paintExclusionMaskCanvas(ctx, pixels, bricks, cx, cz, radius, openWater)
+  const texture = new CanvasTexture(canvas)
+  texture.flipY = false
+  texture.minFilter = LinearFilter
+  texture.magFilter = LinearFilter
+  texture.needsUpdate = true
+  return {
+    texture,
+    update: (nextBricks: readonly PlacedBrick[], nextWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>) => {
+      paintExclusionMaskCanvas(ctx, pixels, nextBricks, cx, cz, radius, nextWater)
+      texture.needsUpdate = true
+    },
+    dispose: () => texture.dispose(),
+  }
 }
 
 const SHARED_NOISE_GLSL = `
@@ -300,6 +322,7 @@ const clipmapVertexShader = (isFlower: boolean) => `
   uniform vec4 uMeadowActors[${MAX_MEADOW_ACTORS}];
   uniform int uMeadowActorCount;
   uniform sampler2D uMeadowMaskTex;
+  uniform sampler2D uMeadowDynamicTex;
   uniform vec3 uMaskFrame;
   uniform float uHasMask;
   uniform vec3 uMeadowShadeFrame;
@@ -345,43 +368,64 @@ const clipmapVertexShader = (isFlower: boolean) => `
       return;
     }
 
-    // Brick & open water exclusion + wall-hugging lushness from pre-baked 1024² mask.
+    // Brick & open water exclusion + tight edge trim + wall-hugging contact shadow from 2048² mask,
+    // plus persistent directional trample trails (R/B/A) and battle scorch charring (G) from 256² dynamic field.
     float wallHug = 0.0;
-    if (uHasMask > 0.5) {
-      vec2 maskUv = (worldXZ - uMaskFrame.xy) / max(0.001, 2.0 * uMaskFrame.z) + 0.5;
-      if (all(greaterThanEqual(maskUv, vec2(0.0))) && all(lessThanEqual(maskUv, vec2(1.0)))) {
+    float edgeTrim = 0.0;
+    float trample = 0.0;
+    float scorch = 0.0;
+    vec2 trampleDir = vec2(0.84, 0.54);
+    vec2 maskUv = (worldXZ - uMaskFrame.xy) / max(0.001, 2.0 * uMaskFrame.z) + 0.5;
+    if (all(greaterThanEqual(maskUv, vec2(0.0))) && all(lessThanEqual(maskUv, vec2(1.0)))) {
+      if (uHasMask > 0.5) {
         vec2 m = texture(uMeadowMaskTex, maskUv).rg;
-        if (m.r > 0.22) {
+        if (m.r > 0.55) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
+        edgeTrim = smoothstep(0.04, 0.55, m.r);
         wallHug = smoothstep(0.12, 0.72, m.g);
+      }
+      vec4 dyn = texture(uMeadowDynamicTex, maskUv);
+      trample = dyn.r;
+      scorch = dyn.g;
+      if (trample > 0.02) {
+        vec2 rawDir = dyn.ba * 2.0 - 1.0;
+        float dirLen = length(rawDir);
+        if (dirLen > 0.05) trampleDir = rawDir / dirLen;
       }
     }
 
     // Smooth elliptical edge fade inside the toroidal tile box (zero edge popping).
     vec2 rel = abs(worldXZ - tierCenter) / max(1.0, tierSize * 0.5);
     float edgeDist = max(max(rel.x, rel.y), length(rel) * 0.88);
-    float tierEdgeFade = 1.0 - smoothstep(0.58, 0.96, edgeDist);
+    float tierEdgeFade = 1.0 - smoothstep(0.62, 0.98, edgeDist);
 
     float camDist = length(vec3(worldXZ.x, 0.0, worldXZ.y) - cameraPosition);
     ${isFlower ? '' : `
-      // Smooth cross-fade between Tier 0 (ultra-dense close plush), Tier 1 (courtyard), Tier 2 (valley).
+      // Smooth seamless cross-fade with early-out inner overlap culling to save GPU fillrate.
       if (tierId < 0.5) {
-        tierEdgeFade *= uClipTier0.w * (1.0 - smoothstep(20.0, 38.0, camDist));
+        tierEdgeFade *= uClipTier0.w * (1.0 - smoothstep(115.0, 175.0, camDist));
       } else if (tierId < 1.5) {
-        // Keep Tier 1 subtle inside Tier 0's dense close core to avoid overdraw pileup.
         vec2 rel0 = abs(worldXZ - uClipTier0.xy) / max(1.0, uClipTier0.z * 0.5);
-        float insideT0 = (1.0 - smoothstep(0.55, 0.90, max(rel0.x, rel0.y))) * uClipTier0.w * (1.0 - smoothstep(20.0, 34.0, camDist));
-        tierEdgeFade *= (1.0 - insideT0 * 0.65);
+        float insideT0 = (1.0 - smoothstep(0.62, 0.96, max(rel0.x, rel0.y))) * uClipTier0.w * (1.0 - smoothstep(105.0, 165.0, camDist));
+        if (insideT0 > 0.94) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        tierEdgeFade *= (1.0 - insideT0 * 0.92);
       } else {
         vec2 rel1 = abs(worldXZ - uClipTier1.xy) / max(1.0, uClipTier1.z * 0.5);
-        float insideT1 = 1.0 - smoothstep(0.55, 0.88, max(rel1.x, rel1.y));
-        tierEdgeFade *= (1.0 - insideT1 * 0.82);
+        float insideT1 = 1.0 - smoothstep(0.64, 0.96, max(rel1.x, rel1.y));
+        if (insideT1 > 0.94) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
+        tierEdgeFade *= (1.0 - insideT1 * 0.94);
       }
     `}
 
-    float distFade = 1.0 - smoothstep(185.0, 315.0, camDist);
+    float distFade = 1.0 - smoothstep(420.0, 680.0, camDist);
     float zoomFade = clamp(uMeadowLiveFocus.z, 0.0, 1.0);
 
     // Match SceneGround's EXACT world-space noise & biomes so grass roots melt
@@ -402,9 +446,9 @@ const clipmapVertexShader = (isFlower: boolean) => `
         return;
       }
     ` : `
-      // Tier 0 keeps high dense survival (~0.62..1.0) so close-up grass forms a continuous plush carpet!
-      float minDensity = tierId < 0.5 ? 0.58 : 0.34;
-      float survival = (minDensity + (1.0 - minDensity) * growth) * (1.0 - dry * 0.42) * (1.0 + 0.28 * wallHug);
+      // Uniform high density (~0.88..1.0) across all 3 tiers so midground and horizon never look patchy!
+      float minDensity = tierId < 0.5 ? 0.90 : 0.86;
+      float survival = (minDensity + (1.0 - minDensity) * growth) * (1.0 - dry * 0.14) * (1.0 + 0.14 * wallHug);
       if (aSlot.w > survival) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
@@ -417,18 +461,29 @@ const clipmapVertexShader = (isFlower: boolean) => `
       return;
     }
 
-    // Distance-compensated fullness: delicate velvety carpet up close, plush clumps at mid/far range.
-    float tierScaleW = tierId < 0.5 ? 1.02 : (tierId < 1.5 ? 1.24 : 1.65);
-    float tierScaleH = tierId < 0.5 ? 0.96 : (tierId < 1.5 ? 1.10 : 1.32);
-    float distFatten = (1.0 + smoothstep(26.0, 175.0, camDist) * 1.10) * tierScaleW;
-    float distLift = (1.0 + smoothstep(35.0, 180.0, camDist) * 0.38) * tierScaleH;
+    // Spacing-matched fullness across shifted tiers (135 / 360 / 720):
+    // each tier widens smoothly to interlock edge-to-edge with zero bare-ground gaps.
+    float tierScaleW = tierId < 0.5 ? 1.38 : (tierId < 1.5 ? 2.75 : 5.20);
+    float tierScaleH = tierId < 0.5 ? 1.02 : (tierId < 1.5 ? 1.12 : 1.28);
+    float distFatten = (1.0 + smoothstep(48.0, 380.0, camDist) * 1.10) * tierScaleW;
+    float distLift = (1.0 + smoothstep(65.0, 380.0, camDist) * 0.30) * tierScaleH;
 
     float angle = (broad - 0.5) * 1.6 + (moss - 0.5) * 0.9 + (randA - 0.5) * 2.2;
     float cA = cos(angle);
     float sA = sin(angle);
 
-    float baseHeight = ${isFlower ? '(0.90 + 0.46 * randB)' : '(0.54 + 0.56 * growth) * (0.78 + 0.38 * randB) * (1.0 + 0.24 * wallHug)'};
-    float baseWidth = ${isFlower ? '(0.95 + 0.42 * randA)' : '(0.88 + 0.42 * randA)'};
+    // Preset-driven multi-biome flora (zero extra draw calls):
+    // golden wheat fields and tall flexible wetland reeds blend organically with meadow grass.
+    float wheatField = ${isFlower ? '0.0' : 'smoothstep(0.64, 0.84, fieldNoise(worldXZ * 0.014 + vec2(41.2, 19.8))) * (1.0 - dry * 0.65)'};
+    float reedField = ${isFlower ? '0.0' : 'smoothstep(0.56, 0.82, banks) * (0.45 + 0.55 * wallHug) * smoothstep(0.52, 0.78, fieldNoise(worldXZ * 0.024 + vec2(7.5, 63.1))) * (1.0 - wheatField)'};
+    float floraHeightMult = 1.0 + wheatField * 0.44 + reedField * 0.78;
+    float floraWidthMult = 1.0 - reedField * 0.22 + wheatField * 0.06;
+    float floraFlex = 1.0 + wheatField * 0.35 + reedField * 0.55;
+
+    float edgeHeightScale = mix(1.0, 0.62, edgeTrim) * mix(1.0, 0.42, trample) * mix(1.0, 0.36, scorch);
+    float edgeWindDamp = mix(1.0, 0.35, edgeTrim) * mix(1.0, 0.25, trample) * mix(1.0, 0.2, scorch);
+    float baseHeight = ${isFlower ? '(1.18 + 0.52 * randB) * edgeHeightScale' : '(0.76 + 0.58 * growth) * (0.82 + 0.36 * randB) * (1.0 + 0.16 * wallHug) * floraHeightMult * edgeHeightScale'};
+    float baseWidth = ${isFlower ? '(1.02 + 0.42 * randA)' : '(0.94 + 0.38 * randA) * floraWidthMult'};
     float xzScale = sqrt(totalScale) * baseWidth * distFatten;
     float yScale = totalScale * baseHeight * distLift;
 
@@ -437,7 +492,7 @@ const clipmapVertexShader = (isFlower: boolean) => `
     vec3 rotNorm = normalize(vec3(aDomeNorm.x * cA + aDomeNorm.z * sA, aDomeNorm.y, -aDomeNorm.x * sA + aDomeNorm.z * cA));
 
     float tipFactor = clamp(aBladeUv.y, 0.0, 1.0);
-    float bendWeight = tipFactor * tipFactor * totalScale;
+    float bendWeight = tipFactor * tipFactor * totalScale * floraFlex * edgeWindDamp;
     vMeadowTip = tipFactor;
     vMeadowFade = totalScale;
     vBladeUv = aBladeUv;
@@ -447,8 +502,8 @@ const clipmapVertexShader = (isFlower: boolean) => `
     vMeadowWindGust = wind.x * uMeadowWindStrength;
     vec2 windDir = vec2(0.84, 0.54);
     vec2 windCross = vec2(-0.54, 0.84);
-    float gustPush = (0.10 + 0.44 * wind.x) * uMeadowWindStrength;
-    float flutterPush = (wind.y - 0.5) * 0.12 * uMeadowWindStrength;
+    float gustPush = (0.15 + 0.58 * wind.x) * uMeadowWindStrength;
+    float flutterPush = (wind.y - 0.5) * 0.15 * uMeadowWindStrength;
     vec2 worldDisp = windDir * gustPush + windCross * flutterPush;
 
     // Interactive Tiny Glade mouse-cursor parting.
@@ -475,10 +530,20 @@ const clipmapVertexShader = (isFlower: boolean) => `
       }
     }
 
+    // Persistent trample lay-down along marching direction (recovers smoothly over ~4.5s).
+    if (trample > 0.02) {
+      worldDisp += trampleDir * (trample * 1.15);
+    }
+
+    // Arc-preserving cylindrical wind bend: blades bow smoothly downward as they lean
+    // instead of stretching unnaturally in strong gusts.
+    vec2 bentXZ = worldDisp * bendWeight;
+    float hSq = rotPos.y * rotPos.y;
+    float bentY = sqrt(max(0.0, hSq - min(hSq * 0.72, dot(bentXZ, bentXZ) * 0.55)));
     vec3 worldPos = vec3(
-      worldXZ.x + rotPos.x + worldDisp.x * bendWeight,
-      max(0.0, rotPos.y - min(0.16, length(worldDisp) * 0.14) * bendWeight),
-      worldXZ.y + rotPos.z + worldDisp.y * bendWeight
+      worldXZ.x + rotPos.x + bentXZ.x,
+      bentY,
+      worldXZ.y + rotPos.z + bentXZ.y
     );
 
     // Tilt dome normal softly with wind so wind waves catch silky velvety highlights!
@@ -510,9 +575,20 @@ const clipmapVertexShader = (isFlower: boolean) => `
       float cloudDapple = smoothstep(0.46, 0.82, cloudField) * smoothstep(0.35, 0.90, uMeadowGroundBrightness);
       groundCol = mix(groundCol, groundCol * vec3(0.76, 0.86, 0.88), cloudDapple * 0.34);
 
-      // Blend subtly with per-tuft organic variation so nearby tufts feel plush and cohesive.
-      vec3 tuftVar = mix(vec3(0.92, 0.98, 0.96), vec3(1.08, 1.05, 0.92), randB);
-      vColor = groundCol * color * tuftVar;
+      // Blend subtly with per-tuft organic variation + soft wall-base contact AO.
+      vec3 tuftVar = mix(vec3(0.88, 0.99, 0.95), vec3(1.12, 1.06, 0.88), randB);
+      float wallAo = mix(1.0, 0.80, edgeTrim * (1.0 - tipFactor * 0.65));
+      vec3 baseCol = groundCol * color * tuftVar * wallAo;
+      // Preserve root-to-turf seamless blend, then transition upper stalks into biome tips.
+      float stalkBlend = smoothstep(0.18, 0.92, tipFactor);
+      vec3 wheatCol = mix(vec3(0.62, 0.56, 0.24), vec3(0.95, 0.79, 0.34), smoothstep(0.42, 1.0, tipFactor));
+      vec3 reedCol = mix(vec3(0.22, 0.38, 0.24), vec3(0.76, 0.68, 0.44), smoothstep(0.65, 1.0, tipFactor));
+      baseCol = mix(baseCol, wheatCol * (0.90 + 0.18 * hillSun), wheatField * stalkBlend * 0.85);
+      baseCol = mix(baseCol, reedCol * (0.88 + 0.20 * hillSun), reedField * stalkBlend * 0.82);
+      // Slight shadow on trampled trails and dark charcoal charring on battle scorch craters.
+      baseCol *= mix(1.0, 0.84, trample * 0.85);
+      baseCol = mix(baseCol, vec3(0.11, 0.09, 0.07), scorch * 0.88);
+      vColor = baseCol;
     `}
 
     vPlantWorldPos = worldPos;
@@ -566,13 +642,18 @@ const clipmapFragmentShader = (hasShadows: boolean, hasLanterns: boolean) => `
     vec3 velvetTint = mix(vec3(0.66, 0.84, 0.40), uMeadowSunColor, 0.38);
     col = mix(col, max(col, velvetTint), velvetGrazing * tipPresence * 0.32 * uMeadowGroundBrightness);
 
-    // 4. Hue-preserving sunlit wind-wave shimmer sweeping across bent tips.
-    vec3 windCrest = mix(vec3(0.64, 0.82, 0.30), uMeadowSunColor, 0.24);
-    col = mix(col, max(col, windCrest), vMeadowWindGust * tipPresence * 0.26 * uMeadowGroundBrightness);
+    // 4. Coherent sunlit wind-wave streaks: brighter crests, deeper shadowed troughs.
+    col *= mix(0.88, 1.10, clamp(vMeadowWindGust, 0.0, 1.0) * tipPresence);
+    vec3 windCrest = mix(vec3(0.68, 0.86, 0.32), uMeadowSunColor, 0.28);
+    col = mix(col, max(col, windCrest), vMeadowWindGust * tipPresence * 0.32 * uMeadowGroundBrightness);
 
-    // 5. Soft backlit subsurface translucency with gentle highlight shoulder.
-    float sss = pow(max(0.0, dot(-viewDir, -uMeadowSunDir)), 3.0);
-    col += vec3(0.58, 0.74, 0.18) * (sss * tipPresence * uMeadowBacklight * 0.24 * uMeadowGroundBrightness);
+    // 5. True backlit subsurface translucency (boosted at dawn/sunset low sun angles).
+    float backDot = max(0.0, dot(-viewDir, uMeadowSunDir));
+    float lowSun = 1.0 - smoothstep(0.14, 0.72, max(0.0, uMeadowSunDir.y));
+    float sssBroad = pow(backDot, 2.2) * 0.24;
+    float sssRim = pow(backDot, 5.5) * (0.34 + 0.48 * lowSun);
+    vec3 sssTint = mix(vec3(0.62, 0.82, 0.20), uMeadowSunColor, 0.50 + 0.38 * lowSun);
+    col += sssTint * ((sssBroad + sssRim) * tipPresence * uMeadowBacklight * uMeadowGroundBrightness);
     col = col / (vec3(1.0) + max(vec3(0.0), col - vec3(0.78)) * 1.10);
 
     ${hasShadows ? `
@@ -591,8 +672,8 @@ const clipmapFragmentShader = (hasShadows: boolean, hasLanterns: boolean) => `
     ` : ''}
 
     float plantDist = length(cameraPosition.xz - vPlantWorldPos.xz);
-    float plantAerial = smoothstep(85.0, 260.0, plantDist);
-    col = mix(col, uMeadowHorizonColor, plantAerial * 0.36);
+    float plantAerial = smoothstep(140.0, 520.0, plantDist);
+    col = mix(col, uMeadowHorizonColor, plantAerial * 0.52);
 
     outColor = vec4(col, 1.0);
   }
@@ -607,8 +688,11 @@ export function buildGpuMeadowClipmap({
   meadowShadows,
   lanternRig,
   openWater,
+  quality = 'ultra',
 }: GpuMeadowClipmapProps) {
-  const maskTex = buildExclusionMaskTexture(bricks, centerX, centerZ, radius, openWater)
+  const preset = QUALITY_PRESETS[quality]
+  const maskHandle = createExclusionMaskHandle(bricks, centerX, centerZ, radius, openWater)
+  const dynamicField = createMeadowDynamicField(centerX, centerZ, radius)
   const hasShadows = Boolean(meadowShadows)
   const hasLanterns = Boolean(lanternRig)
 
@@ -628,9 +712,10 @@ export function buildGpuMeadowClipmap({
     uMeadowCursor: meadowEnv.uMeadowCursor,
     uMeadowActors: meadowEnv.uMeadowActors,
     uMeadowActorCount: meadowEnv.uMeadowActorCount,
-    uMeadowMaskTex: { value: maskTex },
+    uMeadowMaskTex: { value: maskHandle?.texture ?? null },
+    uMeadowDynamicTex: { value: dynamicField.texture },
     uMaskFrame: { value: new Vector3(centerX, centerZ, radius) },
-    uHasMask: { value: maskTex ? 1 : 0 },
+    uHasMask: { value: maskHandle ? 1 : 0 },
     uMeadowShadeFrame: meadowShadows ? meadowShadows.uMeadowShadeFrame : { value: new Vector3(centerX, centerZ, radius) },
     ...(meadowShadows ? {
       uMeadowShadeMap: meadowShadows.uMeadowShadeMap,
@@ -647,11 +732,11 @@ export function buildGpuMeadowClipmap({
     } : {}),
   })
 
-  const grassBase = createClipmapGrassGeometry()
+  const grassBase = createClipmapGrassGeometry(preset.rows, preset.blades)
   const grassGeo = buildClipmapInstancedGeometry(grassBase, [
-    { grid: TIER0_GRID, tierId: 0 },
-    { grid: TIER1_GRID, tierId: 1 },
-    { grid: TIER2_GRID, tierId: 2 },
+    { grid: preset.tier0, tierId: 0 },
+    { grid: preset.tier1, tierId: 1 },
+    { grid: preset.tier2, tierId: 2 },
   ])
   const grassMat = new ShaderMaterial({
     glslVersion: GLSL3,
@@ -667,7 +752,7 @@ export function buildGpuMeadowClipmap({
   grass.raycast = () => {}
 
   const flowerBase = createClipmapFlowerGeometry()
-  const flowerGeo = buildClipmapInstancedGeometry(flowerBase, [{ grid: FLOWER_GRID, tierId: 0 }])
+  const flowerGeo = buildClipmapInstancedGeometry(flowerBase, [{ grid: preset.flowers, tierId: 0 }])
   const flowerMat = new ShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: clipmapVertexShader(true),
@@ -684,6 +769,10 @@ export function buildGpuMeadowClipmap({
   return {
     grass,
     flowers,
+    dynamicField,
+    updateMask: (nextBricks: readonly PlacedBrick[], nextWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>) => {
+      maskHandle?.update(nextBricks, nextWater)
+    },
     dispose() {
       for (const mesh of [grass, flowers]) mesh.removeFromParent()
       grassGeo.dispose()
@@ -692,7 +781,8 @@ export function buildGpuMeadowClipmap({
       flowerGeo.dispose()
       flowerBase.dispose()
       flowerMat.dispose()
-      maskTex?.dispose()
+      maskHandle?.dispose()
+      dynamicField.dispose()
     },
   }
 }

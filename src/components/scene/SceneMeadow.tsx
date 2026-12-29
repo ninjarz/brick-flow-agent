@@ -1,10 +1,11 @@
-import { memo, useContext, useLayoutEffect, useRef } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Vector3, type Group } from 'three'
 import type { OrbitControls } from 'three-stdlib'
-import { buildGpuMeadowClipmap } from '../../lib/gpuMeadowClipmap'
+import { buildGpuMeadowClipmap, type MeadowClipmapQuality } from '../../lib/gpuMeadowClipmap'
 import { MAX_MEADOW_ACTORS } from '../../lib/sceneGround'
 import { buildSceneMeadow, isMeadowCloseView, type SceneMeadowProps } from '../../lib/sceneMeadow'
+import { firstPersonHudStore } from '../../stores/firstPersonHudStore'
 import { LanternGlow } from './useBrickLighting'
 
 const smoothFade = (lo: number, hi: number, value: number) => {
@@ -19,7 +20,11 @@ export const SceneMeadow = memo(function SceneMeadow({
 }: SceneMeadowProps) {
   const group = useRef<Group>(null)
   const focus = useRef<ReturnType<typeof buildSceneMeadow>['focus']>()
+  const clipmapHandleRef = useRef<ReturnType<typeof buildGpuMeadowClipmap>>()
   const usingClipmapRef = useRef(false)
+  const [clipmapQuality, setClipmapQuality] = useState<MeadowClipmapQuality>('ultra')
+  const manualQualityRef = useRef(false)
+  const slowFrameSecondsRef = useRef(0)
   const nearFadeRadiusRef = useRef(22)
   const nearFadeRef = useRef(0)
   const fadeOutHoldRef = useRef(0)
@@ -30,31 +35,66 @@ export const SceneMeadow = memo(function SceneMeadow({
   const lanternRig = useContext(LanternGlow)
   const entitiesRef = useRef(worldEntities)
   entitiesRef.current = worldEntities
+  const bricksRef = useRef(bricks)
+  bricksRef.current = bricks
   const { centerX, centerZ, start, end } = fade
   // Depend on the actual channel, never a freshly copied simulation frame.
   const { minX, maxX, minZ, maxZ } = openWater ?? { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }
   const effectiveDetail = start >= 48 && meadowEnv ? 'clipmap' : detail
+
+  useEffect(() => {
+    const onQuality = (event: Event) => {
+      const next = (event as CustomEvent).detail
+      if (next === 'ultra' || next === 'balanced') {
+        manualQualityRef.current = true
+        setClipmapQuality(next)
+      }
+    }
+    window.addEventListener('brick-flow-meadow-quality', onQuality)
+    return () => window.removeEventListener('brick-flow-meadow-quality', onQuality)
+  }, [])
+
+  // Subscribe to combat debris/blast bursts and scorch resets to char grass dynamically.
+  useEffect(() => {
+    const unsubBurst = firstPersonHudStore.subscribeDebrisBurst((cue) => {
+      const dyn = clipmapHandleRef.current?.dynamicField
+      if (!dyn) return
+      const scorchRadius = cue.collapse ? 4.4 : cue.masonry ? 3.2 : 2.1
+      dyn.stampScorch(cue.impact.x, cue.impact.z, scorchRadius, cue.collapse ? 1.0 : 0.78)
+      invalidate()
+    })
+    const unsubReset = firstPersonHudStore.subscribeScorchReset(() => {
+      clipmapHandleRef.current?.dynamicField.clearScorch()
+      invalidate()
+    })
+    return () => {
+      unsubBurst()
+      unsubReset()
+    }
+  }, [invalidate])
+
   useLayoutEffect(() => {
     if (!group.current) return
     const waterBounds = maxX > minX ? { minX, maxX, minZ, maxZ } : undefined
-    // On large worlds, mount the pure-GPU 2-tier toroidal clipmap (120×120 + 260×260 studs)
-    // so the entire viewport from foreground feet to far valley is carpeted in swaying grass
-    // with 0ms CPU pan cost, vertex-shader frustum culling, and zero capacity cutoffs.
+    // On large worlds, mount the pure-GPU 3-tier toroidal clipmap once (never rebuilt per brick edit).
     if (effectiveDetail === 'clipmap' && meadowEnv) {
       const radius = start + (end - start) * 0.72
       const clipmap = buildGpuMeadowClipmap({
         centerX,
         centerZ,
         radius,
-        bricks,
+        bricks: bricksRef.current,
         meadowEnv,
         meadowShadows,
         lanternRig,
         openWater: waterBounds,
+        quality: clipmapQuality,
       })
       group.current.add(clipmap.grass, clipmap.flowers)
+      clipmapHandleRef.current = clipmap
       focus.current = undefined
       usingClipmapRef.current = true
+      slowFrameSecondsRef.current = 0
       nearFadeRadiusRef.current = 120
       nearFadeRef.current = 1
       fadeOutHoldRef.current = FADE_OUT_HOLD_SECONDS
@@ -62,13 +102,14 @@ export const SceneMeadow = memo(function SceneMeadow({
       invalidate()
       return () => {
         usingClipmapRef.current = false
+        clipmapHandleRef.current = undefined
         clipmap.dispose()
       }
     }
 
     const meadow = buildSceneMeadow({
       fade: { centerX, centerZ, start, end },
-      bricks,
+      bricks: bricksRef.current,
       detail: effectiveDetail === 'clipmap' ? 'medium' : effectiveDetail,
       meadowShadows,
       meadowEnv,
@@ -88,7 +129,15 @@ export const SceneMeadow = memo(function SceneMeadow({
       focus.current = undefined
       meadow.dispose()
     }
-  }, [centerX, centerZ, start, end, bricks, effectiveDetail, meadowShadows, meadowEnv, lanternRig, invalidate, minX, maxX, minZ, maxZ])
+  }, [centerX, centerZ, start, end, effectiveDetail, meadowShadows, meadowEnv, lanternRig, invalidate, minX, maxX, minZ, maxZ, clipmapQuality])
+
+  // Lightweight incremental mask re-rasterization when bricks are placed or broken in build mode.
+  useEffect(() => {
+    if (!usingClipmapRef.current || !clipmapHandleRef.current) return
+    const waterBounds = maxX > minX ? { minX, maxX, minZ, maxZ } : undefined
+    clipmapHandleRef.current.updateMask(bricks, waterBounds)
+    invalidate()
+  }, [bricks, minX, maxX, minZ, maxZ, invalidate])
 
   useFrame(({ controls, camera }, delta) => {
     const dt = Math.min(delta, 0.05)
@@ -135,26 +184,26 @@ export const SceneMeadow = memo(function SceneMeadow({
       const focusX = smoothFocusRef.current.x
       const focusZ = smoothFocusRef.current.z
 
-      // Position 3-tier GPU toroidal clipmap ahead of the camera:
-      // Tier 0 (34x34 ultra-dense close-up plush velvet carpet) auto-activates when close,
-      // Tier 1 (118x118 courtyard) & Tier 2 (255x255 valley) blanket the entire viewport.
+      // Position 3-tier GPU toroidal clipmap smoothly around the view anchor:
+      // Shifted one tier outward: Tier 0 (135x135), Tier 1 (360x360), Tier 2 (720x720).
       if (usingClipmapRef.current) {
-        const t0Ahead = Math.min(18, Math.max(4, camHeight * 0.65 + 4))
-        const t0Fade = 1 - smoothFade(34, 58, effectiveDistance)
-        const t0UseTarget = Boolean(orbit?.enabled && camera.position.distanceTo(orbit.target) <= 28)
-        const t0X = t0UseTarget && orbit ? orbit.target.x : camera.position.x + dirX * t0Ahead
-        const t0Z = t0UseTarget && orbit ? orbit.target.z : camera.position.z + dirZ * t0Ahead
-        const t1Ahead = Math.min(54, Math.max(22, camHeight * 0.95 + 20))
-        const t2Ahead = Math.min(125, Math.max(76, camHeight * 1.45 + 68))
-        meadowEnv.uClipTier0.value.set(t0X, t0Z, 34, t0Fade)
-        meadowEnv.uClipTier1.value.set(camera.position.x + dirX * t1Ahead, camera.position.z + dirZ * t1Ahead, 118, 0)
-        meadowEnv.uClipTier2.value.set(camera.position.x + dirX * t2Ahead, camera.position.z + dirZ * t2Ahead, 255, 0)
+        const fx = forward.current.x
+        const fz = forward.current.z
+        const anchorX = orbit?.enabled ? orbit.target.x : camera.position.x
+        const anchorZ = orbit?.enabled ? orbit.target.z : camera.position.z
+        const t0Fade = 1 - smoothFade(165, 240, effectiveDistance)
+        const t0Ahead = orbit?.enabled ? 24 : Math.min(54, Math.max(24, camHeight * 0.95 + 22))
+        const t1Ahead = orbit?.enabled ? 88 : Math.min(140, Math.max(72, camHeight * 1.45 + 68))
+        const t2Ahead = orbit?.enabled ? 210 : Math.min(310, Math.max(185, camHeight * 2.1 + 170))
+        meadowEnv.uClipTier0.value.set(anchorX + fx * t0Ahead, anchorZ + fz * t0Ahead, 135, t0Fade)
+        meadowEnv.uClipTier1.value.set(anchorX + fx * t1Ahead, anchorZ + fz * t1Ahead, 360, 0)
+        meadowEnv.uClipTier2.value.set(anchorX + fx * t2Ahead, anchorZ + fz * t2Ahead, 720, 0)
       }
 
       // Responsive fade-in (~0.35s) + 3.0s lingering hold delay + slow silky fade-out (~2.5s)
       // so rendered grass persists gracefully during zoom-outs and never vanishes abruptly.
-      const fadeStartDist = usingClipmapRef.current ? 175 : 145
-      const fadeEndDist = usingClipmapRef.current ? 310 : 275
+      const fadeStartDist = usingClipmapRef.current ? 420 : 145
+      const fadeEndDist = usingClipmapRef.current ? 720 : 275
       const targetNearFade = Number.isFinite(effectiveDistance) ? 1 - smoothFade(fadeStartDist, fadeEndDist, effectiveDistance) : 0
       if (targetNearFade >= nearFadeRef.current - 0.002) {
         fadeOutHoldRef.current = FADE_OUT_HOLD_SECONDS
@@ -225,6 +274,41 @@ export const SceneMeadow = memo(function SceneMeadow({
         meadowEnv.uMeadowActorCount.value = count
       } else {
         meadowEnv.uMeadowActorCount.value = 0
+      }
+
+      // Stamp persistent trample trails along marching units & cursor, and decay smoothly over ~4.5s.
+      const dyn = clipmapHandleRef.current?.dynamicField
+      if (dyn) {
+        if (target.active && cursor.w > 0.2) {
+          dyn.stampTrample(cursor.x, cursor.z, 2.2, forward.current.x, forward.current.z, 0.7)
+        }
+        if (entities && entities.length > 0) {
+          let stamped = 0
+          for (let i = 0; i < entities.length && stamped < 48; i += 1) {
+            const entity = entities[i]
+            if (entity.health <= 0 || entity.transform.y > 2.6) continue
+            const yaw = entity.transform.rotationRadians
+            const scale = entity.visualScale ?? 1
+            dyn.stampTrample(entity.transform.x, entity.transform.z, 1.85 * scale, Math.sin(yaw), Math.cos(yaw), 0.88)
+            stamped += 1
+          }
+        }
+        dyn.stepDecay(dt)
+      }
+
+      // Adaptive GPU load guard: if sustained frame time exceeds 36ms (~27 FPS) for 2.8s in ultra mode,
+      // automatically step down to balanced density to keep laptops & integrated GPUs smooth.
+      if (usingClipmapRef.current && clipmapQuality === 'ultra' && !manualQualityRef.current
+        && (typeof document === 'undefined' || !document.hidden)) {
+        if (delta > 0.036 && delta < 0.25) {
+          slowFrameSecondsRef.current += delta
+          if (slowFrameSecondsRef.current >= 2.8) {
+            slowFrameSecondsRef.current = 0
+            setClipmapQuality('balanced')
+          }
+        } else {
+          slowFrameSecondsRef.current = Math.max(0, slowFrameSecondsRef.current - dt * 0.5)
+        }
       }
 
       // Drive continuous smooth wind waves while meadow is active and tab is visible.

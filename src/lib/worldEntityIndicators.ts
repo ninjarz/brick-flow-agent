@@ -169,12 +169,10 @@ export function createWorldIndicatorWriter() {
         if (priority) {
           const auraColor = statusAuraColors[priority]
           const auraY = priority === 'stun'
-            ? pos.y + def.visual.heightStuds + 0.25
-            : priority === 'ward' || priority === 'armor' || priority === 'burn'
-              ? pos.y + def.visual.heightStuds * 0.52
-              : pos.y + 0.08
+            ? pos.y + def.visual.heightStuds + 0.28
+            : pos.y + 0.06
           const bodyRadius = 'radiusStuds' in def.body ? def.body.radiusStuds : Math.max(def.body.widthStuds, def.body.depthStuds) * 0.5
-          const auraRadius = priority === 'stun' ? 0.62 : Math.max(0.95, bodyRadius * 1.45)
+          const auraRadius = priority === 'stun' ? 0.52 : Math.min(1.65, Math.max(0.85, bodyRadius * 1.12))
           const oldAura = auraSlots[auraCount]
           if (newAuras || !oldAura || !Object.is(pos.x, oldAura.x) || !Object.is(auraY, oldAura.y)
             || !Object.is(pos.z, oldAura.z) || !Object.is(auraRadius, oldAura.radius)) {
