@@ -3487,7 +3487,6 @@ export const BrickScene = ({
         />
         </LanternGlow.Provider>
         {xrayDebug && resolvedStabilityAnalysis && <StabilityOverlay analysis={resolvedStabilityAnalysis} />}
-        {bricks.length === 0 && <SceneLabel position={[0, 1.2, 0]} size={0.35} color="#475569" text={t('scene.empty')} />}
       </group>
       {sceneKeyboardEnabled && editingBricks && (
         <KeyboardShortcuts

@@ -40,7 +40,7 @@ export const SceneMeadow = memo(function SceneMeadow({
   const { centerX, centerZ, start, end } = fade
   // Depend on the actual channel, never a freshly copied simulation frame.
   const { minX, maxX, minZ, maxZ } = openWater ?? { minX: 0, maxX: 0, minZ: 0, maxZ: 0 }
-  const effectiveDetail = start >= 48 && meadowEnv ? 'clipmap' : detail
+  const effectiveDetail = meadowEnv ? 'clipmap' : detail
 
   useEffect(() => {
     const onQuality = (event: Event) => {
@@ -54,12 +54,13 @@ export const SceneMeadow = memo(function SceneMeadow({
     return () => window.removeEventListener('brick-flow-meadow-quality', onQuality)
   }, [])
 
-  // Subscribe to combat debris/blast bursts and scorch resets to char grass dynamically.
+  // Subscribe to combat debris/blast bursts and scorch resets to blast & char grass dynamically.
   useEffect(() => {
     const unsubBurst = firstPersonHudStore.subscribeDebrisBurst((cue) => {
       const dyn = clipmapHandleRef.current?.dynamicField
       if (!dyn) return
-      const scorchRadius = cue.collapse ? 4.4 : cue.masonry ? 3.2 : 2.1
+      const scorchRadius = cue.collapse ? 4.6 : cue.masonry ? 3.4 : 2.2
+      dyn.stampShockwave(cue.impact.x, cue.impact.z, scorchRadius * 2.15, cue.collapse ? 1.0 : 0.92)
       dyn.stampScorch(cue.impact.x, cue.impact.z, scorchRadius, cue.collapse ? 1.0 : 0.78)
       invalidate()
     })
@@ -76,9 +77,9 @@ export const SceneMeadow = memo(function SceneMeadow({
   useLayoutEffect(() => {
     if (!group.current) return
     const waterBounds = maxX > minX ? { minX, maxX, minZ, maxZ } : undefined
-    // On large worlds, mount the pure-GPU 3-tier toroidal clipmap once (never rebuilt per brick edit).
+    // Mount the pure-GPU 3-tier toroidal clipmap across all scene sizes (empty canvas, tavern, castle, macro maps).
     if (effectiveDetail === 'clipmap' && meadowEnv) {
-      const radius = start + (end - start) * 0.72
+      const radius = Math.max(48, start + (end - start) * 0.72)
       const clipmap = buildGpuMeadowClipmap({
         centerX,
         centerZ,
@@ -199,10 +200,11 @@ export const SceneMeadow = memo(function SceneMeadow({
         meadowEnv.uClipTier2.value.set(camera.position.x + fx * t2Ahead, camera.position.z + fz * t2Ahead, 720, 0)
       }
 
-      // Responsive fade-in (~0.35s) + 3.0s lingering hold delay + slow silky fade-out (~2.5s)
-      // so rendered grass persists gracefully during zoom-outs and never vanishes abruptly.
-      const fadeStartDist = usingClipmapRef.current ? 420 : 145
-      const fadeEndDist = usingClipmapRef.current ? 720 : 275
+      // Responsive fade-in (~0.35s) + 3.0s lingering hold delay + slow silky fade-out (~2.5s):
+      // keeps 3D grass 100% lush in all ground/low-angle/siege views, and melts smoothly into
+      // SceneGround's matching painted turf when zoomed up into high-altitude macro overviews.
+      const fadeStartDist = usingClipmapRef.current ? 250 : 145
+      const fadeEndDist = usingClipmapRef.current ? 390 : 275
       const targetNearFade = Number.isFinite(effectiveDistance) ? 1 - smoothFade(fadeStartDist, fadeEndDist, effectiveDistance) : 0
       if (targetNearFade >= nearFadeRef.current - 0.002) {
         fadeOutHoldRef.current = FADE_OUT_HOLD_SECONDS

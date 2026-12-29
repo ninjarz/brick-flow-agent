@@ -121,8 +121,8 @@ const fragmentShader = `
     // Analytic ray-plane meadow and desert sand stretch seamlessly to the atmospheric
     // horizon without ever getting clipped by camera.far, even when zoomed far out.
     if ((uGroundMode == 3 || uGroundMode == 2) && cameraPosition.y > 0.) {
-      float horizonAngleFade = smoothstep(0.002, 0.042, eyeSlope);
-      float worldFade = 1.0 - smoothstep(max(220., uFadeEnd * 2.8), max(560., uFadeEnd * 6.5), distanceFromCenter);
+      float horizonAngleFade = smoothstep(0.0008, 0.018, eyeSlope);
+      float worldFade = 1.0 - smoothstep(max(280., uFadeEnd * 3.4), max(680., uFadeEnd * 7.5), distanceFromCenter);
       fade = worldFade * horizonAngleFade;
     }
     if (fade <= 0.001) discard;
@@ -214,10 +214,12 @@ const fragmentShader = `
       surface *= 0.89 + 0.22 * hillSun;
       surface += (tufts - .5) * vec3(.036, .042, .022) + nap * 1.25;
 
-      // Soft drifting cloud-shadow dappling across the sunlit meadow valley.
-      float cloudField = fieldNoise(p * .0088 + vec2(uMeadowTime * 0.022, uMeadowTime * 0.011));
-      float cloudDapple = smoothstep(0.46, 0.82, cloudField) * smoothstep(0.35, 0.90, uMeadowGroundBrightness);
-      surface = mix(surface, surface * vec3(0.76, 0.86, 0.88), cloudDapple * 0.34);
+      // Coherent 2-octave drifting cloud-shadow waves synced with GPU grass blades.
+      vec2 cloudDrift = vec2(uMeadowTime * 0.026, uMeadowTime * 0.014);
+      float cloudField = fieldNoise(p * .0072 + cloudDrift) * 0.68
+        + fieldNoise(p * .0175 + cloudDrift * 1.45 + vec2(11.3, 5.7)) * 0.32;
+      float cloudDapple = smoothstep(0.45, 0.78, cloudField) * smoothstep(0.30, 0.88, uMeadowGroundBrightness);
+      surface = mix(surface, surface * vec3(0.66, 0.78, 0.84), cloudDapple * 0.44);
 
       // Subtle warm earth flecks where grass cover thins.
       float dry = smoothstep(.62, .86, fieldNoise(p * .14 + vec2(37., 11.)) * .71 + moss * .29);

@@ -21,7 +21,57 @@ const PUFFS_PER_CHIMNEY = 9
 const WEATHER_PARTICLE_COUNT = 320
 const SUN_SHAFT_COUNT = 7
 const FIREFLY_COUNT = 96
+const MEADOW_POLLEN_COUNT = 108
 const DROPS_PER_EAVE = 3
+
+const meadowPollenVertex = `
+  attribute vec3 aSeed;
+  uniform vec3 uAnchor;
+  uniform float uTime;
+  varying vec2 vUv;
+  varying float vShimmer;
+  varying float vFade;
+  void main() {
+    vUv = uv;
+    vec3 span = vec3(72.0, 5.6, 72.0);
+    // Drift along the exact meadow wind direction (0.84, 0.54) with buoyant vertical swirl.
+    float speed = 1.45 + aSeed.z * 1.35;
+    float gust = sin(uTime * (0.65 + aSeed.x * 0.45) + aSeed.y * 17.0);
+    vec3 raw = vec3(
+      aSeed.x * span.x + uTime * speed * 0.84 + gust * 1.4,
+      0.55 + aSeed.y * span.y + sin(uTime * (1.1 + aSeed.z * 0.7) + aSeed.x * 23.0) * 0.55,
+      aSeed.z * span.z + uTime * speed * 0.54 - gust * 0.9
+    );
+    vec2 relXZ = mod(raw.xz - uAnchor.xz, span.xz) - span.xz * 0.5;
+    vec3 center = vec3(uAnchor.x + relXZ.x, raw.y, uAnchor.z + relXZ.y);
+    float radial = 1.0 - smoothstep(20.0, 36.0, length(relXZ));
+    vShimmer = 0.55 + 0.45 * sin(uTime * (2.2 + aSeed.x * 2.6) + aSeed.z * 37.0);
+    vFade = radial;
+    vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    float size = mix(0.11, 0.21, aSeed.y);
+    vec3 worldPos = center + (camRight * position.x + camUp * position.y) * size;
+    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+  }
+`
+
+const meadowPollenFragment = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying vec2 vUv;
+  varying float vShimmer;
+  varying float vFade;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r2 = dot(p, p);
+    if (r2 > 1.0) discard;
+    float core = exp(-r2 * 5.8);
+    float wisp = exp(-r2 * 1.9) * 0.42;
+    float alpha = (core + wisp) * vShimmer * vFade * uOpacity;
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(uColor * alpha, alpha);
+  }
+`
 
 const fireflyVertex = `
   attribute vec3 aSeed;
@@ -739,6 +789,41 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
     side: DoubleSide,
   }), [])
 
+  // 6b. Sunlit wind-drifting meadow pollen & dandelion motes (1 Draw Call, dawn/noon/dusk)
+  const pollenGeo = useMemo(() => {
+    const base = new PlaneGeometry(1, 1)
+    const geo = new InstancedBufferGeometry()
+    geo.index = base.index
+    geo.attributes.position = base.attributes.position
+    geo.attributes.uv = base.attributes.uv
+    const seeds = new Float32Array(MEADOW_POLLEN_COUNT * 3)
+    for (let i = 0; i < MEADOW_POLLEN_COUNT; i += 1) {
+      seeds[i * 3] = ((i * 0.7548776 + 0.07) % 1)
+      seeds[i * 3 + 1] = ((i * 0.5698402 + 0.19) % 1)
+      seeds[i * 3 + 2] = ((i * 0.6180339 + 0.37) % 1)
+    }
+    geo.setAttribute('aSeed', new InstancedBufferAttribute(seeds, 3))
+    geo.instanceCount = MEADOW_POLLEN_COUNT
+    base.dispose()
+    return geo
+  }, [])
+
+  const pollenMat = useMemo(() => new ShaderMaterial({
+    vertexShader: meadowPollenVertex,
+    fragmentShader: meadowPollenFragment,
+    uniforms: {
+      uAnchor: { value: new Vector3() },
+      uTime: { value: 0 },
+      uColor: { value: new Vector3(1.0, 0.96, 0.78) },
+      uOpacity: { value: 0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    toneMapped: false,
+    side: DoubleSide,
+  }), [])
+
   // 7. Nocturnal lotus river lanterns drifting along pond water pools (1 Draw Call)
   const riverLanternGeo = useMemo(() => {
     if (anchors.fish.length === 0) return null
@@ -860,16 +945,18 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
     weatherGeo.dispose()
     shaftGeo.dispose()
     fireflyGeo.dispose()
+    pollenGeo.dispose()
     smokeMat.dispose()
     birdMat.dispose()
     fishMat.dispose()
     weatherMat.dispose()
     shaftMat.dispose()
     fireflyMat.dispose()
+    pollenMat.dispose()
     riverLanternMat.dispose()
     eaveDropMat.dispose()
     bellWaveMat.dispose()
-  }, [weatherGeo, shaftGeo, fireflyGeo, smokeMat, birdMat, fishMat, weatherMat, shaftMat, fireflyMat, riverLanternMat, eaveDropMat, bellWaveMat])
+  }, [weatherGeo, shaftGeo, fireflyGeo, pollenGeo, smokeMat, birdMat, fishMat, weatherMat, shaftMat, fireflyMat, pollenMat, riverLanternMat, eaveDropMat, bellWaveMat])
 
   useLayoutEffect(() => {
     const sTint = smokeTintByTime[timeOfDay]
@@ -901,22 +988,32 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
       ;(shaftMat.uniforms.uColor.value as Vector3).set(1.0, 0.72, 0.42)
     }
 
-    // Nocturnal poetic micro-life: fireflies & lotus river lanterns.
+    // Nocturnal poetic micro-life: fireflies & lotus river lanterns; daytime sunlit meadow pollen motes.
     const isNight = sunlit && timeOfDay === 'night'
     const isDusk = sunlit && timeOfDay === 'dusk'
     const dryAir = weather !== 'rain'
+    const calmPollenAir = sunlit && timeOfDay !== 'night' && weather !== 'rain' && weather !== 'snow'
     fireflyMat.uniforms.uOpacity.value = dryAir ? (isNight ? 0.92 : isDusk ? 0.42 : 0) : 0
+    pollenMat.uniforms.uOpacity.value = calmPollenAir ? (isDusk ? 0.46 : timeOfDay === 'dawn' ? 0.40 : 0.34) : 0
+    if (isDusk) {
+      ;(pollenMat.uniforms.uColor.value as Vector3).set(1.0, 0.80, 0.46)
+    } else if (timeOfDay === 'dawn') {
+      ;(pollenMat.uniforms.uColor.value as Vector3).set(1.0, 0.93, 0.76)
+    } else {
+      ;(pollenMat.uniforms.uColor.value as Vector3).set(1.0, 0.98, 0.84)
+    }
     riverLanternMat.uniforms.uOpacity.value = isNight ? 0.92 : isDusk ? 0.48 : 0
     eaveDropMat.uniforms.uOpacity.value = sunlit && weather === 'rain' ? 0.52 : 0
     invalidate()
-  }, [timeOfDay, weather, sunlit, smokeMat, birdMat, fishMat, weatherMat, shaftMat, fireflyMat, riverLanternMat, eaveDropMat, rig, invalidate])
+  }, [timeOfDay, weather, sunlit, smokeMat, birdMat, fishMat, weatherMat, shaftMat, fireflyMat, pollenMat, riverLanternMat, eaveDropMat, rig, invalidate])
 
   const weatherActive = sunlit && weather !== 'clear'
   const shaftsActive = sunlit && (timeOfDay === 'dawn' || timeOfDay === 'dusk') && weather !== 'rain'
   const firefliesActive = sunlit && (timeOfDay === 'night' || timeOfDay === 'dusk') && weather !== 'rain'
+  const pollenActive = sunlit && timeOfDay !== 'night' && weather !== 'rain' && weather !== 'snow'
   const riverLanternsActive = sunlit && (timeOfDay === 'night' || timeOfDay === 'dusk') && Boolean(riverLanternGeo)
   const eaveDropsActive = sunlit && weather === 'rain' && Boolean(eaveDropGeo)
-  const wildlifeActive = sunlit && (Boolean(smokeGeo) || Boolean(birdGeo) || Boolean(fishGeo) || firefliesActive || riverLanternsActive || eaveDropsActive)
+  const wildlifeActive = sunlit && (Boolean(smokeGeo) || Boolean(birdGeo) || Boolean(fishGeo) || firefliesActive || pollenActive || riverLanternsActive || eaveDropsActive)
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05)
@@ -943,7 +1040,7 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
     }
     if (riverLanternsActive) riverLanternMat.uniforms.uTime.value = t
     if (eaveDropsActive) eaveDropMat.uniforms.uTime.value = t
-    if (weatherActive || shaftsActive || firefliesActive) {
+    if (weatherActive || shaftsActive || firefliesActive || pollenActive) {
       camera.getWorldDirection(tempForward)
       tempAnchor.copy(camera.position).addScaledVector(tempForward, 26)
       tempAnchor.y = Math.max(12, Math.min(36, camera.position.y * 0.75 + 10))
@@ -958,6 +1055,10 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
       if (firefliesActive) {
         ;(fireflyMat.uniforms.uAnchor.value as Vector3).copy(tempAnchor)
         fireflyMat.uniforms.uTime.value = t
+      }
+      if (pollenActive) {
+        ;(pollenMat.uniforms.uAnchor.value as Vector3).copy(tempAnchor)
+        pollenMat.uniforms.uTime.value = t
       }
     }
     if (typeof document === 'undefined' || !document.hidden) {
@@ -974,6 +1075,7 @@ export const SceneAmbientLife = memo(function SceneAmbientLife({
       {fishGeo && <mesh geometry={fishGeo} material={fishMat} frustumCulled={false} renderOrder={2} raycast={() => null} />}
       {riverLanternsActive && riverLanternGeo && <mesh geometry={riverLanternGeo} material={riverLanternMat} frustumCulled={false} renderOrder={3} raycast={() => null} />}
       {firefliesActive && <mesh geometry={fireflyGeo} material={fireflyMat} frustumCulled={false} renderOrder={5} raycast={() => null} />}
+      {pollenActive && <mesh geometry={pollenGeo} material={pollenMat} frustumCulled={false} renderOrder={5} raycast={() => null} />}
       {eaveDropsActive && eaveDropGeo && <mesh geometry={eaveDropGeo} material={eaveDropMat} frustumCulled={false} renderOrder={5} raycast={() => null} />}
       {shaftsActive && <mesh geometry={shaftGeo} material={shaftMat} frustumCulled={false} renderOrder={5} raycast={() => null} />}
       {weatherActive && <mesh geometry={weatherGeo} material={weatherMat} frustumCulled={false} renderOrder={6} raycast={() => null} />}

@@ -8,6 +8,7 @@ export type MeadowDynamicField = {
   texture: DataTexture
   data: Uint8Array
   stampTrample: (worldX: number, worldZ: number, radiusStuds: number, dirX: number, dirZ: number, strength?: number) => void
+  stampShockwave: (worldX: number, worldZ: number, radiusStuds: number, strength?: number) => void
   stampScorch: (worldX: number, worldZ: number, radiusStuds: number, strength?: number) => void
   clearScorch: () => void
   stepDecay: (deltaSeconds: number) => boolean
@@ -77,6 +78,43 @@ export function createMeadowDynamicField(centerX: number, centerZ: number, radiu
           dirty = true
         }
       }
+    }
+  }
+
+  const stampShockwave = (worldX: number, worldZ: number, radiusStuds: number, strength = 1.0) => {
+    const { u, v } = worldToTexel(worldX, worldZ)
+    const rTex = Math.max(2.0, radiusStuds * invSpan * size)
+    const minX = Math.max(0, Math.floor(u - rTex))
+    const maxX = Math.min(size - 1, Math.ceil(u + rTex))
+    const minY = Math.max(0, Math.floor(v - rTex))
+    const maxY = Math.min(size - 1, Math.ceil(v + rTex))
+    if (minX > maxX || minY > maxY) return
+
+    const rSq = rTex * rTex
+    for (let y = minY; y <= maxY; y += 1) {
+      const dy = y + 0.5 - v
+      for (let x = minX; x <= maxX; x += 1) {
+        const dx = x + 0.5 - u
+        const dSq = dx * dx + dy * dy
+        if (dSq > rSq) continue
+        const dist = Math.sqrt(dSq)
+        const falloff = Math.min(1, (1 - dist / rTex) * 1.45)
+        const target = Math.min(255, Math.round(falloff * strength * 255))
+        const idx = (y * size + x) * 4
+        if (target >= data[idx]) {
+          const nx = dist > 0.05 ? dx / dist : 0.84
+          const nz = dist > 0.05 ? dy / dist : 0.54
+          data[idx] = target
+          data[idx + 2] = Math.round((0.5 + 0.5 * nx) * 255)
+          data[idx + 3] = Math.round((0.5 + 0.5 * nz) * 255)
+          hasActiveTrample = true
+          dirty = true
+        }
+      }
+    }
+    if (dirty) {
+      texture.needsUpdate = true
+      dirty = false
     }
   }
 
@@ -155,6 +193,7 @@ export function createMeadowDynamicField(centerX: number, centerZ: number, radiu
     texture,
     data,
     stampTrample,
+    stampShockwave,
     stampScorch,
     clearScorch,
     stepDecay,

@@ -333,6 +333,7 @@ const clipmapVertexShader = (isFlower: boolean) => `
   out float vMeadowTip;
   out float vMeadowFade;
   out float vMeadowWindGust;
+  out float vCloudShadow;
   out vec3 vPlantWorldPos;
   out vec2 vMeadowShadeUv;
 
@@ -562,6 +563,13 @@ const clipmapVertexShader = (isFlower: boolean) => `
     // Tilt dome normal softly with wind so wind waves catch silky velvety highlights!
     vDomeNorm = normalize(rotNorm + vec3(worldDisp.x, 0.0, worldDisp.y) * (0.45 * tipFactor));
 
+    // Coherent 2-octave drifting cloud-shadow wave synced 1:1 with SceneGround.
+    vec2 cloudDrift = vec2(uMeadowTime * 0.026, uMeadowTime * 0.014);
+    float cloudField = fieldNoise(worldXZ * 0.0072 + cloudDrift) * 0.68
+      + fieldNoise(worldXZ * 0.0175 + cloudDrift * 1.45 + vec2(11.3, 5.7)) * 0.32;
+    float cloudDapple = smoothstep(0.45, 0.78, cloudField) * smoothstep(0.30, 0.88, uMeadowGroundBrightness);
+    vCloudShadow = cloudDapple;
+
     ${isFlower ? `
       float species = fieldHash(floor(worldXZ * 0.14) + vec2(3.1, 17.4));
       vec3 petalTint = species < 0.26 ? vec3(1.00, 0.99, 0.94)
@@ -584,9 +592,7 @@ const clipmapVertexShader = (isFlower: boolean) => `
       float hillSun = clamp(0.55 + (broad - broadSun) * 1.45, 0.0, 1.0);
       groundCol *= 0.89 + 0.22 * hillSun;
 
-      float cloudField = fieldNoise(worldXZ * 0.0088 + vec2(uMeadowTime * 0.022, uMeadowTime * 0.011));
-      float cloudDapple = smoothstep(0.46, 0.82, cloudField) * smoothstep(0.35, 0.90, uMeadowGroundBrightness);
-      groundCol = mix(groundCol, groundCol * vec3(0.76, 0.86, 0.88), cloudDapple * 0.34);
+      groundCol = mix(groundCol, groundCol * vec3(0.76, 0.86, 0.89), cloudDapple * 0.26);
 
       // Blend subtly with per-tuft organic variation + soft wall-base contact AO.
       vec3 tuftVar = mix(vec3(0.88, 0.99, 0.95), vec3(1.12, 1.06, 0.88), randB);
@@ -617,6 +623,7 @@ const clipmapFragmentShader = (hasShadows: boolean, hasLanterns: boolean) => `
   in float vMeadowTip;
   in float vMeadowFade;
   in float vMeadowWindGust;
+  in float vCloudShadow;
   in vec3 vPlantWorldPos;
   in vec2 vMeadowShadeUv;
   out vec4 outColor;
@@ -639,26 +646,28 @@ const clipmapFragmentShader = (hasShadows: boolean, hasLanterns: boolean) => `
     vec3 viewDir = normalize(cameraPosition - vPlantWorldPos);
     float tipPresence = vMeadowTip * smoothstep(0.04, 0.72, vMeadowFade);
 
-    // 1. Soft spherical-dome wrap lighting (Tiny Glade plush pillow shading).
-    float sunWrap = 0.68 + 0.32 * clamp(dot(domeN, uMeadowSunDir), 0.0, 1.0);
+    // 1. Soft spherical-dome wrap lighting modulated by drifting cloud shadows.
+    float sunVis = 1.0 - vCloudShadow * 0.72;
+    float sunWrap = 0.68 + 0.32 * clamp(dot(domeN, uMeadowSunDir), 0.0, 1.0) * sunVis;
     // Subtle rounded midrib softness across each blade's width.
     float midrib = 0.96 + 0.09 * (1.0 - abs(vBladeUv.x)) * tipPresence;
     col *= sunWrap * midrib;
 
     // 2. Time-of-day atmospheric light grading matching SceneGround seamlessly.
-    vec3 bladeLight = mix(uMeadowAmbientColor, uMeadowSunColor, 0.36 + 0.64 * tipPresence);
+    vec3 bladeLight = mix(uMeadowAmbientColor, uMeadowSunColor, (0.36 + 0.64 * tipPresence) * (0.45 + 0.55 * sunVis));
     col = mix(col * bladeLight * 1.08, col, uMeadowGroundBrightness * 0.48);
     col *= mix(0.45, 1.0, uMeadowGroundBrightness);
+    col = mix(col, col * vec3(0.74, 0.85, 0.91), vCloudShadow * 0.30);
 
     // 3. Velvety "毛茸茸" grazing fuzz sheen (Charlie/velvet scatter on upper blades).
     float velvetGrazing = pow(1.0 - max(0.0, dot(domeN, viewDir)), 1.85);
     vec3 velvetTint = mix(vec3(0.66, 0.84, 0.40), uMeadowSunColor, 0.38);
-    col = mix(col, max(col, velvetTint), velvetGrazing * tipPresence * 0.32 * uMeadowGroundBrightness);
+    col = mix(col, max(col, velvetTint), velvetGrazing * tipPresence * 0.32 * uMeadowGroundBrightness * (0.35 + 0.65 * sunVis));
 
     // 4. Coherent sunlit wind-wave streaks: brighter crests, deeper shadowed troughs.
     col *= mix(0.88, 1.10, clamp(vMeadowWindGust, 0.0, 1.0) * tipPresence);
     vec3 windCrest = mix(vec3(0.68, 0.86, 0.32), uMeadowSunColor, 0.28);
-    col = mix(col, max(col, windCrest), vMeadowWindGust * tipPresence * 0.32 * uMeadowGroundBrightness);
+    col = mix(col, max(col, windCrest), vMeadowWindGust * tipPresence * 0.34 * uMeadowGroundBrightness * (0.30 + 0.70 * sunVis));
 
     // 5. True backlit subsurface translucency (boosted at dawn/sunset low sun angles).
     float backDot = max(0.0, dot(-viewDir, uMeadowSunDir));
@@ -666,7 +675,7 @@ const clipmapFragmentShader = (hasShadows: boolean, hasLanterns: boolean) => `
     float sssBroad = pow(backDot, 2.2) * 0.24;
     float sssRim = pow(backDot, 5.5) * (0.34 + 0.48 * lowSun);
     vec3 sssTint = mix(vec3(0.62, 0.82, 0.20), uMeadowSunColor, 0.50 + 0.38 * lowSun);
-    col += sssTint * ((sssBroad + sssRim) * tipPresence * uMeadowBacklight * uMeadowGroundBrightness);
+    col += sssTint * ((sssBroad + sssRim) * tipPresence * uMeadowBacklight * uMeadowGroundBrightness * sunVis);
     col = col / (vec3(1.0) + max(vec3(0.0), col - vec3(0.78)) * 1.10);
 
     ${hasShadows ? `
@@ -678,15 +687,21 @@ const clipmapFragmentShader = (hasShadows: boolean, hasLanterns: boolean) => `
 
     ${hasLanterns ? `
       if (uLanternGlow > 0.001 && uLampCount > 0) {
-        vec3 warmRaw = evalTiledNightLamps(vPlantWorldPos + vec3(0.0, 0.25, 0.0), vec3(0.0, 1.0, 0.0), 0.58);
-        vec3 cappedWarm = warmRaw / (vec3(1.0) + warmRaw * 0.32);
-        col += (col + vec3(0.09, 0.065, 0.032)) * cappedWarm * (1.90 * min(1.5, uLanternGlow));
+        vec3 warmRaw = evalTiledNightLamps(vPlantWorldPos + vec3(0.0, 0.28, 0.0), vec3(0.0, 1.0, 0.0), 0.58);
+        vec3 cappedWarm = warmRaw / (vec3(1.0) + warmRaw * 0.30);
+        float tipCatch = 1.0 + tipPresence * 0.55;
+        col += (col + vec3(0.10, 0.072, 0.036)) * cappedWarm * (1.95 * tipCatch * min(1.5, uLanternGlow));
       }
     ` : ''}
 
+    // Match SceneGround's grazing-angle + far-distance aerial perspective so looking steeply down
+    // on large worlds never washes out grass into pale horizon fog while the ground stays rich green.
     float plantDist = length(cameraPosition.xz - vPlantWorldPos.xz);
-    float plantAerial = smoothstep(140.0, 520.0, plantDist);
-    col = mix(col, uMeadowHorizonColor, plantAerial * 0.52);
+    float eyeSlope = abs(viewDir.y);
+    float aerialDist = smoothstep(320.0, 1050.0, plantDist);
+    float aerialAngle = 1.0 - smoothstep(0.006, 0.135, eyeSlope);
+    float plantAerial = max(aerialDist * 0.62, aerialAngle * 0.78);
+    col = mix(col, uMeadowHorizonColor, clamp(plantAerial, 0.0, 0.86));
 
     outColor = vec4(col, 1.0);
   }

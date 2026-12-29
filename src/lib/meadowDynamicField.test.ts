@@ -33,4 +33,24 @@ describe('meadowDynamicField', () => {
     expect(field.data[idx + 1]).toBe(0)
     field.dispose()
   })
+
+  it('stamps radial outward blast shockwaves that flatten grass away from epicenter and recover', () => {
+    const field = createMeadowDynamicField(0, 0, 100)
+    field.stampShockwave(0, 0, 8, 1)
+    const mid = Math.floor(MEADOW_DYNAMIC_SIZE / 2)
+    // East of epicenter (+X) -> B > 220, A ≈ 128
+    const eastIdx = (mid * MEADOW_DYNAMIC_SIZE + (mid + 3)) * 4
+    expect(field.data[eastIdx]).toBeGreaterThan(150)
+    expect(field.data[eastIdx + 2]).toBeGreaterThan(220)
+    expect(Math.abs(field.data[eastIdx + 3] - 128)).toBeLessThanOrEqual(24)
+
+    // West of epicenter (-X) -> B < 35
+    const westIdx = (mid * MEADOW_DYNAMIC_SIZE + (mid - 3)) * 4
+    expect(field.data[westIdx]).toBeGreaterThan(150)
+    expect(field.data[westIdx + 2]).toBeLessThan(35)
+
+    for (let i = 0; i < 60; i += 1) field.stepDecay(0.1)
+    expect(field.data[eastIdx]).toBe(0)
+    field.dispose()
+  })
 })
