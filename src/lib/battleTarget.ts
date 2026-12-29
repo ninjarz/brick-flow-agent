@@ -2,6 +2,9 @@ import type { WorldEntity } from '../types/world'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { allied, hostile, protectedAlly, type Diplomacy } from './worldCombatDiplomacy'
 import { isDownedAt, sharesAutonomousStoryline } from './worldCommandPolicy'
+const catapultClusterLimit = 4
+const catapultBonusPerUnit = 4.5
+
 const distance2d = (a: WorldEntity['transform'], b: WorldEntity['transform']) => Math.hypot(a.x-b.x,a.z-b.z)
 const compareByDecisionKey = (a: WorldEntity,b: WorldEntity) =>
   (a.autonomy.decisionKey ?? a.id).localeCompare(b.autonomy.decisionKey ?? b.id) || a.id.localeCompare(b.id)
@@ -16,6 +19,7 @@ export const findBestEnemy = (
   canTarget?: (candidate: WorldEntity) => boolean,
   getLightningClusterBonus?: (candidate: WorldEntity) => number,
   downedAtSeconds = Number.POSITIVE_INFINITY,
+  maxLightningClusterBonus = Infinity,
 ) => {
   const entityDef = worldEntityDefinitionById.get(entity.definitionId)
   if (entityDef?.combat.behavior?.nonCombatant) return undefined
@@ -72,6 +76,29 @@ export const findBestEnemy = (
       ? (meleeAttackersByTargetId.get(candidate.id) ?? 0)
       : 0
     const crowdingPenalty = crowdingCount >= 3 ? (crowdingCount - 2) * 3.5 : 0
+    // Wall archers prioritize high-value siege/support/ranged targets
+    const highValueBonus = isWallArcher
+      ? (candidateDef?.role === 'siege' ? 4.0 : candidateDef?.role === 'utility' ? 2.5 : candidateDef?.role === 'ranged' ? 1.5 : 0)
+      : 0
+    const lowThreatPenalty = candidateDef?.combat.behavior?.lowThreatPriority ? detectionRange * 1.5 : 0
+    const baseScore = distance
+      + healthRatio * 1.5
+      + (isMelee ? Math.abs(candidate.transform.y - entity.transform.y) * 1.5 : 0)
+      + crowdingPenalty
+      + lowThreatPenalty
+    const supportBonus = entityDef?.combat.defense && threateningAlly && threateningTarget
+      && worldEntityDefinitionById.get(threateningTarget.definitionId)?.support ? 4 : 0
+    const selfBonus = threateningSelf ? detectionRange * 2 : 0
+    const allyBonus = threateningAlly ? detectionRange : 0
+    // Keep the same subtraction order as the final score, including for ties.
+    // A full chain or four nearby allies is the most a candidate can gain.
+    const elevationBonus = isCatapult && candidate.transform.y >= 1.5 ? 3.5 : 0
+    if (clusterSource || getLightningClusterBonus) {
+      const maxBonus = clusterSource
+        ? catapultClusterLimit * catapultBonusPerUnit + elevationBonus
+        : maxLightningClusterBonus
+      if (baseScore - maxBonus - highValueBonus - supportBonus - selfBonus - allyBonus > bestScore) continue
+    }
     // TABS catapult targeting: prioritize dense enemy clusters and wall-perched defenders
     let clusterBonus = getLightningClusterBonus?.(candidate) ?? 0
     if (isCatapult && clusterSource) {
@@ -81,27 +108,12 @@ export const findBestEnemy = (
         if (other.id === candidate.id || other.health <= 0 || isDownedAt(other, downedAtSeconds) || !allied(world, other, candidate)) continue
         if (distance2d(candidate.transform, other.transform) <= 3.6) {
           nearbyEnemies += 1
-          if (nearbyEnemies >= 4) break
+          if (nearbyEnemies >= catapultClusterLimit) break
         }
       }
-      clusterBonus = nearbyEnemies * 4.5 + (candidate.transform.y >= 1.5 ? 3.5 : 0)
+      clusterBonus = nearbyEnemies * catapultBonusPerUnit + elevationBonus
     }
-    // Wall archers prioritize high-value siege/support/ranged targets
-    const highValueBonus = isWallArcher
-      ? (candidateDef?.role === 'siege' ? 4.0 : candidateDef?.role === 'utility' ? 2.5 : candidateDef?.role === 'ranged' ? 1.5 : 0)
-      : 0
-    const lowThreatPenalty = candidateDef?.combat.behavior?.lowThreatPriority ? detectionRange * 1.5 : 0
-    const score = distance
-      + healthRatio * 1.5
-      + (isMelee ? Math.abs(candidate.transform.y - entity.transform.y) * 1.5 : 0)
-      + crowdingPenalty
-      + lowThreatPenalty
-      - clusterBonus
-      - highValueBonus
-      - (entityDef?.combat.defense && threateningAlly && threateningTarget
-        && worldEntityDefinitionById.get(threateningTarget.definitionId)?.support ? 4 : 0)
-      - (threateningSelf ? detectionRange * 2 : 0)
-      - (threateningAlly ? detectionRange : 0)
+    const score = baseScore - clusterBonus - highValueBonus - supportBonus - selfBonus - allyBonus
     if (score > bestScore || (score === bestScore && best && compareByDecisionKey(candidate, best) >= 0)) continue
     best = candidate
     bestScore = score

@@ -31,7 +31,9 @@ const placementGridStuds = 0.5
 const placementSearchRadiusStuds = 20
 const overlapToleranceStuds = 0.02
 const separatingToleranceStuds = 0.0001
-const cellKey = (x: number, z: number) => (x + 131072) * 262144 + (z + 131072)
+// Signed cell coordinates span ±25,032 at four studs per cell. Keep
+// common keys small without aliasing opposite edges of the world.
+const cellKey = (x: number, z: number) => x * 65536 + z
 
 const bodyMetricsCache = new Map<string, { radius: number; height: number }>()
 const getBodyMetrics = (definitionId: string) => {

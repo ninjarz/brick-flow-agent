@@ -414,11 +414,13 @@ export const getWorldLightningChain = (
   if (!canWorldLightningHit(actor, first, world)) return []
   const chain = [{ targetId: first.id, point: getWorldLightningPoint(first), damage: baseDamage }]
   const hit = new Set([first.id])
-  for (const factor of damageFactors.slice(1)) {
+  for (let hop = 1; hop < damageFactors.length; hop += 1) {
+    const factor = damageFactors[hop]
     const from = chain[chain.length - 1].point
     let next: WorldEntity | undefined
     let nearest = jumpRangeStuds
     for (const candidate of nearby(from, jumpRangeStuds)) {
+      if (Math.abs(candidate.transform.x - from.x) > nearest || Math.abs(candidate.transform.z - from.z) > nearest) continue
       if (hit.has(candidate.id) || !canWorldLightningHit(actor, candidate, world)) continue
       const to = getWorldLightningPoint(candidate)
       const distance = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
@@ -1252,7 +1254,10 @@ const findNearestEntity = (
   let nearest: WorldEntity | undefined
   let nearestDistance = Infinity
   for (const candidate of entities) {
-    const distance = distance2d(entity.transform, candidate.transform)
+    const dx = entity.transform.x - candidate.transform.x
+    const dz = entity.transform.z - candidate.transform.z
+    if (Math.abs(dx) >= nearestDistance || Math.abs(dz) >= nearestDistance) continue
+    const distance = Math.hypot(dx, dz)
     if (distance >= nearestDistance || !predicate(candidate)) continue
     nearest = candidate
     nearestDistance = distance
@@ -1953,7 +1958,7 @@ const moveEntityToward = (
     !plannedTargetPoint
     || Math.hypot(boundedTargetPoint.x - plannedTargetPoint.x, boundedTargetPoint.z - plannedTargetPoint.z) >= replanDistance
   )
-  const endpoint = entity.navigation.path.at(-1)
+  const endpoint = !targetChanged && movingTargetChangedPosition && goalRange ? entity.navigation.path.at(-1) : undefined
   const endpointDistance = endpoint && goalRange ? distance2d(endpoint, boundedTargetPoint) : undefined
   const endpointStillUsable = goalRange && endpoint && endpointDistance !== undefined
     && endpointDistance >= goalRange.min && endpointDistance <= goalRange.max
@@ -3120,22 +3125,28 @@ const stepWorldSimulationCore = (
     const canShootFrom = (shooter: WorldEntity, candidate: WorldEntity) => {
       if (!unitDefinition) return false
       const highGroundBonus = shooter.transform.y - candidate.transform.y >= 1.2 ? 2 : 0
-      const range = distance2d(shooter.transform, candidate.transform)
+      const maxRange = unitDefinition.combat.attackRangeStuds + highGroundBonus
+      const dx = shooter.transform.x - candidate.transform.x
+      const dz = shooter.transform.z - candidate.transform.z
+      if (Math.abs(dx) > maxRange || Math.abs(dz) > maxRange) return false
+      const range = Math.hypot(dx, dz)
       const stone = unitDefinition.combat.projectileKind === 'stone'
-      return range <= unitDefinition.combat.attackRangeStuds + highGroundBonus
+      return range <= maxRange
         && (stone ? range >= (unitDefinition.combat.minimumRangeStuds ?? 0)
           : (unitDefinition.combat.projectileKind === 'spell' ? hasClearSpellPath : hasLineOfSight)(shooter, candidate))
     }
     const canShootNow = (candidate: WorldEntity) => canShootFrom(entity, candidate)
     const canPursueEnemy = (candidate: WorldEntity) =>
       (entity.autonomy.rangedRetryAfter?.[candidate.id] ?? 0) <= timeSeconds
+    const bonusPerJump = 2
     const getLightningClusterBonus = unitDefinition?.combat.projectileKind === 'spell' ? (candidate: WorldEntity) => {
       const chain = getWorldLightningChain(entity, candidate, 0, nearbyLightningTargets, isLightningPathClear, undefined, undefined, world)
-      return Math.max(0, chain.length - 1) * 2
+      return Math.max(0, chain.length - 1) * bonusPerJump
     } : undefined
     const findShootableEnemy = () => findBestEnemy(world, entity,
       nearbyEntities(entity.transform, (unitDefinition?.combat.attackRangeStuds ?? 0) + 2),
-      targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow, getLightningClusterBonus, downedAtSeconds)
+      targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow, getLightningClusterBonus, downedAtSeconds,
+      (worldLightningDamageFactors.length - 1) * bonusPerJump)
     if (ruleRanged && !options.suspendAutomaticControllers && activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
       && (activeCommand.autonomous || !entity.mind.goals[0])) {
       const targetIndex = targetLookup.entityIndexById.get(activeCommand.target.id)

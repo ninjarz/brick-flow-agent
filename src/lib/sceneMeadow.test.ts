@@ -235,7 +235,7 @@ describe('static meadow dressing', () => {
     expect(meadowEnv.uMeadowGroundBrightness.value).toBe(1)
   })
 
-  it('builds a 3-tier fluffy GPU toroidal clipmap with 5-blade rosettes, frustum culling, and zero-pop wrap', () => {
+  it('builds a 3-tier fluffy GPU toroidal clipmap with 7-blade rosettes, frustum culling, and zero-pop wrap', () => {
     const meadowEnv = createMeadowEnvironmentUniforms('noon')
     const lanternRig = createLanternLightRigUniforms()
     const clipmap = buildGpuMeadowClipmap({
@@ -246,8 +246,27 @@ describe('static meadow dressing', () => {
       meadowEnv,
       lanternRig,
     })
-    expect(clipmap.grass.geometry.index!.count / 3).toBe(15)
-    expect(clipmap.grass.geometry.instanceCount).toBeGreaterThan(19000)
+    expect(clipmap.grass.geometry.index!.count / 3).toBe(7 * 5)
+    const geometry = clipmap.grass.geometry
+    const outerCount = 224 ** 2 + 180 ** 2
+    const slots = geometry.getAttribute('aSlot')
+    expect(slots.getZ(outerCount - 1)).toBe(2)
+    expect(slots.getZ(outerCount)).toBe(0)
+    meadowEnv.uMeadowLiveFocus.value.z = 1
+    meadowEnv.uClipTier0.value.w = 0.005
+    clipmap.updateVisibility()
+    expect(geometry.instanceCount).toBe(outerCount)
+    expect(clipmap.flowers.visible).toBe(true)
+    meadowEnv.uMeadowLiveFocus.value.z = 0
+    clipmap.updateVisibility()
+    expect(clipmap.grass.visible).toBe(false)
+    expect(clipmap.flowers.visible).toBe(false)
+    meadowEnv.uMeadowLiveFocus.value.z = 0.01
+    meadowEnv.uClipTier0.value.w = 1
+    clipmap.updateVisibility()
+    expect(geometry.instanceCount).toBe(outerCount + 240 ** 2)
+    expect(clipmap.grass.visible).toBe(true)
+    expect(clipmap.flowers.visible).toBe(true)
     expect(clipmap.flowers.geometry.instanceCount).toBeGreaterThan(600)
     expect(clipmap.grass.material.vertexShader).toContain('uClipTier0')
     expect(clipmap.grass.material.vertexShader).toContain('uClipTier1')

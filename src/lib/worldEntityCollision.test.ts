@@ -2,12 +2,25 @@ import { describe, expect, it } from 'vitest'
 import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import { createWorldEntity } from './worldEntity'
 import {
+  createWorldEntityOccupancyIndex,
   findNearestAvailableWorldEntityPoint,
+  queryWorldEntityOccupantIds,
   getWorldEntityCollisionRadius,
   resolveOverlappingWorldEntities,
 } from './worldEntityCollision'
 
 describe('WorldEntity collision', () => {
+  it('keeps signed occupancy cells distinct across the world and adjacent columns', () => {
+    const knight = worldEntityDefinitionById.get('knight')!
+    const units = [-99998, -2, 2, 99998].flatMap(x =>
+      [-99998, -65534, -2, 2, 65538, 99998].map(z =>
+        createWorldEntity(knight, { id: `${x}/${z}`, transform: { x, z } })))
+    const index = createWorldEntityOccupancyIndex(units)
+    for (const unit of units) {
+      expect(queryWorldEntityOccupantIds(index, unit.transform, 0)).toEqual([unit.id])
+    }
+  })
+
   it('separates a crowd onto clear ground without moving the guard post', () => {
     const definition = worldEntityDefinitionById.get('knight')!
     const first = createWorldEntity(definition, { id: 'first', transform: { x: 0, z: 0 } })

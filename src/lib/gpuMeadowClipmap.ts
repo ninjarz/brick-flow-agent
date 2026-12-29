@@ -181,7 +181,7 @@ const slotHash = (n: number) => {
 }
 
 /** Builds a static stratified jittered toroidal slot table once on mount (zero per-frame CPU work). */
-function buildClipmapInstancedGeometry(base: BufferGeometry, tiers: Array<{ grid: number; tierId: number }>): InstancedBufferGeometry {
+function buildClipmapInstancedGeometry(base: BufferGeometry, tiers: Array<{ grid: number; tierId: number; seedOffset: number }>): InstancedBufferGeometry {
   const geo = new InstancedBufferGeometry()
   geo.index = base.index
   geo.attributes.position = base.attributes.position
@@ -192,11 +192,11 @@ function buildClipmapInstancedGeometry(base: BufferGeometry, tiers: Array<{ grid
   for (const t of tiers) total += t.grid * t.grid
   const slots = new Float32Array(total * 4)
   let offset = 0
-  for (const { grid, tierId } of tiers) {
+  for (const { grid, tierId, seedOffset } of tiers) {
     for (let i = 0; i < grid; i += 1) {
       for (let j = 0; j < grid; j += 1) {
         const idx = offset * 4
-        const hIdx = offset * 3 + tierId * 100003
+        const hIdx = (seedOffset + i * grid + j) * 3 + tierId * 100003
         slots[idx] = (i + 0.08 + 0.84 * slotHash(hIdx + 1)) / grid
         slots[idx + 1] = (j + 0.08 + 0.84 * slotHash(hIdx + 2)) / grid
         slots[idx + 2] = tierId
@@ -447,6 +447,12 @@ const clipmapVertexShader = (isFlower: boolean) => `
     float distFade = 1.0 - smoothstep(420.0, 680.0, camDist);
     float zoomFade = clamp(uMeadowLiveFocus.z, 0.0, 1.0);
 
+    float totalScale = tierEdgeFade * distFade * zoomFade;
+    if (totalScale <= 0.005) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      return;
+    }
+
     float dry = smoothstep(0.62, 0.86, fieldNoise(worldXZ * 0.14 + vec2(37.0, 11.0)) * 0.71 + moss * 0.29);
     float growth = smoothstep(0.18, 0.78, moss * 0.58 + fieldNoise(worldXZ * 0.84 + vec2(9.4, 4.5)) * 0.42);
     float randA = fieldHash(floor(worldXZ * 4.1) + vec2(aSlot.w * 19.3, 7.1));
@@ -468,12 +474,6 @@ const clipmapVertexShader = (isFlower: boolean) => `
         return;
       }
     `}
-
-    float totalScale = tierEdgeFade * distFade * zoomFade;
-    if (totalScale <= 0.005) {
-      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-      return;
-    }
 
     // Spacing-matched fullness across shifted tiers (150 / 360 / 720):
     // each tier widens smoothly to interlock edge-to-edge with zero bare-ground gaps.
@@ -761,10 +761,14 @@ export function buildGpuMeadowClipmap({
   })
 
   const grassBase = createClipmapGrassGeometry(preset.rows, preset.blades)
+  // Keep original seed ranges, but put the near tier last so it can be
+  // omitted with a single instanceCount change and no buffer uploads.
+  const nearCount = preset.tier0 ** 2
+  const outerCount = preset.tier1 ** 2 + preset.tier2 ** 2
   const grassGeo = buildClipmapInstancedGeometry(grassBase, [
-    { grid: preset.tier0, tierId: 0 },
-    { grid: preset.tier1, tierId: 1 },
-    { grid: preset.tier2, tierId: 2 },
+    { grid: preset.tier1, tierId: 1, seedOffset: nearCount },
+    { grid: preset.tier2, tierId: 2, seedOffset: nearCount + preset.tier1 ** 2 },
+    { grid: preset.tier0, tierId: 0, seedOffset: 0 },
   ])
   const grassMat = new ShaderMaterial({
     glslVersion: GLSL3,
@@ -780,7 +784,7 @@ export function buildGpuMeadowClipmap({
   grass.raycast = () => {}
 
   const flowerBase = createClipmapFlowerGeometry()
-  const flowerGeo = buildClipmapInstancedGeometry(flowerBase, [{ grid: preset.flowers, tierId: 0 }])
+  const flowerGeo = buildClipmapInstancedGeometry(flowerBase, [{ grid: preset.flowers, tierId: 0, seedOffset: 0 }])
   const flowerMat = new ShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: clipmapVertexShader(true),
@@ -798,6 +802,13 @@ export function buildGpuMeadowClipmap({
     grass,
     flowers,
     dynamicField,
+    updateVisibility() {
+      // Match the vertex shader's rejection thresholds. All fade factors are in [0, 1].
+      const visible = meadowEnv.uMeadowLiveFocus.value.z > 0.005
+      grass.visible = visible
+      flowers.visible = visible
+      grassGeo.instanceCount = outerCount + (meadowEnv.uClipTier0.value.w > 0.005 ? nearCount : 0)
+    },
     updateMask: (nextBricks: readonly PlacedBrick[], nextWater?: Pick<Footprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>) => {
       maskHandle?.update(nextBricks, nextWater)
     },

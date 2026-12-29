@@ -222,6 +222,7 @@ export const SceneMeadow = memo(function SceneMeadow({
 
       const nearActive = nearFadeRef.current > 0.004 || targetNearFade > 0.004
       meadowEnv.uMeadowLiveFocus.value.set(focusX, focusZ, nearFadeRef.current, nearFadeRadiusRef.current)
+      clipmapHandleRef.current?.updateVisibility()
       focus.current?.(focusX, focusZ, nearActive)
 
       meadowEnv.uMeadowTime.value += dt

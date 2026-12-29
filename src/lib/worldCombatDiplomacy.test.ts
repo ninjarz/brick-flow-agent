@@ -3,6 +3,7 @@ import { worldEntityDefinitionById } from '../data/worldEntityDefinitions'
 import type { WorldEntity, WorldState } from '../types/world'
 import { createEmptyWorldState, createWorldEntity } from './worldEntity'
 import { getWorldLightningChain, stepWorldSimulation } from './worldSimulation'
+import { findBestEnemy } from './battleTarget'
 import { canAutoRevive } from './worldSupportPolicy'
 
 const unit = (id: string, factionId: string, x: number, z: number, def = 'knight'): WorldEntity => ({
@@ -72,5 +73,34 @@ describe('authored combat diplomacy uses the live world', () => {
     expect(getWorldLightningChain(caster,enemy,20,()=>w.entities,()=>true,8,[1,0.5],w).map(e=>e.targetId)).toEqual(['b','d'])
     expect(canAutoRevive(caster,ally,0,w)).toBe(true)
     expect(canAutoRevive(caster,bystander,0,w)).toBe(false)
+  })
+})
+
+describe('bounded cluster scoring', () => {
+  it('evaluates a possible tie but skips a target that cannot win even with all jumps', () => {
+    const mage = unit('mage', 'blue', 0, 0, 'mage')
+    const close = unit('z', 'red', 3, 0)
+    const tie = unit('a', 'red', 7, 0)
+    const far = unit('far', 'red', 8, 0)
+    close.autonomy.decisionKey = 'z'
+    tie.autonomy.decisionKey = 'a'
+    const candidates = [close, tie, far]
+    const checked: string[] = []
+    const selected = findBestEnemy({}, mage, candidates, new Map(), 0, undefined, undefined,
+      undefined, candidate => {
+        checked.push(candidate.id)
+        return candidate === close ? 0 : 4
+      }, Infinity, 4)
+    expect(selected).toBe(tie)
+    expect(checked).toEqual(['z', 'a'])
+  })
+
+  it('includes wall elevation in the maximum catapult bonus', () => {
+    const siege = unit('siege', 'blue', 0, 0, 'catapult')
+    const close = unit('close', 'red', 10, 0)
+    const wall = unit('wall', 'red', 12, 0)
+    wall.transform.y = 2
+    const group = [close, wall, ...[1, 2, 3, 4].map(i => unit('guard' + i, 'red', 11, i / 2))]
+    expect(findBestEnemy({}, siege, [close, wall], new Map(), 0, undefined, group)).toBe(wall)
   })
 })
