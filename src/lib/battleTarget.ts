@@ -88,8 +88,14 @@ export const findBestEnemy = (
       + lowThreatPenalty
     const supportBonus = entityDef?.combat.defense && threateningAlly && threateningTarget
       && worldEntityDefinitionById.get(threateningTarget.definitionId)?.support ? 4 : 0
+    // Free-battle frontliners intercept threats to a wounded ally before
+    // spending another slot on an already surrounded opponent.
+    const coverBonus = isMelee && entity.controller === 'rule' && !entity.storylineId
+      && threateningAlly && threateningTarget && !threateningSelf
+      && threateningTarget.health > 0 && threateningTarget.health <= threateningTarget.maxHealth * .3
+      && !isDownedAt(threateningTarget, downedAtSeconds) && crowdingCount < 2 ? 4 : 0
     const selfBonus = threateningSelf ? detectionRange * 2 : 0
-    const allyBonus = threateningAlly ? detectionRange : 0
+    const allyBonus = threateningAlly ? detectionRange + coverBonus : 0
     // Keep the same subtraction order as the final score, including for ties.
     // A full chain or four nearby allies is the most a candidate can gain.
     const elevationBonus = isCatapult && candidate.transform.y >= 1.5 ? 3.5 : 0

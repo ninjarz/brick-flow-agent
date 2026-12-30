@@ -1420,6 +1420,8 @@ const getContactAttackApproachPoint = (
   entities: WorldEntity[],
   attackRangeStuds: number,
 ): Point => {
+  const spread = entity.controller === 'rule' && !entity.storylineId
+    && entity.activeCommand?.type === 'attack' && entity.activeCommand.autonomous
   const contactAttackers = entities
     .filter((candidate) => {
       const definition = worldEntityDefinitionById.get(candidate.definitionId)
@@ -1434,8 +1436,7 @@ const getContactAttackApproachPoint = (
           )
         )
     })
-    .sort(compareByDecisionKey)
-  const actorIndex = Math.max(0, contactAttackers.findIndex((candidate) => candidate.id === entity.id))
+  if (!spread) contactAttackers.sort(compareByDecisionKey)
   const averageApproachPoint = contactAttackers.reduce(
     (point, candidate) => ({
       x: point.x + candidate.transform.x / contactAttackers.length,
@@ -1448,6 +1449,21 @@ const getContactAttackApproachPoint = (
   const baseAngle = Math.hypot(approachDx, approachDz) > 0.001
     ? Math.atan2(approachDx, approachDz)
     : stableDirectionRadians(decisionKey(targetEntity))
+  // Allocate slots in approach order. ID ordering alone made opposite wings
+  // swap sides, particularly when several units reached a gate together.
+  let actorIndex: number
+  if (spread && contactAttackers.length > 1) {
+    const tx = Math.cos(baseAngle), tz = -Math.sin(baseAngle)
+    const side = entity.transform.x * tx + entity.transform.z * tz
+    actorIndex = 0
+    for (const other of contactAttackers) {
+      if (other.id === entity.id) continue
+      const lateral = other.transform.x * tx + other.transform.z * tz
+      if (lateral < side || (lateral === side && compareByDecisionKey(other, entity) < 0)) actorIndex++
+    }
+  } else {
+    actorIndex = Math.max(0, contactAttackers.findIndex(candidate => candidate.id === entity.id))
+  }
   const angleSpacing = contactAttackers.length > 1
     ? Math.min(Math.PI / 3, Math.PI * 2 / contactAttackers.length)
     : 0
@@ -3478,6 +3494,16 @@ const stepWorldSimulationCore = (
       }
       continue
     }
+    // Later actors should see this tick's assignments, not just the opening snapshot.
+    if (ruleMelee && !entity.storylineId) {
+      const previous = entity.activeCommand
+      const before = previous?.type === 'attack' && previous.target.kind === 'entity' ? previous.target.id : undefined
+      const after = activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity' ? activeCommand.target.id : undefined
+      if (before !== after) {
+        if (before) meleeAttackersByTargetId.set(before, Math.max(0, (meleeAttackersByTargetId.get(before) ?? 0) - 1))
+        if (after) meleeAttackersByTargetId.set(after, (meleeAttackersByTargetId.get(after) ?? 0) + 1)
+      }
+    }
     entity = { ...entity, activeCommand, commandQueue }
     if (commandStarted && activeCommand) {
       const isScriptedDialogue = activeCommand.type === 'interact'
@@ -3850,6 +3876,42 @@ const stepWorldSimulationCore = (
         }
       }
       continue
+    }
+    // Use only the recovery window of a completed strike. Never postpone a
+    // ready shot, interrupt a windup, abandon a wall or override a direct order.
+    if (definition && targetEntity && entity.controller === 'rule' && !options.suspendAutomaticControllers
+      && !entity.storylineId && activeCommand.type === 'attack' && activeCommand.autonomous
+      && entity.kind === 'actor' && entity.transform.y === 0 && targetEntity.transform.y === 0
+      && entity.combat.attackTargetId === targetEntity.id && entity.combat.castCount
+      && entity.combat.cooldownRemainingSeconds > definition.combat.windupSeconds
+      && !entity.combat.telegraph && !entity.combat.buffs?.slow && !entity.combat.buffs?.stun
+      && centerDistance > .01 && centerDistance < 4.5) {
+      const kite = entity.definitionId === 'archer' && !worldEntityDefinitionById.get(targetEntity.definitionId)?.combat.projectileKind
+      const covered = !kite && definition.role === 'melee' && entity.health <= entity.maxHealth * .3
+        && nearbyEntities(entity.transform, 5).some(ally => ally.id !== entity.id
+          && ally.health > ally.maxHealth * .5 && ally.transform.y === 0 && !isDownedAt(ally, downedAtSeconds)
+          && ally.activeCommand?.type === 'attack' && ally.activeCommand.target.id === targetEntity.id
+          && worldEntityDefinitionById.get(ally.definitionId)?.role === 'melee'
+          && allied(world, entity, ally) && distance2d(ally.transform, targetPoint) <= 4
+          && distance2d(ally.transform, entity.transform) <= 5)
+      if (kite || covered) {
+        const step = Math.min(.45, definition.movement.speedStudsPerSecond * deltaSeconds)
+        const point = {
+          x: entity.transform.x + (entity.transform.x - targetPoint.x) * step / centerDistance,
+          y: entity.transform.y,
+          z: entity.transform.z + (entity.transform.z - targetPoint.z) * step / centerDistance,
+        }
+        const shifted = { ...entity, transform: { ...entity.transform, ...point } }
+        if (isClearNavigationSegment(entity.transform, point, createObstacleTest(bricks, entity, entityOccupancy, groundBounds))
+          && hasLineOfSight(shifted, targetEntity)) {
+          entities[index] = {
+            ...shifted, behaviorState: 'moving',
+            navigation: { status: 'moving', target, path: [], pathIndex: 0 },
+          }
+          updateWorldEntityOccupancy(entityOccupancy, entities[index], downedAtSeconds)
+          continue
+        }
+      }
     }
     // An autonomous archer can take a close shot. Insisting on a full retreat
     // while melee units follow it can keep it from ever releasing an arrow.
