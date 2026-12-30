@@ -448,15 +448,18 @@ export const WorldEntityModel = memo(function WorldEntityModel({
         const roleCombat = worldEntityDefinitionById.get(definitionId)?.combat ?? knightCombat
         const sinceStrike = roleCombat.cooldownSeconds - cooldown
         let targetSlashAngle: number
-        if (sinceStrike >= 0 && sinceStrike < 0.16) {
-          const t = sinceStrike / 0.16
-          targetSlashAngle = -1.05 + t * 1.47 // fast forward strike/cast
-        } else if (sinceStrike >= 0.16 && sinceStrike < 0.48) {
-          const t = (sinceStrike - 0.16) / 0.32
-          targetSlashAngle = 0.42 - t * 0.77 // recover smoothly to ready stance
+        const heavy = roleCombat.damage >= 20
+        const followThrough = heavy ? .14 : .10
+        const recovery = Math.min(heavy ? .38 : .27, roleCombat.cooldownSeconds - roleCombat.windupSeconds - followThrough)
+        if (sinceStrike >= 0 && sinceStrike < followThrough) {
+          const t = sinceStrike / followThrough
+          targetSlashAngle = .42 - 1.47 * (1 - t) ** 2
+        } else if (sinceStrike >= followThrough && sinceStrike < followThrough + recovery) {
+          const t = (sinceStrike - followThrough) / recovery
+          targetSlashAngle = .42 - .77 * t * t * (3 - 2 * t)
         } else if (cooldown <= roleCombat.windupSeconds) {
           const t = 1 - Math.max(0, cooldown) / Math.max(0.05, roleCombat.windupSeconds)
-          targetSlashAngle = -0.35 - t * 0.7 // wind up before next hit
+          targetSlashAngle = -0.35 - t * t * (3 - 2 * t) * 0.7 // wind up before next hit
         } else {
           targetSlashAngle = -0.35 + Math.sin(time.current * 4) * 0.04 // combat ready stance
         }

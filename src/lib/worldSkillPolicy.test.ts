@@ -87,3 +87,14 @@ it('drops an autonomous pursuit when a recent attacker becomes neutral', () => {
   expect(state.entities[0].activeCommand?.type).not.toBe('attack')
   expect(state.entities[1].health).toBe(target.health)
 })
+
+it('reserves volley for two visible flanks and favors a finishing shot', () => {
+  const archer = unit('bow', 'archer', 'blue', 0, 0)
+  const primary = unit('center', 'knight', 'red', 0, 6)
+  const left = unit('left', 'knight', 'red', -.7, 5)
+  const right = unit('right', 'knight', 'red', .7, 5)
+  const weak = { ...unit('weak', 'knight', 'red', -1, 7), health: 1 }
+  const c = context(world(archer, primary, left, right, weak))
+  expect(chooseAutoAttack(archer, primary, c)?.targets).toEqual(['center', 'weak', 'right'])
+  expect(chooseAutoAttack(archer, primary, { ...c, visible: (_, u) => u !== right })).toBeUndefined()
+})

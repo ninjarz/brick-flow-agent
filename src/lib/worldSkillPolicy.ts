@@ -51,6 +51,7 @@ export function chooseAutoAttack(actor: WorldEntity, primary: WorldEntity, c: Co
   if (skill === 'volley') {
     const range = worldEntityDefinitionById.get(actor.definitionId)!.combat.attackRangeStuds
     const sides: (WorldEntity | undefined)[] = []
+    const costs = [Infinity, Infinity]
     const aim = Math.atan2(primary.transform.x - x, primary.transform.z - z)
     for (const u of c.nearby(actor.transform, range)) {
       if (u.id === primary.id || !enemy(u)) continue
@@ -58,11 +59,17 @@ export function chooseAutoAttack(actor: WorldEntity, primary: WorldEntity, c: Co
       const angle = Math.atan2(dx, dz) - aim
       const offset = Math.atan2(Math.sin(angle), Math.cos(angle))
       const side = offset < 0 ? 0 : 1
-      if (sides[side] || Math.abs(offset) < 0.06 || Math.abs(offset) > 0.21
-        || Math.hypot(dx, dz) > range || !c.visible(actor, u)) continue
+      if (Math.abs(offset) < 0.06 || Math.abs(offset) > 0.21) continue
+      const distance = Math.hypot(dx, dz)
+      if (distance > range) continue
+      // Prefer a finishing shot, then the shorter flight. Preserve authored order.
+      const cost = actor.storylineId ? 0 : distance + (u.health <= damage ? 0 : range)
+      if (cost >= costs[side] || !c.visible(actor, u)) continue
+      costs[side] = cost
       sides[side] = u
-      if (sides[0] && sides[1]) return { skill, damage, targets: [primary.id, sides[0].id, sides[1].id] }
+      if (actor.storylineId && sides[0] && sides[1]) break
     }
+    if (sides[0] && sides[1]) return { skill, damage, targets: [primary.id, sides[0].id, sides[1].id] }
     return
   }
   const result = pilgrimCast(actor, skill, yaw, c.nearby(actor.transform, spells.riverPierce.range).filter(enemy),

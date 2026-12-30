@@ -73,10 +73,10 @@ export function createActorAudio(play: typeof playActorTone = playActorTone) {
     const previous = last
     last = time
     const cues: Cue[] = []
-    const queue = (sound: Sound, point: Point, pitch = 1) => {
+    const queue = (sound: Sound, point: Point, pitch = 1, level = 1) => {
       const step = sound === 'step' || sound === 'click'
       const pos = locateSound(camera, point, step ? 52 : 210)
-      if (pos.gain > .015) cues.push({ sound, ...pos, pitch })
+      if (pos.gain > .015) cues.push({ sound, ...pos, gain: pos.gain * level, pitch })
     }
     const speaker = line && actors.find(a => a.id === line.speakerId && a.health > 0)
     const key = speaker && line ? line.speakerId + ':' + line.id : ''
@@ -128,9 +128,11 @@ export function createActorAudio(play: typeof playActorTone = playActorTone) {
           stride = 1
         } else if (!airborne && a.behaviorState === 'moving' && moved < 3) {
           stride = old.stride + moved
-          if (stride >= 1.12) {
-            stride %= 1.12
-            queue(p.y > .05 ? 'click' : 'step', p, a.definitionId === 'golem' ? .62 : 1)
+          const running = a.stamina?.running
+          const length = running ? 1.34 : 1.12
+          if (stride >= length) {
+            stride %= length
+            queue(p.y > .05 ? 'click' : 'step', p, a.definitionId === 'golem' ? .62 : running ? .92 : 1, running ? 1.16 : 1)
           }
         }
       }
@@ -146,7 +148,10 @@ export function createActorAudio(play: typeof playActorTone = playActorTone) {
             ? weaponContact(byId.get(e.actorId)?.definitionId) : undefined
         if (!kind) continue
         const point = e.impactPoint ?? (e.targetId ? byId.get(e.targetId)?.transform : undefined) ?? e.origin
-        if (point) queue(kind, point)
+        if (point) {
+          const heavy = e.type === 'damage' && (e.amount ?? 0) >= 20
+          queue(kind, point, heavy ? .86 : 1, heavy ? 1.18 : 1)
+        }
       }
     }
     let steps = 0, impacts = 0, moves = 0

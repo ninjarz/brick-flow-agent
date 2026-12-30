@@ -57,6 +57,7 @@ type ScheduledWorldSkillFx = {
   radius: number
   color?: string
   accentColor?: string
+  swingGain?: number
   sound?: BattleSound
   masonryShape?: SkillVfxEvent['masonryShape']
   end?: SkillVfxEvent['end']
@@ -294,6 +295,7 @@ export const WorldCombatSkillVfx = ({
           radius: meleeVfx?.radiusStuds ?? (isStructuralStrike ? 2.2 : 2.4),
           color: meleeVfx?.color,
           accentColor: meleeVfx?.accentColor,
+          swingGain: (ev.amount ?? actorDef?.combat.damage ?? 0) >= 20 ? 1.18 : .92,
           sound: meleeVfx?.sound,
         })
       }
@@ -310,6 +312,7 @@ export const WorldCombatSkillVfx = ({
 
   const battleAudioRef = useRef<ReturnType<typeof createBattleAudioMixer>>()
   const projectilesRef = useRef<ActiveBoulder[]>([])
+  const footprints = useRef<{ runner: string; start: number; puff: SkillVfxEvent }[]>([])
   const effectsRef = useRef<SkillVfxEvent[]>([])
   const debrisRef = useRef<DebrisFragment[]>([])
   const debrisDust = useRef<ScheduledWorldSkillFx[]>([])
@@ -348,12 +351,14 @@ export const WorldCombatSkillVfx = ({
     if (elapsedSeconds < lastWorldTime.current) {
       visualTimeRef.current = elapsedSeconds
       flightClock.current = elapsedSeconds
+      footprints.current.length = 0
       impactPresentation.current.clear()
       battleAudioRef.current = createBattleAudioMixer()
       debrisRef.current = []
       debrisDust.current = []
       lastPausedFrame.current = undefined
     }
+    const newTick = elapsedSeconds !== lastWorldTime.current
     lastWorldTime.current = elapsedSeconds
     const showCollapse = debrisRef.current.some(f => f.collapseBrickId)
     if (paused && !showCollapse) {
@@ -371,13 +376,14 @@ export const WorldCombatSkillVfx = ({
     flightClock.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + 1.6, flightClock.current + (paused ? 0 : Math.min(delta, .125))))
     const tNow = visualTimeRef.current
     const audioCues: BattleSoundCue[] = []
-    const queueAudio = (id: string, kind: BattleSound, point: { x: number; y: number; z: number }) => {
+    const queueAudio = (id: string, kind: BattleSound, point: { x: number; y: number; z: number }, level = 1) => {
       const { gain, pan } = locateSound(camera, point, kind === 'explosion' ? 285 : 210)
       // Broad, distant volleys should be less hard-panned than close strikes.
-      audioCues.push({ id, kind, gain, pan: pan * Math.min(1, gain / .18) })
+      audioCues.push({ id, kind, gain: gain * level, pan: pan * Math.min(1, gain / .18) })
     }
 
-    const nextProjectiles: ActiveBoulder[] = []
+    const nextProjectiles = projectilesRef.current
+    nextProjectiles.length = 0
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i]
       const projectileTime = p.kind === 'stone' ? flightClock.current : tNow
@@ -405,7 +411,8 @@ export const WorldCombatSkillVfx = ({
       })
     }
 
-    const nextEffects: SkillVfxEvent[] = []
+    const nextEffects = effectsRef.current
+    nextEffects.length = 0
     for (const [id, shown] of impactPresentation.current) {
       if (elapsedSeconds - shown.worldTime > 1.2) impactPresentation.current.delete(id)
     }
@@ -424,7 +431,7 @@ export const WorldCombatSkillVfx = ({
                   : fx.kind === 'heal' || fx.kind === 'revive' ? 'heal'
                     : fx.playLightningCast ? 'spell' : undefined
           )
-          if (kind) queueAudio(`fx:${fx.eventId}`, kind, fx)
+          if (kind) queueAudio(`fx:${fx.eventId}`, kind, fx, kind === 'sword' ? fx.swingGain : 1)
         }
         nextEffects.push({
           id: fx.id,
@@ -464,9 +471,33 @@ export const WorldCombatSkillVfx = ({
       ]
     }
 
-    // Feed all 6 InstancedMesh batches directly via refs (0 React re-renders per frame!).
-    projectilesRef.current = nextProjectiles
-    effectsRef.current = nextEffects
+    // Reuse the ground dust batch and a bounded ring of slots. Keep each
+    // puff fixed at takeoff, including when its runner turns or stops.
+    const tracks = footprints.current
+    if (newTick && !paused) {
+      let slot = 0
+      for (let i = 0; i < entities.length; i++) {
+        const unit = entities[i]
+        if (!unit.stamina?.running || unit.behaviorState !== 'moving' || unit.health <= 0
+          || unit.transform.y !== 0 || unit.physics?.combatJump) continue
+        const { x, z, rotationRadians: yaw } = unit.transform
+        if ((camera.position.x - x) ** 2 + camera.position.y ** 2 + (camera.position.z - z) ** 2 > 65 ** 2) continue
+        while (slot < tracks.length && tNow - tracks[slot].start < .32) slot++
+        if (slot >= 24) break
+        if (tracks.some(track => track.runner === unit.id && tNow - track.start < .32)) continue
+        const track = tracks[slot++] ??= { runner: '', start: 0, puff: { id: 0, kind: 'collapse-dust', x: 0, y: .04, z: 0, yaw: 0, radius: .38, age: 0 } }
+        track.runner = unit.id
+        track.start = tNow
+        track.puff.id = -1 - i
+        track.puff.x = x - Math.sin(yaw) * .38
+        track.puff.z = z - Math.cos(yaw) * .38
+      }
+    }
+    for (const { start, puff } of tracks) {
+      if (tNow - start >= .32) continue
+      puff.age = (tNow - start) * 1.45 / .32
+      nextEffects.push(puff)
+    }
 
     if (showCollapse || (!paused && (nextProjectiles.length > 0 || nextEffects.length > 0 || debrisRef.current.length > 0))) {
       invalidate()

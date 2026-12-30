@@ -59,12 +59,14 @@ export function advanceGait(gait: Gait, dt: number, travel: number, moving: bool
 }
 
 // Strike peaks early, then eases back to rest. Heavy hits have a longer recovery.
+// Catch briefly at peak recoil on a heavy hit without stopping simulation time.
 export function impactPulse(age: number, damage: number, blocked: boolean) {
   const duration = blocked ? .19 : damage >= 20 ? .32 : .22
   if (age <= 0 || age >= duration) return 0
   const t = age / duration
   if (t < .25) return Math.sin(t * Math.PI * 2)
-  const recovery = (t - .25) / .75
+  const release = !blocked && damage >= 20 ? .36 : .25
+  const recovery = Math.max(0, t - release) / (1 - release)
   return 1 - recovery * recovery * (3 - 2 * recovery)
 }
 

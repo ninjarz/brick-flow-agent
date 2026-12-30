@@ -48,6 +48,7 @@ it.each([30, 60, 120])('banks while running and eases out of a stop at %i fps', 
 it('recovers from a block before a normal hit and a heavy hit last', () => {
   expect(impactPulse(-.01, 30, false)).toBe(0)
   expect(impactPulse(.08, 30, false)).toBeCloseTo(1)
+  expect(impactPulse(.11, 30, false)).toBeCloseTo(1)
   expect(impactPulse(.2, 10, true)).toBe(0)
   expect(impactPulse(.2, 10, false)).toBeGreaterThan(0)
   expect(impactPulse(.25, 30, false)).toBeGreaterThan(0)

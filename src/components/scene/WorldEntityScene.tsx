@@ -146,13 +146,16 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, b
       const windup = Math.max(0.05, definition.combat.windupSeconds)
       const remaining = visualCooldown(elapsedSeconds, entity.combat.cooldownRemainingSeconds, dt, paused)
       const sinceStrike = cd - remaining
-      if (sinceStrike >= 0 && sinceStrike < 0.22) {
-        const pulse = impactPulse(sinceStrike, 0, false)
+      const weight = definition.role === 'melee' ? definition.combat.damage : 0
+      if (sinceStrike >= 0 && sinceStrike < (weight >= 20 ? .32 : .22)) {
+        const pulse = impactPulse(sinceStrike, weight, false)
         attackBob = pulse * 0.1
         if (definition.role === 'melee') attackLungeZ = pulse * (definition.combat.damage >= 20 ? .29 : .18)
       } else if (remaining <= windup) {
         const charge = 1 - Math.max(0, remaining) / windup
-        attackBob = -charge * 0.05
+        const anticipation = Math.sin(charge * Math.PI)
+        attackBob = -anticipation * .05
+        if (definition.role === 'melee') attackLungeZ = -anticipation * (weight >= 20 ? .14 : .08)
       } else {
         attackBob = Math.sin(animationTimeRef.current * 3.5) * 0.015
       }

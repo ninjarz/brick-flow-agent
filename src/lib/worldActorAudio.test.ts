@@ -75,3 +75,14 @@ it('uses the attacking form for unblocked melee and keeps one contact per volley
   expect(play.mock.calls[0][0]).toBe('rake')
   expect(play.mock.calls[0][2]).toBeGreaterThan(0)
 })
+
+it('uses a longer stride and a stronger footfall when sprinting', () => {
+  const play = vi.fn()
+  const audio = createActorAudio(play)
+  const runner = (x: number) => ({ ...actor(x), stamina: { running: true, exhausted: false, value: 70, delay: .8 } })
+  audio.update(camera, 0, [runner(0)], [])
+  audio.update(camera, .1, [runner(1.2)], [])
+  expect(play).not.toHaveBeenCalled()
+  audio.update(camera, .2, [runner(1.5)], [])
+  expect(play).toHaveBeenCalledWith('step', locateSound(camera, runner(1.5).transform, 52).gain * 1.16, expect.any(Number), .92)
+})

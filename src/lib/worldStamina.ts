@@ -27,8 +27,12 @@ export function canRun(entity: WorldEntity, stamina: WorldEntity['stamina']) {
 export function wantsTacticalRun(entity: WorldEntity, distance: number, intent: 'pursue' | 'rescue' | 'follow' | 'retreat') {
   if (entity.controller === 'player' || !canRun(entity, entity.stamina) || entity.combat.isBlocking) return false
   const continuing = entity.stamina?.running
-  if (!continuing && (entity.stamina?.value ?? fullStamina) < (intent === 'rescue' ? restartAt : 45)) return false
+  const energy = entity.stamina?.value ?? fullStamina
+  // Ordinary travel leaves a sprint for disengaging. Separate entry and exit
+  // thresholds prevent switching gait on each tick of regeneration.
   if (intent === 'retreat') return true
+  if (intent !== 'rescue' && energy <= (intent === 'follow' ? 35 : 24)) return false
+  if (!continuing && energy < (intent === 'rescue' ? restartAt : 45)) return false
   if (intent === 'follow') return distance > (continuing ? 5 : 10)
   return distance > (continuing ? 3 : 6)
 }

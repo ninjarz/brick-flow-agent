@@ -2342,11 +2342,12 @@ const stepWorldSimulationCore = (
     return runSpeedFactor
   }
   const entityOccupancy = createWorldEntityOccupancyIndex(entities, downedAtSeconds)
+  const indices: number[] = []
   const nearbyEntities = (point: Point, radius: number) => {
     const ids = queryWorldEntityOccupantIds(entityOccupancy, point, radius)
     const count = ids.length
     if (count === 0) return []
-    const indices: number[] = new Array(count)
+    indices.length = count
     let sorted = true
     let prev = -1
     for (let i = 0; i < count; i += 1) {
@@ -3147,10 +3148,19 @@ const stepWorldSimulationCore = (
       const chain = getWorldLightningChain(entity, candidate, 0, nearbyLightningTargets, isLightningPathClear, undefined, undefined, world)
       return Math.max(0, chain.length - 1) * bonusPerJump
     } : undefined
-    const findShootableEnemy = () => findBestEnemy(world, entity,
-      nearbyEntities(entity.transform, (unitDefinition?.combat.attackRangeStuds ?? 0) + 2),
-      targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow, getLightningClusterBonus, downedAtSeconds,
-      (worldLightningDamageFactors.length - 1) * bonusPerJump)
+    // Reuse even a miss when dropping a wall target and choosing a new order
+    // in the same actor turn. Movement invalidates the result on the next turn.
+    let shotCandidate: WorldEntity | undefined
+    let searched = false
+    const findShootableEnemy = () => {
+      if (searched) return shotCandidate
+      searched = true
+      shotCandidate = findBestEnemy(world, entity,
+        nearbyEntities(entity.transform, (unitDefinition?.combat.attackRangeStuds ?? 0) + 2),
+        targetLookup.entityById, timeSeconds, meleeAttackersByTargetId, entities, canShootNow, getLightningClusterBonus, downedAtSeconds,
+        (worldLightningDamageFactors.length - 1) * bonusPerJump)
+      return shotCandidate
+    }
     if (ruleRanged && !options.suspendAutomaticControllers && activeCommand?.type === 'attack' && activeCommand.target.kind === 'entity'
       && (activeCommand.autonomous || !entity.mind.goals[0])) {
       const targetIndex = targetLookup.entityIndexById.get(activeCommand.target.id)
@@ -3202,16 +3212,26 @@ const stepWorldSimulationCore = (
         }
       }
     }
-    // Support healers interrupt active attacks immediately if a fallen ally needs revival or a nearby ally is hurt
+    // Share one check between interrupt and selection, including an empty result.
+    let revivalChecked = false
+    let revivalCandidate: WorldEntity | undefined
+    const checkRevival = () => {
+      if (!revivalChecked && (entity.combat.autoSkillReadyAt?.revive ?? 0) <= timeSeconds) {
+        revivalCandidate = findNearestReviveTarget(entity, entities, canChooseReviveTarget, downedAtSeconds)
+        revivalChecked = true
+      }
+      return revivalCandidate
+    }
     const supportHeal = unitDefinition?.support?.heal
     if (
       activeCommand?.type === 'attack'
       && supportHeal
+      && activeCommand.autonomous
       && entity.controller !== 'player'
       && (entity.factionId !== 'neutral' || neutralSupport)
     ) {
-      const needsRevive = Boolean(findNearestReviveTarget(entity, entities, canChooseReviveTarget, downedAtSeconds))
-      const needsHeal = hasUrgentHealingNeed(entity, entities, hiddenEntityIds, supportHeal, timeSeconds, world, commandLocks, healingAssignments)
+      const needsRevive = Boolean(checkRevival())
+      const needsHeal = !needsRevive && hasUrgentHealingNeed(entity, entities, hiddenEntityIds, supportHeal, timeSeconds, world, commandLocks, healingAssignments)
       if (needsRevive || needsHeal) {
         activeCommand = undefined
       }
@@ -3262,7 +3282,7 @@ const stepWorldSimulationCore = (
           }
         }
       } else {
-      const reviveTarget = definition?.support ? findNearestReviveTarget(entity, entities, canChooseReviveTarget, downedAtSeconds) : undefined
+      const reviveTarget = definition?.support ? checkRevival() : undefined
       const partyEnemy = reviveTarget || holdingWallPost ? undefined : findPartyCombatTarget(world, entity, entities, targetLookup.entityIndexById, world.parties, timeSeconds, downedAtSeconds)
       const partyTarget = partyEnemy && (!ruleRanged || canPursueEnemy(partyEnemy) || canShootNow(partyEnemy)) ? partyEnemy : undefined
       const localEnemy = reviveTarget ? undefined : partyTarget ?? (ruleRanged ? findShootableEnemy() : undefined)
@@ -3426,11 +3446,16 @@ const stepWorldSimulationCore = (
           commandStarted = previousSupportFollow?.target.id !== intent.allyId
         } else if (intent?.kind === 'formation') {
           const { centerX: cx, centerZ: cz, enemy } = intent
-          const awayX = cx - enemy.transform.x
-          const awayZ = cz - enemy.transform.z
+          // A breached line must not pull a healer through the attacker.
+          const fromSelf = !entity.storylineId && distance2d(entity.transform, enemy.transform) < 5
+          const awayX = (fromSelf ? entity.transform.x : cx) - enemy.transform.x
+          const awayZ = (fromSelf ? entity.transform.z : cz) - enemy.transform.z
           const awayLen = Math.hypot(awayX, awayZ)
+          const anchorX = fromSelf ? enemy.transform.x : cx
+          const anchorZ = fromSelf ? enemy.transform.z : cz
+          const spacing = fromSelf ? 6.2 : 3.8
           const safePoint = awayLen > 0.1
-            ? clampEntityPointToGround(entity, { x: cx + (awayX / awayLen) * 3.8, z: cz + (awayZ / awayLen) * 3.8 }, groundBounds)
+            ? clampEntityPointToGround(entity, { x: anchorX + (awayX / awayLen) * spacing, z: anchorZ + (awayZ / awayLen) * spacing }, groundBounds)
             : { x: cx, z: cz }
           if (Math.hypot(safePoint.x - entity.transform.x, safePoint.z - entity.transform.z) > 2.2) {
             activeCommand = {
@@ -3887,7 +3912,8 @@ const stepWorldSimulationCore = (
       && !entity.combat.telegraph && !entity.combat.buffs?.slow && !entity.combat.buffs?.stun
       && centerDistance > .01 && centerDistance < 4.5) {
       const kite = entity.definitionId === 'archer' && !worldEntityDefinitionById.get(targetEntity.definitionId)?.combat.projectileKind
-      const covered = !kite && definition.role === 'melee' && entity.health <= entity.maxHealth * .3
+      const spareReach = definition.combat.attackRangeStuds - targetDistance - .18
+      const covered = !kite && spareReach > .05 && definition.role === 'melee' && entity.health <= entity.maxHealth * .3
         && nearbyEntities(entity.transform, 5).some(ally => ally.id !== entity.id
           && ally.health > ally.maxHealth * .5 && ally.transform.y === 0 && !isDownedAt(ally, downedAtSeconds)
           && ally.activeCommand?.type === 'attack' && ally.activeCommand.target.id === targetEntity.id
@@ -3895,7 +3921,9 @@ const stepWorldSimulationCore = (
           && allied(world, entity, ally) && distance2d(ally.transform, targetPoint) <= 4
           && distance2d(ally.transform, entity.transform) <= 5)
       if (kite || covered) {
-        const step = Math.min(.45, definition.movement.speedStudsPerSecond * deltaSeconds)
+        // Stay inside melee reach. Otherwise every recovery creates a new chase.
+        const step = Math.min(.45, kite ? 4.5 - centerDistance : spareReach,
+          definition.movement.speedStudsPerSecond * deltaSeconds)
         const point = {
           x: entity.transform.x + (entity.transform.x - targetPoint.x) * step / centerDistance,
           y: entity.transform.y,

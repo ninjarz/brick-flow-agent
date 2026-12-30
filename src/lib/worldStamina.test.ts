@@ -50,3 +50,13 @@ describe('stamina', () => {
     expect(unit.stamina).toBeUndefined()
   })
 })
+
+it('keeps a retreat reserve even during a sustained chase', () => {
+  const unit = actor('knight')
+  unit.stamina = advanceStamina(undefined, true, 4)
+  expect(wantsTacticalRun(unit, 20, 'pursue')).toBe(false)
+  expect(wantsTacticalRun(unit, 20, 'follow')).toBe(false)
+  expect(wantsTacticalRun(unit, 2, 'retreat')).toBe(true)
+  unit.stamina = advanceStamina(unit.stamina, false, 1)
+  expect(wantsTacticalRun(unit, 20, 'pursue')).toBe(false)
+})
