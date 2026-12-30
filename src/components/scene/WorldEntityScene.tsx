@@ -68,7 +68,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
   const fallAxis = useRef(new Vector3())
   const animationTimeRef = useRef(0)
   const motionBlend = useMemo(createMotionBlend, [entity.id])
-  const gait = useRef(0)
+  const gait = useRef({ amount: 0, run: 0, phase: 0 })
   const visualClockRef = useRef(elapsedSeconds)
   const idlePose = useMemo(() => createIdlePose(entity.autonomy.decisionKey ?? entity.id), [entity.autonomy.decisionKey, entity.id])
   const pivotHeight = (definition?.body.heightStuds ?? 4.8) * .43
@@ -90,13 +90,23 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
     const moving = !paused && !teleport && entity.behaviorState === 'moving'
     const translation = motionBlend(entity.transform, elapsedSeconds, dt, moving, worldSimulationStepSeconds)
     const interpolation = 1 - Math.exp(-dt * 18)
-    if (!paused) gait.current += (Number(moving) - gait.current) * interpolation
+    const stride = gait.current
+    const oldX = groupRef.current.position.x
+    const oldZ = groupRef.current.position.z
     // Move the original rig (including its nameplate), never a second clone
     // travelling towards an already visible destination.
     if (teleport) groupRef.current.position.copy(teleport.position)
     else {
       groupRef.current.position.x += (entity.transform.x - groupRef.current.position.x) * translation
       groupRef.current.position.z += (entity.transform.z - groupRef.current.position.z) * translation
+    }
+    if (!paused) {
+      const travel = Math.hypot(groupRef.current.position.x - oldX, groupRef.current.position.z - oldZ)
+      const stepping = moving && travel > .0001 && travel < 2
+      stride.amount += (Number(stepping) - stride.amount) * interpolation
+      stride.run += (Number(stepping && !!entity.stamina?.running) - stride.run) * interpolation
+      // Drive footfalls, rise and arm swing from the same interpolated distance.
+      if (stepping) stride.phase += travel * (2.15 - .36 * stride.run)
     }
     const heading = teleport?.heading ?? entity.transform.rotationRadians
     const yawDelta = Math.atan2(
@@ -125,7 +135,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
       body.quaternion.identity()
       body.position.y = pivotHeight
     }
-    const movingBob = fall ? 0 : Math.abs(Math.sin(animationTimeRef.current * 9)) * 0.09 * gait.current
+    const movingBob = fall ? 0 : Math.abs(Math.sin(stride.phase)) * (.09 + .105 * stride.run) * stride.amount
     let attackBob = 0
     let attackLungeZ = 0
     if (!fall && entity.behaviorState === 'attacking' && definition && definition.id !== 'catapult') {
@@ -153,6 +163,10 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
       const pitchScale = definition?.body.shape === 'box' ? 0.08 : 0.24
       body.quaternion.setFromAxisAngle(HIT_RECOIL_AXIS, -pitchScale * hitStrength * hitPulse)
       body.position.z = attackLungeZ - 0.18 * hitStrength * hitPulse
+    } else if (stride.run > .01 && entity.behaviorState === 'moving') {
+      body.rotation.x = .18 * stride.run
+      body.rotation.z = .045 * Math.cos(stride.phase) * stride.run
+      body.position.z = .12 * stride.run
     } else if (idlePose.pitch) {
       // Tilt about the soles, not the existing waist pivot. This works for
       // both detailed rigs and silhouettes while the moulds are loading.
@@ -264,11 +278,11 @@ const WorldEntityIndicatorsBatch = ({ colors, entities, selectedId, teleport }: 
 
   return (
     <group>
-      <instancedMesh ref={bgRef} args={[undefined, undefined, maxEntityIndicators]} frustumCulled={false} renderOrder={10} raycast={() => null}>
+      <instancedMesh ref={bgRef} args={[undefined, undefined, maxEntityIndicators + 1]} frustumCulled={false} renderOrder={10} raycast={() => null}>
         <planeGeometry args={[1, 1]} />
         <meshBasicMaterial color="#020617" transparent opacity={0.92} depthTest={false} depthWrite={false} />
       </instancedMesh>
-      <instancedMesh ref={fillRef} args={[undefined, undefined, maxEntityIndicators]} frustumCulled={false} renderOrder={11} raycast={() => null}>
+      <instancedMesh ref={fillRef} args={[undefined, undefined, maxEntityIndicators + 1]} frustumCulled={false} renderOrder={11} raycast={() => null}>
         <planeGeometry args={[1, 1]} />
         <meshBasicMaterial color="#ffffff" transparent opacity={1} depthTest={false} depthWrite={false} />
       </instancedMesh>

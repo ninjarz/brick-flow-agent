@@ -6,6 +6,8 @@ import type { TeleportPlayback } from './teleportPlayback'
 import { markInstancePrefix } from './worldInstanceUpload'
 
 export const maxEntityIndicators = 256
+const staminaColor = new Color('#22d3ee')
+const tiredColor = new Color('#fb923c')
 const healthy = new Color('#4ade80')
 const wounded = new Color('#facc15')
 const critical = new Color('#ff3b30')
@@ -74,6 +76,8 @@ export function createWorldIndicatorWriter() {
       shieldBackground.makeRotationFromQuaternion(rotation).scale(scale.set(1.65, 0.34, 1))
       previousRotation.copy(rotation)
     }
+    let selectedBar = -1
+    let selectedEnergy: WorldEntity['stamina']
     let bgDirty = false
     let fillDirty = false
     let fillRgbDirty = false
@@ -141,6 +145,10 @@ export function createWorldIndicatorWriter() {
         old.ratio = ratio
         old.color = color
       } else barSlots[barCount] = { x: pos.x, y: barY, z: pos.z, ratio, color }
+      if (entity.id === selectedId && entity.kind === 'actor' && entity.stamina) {
+        selectedBar = barCount
+        selectedEnergy = entity.stamina
+      }
       barCount += 1
 
       if (hasWard && shieldMesh && buffs?.ward && shieldCount < maxEntityIndicators) {
@@ -219,6 +227,19 @@ export function createWorldIndicatorWriter() {
       }
     }
 
+    // Append only the selected actor's meter; keep the two existing draw calls.
+    if (selectedBar >= 0 && barCount < bgMesh.instanceMatrix.count && barCount < fillMesh.instanceMatrix.count) {
+      const { x, y, z } = barSlots[selectedBar]
+      const fraction = (selectedEnergy?.value ?? 100) / 100
+      origin.set(x, y, z).addScaledVector(up, -.16)
+      bgMesh.setMatrixAt(barCount, fill.compose(origin, rotation, scale.set(1.65, .115, 1)))
+      origin.addScaledVector(right, (fraction - 1) * .775)
+      fillMesh.setMatrixAt(barCount, fill.compose(origin, rotation, scale.set(Math.max(.001, 1.55 * fraction), .065, 1)))
+      fillMesh.setColorAt(barCount, selectedEnergy?.exhausted ? tiredColor : staminaColor)
+      barSlots.length = barCount
+      barCount++
+      bgDirty = fillDirty = fillRgbDirty = true
+    }
     bgMesh.count = fillMesh.count = barCount
     ringMesh.count = ringCount
     if (shieldMesh) shieldMesh.count = shieldCount

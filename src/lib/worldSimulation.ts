@@ -1,3 +1,4 @@
+import { advanceStamina, runSpeedFactor, wantsTacticalRun } from './worldStamina'
 import { projectileLead } from './battleProjectile'
 import { findBestEnemy } from './battleTarget'
 import { absorb, enchant, friendly, selectTechnique, techniques, isTechnique, type Technique } from './battleEffects'
@@ -1670,6 +1671,7 @@ const tryTabsSteeringMove = (
   deltaSeconds: number,
   groundBounds: WorldGroundBounds,
   allowWallSlide: boolean,
+  speedFactor: number,
 ) => {
   // Slow-turning vehicles (catapults) use clean pathing instead of Boids steering so they never spin in place
   if (entity.definitionId === 'catapult') return undefined
@@ -1682,7 +1684,7 @@ const tryTabsSteeringMove = (
 
   const seekX = rawDx / distToGoal
   const seekZ = rawDz / distToGoal
-  const maxStep = Math.min(distToGoal, definition.movement.speedStudsPerSecond * deltaSeconds)
+  const maxStep = Math.min(distToGoal, definition.movement.speedStudsPerSecond * speedFactor * deltaSeconds)
   const lookahead = Math.min(distToGoal, Math.max(maxStep, 1.35))
   const directLookaheadPoint = clampEntityPointToGround(entity, {
     x: entity.transform.x + seekX * lookahead,
@@ -1758,7 +1760,7 @@ const tryTabsSteeringMove = (
     )
     const remainingTurn = Math.abs(normalizeAngleRadians(desiredRotation - nextRotation))
     const alignment = Math.max(0.25, Math.cos(remainingTurn))
-    const step = Math.min(distToGoal, definition.movement.speedStudsPerSecond * deltaSeconds * alignment)
+    const step = Math.min(distToGoal, definition.movement.speedStudsPerSecond * speedFactor * deltaSeconds * alignment)
     const nextPoint = clampEntityPointToGround(entity, {
       x: entity.transform.x + dirX * step,
       z: entity.transform.z + dirZ * step,
@@ -1815,7 +1817,7 @@ const tryTabsSteeringMove = (
       definition.movement.turningRadiansPerSecond,
       deltaSeconds,
     )
-    const step = Math.min(distToGoal, definition.movement.speedStudsPerSecond * deltaSeconds * 0.85)
+    const step = Math.min(distToGoal, definition.movement.speedStudsPerSecond * speedFactor * deltaSeconds * 0.85)
     const nextPoint = clampEntityPointToGround(entity, {
       x: entity.transform.x + dirX * step,
       z: entity.transform.z + dirZ * step,
@@ -1893,6 +1895,7 @@ const moveEntityToward = (
   goalRange?: NavigationRange,
   isUnsafeStep?: (x: number, z: number) => boolean,
   playerGoalRadius?: number,
+  speedFactor = 1,
 ) => {
   if (entity.combat.buffs?.slow) deltaSeconds *= .5
   const definition = worldEntityDefinitionById.get(entity.definitionId)
@@ -1949,7 +1952,7 @@ const moveEntityToward = (
       steeringContext.entityById,
       deltaSeconds,
       groundBounds,
-      steeringContext.allowWallSlide,
+      steeringContext.allowWallSlide, speedFactor,
     )
     if (steered) return steered
   }
@@ -2033,8 +2036,8 @@ const moveEntityToward = (
   // straight walk. Never skip a turn, stair or the final stopping point.
   const here = path[pathIndex], next = path[pathIndex + 1]
   if (usesSteps && here && next && here.y === next.y && here.y === entity.transform.y &&
-      definition.movement.speedStudsPerSecond * deltaSeconds <= navigationGridStuds &&
-      distance2d(entity.transform, here) < definition.movement.speedStudsPerSecond * deltaSeconds) {
+      definition.movement.speedStudsPerSecond * speedFactor * deltaSeconds <= navigationGridStuds &&
+      distance2d(entity.transform, here) < definition.movement.speedStudsPerSecond * speedFactor * deltaSeconds) {
     const ax = here.x - entity.transform.x, az = here.z - entity.transform.z
     const bx = next.x - here.x, bz = next.z - here.z
     if (ax * bx + az * bz >= 0 && Math.abs(ax * bz - az * bx) < 1e-8) pathIndex++
@@ -2076,7 +2079,7 @@ const moveEntityToward = (
   const movementAlignment = Math.max(0, Math.cos(remainingTurn))
   const step = Math.min(
     distance,
-    definition.movement.speedStudsPerSecond * deltaSeconds * movementAlignment,
+    definition.movement.speedStudsPerSecond * speedFactor * deltaSeconds * movementAlignment,
   )
   const nextPathIndex = distance <= step + 0.001 ? Math.min(path.length, pathIndex + 1) : pathIndex
   const unboundedNextPoint = {
@@ -2099,7 +2102,7 @@ const moveEntityToward = (
     { allowSeparatingFromCurrent: true },
   )) {
     const steeredAround = !usesSteps && steeringContext && tryTabsSteeringMove(entity, target, destination, bricks, entityOccupancy,
-      steeringContext.entityById, deltaSeconds, groundBounds, steeringContext.allowWallSlide)
+      steeringContext.entityById, deltaSeconds, groundBounds, steeringContext.allowWallSlide, speedFactor)
     if (steeredAround) {
       return {
         ...steeredAround,
@@ -2337,6 +2340,15 @@ const stepWorldSimulationCore = (
   }
   const hasLineOfSight = createWorldLineOfSightTest(bricks)
   const hasClearSpellPath = createWorldLineOfSightTest(bricks, 0.18)
+  // Decide before steering, charge only for a successful move after collision resolution.
+  let runners: Set<string> | undefined
+  const tacticalSpeed = (unit: WorldEntity, distance: number, intent: Parameters<typeof wantsTacticalRun>[2]) => {
+    // Authored actors have timed rendezvous and narrow scripted routes.
+    if (unit.storylineId || !wantsTacticalRun(unit, distance, intent)) return 1
+    runners ??= new Set()
+    runners.add(unit.id)
+    return runSpeedFactor
+  }
   const entityOccupancy = createWorldEntityOccupancyIndex(entities, downedAtSeconds)
   const nearbyEntities = (point: Point, radius: number) => {
     const ids = queryWorldEntityOccupantIds(entityOccupancy, point, radius)
@@ -3664,6 +3676,7 @@ const stepWorldSimulationCore = (
           max: combinedBodyRadius + support.reviveRangeStuds - 0.2,
           accepts: (x, z) => hasLineOfSight({ ...entity, transform: { ...entity.transform, x, z } }, reviveTarget),
         },
+        undefined, undefined, tacticalSpeed(entity, distance2d(entity.transform, reviveTarget.transform), 'rescue'),
       )
       if (activeCommand.autonomous && movement.entity.behaviorState === 'blocked') {
         reviveAssignments.delete(reviveTarget.id)
@@ -3907,6 +3920,7 @@ const stepWorldSimulationCore = (
         stepMaxPathNodes,
         stepReplanDistance,
         steeringContext,
+        undefined, undefined, undefined, tacticalSpeed(entity, centerDistance, 'retreat'),
       )
       if (definition?.kind !== 'actor' || retreat.entity.behaviorState !== 'blocked') {
         entities[index] = retreat.entity
@@ -4327,6 +4341,11 @@ const stepWorldSimulationCore = (
       firingRange ?? supportRange ?? contactRange,
       undefined,
       playerGoal ? combinedBodyRadius : undefined,
+      chargeBoost > 1 || procession ? 1
+        : isAttack && targetEntity ? tacticalSpeed(entity, centerDistance, 'pursue')
+          : activeCommand.type === 'follow' ? tacticalSpeed(entity, centerDistance, 'follow')
+            : activeCommand.type === 'move' && activeCommand.engage ? tacticalSpeed(entity, centerDistance, 'pursue')
+              : 1,
     )
     const previousNavigation = entity.navigation
     entity = movement.entity
@@ -4423,7 +4442,7 @@ const stepWorldSimulationCore = (
     }
     // Shield-bearing melee units raise their shields while marching into combat
     if (entity.controller !== 'player' && Boolean(definition?.combat.defense)) {
-      const shouldRaiseShield = isAttack && entity.behaviorState === 'moving'
+      const shouldRaiseShield = isAttack && entity.behaviorState === 'moving' && !runners?.has(entity.id)
       if (Boolean(entity.combat.isBlocking) !== shouldRaiseShield) {
         entity = { ...entity, combat: { ...entity.combat, isBlocking: shouldRaiseShield } }
       }
@@ -4579,7 +4598,13 @@ const stepWorldSimulationCore = (
   const pendingExistingEvents = world.events.filter((event) => !processedEventIds.has(event.id))
   const simulatedEntityById = new Map(reconciledEntities.map((entity) => [entity.id, entity]))
   const mergedEntities = world.entities.map((entity) => {
-    const simulated = simulatedEntityById.get(entity.id) ?? entity
+    let simulated = simulatedEntityById.get(entity.id) ?? entity
+    if (simulated.stamina || runners?.has(entity.id)) {
+      const ran = Boolean(runners?.has(entity.id)) && simulated.behaviorState === 'moving'
+        && (entity.transform.x !== simulated.transform.x || entity.transform.z !== simulated.transform.z)
+      const stamina = simulated.health > 0 ? advanceStamina(simulated.stamina, ran, deltaSeconds) : undefined
+      simulated = { ...simulated, stamina }
+    }
     const change = combatTotals.get(entity.id)
     if (!change) return simulated
     return {

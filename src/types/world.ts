@@ -89,6 +89,7 @@ export type WorldEntityGoal = {
 }
 
 export type WorldEntity = {
+  stamina?: { value: number; delay: number; running: boolean; exhausted: boolean }
   id: string
   definitionId: string
   kind: WorldEntityKind

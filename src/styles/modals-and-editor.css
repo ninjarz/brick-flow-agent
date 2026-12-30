@@ -2238,6 +2238,33 @@ details.world-character-spark:not([open]) > summary::after {
   box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.35), 0 6px 18px rgba(15, 23, 42, 0.28);
 }
 
+.fp-vitals {
+  display: grid;
+  gap: 4px;
+}
+
+.fp-stamina {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: #a5f3fc;
+}
+
+.fp-stamina.running { color: #67e8f9; }
+.fp-stamina.exhausted { color: #fdba74; }
+.fp-stamina .fp-health-track { height: 6px; }
+.fp-stamina > span:first-child, .fp-health-label { min-width: 22px; }
+
+.fp-stamina-fill {
+  height: 100%;
+  background: currentColor;
+  border-radius: inherit;
+  transform-origin: left;
+  transition: transform 80ms linear;
+}
+
 .fp-health-group {
   position: relative;
   display: inline-flex;

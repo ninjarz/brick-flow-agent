@@ -1,3 +1,4 @@
+import { advanceStamina, canRun } from '../../lib/worldStamina'
 import { selectTechnique, techniques, isTechnique, friendly } from '../../lib/battleEffects'
 import { pilgrimCast } from '../../lib/pilgrimCast'
 import { isActiveActor } from '../../lib/worldActorStatus'
@@ -611,11 +612,14 @@ export const ThirdPersonCharacterController = ({
       return actorId === activeEntity.id || (!!target && allied(diplomacy, activeEntity, target))
     }
     const ride = voyage?.passengerIds.includes(activeEntity.id) ? voyage : undefined
+    const stamina = firstPersonHudStore.getState().stamina
+    const dt = Math.min(.05, deltaSeconds)
     const current = rideVoyageFrame(pose, activeEntity, ride, rideRef.current)
     rideRef.current = ride
     if (ride?.walking || ride?.phase === 'boarding') {
       // Scripted stair/jetty motion is authoritative. Keep mouse look, but
       // never feed the old local pose back into the worker's next snapshot.
+      firstPersonHudStore.setStamina(advanceStamina(stamina, false, dt))
       stateRef.current = current
       eyeBaseYRef.current = advanceFirstPersonEyeBaseY(eyeBaseYRef.current, pose, current, deltaSeconds)
       camera.position.set(current.x, eyeBaseYRef.current + eyeOffsetY, current.z)
@@ -642,6 +646,7 @@ export const ThirdPersonCharacterController = ({
     }
     const rushing = dash.current.seconds > 0
     dash.current.seconds -= Math.min(.05, deltaSeconds)
+    const sprint = keys.sprint && !rushing && !isBlockingRef.current && canRun(activeEntity, stamina)
     const wasGrounded = current.grounded
     const motion = stepThirdPersonPhysics(
       current,
@@ -652,7 +657,7 @@ export const ThirdPersonCharacterController = ({
         left: !rushing && keys.left,
         right: !rushing && keys.right,
         jump: !stunned && ride?.phase !== 'sailing' && keys.jump,
-        sprint: rushing || keys.sprint,
+        sprint: rushing || sprint,
         cameraForwardX: rushing ? Math.sin(dash.current.yaw) : forwardVec.x,
         cameraForwardZ: rushing ? Math.cos(dash.current.yaw) : forwardVec.z,
       },
@@ -665,8 +670,10 @@ export const ThirdPersonCharacterController = ({
     if (wasGrounded && !next.grounded && next.vy > 1) {
       playJumpSound()
     }
-    if (next.grounded && next.moving) {
-      const stepInterval = keys.sprint ? 0.25 : 0.36
+    const walking = next.moving && Math.hypot(next.x - current.x, next.z - current.z) > .001
+    firstPersonHudStore.setStamina(advanceStamina(stamina, sprint && walking, dt))
+    if (walking && next.grounded) {
+      const stepInterval = sprint || rushing ? 0.25 : 0.36
       footstepTimerRef.current += deltaSeconds
       if (footstepTimerRef.current >= stepInterval) {
         footstepTimerRef.current = 0

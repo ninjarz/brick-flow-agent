@@ -79,6 +79,9 @@ export const FirstPersonHudOverlay = memo(({
   const { locale, t } = useI18n()
   const zh = locale === 'zh-CN'
   const compassPose = useFirstPersonHudSelector((hud) => hud.compassPose)
+  const energy = useFirstPersonHudSelector(hud => Math.ceil(hud.stamina?.value ?? 100))
+  const exhausted = useFirstPersonHudSelector(hud => hud.stamina?.exhausted)
+  const running = useFirstPersonHudSelector(hud => hud.stamina?.running)
   const damage = useFirstPersonHudSelector(hud => hud.hitDamage)
   const defeats = useFirstPersonHudSelector(hud => hud.hitDefeats)
   const hitmarkerTone = useFirstPersonHudSelector((hud) => hud.hitmarkerTone)
@@ -235,26 +238,38 @@ export const FirstPersonHudOverlay = memo(({
         </div>
 
         {!watching && <div className={`first-person-status-bar${isRecentlyHit ? ' damaged' : ''}`} aria-label={locale === 'zh-CN' ? '角色状态与数值' : 'Character health and stats'}>
-          <div className="fp-health-group">
-            <span className="fp-health-label">HP</span>
-            <div className="fp-health-track">
-              <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
+          <div className="fp-vitals">
+            <div className="fp-health-group">
+              <span className="fp-health-label">HP</span>
+              <div className="fp-health-track">
+                <div className={`fp-health-fill ${hpTone}`} style={{ width: `${(hpRatio * 100).toFixed(1)}%` }} />
+                {controlledEntity.combat.buffs?.ward && controlledEntity.combat.buffs.ward.power > 0 && (
+                  <div
+                    className="fp-shield-fill"
+                    style={{ width: `${Math.min(100, (controlledEntity.combat.buffs.ward.power / Math.max(24, controlledEntity.maxHealth * 0.4)) * 100).toFixed(1)}%` }}
+                  />
+                )}
+              </div>
+              <strong className="fp-health-value">{Math.ceil(controlledEntity.health)} / {controlledEntity.maxHealth}</strong>
               {controlledEntity.combat.buffs?.ward && controlledEntity.combat.buffs.ward.power > 0 && (
-                <div
-                  className="fp-shield-fill"
-                  style={{ width: `${Math.min(100, (controlledEntity.combat.buffs.ward.power / Math.max(24, controlledEntity.maxHealth * 0.4)) * 100).toFixed(1)}%` }}
-                />
+                <span className="fp-shield-badge">⬡ {Math.ceil(controlledEntity.combat.buffs.ward.power)}</span>
+              )}
+              <div className="fp-combat-number-anchor" key={controlledEntity.id}>
+                <CombatNumbers entries={combatNumbers} elapsedSeconds={elapsedSeconds} paused={paused} />
+              </div>
+              {isShieldBlocking && (
+                <span className="fp-block-badge">{locale === 'zh-CN' ? '举盾 -50%' : 'BLOCK -50%'}</span>
               )}
             </div>
-            <strong className="fp-health-value">{Math.ceil(controlledEntity.health)} / {controlledEntity.maxHealth}</strong>
-            {controlledEntity.combat.buffs?.ward && controlledEntity.combat.buffs.ward.power > 0 && (
-              <span className="fp-shield-badge">⬡ {Math.ceil(controlledEntity.combat.buffs.ward.power)}</span>
-            )}
-            <div className="fp-combat-number-anchor" key={controlledEntity.id}>
-              <CombatNumbers entries={combatNumbers} elapsedSeconds={elapsedSeconds} paused={paused} />
-            </div>
-            {isShieldBlocking && (
-              <span className="fp-block-badge">{locale === 'zh-CN' ? '举盾 -50%' : 'BLOCK -50%'}</span>
+            {controlledEntity.kind === 'actor' && (
+              <div className={`fp-stamina${exhausted ? ' exhausted' : running ? ' running' : ''}`}>
+                <span>{zh ? '体力' : 'STA'}</span>
+                <div className="fp-health-track" role="meter" aria-label={zh ? '体力' : 'Stamina'}
+                  aria-valuemin={0} aria-valuemax={100} aria-valuenow={energy}>
+                  <div className="fp-stamina-fill" style={{ transform: `scaleX(${energy / 100})` }} />
+                </div>
+                <span>{exhausted ? (zh ? '恢复中' : 'Resting') : running ? (zh ? '奔跑中' : 'Running') : (zh ? 'Shift 跑步' : 'Shift Run')}</span>
+              </div>
             )}
           </div>
           {controlledDef && (

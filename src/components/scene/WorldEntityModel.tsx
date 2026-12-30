@@ -67,7 +67,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   paused: boolean
   motionRoot: RefObject<Group>
   bodyPivot: RefObject<Group>
-  gait: RefObject<number>
+  gait: RefObject<{ amount: number; run: number; phase: number }>
   fallAmount: RefObject<number>
   idlePose: IdlePose
   registry?: WorldEntityModelRegistry
@@ -79,7 +79,6 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   const [ready, setReady] = useState(false)
   const invalidate = useThree(state => state.invalidate)
   const batchAnchor = useRef<Group>(null)
-  const stride = useRef({ x: 0, z: 0, phase: 0, ready: false })
   const time = useRef(0)
   const visualCooldown = useMemo(createVisualCooldown, [id])
   const rightArmAngle = useRef(0)
@@ -291,22 +290,16 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     joints[2].rotation.z = 0
     joints[3].rotation.z = 0
     const walking = alive && behaviorState === 'moving'
-    const pos = motionRoot.current?.position
-    const step = stride.current
-    if (pos) {
-      const d = Math.hypot(pos.x - step.x, pos.z - step.z)
-      if (step.ready && d < 2 && walking) step.phase += d * 2.15
-      step.ready = true
-      step.x = pos.x
-      step.z = pos.z
-    }
-    const swing = alive ? Math.sin(step.phase) * .38 * (gait.current ?? 0) : 0
+    const step = gait.current
+    const run = step?.run ?? 0
+    const swing = alive && step ? Math.sin(step.phase) * (.38 + .42 * run) * step.amount : 0
+    const armSwing = swing * (.65 + .22 * run)
     joints[0].rotation.x = swing
     joints[1].rotation.x = -swing
     joints[2].rotation.x = (definitionId === 'knight' || definitionId === 'heavy-knight') && blocking
       ? -.85 + Math.sin(time.current * 6) * .05
-      : -swing * .65
-    joints[3].rotation.x = swing * .65
+      : -armSwing
+    joints[3].rotation.x = armSwing
     // A few non-humanoids use arm joints for wings or front legs.
     if (faceMeshes && idlePose.leftArm) {
       joints[2].rotation.x = leftArmAngle.current = idlePose.leftArm
@@ -335,7 +328,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
       const release = Math.max(0, 1 - (mageCombat.cooldownSeconds - cooldown) / .36)
       const cast = behaviorState === 'attacking'
       joints[3].rotation.x = cast ? -.58 - charge * .72 - release * .88 : -.53 + swing * .12
-      joints[2].rotation.x = cast ? -.3 - charge * .7 : -swing * .65
+      joints[2].rotation.x = cast ? -.3 - charge * .7 : -armSwing
       return
     }
     if (alive && (behaviorState === 'attacking' || behaviorState === 'reviving')) {
@@ -473,8 +466,8 @@ export const WorldEntityModel = memo(function WorldEntityModel({
         joints[2].rotation.x = -.42 + Math.sin(time.current * 3.8) * .06
       }
     } else {
-      rightArmAngle.current = swing * .65
-      leftArmAngle.current = -swing * .65
+      rightArmAngle.current = armSwing
+      leftArmAngle.current = -armSwing
     }
   }, -2)
   return <>

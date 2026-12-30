@@ -30,6 +30,8 @@ const suspendUnitOrders = (entity: WorldEntity): WorldEntity => ({
   // The controller mutates its frame-local pose. Never share it with the
   // editor checkpoint or the saved opening frame used by Reset.
   transform: { ...entity.transform },
+  // Local physics owns the meter until control is released.
+  stamina: undefined,
   controller: 'player',
   activeCommand: undefined,
   commandQueue: [],
@@ -40,11 +42,12 @@ const suspendUnitOrders = (entity: WorldEntity): WorldEntity => ({
 
 function handoff(next: WorldEntity | undefined, elapsed: number) {
   const clock = performance.now() / 1000
-  const previous = firstPersonHudStore.getState().skillReadyAt
+  const { skillReadyAt: previous, stamina } = firstPersonHudStore.getState()
+  firstPersonHudStore.setStamina(next?.stamina && { ...next.stamina, running: false })
   firstPersonHudStore.replaceCooldowns(next ? transferSkills(next, next.combat.autoSkillReadyAt ?? {}, elapsed, clock, true) : {})
   return (entity: WorldEntity, orders: ControlledUnitOrders, pose?: UnitPose): WorldEntity => {
     const autoSkillReadyAt = transferSkills(entity, previous, clock, elapsed, false)
-    return resumeUnitOrders({ ...entity, combat: { ...entity.combat, autoSkillReadyAt } }, orders, pose)
+    return resumeUnitOrders({ ...entity, stamina: entity.health > 0 && stamina ? { ...stamina, running: false } : undefined, combat: { ...entity.combat, autoSkillReadyAt } }, orders, pose)
   }
 }
 

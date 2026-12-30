@@ -1,3 +1,4 @@
+import type { WorldEntity } from '../types/world'
 import { useSyncExternalStore } from 'react'
 import type { SkillChoice } from '../lib/firstPersonSkills'
 import type { PlacedBrick } from '../types/bricks'
@@ -16,6 +17,7 @@ export type DebrisBurstCue = {
 }
 
 export type FirstPersonHudState = {
+  stamina?: WorldEntity['stamina']
   compassPose: FirstPersonCompassPose
   hitDamage?: number
   hitDefeats?: number
@@ -58,6 +60,14 @@ export const firstPersonHudStore = {
   subscribe: (listener: () => void) => {
     listeners.add(listener)
     return () => { listeners.delete(listener) }
+  },
+  setStamina: (stamina: WorldEntity['stamina']) => {
+    const old = state.stamina
+    if (old === stamina) return
+    state = { ...state, stamina }
+    // Keep sub-frame precision for physics without redrawing the HUD every frame.
+    if (Math.ceil(old?.value ?? 100) !== Math.ceil(stamina?.value ?? 100)
+      || old?.running !== stamina?.running || old?.exhausted !== stamina?.exhausted) emit()
   },
   replaceCooldowns: (skillReadyAt: Record<string, number>) => {
     state = { ...state, skillReadyAt }

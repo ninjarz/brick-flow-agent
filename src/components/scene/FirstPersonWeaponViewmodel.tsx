@@ -3,7 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { BufferGeometry, Float32BufferAttribute, Group, Line, LineBasicMaterial, Mesh, Object3D, PerspectiveCamera, Vector3 } from 'three'
 import { skillKey, type SkillChoice } from '../../lib/firstPersonSkills'
 import { createWorldEntityVisual, loadMinifigureMoulds } from '../../lib/worldEntityVisual'
-import { useFirstPersonHudSelector } from '../../stores/firstPersonHudStore'
+import { firstPersonHudStore, useFirstPersonHudSelector } from '../../stores/firstPersonHudStore'
 
 const disableRaycastRecursive = (obj: Object3D) => {
   obj.traverse((child) => {
@@ -95,6 +95,7 @@ export const FirstPersonWeaponViewmodel = ({
   const shieldFxRef = useRef<Group>(null)
   const prevCamPosRef = useRef<Vector3>()
   const walkPhaseRef = useRef(0)
+  const runBlend = useRef(0)
   const fxPhaseRef = useRef(0)
   const swingProgressRef = useRef(1)
   const isBlockingRef = useRef(false)
@@ -185,7 +186,9 @@ export const FirstPersonWeaponViewmodel = ({
     if (moveSpeed > 0.35) {
       walkPhaseRef.current += dt * Math.min(15, moveSpeed * 1.65)
     }
-    const bobAmp = Math.min(1, moveSpeed / 6) * 0.011
+    const sprinting = !watching && firstPersonHudStore.getState().stamina?.running
+    runBlend.current += (Number(!!sprinting) - runBlend.current) * (1 - Math.exp(-12 * dt))
+    const bobAmp = Math.min(1, moveSpeed / 6) * (.011 + .008 * runBlend.current)
     const bobX = Math.cos(walkPhaseRef.current) * bobAmp
     const bobY = Math.abs(Math.sin(walkPhaseRef.current)) * bobAmp
 
@@ -278,7 +281,7 @@ export const FirstPersonWeaponViewmodel = ({
         shieldFxRef.current.scale.setScalar(onCooldown ? 0.6 : 0.96 + Math.sin(fxPhaseRef.current * 1.6) * 0.07)
       }
     }
-  }, [activeSkill, actorId, camera, idleStyle.kind, invalidate, roleId, skillReadyAt])
+  }, [activeSkill, actorId, camera, idleStyle.kind, invalidate, roleId, skillReadyAt, watching])
 
   // On a paused, demand-rendered scene the loader can finish after the
   // last frame. Position the new mounts before publishing the next frame.
