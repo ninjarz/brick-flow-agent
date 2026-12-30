@@ -98,3 +98,12 @@ it('reserves volley for two visible flanks and favors a finishing shot', () => {
   expect(chooseAutoAttack(archer, primary, c)?.targets).toEqual(['center', 'weak', 'right'])
   expect(chooseAutoAttack(archer, primary, { ...c, visible: (_, u) => u !== right })).toBeUndefined()
 })
+
+it('saves blessing when two scratches would waste the group cooldown', () => {
+  const priest = unit('p', 'priest', 'blue', 0, 0)
+  const a = unit('a', 'knight', 'blue', 0, 2)
+  const b = unit('b', 'knight', 'blue', 2, 0)
+  a.health = a.maxHealth - 1
+  b.health = b.maxHealth - 1
+  expect(chooseAutoHeal(priest, a, context(world(priest, a, b)), new Map())).toBeUndefined()
+})

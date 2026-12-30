@@ -1616,7 +1616,7 @@ const createCastleSiegeScenario = (locale: Locale): WorldScenarioAsset => {
       : z >= 12 && z <= 20 ? southCurtain
       : z < -10 ? northGate : z > 10 ? southGate : mainGate
     const laneCenter = objective.z + objective.width / 2
-    const gateLane = laneCenter + (index % 2 === 0 ? 0.65 : -0.65)
+    const gateLane = laneCenter + Math.max(-1, Math.min(1, (z - laneCenter) * .4))
     const barricade = barricades.find((item) => Math.abs(item.z + 2 - z) < 2)
     const attacksGate = objective !== northCurtain && objective !== southCurtain
     knight.commandQueue = [

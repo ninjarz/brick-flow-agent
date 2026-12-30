@@ -92,9 +92,14 @@ export function chooseAutoHeal(actor: WorldEntity, primary: WorldEntity, c: Cont
     return { skill: 'mercy' as const, targets: [primary.id], amount: spells.mercy.amount }
   }
   if (!available(actor, 'blessing', c.now)) return
+  let effectiveHealing = 0
   const targets = c.nearby(actor.transform, blessing.radius).filter(u => canTreat(u)
     && Math.hypot(u.transform.x - actor.transform.x, u.transform.z - actor.transform.z) <= blessing.radius
-    && (u.id === actor.id || c.visible(actor, u))).map(u => u.id)
+    && (u.id === actor.id || c.visible(actor, u))).map(u => {
+      effectiveHealing += Math.min(blessing.healAmount, u.maxHealth - u.health)
+      return u.id
+    })
+  if (!actor.storylineId && effectiveHealing < blessing.healAmount) return
   if (targets.length >= 2 && targets.includes(primary.id)) {
     return { skill: 'blessing' as const, targets, amount: blessing.healAmount }
   }

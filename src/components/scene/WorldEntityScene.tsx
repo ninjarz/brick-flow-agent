@@ -113,7 +113,9 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, b
       if (stride.amount || stride.brake || stride.turn || stride.phase) Object.assign(stride, createGait())
     } else if (!paused) {
       const travel = moving ? Math.hypot(groupRef.current.position.x - oldX, groupRef.current.position.z - oldZ) : 0
-      advanceGait(stride, dt, travel, moving, !!entity.stamina?.running, yawDelta)
+      const direction = travel > .0001
+        ? Math.atan2(groupRef.current.position.x - oldX, groupRef.current.position.z - oldZ) - heading : 0
+      advanceGait(stride, dt, travel, moving, !!entity.stamina?.running, yawDelta, direction)
     }
     previousTick.current = elapsedSeconds
     groupRef.current.rotation.y += yawDelta * interpolation

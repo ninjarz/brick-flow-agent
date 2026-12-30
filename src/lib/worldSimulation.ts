@@ -1748,7 +1748,8 @@ const tryTabsSteeringMove = (
       deltaSeconds,
     )
     const remainingTurn = Math.abs(normalizeAngleRadians(desiredRotation - nextRotation))
-    const alignment = Math.max(0.25, Math.cos(remainingTurn))
+    const turnInPlace = entityById.size >= 100 && entity.controller === 'rule' && !entity.storylineId
+    const alignment = Math.max(turnInPlace ? 0 : 0.25, Math.cos(remainingTurn))
     const step = Math.min(distToGoal, definition.movement.speedStudsPerSecond * speedFactor * deltaSeconds * alignment)
     const nextPoint = clampEntityPointToGround(entity, {
       x: entity.transform.x + dirX * step,
@@ -2002,10 +2003,12 @@ const moveEntityToward = (
           : Math.max(maxPathNodes, retryCrowdedWaypoint ? 1_200 : 480), goalRange)
     }
     if ((goalRange || retryCrowdedWaypoint) && path.length > 0) {
-      // Reach the rounded start cell before following its grid edges.
+      // Avoid stepping backwards to a grid center when the first edge is clear.
       const { x, y, z } = entity.transform
       const start = { x: fromGrid(toGrid(x)), y, z: fromGrid(toGrid(z)) }
-      if (distance2d(entity.transform, start) > 0.01 && isClearNavigationSegment(entity.transform, start, blocked)) {
+      const direct = steeringContext && steeringContext.entityById.size >= 100 && !entity.storylineId
+        && entity.controller === 'rule' && isClearNavigationSegment(entity.transform, path[0], blocked)
+      if (!direct && distance2d(entity.transform, start) > 0.01 && isClearNavigationSegment(entity.transform, start, blocked)) {
         path.unshift(start)
       }
     }
@@ -3760,8 +3763,7 @@ const stepWorldSimulationCore = (
     let nearbyEnemy = immediateEnemy ?? (engagementPoint
       ? findNearestGuardEnemy(world, entity, nearbyEntities(engagementPoint, engagementRadius), engagementPoint, hasLineOfSight, engagementRadius, downedAtSeconds)
       : undefined)
-    // Generic reserve reinforcement: if a guarding melee unit's faction is actively fighting nearby (<= 42 studs),
-    // sally out to reinforce the contested frontline instead of standing idle in the rear.
+    // Keep large garrisons on their side of solid walls until a lane opens.
     if (
       !nearbyEnemy
       && activeCommand.type === 'guard'
@@ -3770,7 +3772,8 @@ const stepWorldSimulationCore = (
       && !unitDefinition?.combat.projectileKind
       && activeCombatFactions.has(entity.factionId)
     ) {
-      const reinforceRadius = 34
+      const garrison = entities.length >= 100 && !entity.storylineId
+      const reinforceRadius = garrison ? 22 : 34
       const nearby = nearbyEntities(entity.transform, reinforceRadius)
       const allyFightingNearby = nearby.some((ally) => (
         ally.id !== entity.id
@@ -3796,7 +3799,8 @@ const stepWorldSimulationCore = (
         // Favor an open approach before pursuing a threat across a wall.
         nearbyEnemy = findNearestEntity(entity, nearby, candidate =>
           canReinforceAgainst(candidate) && hasLineOfSight(entity, candidate))
-          ?? findNearestEntity(entity, nearby, canReinforceAgainst)
+          ?? (garrison ? undefined
+            : findNearestEntity(entity, nearby, canReinforceAgainst))
       }
     }
     const target: WorldTargetRef = nearbyEnemy

@@ -38,12 +38,12 @@ export function createVisualCooldown() {
 
 // These are display-space offsets only. A stalled worker must not advance feet.
 export const createGait = () => ({
-  amount: 0, run: 0, phase: 0, turn: 0, brake: 0, block: 0, hit: 0,
+  amount: 0, run: 0, forward: 1, side: 0, phase: 0, turn: 0, brake: 0, block: 0, hit: 0,
 })
 
 export type Gait = ReturnType<typeof createGait>
 
-export function advanceGait(gait: Gait, dt: number, travel: number, moving: boolean, running: boolean, yawError: number) {
+export function advanceGait(gait: Gait, dt: number, travel: number, moving: boolean, running: boolean, yawError: number, direction = 0) {
   if (dt <= 0) return
   const stepping = moving && travel > .0001 && travel < 2
   // Only an actual stop can initiate braking, not a gap between movement ticks.
@@ -51,6 +51,8 @@ export function advanceGait(gait: Gait, dt: number, travel: number, moving: bool
   const blend = 1 - Math.exp(-dt * (stepping ? 12 : 17))
   const brakeTarget = braking ? gait.run : 0
   gait.brake += (brakeTarget - gait.brake) * (1 - Math.exp(-dt * (braking ? 25 : 11)))
+  gait.forward += (Math.cos(direction) - gait.forward) * blend
+  gait.side += ((stepping ? Math.sin(direction) : 0) - gait.side) * blend
   gait.amount += (Number(stepping) - gait.amount) * blend
   gait.run += (Number(stepping && running) - gait.run) * blend
   const bank = stepping ? Math.max(-1, Math.min(1, yawError * 1.65)) : 0

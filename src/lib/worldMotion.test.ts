@@ -62,3 +62,13 @@ it('uses the last confirmed damage per target, even on a shared tick', () => {
   expect(recentBlocks([hit], 2.5).size).toBe(0)
   expect(recentBlocks([hit], 1).size).toBe(0)
 })
+
+it('blends from backward steps to strafing without reversing the phase clock', () => {
+  const gait = createGait()
+  advanceGait(gait, .3, .5, true, false, 0, Math.PI)
+  expect(gait.forward).toBeLessThan(-.9)
+  const phase = gait.phase
+  advanceGait(gait, .3, .5, true, false, 0, Math.PI / 2)
+  expect(gait.side).toBeGreaterThan(.9)
+  expect(gait.phase).toBeGreaterThan(phase)
+})

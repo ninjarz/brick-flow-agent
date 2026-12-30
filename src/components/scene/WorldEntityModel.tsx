@@ -294,8 +294,14 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     const run = step?.run ?? 0
     const swing = alive && step ? Math.sin(step.phase) * (.38 + .42 * run) * step.amount : 0
     const armSwing = swing * (.65 + .22 * run)
-    joints[0].rotation.x = swing
-    joints[1].rotation.x = -swing
+    const stride = faceMeshes && step ? swing * step.forward : swing
+    joints[0].rotation.x = stride
+    joints[1].rotation.x = -stride
+    if (faceMeshes) {
+      const lateral = swing * (step?.side ?? 0) * .55
+      joints[0].rotation.z = -lateral
+      joints[1].rotation.z = lateral
+    }
     joints[2].rotation.x = (definitionId === 'knight' || definitionId === 'heavy-knight') && blocking
       ? -.85 + Math.sin(time.current * 6) * .05
       : -armSwing
