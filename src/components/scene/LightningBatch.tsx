@@ -14,7 +14,12 @@ const vertexShader = `
   varying float vOpacity;
   void main() {
     vOpacity = instanceColor.r;
-    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    vec3 p = position;
+    #ifdef HALO
+      p.xz *= 2.85;
+      vOpacity *= .56;
+    #endif
+    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(p, 1.0);
   }
 `
 const fragmentShader = `
@@ -30,17 +35,19 @@ const createLightningResources = () => {
   const cylinder = new CylinderGeometry(1, 1, 1, 5)
   const spark = new OctahedronGeometry(1, 0)
   const layers = [
-    { geometry: cylinder, color: '#2563eb', order: 10 },
+    { geometry: cylinder, color: '#308aff', order: 10 },
     { geometry: cylinder, color: '#eefcff', order: 11 },
     { geometry: spark, color: '#bcecff', order: 12 },
   ].map(({ geometry, color, order }) => ({
     geometry, order, mesh: undefined as InstancedMesh | undefined,
     material: new ShaderMaterial({
+      defines: order === 10 ? { HALO: 1 } : {},
       vertexShader, fragmentShader, transparent: true, depthWrite: false,
       uniforms: { tint: { value: new Color(color) } },
     }),
   }))
   return {
+    arcs: [] as { fx: SkillVfxEvent; length: number; count: number }[],
     cylinder, spark, layers, transform: new Object3D(), opacityColor: new Color(),
     source: new Vector3(), target: new Vector3(), axis: new Vector3(), across: new Vector3(), upward: new Vector3(),
     from: new Vector3(), to: new Vector3(), direction: new Vector3(), midpoint: new Vector3(),
@@ -80,13 +87,23 @@ export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
     wasEmptyRef.current = list.length === 0
     const group = root.current
     const cache = resources.current
-    const active = list.flatMap(fx => {
-      if (fx.kind !== 'lightning' || !fx.end || fx.age < 0 || fx.age >= worldLightningEffectSeconds) return []
+    const active = cache.arcs
+    let arcCount = 0
+    let totalSegments = 0
+    for (const fx of list) {
+      if (fx.kind !== 'lightning' || !fx.end || fx.age < 0 || fx.age >= worldLightningEffectSeconds) continue
       const length = Math.hypot(fx.end.x - fx.x, fx.end.y - fx.y, fx.end.z - fx.z)
-      return length < 0.001 ? [] : [{ fx, end: fx.end, length, count: segmentCount(length) }]
-    })
-    const totalSegments = active.reduce((sum, arc) => sum + arc.count, 0)
-    group.userData.arcCount = active.length
+      if (length < .001) continue
+      const count = segmentCount(length)
+      const arc = active[arcCount] ??= { fx, length, count }
+      arc.fx = fx
+      arc.length = length
+      arc.count = count
+      arcCount++
+      totalSegments += count
+    }
+    active.length = arcCount
+    group.userData.arcCount = arcCount
     const [glow, core, sparks] = cache.layers.map((layer, index) => {
       const count = index === 2 ? active.length * sparksPerArc : totalSegments
       if (count && (!layer.mesh || layer.mesh.instanceMatrix.count < count)) {
@@ -95,8 +112,16 @@ export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
         const capacity = 2 ** Math.ceil(Math.log2(Math.max(8, count)))
         const mesh = new InstancedMesh(layer.geometry, layer.material, capacity)
         mesh.name = index === 2 ? 'lightning-impact-sparks' : index === 1 ? 'lightning-core' : 'lightning-glow'
-        mesh.instanceMatrix.setUsage(DynamicDrawUsage)
-        mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(DynamicDrawUsage)
+        // Both cylinders grow together. The halo expands in the vertex shader,
+        // so its transform and fade share the core's single upload.
+        const halo = index === 1 ? cache.layers[0].mesh : undefined
+        if (halo) {
+          mesh.instanceMatrix = halo.instanceMatrix
+          mesh.instanceColor = halo.instanceColor
+        } else {
+          mesh.instanceMatrix.setUsage(DynamicDrawUsage)
+          mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(capacity * 3), 3).setUsage(DynamicDrawUsage)
+        }
         mesh.renderOrder = layer.order
         mesh.frustumCulled = false
         mesh.raycast = () => {}
@@ -119,7 +144,9 @@ export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
       mesh.setMatrixAt(index, transform.matrix)
       mesh.setColorAt(index, opacityColor.setRGB(opacity, 0, 0))
     }
-    for (const [arcIndex, { fx, end, length, count }] of active.entries()) {
+    for (let arcIndex = 0; arcIndex < arcCount; arcIndex++) {
+      const { fx, length, count } = active[arcIndex]
+      const end = fx.end!
       source.set(fx.x, fx.y, fx.z)
       target.set(end.x, end.y, end.z)
       axis.subVectors(target, source).divideScalar(length)
@@ -127,7 +154,7 @@ export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
       upward.crossVectors(axis, across)
       midpoint.lerpVectors(source, target, 0.5).applyMatrix4(camera.matrixWorldInverse)
       const studPerPixel = (camera instanceof PerspectiveCamera ? Math.max(0.01, -midpoint.z) : 1) / pixelScale
-      const thickness = Math.max(0.043, Math.min(0.17, studPerPixel * 0.8))
+      const thickness = Math.max(0.052, Math.min(0.17, studPerPixel * 0.92))
       const progress = fx.age / worldLightningEffectSeconds
       const opacity = (1 - progress) ** 1.25
       from.copy(source)
@@ -142,8 +169,6 @@ export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
         transform.position.lerpVectors(from, to, 0.5)
         transform.quaternion.setFromUnitVectors(up, direction.divideScalar(height))
         const strike = opacity * Math.max(0, Math.min(1, (fx.age - t * 0.045) * 50))
-        transform.scale.set(thickness * 2.2, height + 0.045, thickness * 2.2)
-        writeInstance(glow, instance, strike * 0.67)
         transform.scale.set(thickness, height + 0.03, thickness)
         writeInstance(core, instance, strike)
         instance += 1
@@ -159,14 +184,14 @@ export const LightningBatch = ({ effects = emptyEffects, effectsRef }: {
           .addScaledVector(upward, Math.sin(angle) * scatter)
           .addScaledVector(axis, 0.45 * scatter)
         const size = thickness * (spark === 0 ? 3.6 : 1.65) * (1 - spread * 0.6)
-        transform.scale.setScalar(size)
+        if (spark === 0) transform.scale.setScalar(size)
+        else transform.scale.set(size, size * 2.1, size)
         writeInstance(sparks, arcIndex * sparksPerArc + spark, opacity * Math.min(1, spread * 10))
       }
     }
 
-    for (const mesh of [glow, core, sparks]) {
-      uploadVfxInstances(mesh)
-    }
+    uploadVfxInstances(core)
+    uploadVfxInstances(sparks)
   }, [camera, viewportHeight])
 
   useLayoutEffect(() => {

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
-  Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Euler, IcosahedronGeometry,
+  Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Euler, PlaneGeometry,
   InstancedBufferAttribute, InstancedMesh, Object3D, RingGeometry, ShaderMaterial, type BufferGeometry, type Group,
 } from 'three'
 import { uploadVfxInstances, uploadVfxPrefix } from './vfxUpload'
@@ -12,16 +12,49 @@ import type { SkillVfxEvent } from './ThirdPersonSkillVfx'
 const VERTEX_SHADER = /* glsl */ `
   attribute float instanceOpacity;
   varying vec4 vTint;
+  varying vec3 vLocal;
   void main() {
+    vLocal = position;
     vTint = vec4(instanceColor, instanceOpacity);
-    gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    #ifdef FLASH
+      // Face the camera, preserving the flatter aspect of a ground strike.
+      vec4 center = modelViewMatrix * instanceMatrix[3];
+      center.xy += position.xy * vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+      gl_Position = projectionMatrix * center;
+    #else
+      gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+    #endif
   }
 `
 
 const FRAGMENT_SHADER = /* glsl */ `
   varying vec4 vTint;
+  varying vec3 vLocal;
   void main() {
-    gl_FragColor = vTint;
+    vec4 color = vTint;
+    #ifdef WAVE
+      float r = length(vLocal.xy);
+      float crest = smoothstep(.86, .97, r);
+      color.rgb = mix(color.rgb, vec3(1.), .4 * crest);
+      color.a *= smoothstep(.71, .93, r);
+    #elif defined(BLADE)
+      float edge = smoothstep(.65, .98, length(vLocal.xy));
+      color.rgb = mix(color.rgb, vec3(1.), .38 * edge);
+      color.a *= .12 + .88 * edge;
+    #elif defined(PILLAR)
+      float h = vLocal.y / 5.8 + .5;
+      float shaft = abs(vLocal.x * vLocal.z);
+      color.a *= (1. - smoothstep(.24, 1., h)) * (.36 + .64 * smoothstep(.45, .56, shaft));
+      color.rgb = mix(color.rgb, vec3(1.), .55 * (1. - h));
+    #elif defined(FLASH)
+      vec2 d = abs(vLocal.xy);
+      float falloff = max(0., 1. - dot(d, d));
+      float rays = max(0., 1. - 12. * min(d.x, d.y));
+      float hot = falloff * falloff * falloff;
+      color.rgb = mix(color.rgb, vec3(1., .94, .67), hot);
+      color.a *= falloff * (.28 + .9 * hot + rays * rays * .62);
+    #endif
+    gl_FragColor = color;
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -33,9 +66,11 @@ type RingLayer = {
   mesh?: InstancedMesh
 }
 
-const makeLayer = (geometry: BufferGeometry): RingLayer => ({
+const makeLayer = (geometry: BufferGeometry, style?: 'WAVE' | 'BLADE' | 'PILLAR' | 'FLASH'): RingLayer => ({
   geometry,
   material: new ShaderMaterial({
+    defines: style ? { [style]: 1 } : {},
+    forceSinglePass: true,
     vertexShader: VERTEX_SHADER,
     fragmentShader: FRAGMENT_SHADER,
     transparent: true,
@@ -107,14 +142,14 @@ const ringTint = (hex: string | undefined, fallback: Color) => {
 
 const createResources = () => ({
   // Full flat ring (shared by heal, revive, shield-block, arrow-hit, blast shockwave)
-  ring: makeLayer(new RingGeometry(0.72, 1.0, 24)),
+  ring: makeLayer(new RingGeometry(0.72, 1.0, 32), 'WAVE'),
   // Crescent arc (shared by knight cleave outer & inner arcs)
-  crescent: makeLayer(new RingGeometry(0.55, 1.0, 20, 1, -Math.PI * 0.42, Math.PI * 0.84)),
+  crescent: makeLayer(new RingGeometry(0.55, 1.0, 20, 1, -Math.PI * 0.42, Math.PI * 0.84), 'BLADE'),
   ribbon: makeLayer(createMeleeRibbon()),
   // Vertical cylinder beam (revive light pillar)
-  beam: makeLayer(new CylinderGeometry(1.05, 1.45, 5.8, 16, 1, true)),
+  beam: makeLayer(new CylinderGeometry(1.05, 1.45, 5.8, 16, 1, true), 'PILLAR'),
   // Blast flash core
-  flash: makeLayer(new IcosahedronGeometry(0.7, 1)),
+  flash: makeLayer(new PlaneGeometry(2, 2), 'FLASH'),
   transform: new Object3D(),
   euler: new Euler(0, 0, 0, 'YXZ'),
 })
@@ -320,7 +355,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           const ft = fx.age / 0.24
           const fs = 0.85 + ft * 2.8
           transform.position.set(fx.x, fx.y + 0.2, fx.z)
-          transform.rotation.set(0, ft * 2, 0)
+          transform.rotation.set(0, 0, 0)
           transform.scale.set(fs, fs * 0.55, fs)
           transform.updateMatrix()
           flashMesh.setMatrixAt(fi, transform.matrix)
@@ -351,7 +386,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           const ft = fx.age / 0.26
           const fs = 1.0 + ft * 3.8
           transform.position.set(fx.x, fx.y + 0.35, fx.z)
-          transform.rotation.set(ft * 3, ft * 4, 0)
+          transform.rotation.set(0, 0, 0)
           transform.scale.set(fs, fs, fs)
           transform.updateMatrix()
           flashMesh.setMatrixAt(fi, transform.matrix)
@@ -363,7 +398,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
         const dur = revive ? 1.2 : 0.85
         if (fx.age >= dur) continue
         const t = fx.age / dur
-        const ringScale = 0.5 + t * fx.radius
+        const ringScale = 0.5 + t * (2 - t) * fx.radius
         transform.position.set(fx.x, fx.y + 0.12, fx.z)
         transform.rotation.set(-Math.PI / 2, 0, t * 2)
         transform.scale.set(ringScale, ringScale, 1)
@@ -380,7 +415,7 @@ export const CombatRingBatch = ({ effects = emptyEffects, effectsRef }: {
           transform.updateMatrix()
           beamMesh.setMatrixAt(bi, transform.matrix)
           beamMesh.setColorAt(bi, ringTint(fx.accentColor, COLORS.reviveBeam))
-          beamOp.setX(bi++, fade * 0.42)
+          beamOp.setX(bi++, fade * 0.55)
         }
       } else if (fx.kind === 'shield-block' && fx.age < 0.2 && ringMesh && ringOp) {
         const t = fx.age / 0.2
