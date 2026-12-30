@@ -522,8 +522,6 @@ type DenseAStarScratch = {
   closed: Uint8Array
   heapCapacity: number
   heapIdx: Int32Array
-  heapX: Int32Array
-  heapZ: Int32Array
   heapScore: Float64Array
   heapOrder: Int32Array
   heapVersion: Int32Array
@@ -551,8 +549,6 @@ const acquireDenseAStarScratch = (totalCells: number): DenseAStarScratch => {
       closed: new Uint8Array(capacity),
       heapCapacity,
       heapIdx: denseAStarScratch?.heapIdx ?? new Int32Array(heapCapacity),
-      heapX: denseAStarScratch?.heapX ?? new Int32Array(heapCapacity),
-      heapZ: denseAStarScratch?.heapZ ?? new Int32Array(heapCapacity),
       heapScore: denseAStarScratch?.heapScore ?? new Float64Array(heapCapacity),
       heapOrder: denseAStarScratch?.heapOrder ?? new Int32Array(heapCapacity),
       heapVersion: denseAStarScratch?.heapVersion ?? new Int32Array(heapCapacity),
@@ -575,8 +571,6 @@ const growDenseAStarHeap = (scratch: DenseAStarScratch) => {
   const copyF64 = (src: Float64Array) => { const dst = new Float64Array(nextCap); dst.set(src); return dst }
   scratch.heapCapacity = nextCap
   scratch.heapIdx = copyI32(scratch.heapIdx)
-  scratch.heapX = copyI32(scratch.heapX)
-  scratch.heapZ = copyI32(scratch.heapZ)
   scratch.heapScore = copyF64(scratch.heapScore)
   scratch.heapOrder = copyI32(scratch.heapOrder)
   scratch.heapVersion = copyI32(scratch.heapVersion)
@@ -684,27 +678,24 @@ export const findWorldPath = (
       blockedVal[idx] = blocked ? 1 : -1
       return blocked
     }
-    const touchCell = (idx: number) => {
-      if (stamp[idx] === gen) return
-      stamp[idx] = gen
-      cost[idx] = Infinity
-      cameFrom[idx] = -1
-      openOrder[idx] = -1
-      openVersion[idx] = 0
-      closed[idx] = 0
-    }
     let heapSize = 0
     let nextOrder = 0
     let versionCounter = 0
-    const offer = (idx: number, x: number, z: number, score: number) => {
-      touchCell(idx)
-      const order = openOrder[idx] >= 0 ? openOrder[idx] : (openOrder[idx] = nextOrder++)
+    // The heap needs only the flattened cell index. Reconstruct coordinates
+    // once per accepted pop instead of copying them on every heap swap.
+    const offer = (idx: number, parentIdx: number, pathCost: number, score: number) => {
+      if (stamp[idx] !== gen) {
+        stamp[idx] = gen
+        closed[idx] = 0
+        openOrder[idx] = nextOrder++
+      }
+      cost[idx] = pathCost
+      cameFrom[idx] = parentIdx
+      const order = openOrder[idx]
       const version = ++versionCounter
       openVersion[idx] = version
       if (heapSize >= scratch.heapCapacity) growDenseAStarHeap(scratch)
       const hIdx = scratch.heapIdx
-      const hX = scratch.heapX
-      const hZ = scratch.heapZ
       const hScore = scratch.heapScore
       const hOrder = scratch.heapOrder
       const hVer = scratch.heapVersion
@@ -714,24 +705,18 @@ export const findWorldPath = (
         const pScore = hScore[parent]
         if (score > pScore || (score === pScore && order >= hOrder[parent])) break
         hIdx[index] = hIdx[parent]
-        hX[index] = hX[parent]
-        hZ[index] = hZ[parent]
         hScore[index] = pScore
         hOrder[index] = hOrder[parent]
         hVer[index] = hVer[parent]
         index = parent
       }
       hIdx[index] = idx
-      hX[index] = x
-      hZ[index] = z
       hScore[index] = score
       hOrder[index] = order
       hVer[index] = version
     }
 
-    touchCell(startIdx)
-    cost[startIdx] = 0
-    offer(startIdx, startNode.x, startNode.z, 0)
+    offer(startIdx, -1, 0, 0)
 
     for (let visited = 0; visited < maxNodes; visited += 1) {
       let currentIdx = -1
@@ -739,20 +724,14 @@ export const findWorldPath = (
       let cz = 0
       while (heapSize > 0) {
         const hIdx = scratch.heapIdx
-        const hX = scratch.heapX
-        const hZ = scratch.heapZ
         const hScore = scratch.heapScore
         const hOrder = scratch.heapOrder
         const hVer = scratch.heapVersion
         const topIdx = hIdx[0]
-        const topX = hX[0]
-        const topZ = hZ[0]
         const topVer = hVer[0]
         heapSize -= 1
         if (heapSize > 0) {
           const tailIdx = hIdx[heapSize]
-          const tailX = hX[heapSize]
-          const tailZ = hZ[heapSize]
           const tailScore = hScore[heapSize]
           const tailOrder = hOrder[heapSize]
           const tailVer = hVer[heapSize]
@@ -769,24 +748,20 @@ export const findWorldPath = (
             const cScore = hScore[child]
             if (tailScore < cScore || (tailScore === cScore && tailOrder <= hOrder[child])) break
             hIdx[index] = hIdx[child]
-            hX[index] = hX[child]
-            hZ[index] = hZ[child]
             hScore[index] = cScore
             hOrder[index] = hOrder[child]
             hVer[index] = hVer[child]
             index = child
           }
           hIdx[index] = tailIdx
-          hX[index] = tailX
-          hZ[index] = tailZ
           hScore[index] = tailScore
           hOrder[index] = tailOrder
           hVer[index] = tailVer
         }
         if (stamp[topIdx] === gen && !closed[topIdx] && openVersion[topIdx] === topVer) {
           currentIdx = topIdx
-          cx = topX
-          cz = topZ
+          cx = topIdx % width + minX
+          cz = Math.floor(topIdx / width) + minZ
           break
         }
       }
@@ -822,11 +797,7 @@ export const findWorldPath = (
           || isCellBlocked(cx, cz + dz, currentIdx + dz * width)
         )) continue
 
-        touchCell(nextIdx)
-        cost[nextIdx] = nextCost
-        cameFrom[nextIdx] = currentIdx
-        const heuristic = remainingDistance(nx, nz)
-        offer(nextIdx, nx, nz, nextCost + heuristic)
+        offer(nextIdx, currentIdx, nextCost, nextCost + remainingDistance(nx, nz))
       }
     }
     return []
@@ -1258,10 +1229,12 @@ const findNearestEntity = (
     const dx = entity.transform.x - candidate.transform.x
     const dz = entity.transform.z - candidate.transform.z
     if (Math.abs(dx) >= nearestDistance || Math.abs(dz) >= nearestDistance) continue
-    const distance = Math.hypot(dx, dz)
-    if (distance >= nearestDistance || !predicate(candidate)) continue
+    // In crowded formations most candidates fail the faction or height test.
+    // Until there is a match, there is no distance bound to check.
+    const distance = nearest ? Math.hypot(dx, dz) : undefined
+    if ((distance !== undefined && distance >= nearestDistance) || !predicate(candidate)) continue
     nearest = candidate
-    nearestDistance = distance
+    nearestDistance = distance ?? Math.hypot(dx, dz)
   }
   return nearest
 }
@@ -2322,6 +2295,9 @@ const stepWorldSimulationCore = (
         && (!hasLevelFooting(entity, midpoint, bricks) || !hasLevelFooting(entity, point, bricks)))
   }, downedAtSeconds, passengers).map((entity): WorldEntity => ({
     ...entity,
+    // Reserve the field in every tick-local copy so the first sprint doesn't
+    // give runners a different object shape in hot movement and targeting loops.
+    stamina: entity.stamina,
     transform: { ...entity.transform, ...clampEntityPointToGround(entity, entity.transform, groundBounds) },
     speech: entity.speech && entity.speech.expiresAtSeconds > timeSeconds ? entity.speech : undefined,
     combat: {
@@ -3757,14 +3733,14 @@ const stepWorldSimulationCore = (
       ))
       if (allyFightingNearby) {
         const canReinforceAgainst = (candidate: WorldEntity) => (
-          candidate.id !== entity.id
+          candidate.factionId !== entity.factionId
+          && Math.abs(candidate.transform.y - entity.transform.y) < 3.2
           && candidate.health > 0
           && !isDownedAt(candidate, downedAtSeconds)
           && !hiddenEntityIds.has(candidate.id)
           && !worldEntityDefinitionById.get(candidate.definitionId)?.combat.behavior?.untargetable
           && sharesAutonomousStoryline(entity, candidate)
           && hostile(world, entity, candidate)
-          && Math.abs(candidate.transform.y - entity.transform.y) < 3.2
         )
         // Favor an open approach before pursuing a threat across a wall.
         nearbyEnemy = findNearestEntity(entity, nearby, candidate =>

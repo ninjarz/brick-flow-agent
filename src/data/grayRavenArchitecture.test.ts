@@ -291,7 +291,13 @@ describe('Gray Raven: tavern, stable, quarry and ruined lookout', () => {
 
     expect(visible().hiddenEntityIds.has(gareth().id)).toBe(true)
     click('询问北路斥候')
-    if (win) click('邀请艾琳同行')
+    if (win) {
+      click('邀请艾琳同行')
+      // A replacement order before the dialogue completes cancels recruitment.
+      const scout = state.entities.find(e => e.name === '艾琳')!
+      until(() => state.parties.some(p => p.members.some(m => m.entityId === scout.id && m.status === 'active')),
+        'Eileen joined before leaving for the quarry')
+    }
     click('前往采石场查证')
     const doorPath = [8, 11].map(z => ({ id: `door-${z}`, x: 20 + dx, z: z + dz }))
     expect(validateSceneRoute(visible().visibleBricks, doorPath).failure).toBeDefined()
