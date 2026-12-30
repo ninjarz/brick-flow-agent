@@ -316,8 +316,9 @@ test('spends stamina only in motion, then recovers and preserves energy across c
   await page.getByRole('button', { name: '游玩', exact: true }).click()
   await page.getByRole('button', { name: '暂停世界', exact: true }).click()
   const enter = async () => {
-    await page.getByRole('button', { name: '单位名册', exact: true }).click()
-    await page.locator('#world-entity-roster').getByRole('button', { name: /priest/ }).click()
+    const roster = page.locator('#world-entity-roster')
+    if (!await roster.isVisible()) await page.getByRole('button', { name: '单位名册', exact: true }).click()
+    await roster.getByRole('button', { name: /priest/ }).click()
     await page.getByRole('button', { name: /进入第一人称操控/ }).click()
     await expect.poll(() => page.evaluate(() => !!document.pointerLockElement)).toBe(true)
   }
