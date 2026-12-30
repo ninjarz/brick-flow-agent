@@ -1,6 +1,6 @@
 import { icons, type Effect } from '../../lib/battleEffects'
 import { createActorAudio } from '../../lib/worldActorAudio'
-import { createMotionBlend } from '../../lib/worldMotion'
+import { advanceGait, createGait, createMotionBlend, createVisualCooldown, impactPulse } from '../../lib/worldMotion'
 import { worldSimulationStepSeconds } from '../../lib/worldSimulation'
 import { Html } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
@@ -40,8 +40,9 @@ const AttackRangeRing = ({ radius, color, inner = false }: { radius: number; col
 const statusIcons = (u: WorldEntity) => u.combat.buffs
   ? ' ' + Object.keys(u.combat.buffs).map(key => icons[key as Effect]).join('') : ''
 
-const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, factionColor, teleport, ghost = false, revealSelectable = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
+const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, blockedAt, factionColor, teleport, ghost = false, revealSelectable = false, selected = false, hovered = false, showNameplate = true, placementActive = false, paused: initialPaused = false, elapsedSeconds: initialElapsed = 0, onSelect, onHover, registry, readFrame, sprites }: {
   entity: WorldEntity
+  blockedAt?: number
   factionColor?: string
   teleport?: TeleportPlayback
   ghost?: boolean
@@ -68,8 +69,10 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
   const fallAxis = useRef(new Vector3())
   const animationTimeRef = useRef(0)
   const motionBlend = useMemo(createMotionBlend, [entity.id])
-  const gait = useRef({ amount: 0, run: 0, phase: 0 })
+  const gait = useRef(createGait())
+  const visualCooldown = useMemo(createVisualCooldown, [entity.id])
   const visualClockRef = useRef(elapsedSeconds)
+  const previousTick = useRef(elapsedSeconds)
   const idlePose = useMemo(() => createIdlePose(entity.autonomy.decisionKey ?? entity.id), [entity.autonomy.decisionKey, entity.id])
   const pivotHeight = (definition?.body.heightStuds ?? 4.8) * .43
   const initialVisualStateRef = useRef(entity.transform)
@@ -100,19 +103,19 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
       groupRef.current.position.x += (entity.transform.x - groupRef.current.position.x) * translation
       groupRef.current.position.z += (entity.transform.z - groupRef.current.position.z) * translation
     }
-    if (!paused) {
-      const travel = Math.hypot(groupRef.current.position.x - oldX, groupRef.current.position.z - oldZ)
-      const stepping = moving && travel > .0001 && travel < 2
-      stride.amount += (Number(stepping) - stride.amount) * interpolation
-      stride.run += (Number(stepping && !!entity.stamina?.running) - stride.run) * interpolation
-      // Drive footfalls, rise and arm swing from the same interpolated distance.
-      if (stepping) stride.phase += travel * (2.15 - .36 * stride.run)
-    }
     const heading = teleport?.heading ?? entity.transform.rotationRadians
     const yawDelta = Math.atan2(
       Math.sin(heading - groupRef.current.rotation.y),
       Math.cos(heading - groupRef.current.rotation.y),
     )
+    if (teleport || elapsedSeconds < previousTick.current) {
+      visualClockRef.current = elapsedSeconds
+      if (stride.amount || stride.brake || stride.turn || stride.phase) Object.assign(stride, createGait())
+    } else if (!paused) {
+      const travel = moving ? Math.hypot(groupRef.current.position.x - oldX, groupRef.current.position.z - oldZ) : 0
+      advanceGait(stride, dt, travel, moving, !!entity.stamina?.running, yawDelta)
+    }
+    previousTick.current = elapsedSeconds
     groupRef.current.rotation.y += yawDelta * interpolation
     visualClockRef.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + .1, visualClockRef.current + (paused ? 0 : dt)))
     const fall = getWorldKnockdownPose(entity, visualClockRef.current)
@@ -141,12 +144,12 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
     if (!fall && entity.behaviorState === 'attacking' && definition && definition.id !== 'catapult') {
       const cd = definition.combat.cooldownSeconds
       const windup = Math.max(0.05, definition.combat.windupSeconds)
-      const remaining = entity.combat.cooldownRemainingSeconds
+      const remaining = visualCooldown(elapsedSeconds, entity.combat.cooldownRemainingSeconds, dt, paused)
       const sinceStrike = cd - remaining
       if (sinceStrike >= 0 && sinceStrike < 0.22) {
-        const pulse = Math.sin(Math.PI * sinceStrike / 0.22)
+        const pulse = impactPulse(sinceStrike, 0, false)
         attackBob = pulse * 0.1
-        if (definition.role === 'melee') attackLungeZ = pulse * 0.18
+        if (definition.role === 'melee') attackLungeZ = pulse * (definition.combat.damage >= 20 ? .29 : .18)
       } else if (remaining <= windup) {
         const charge = 1 - Math.max(0, remaining) / windup
         attackBob = -charge * 0.05
@@ -157,16 +160,21 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
       attackBob = Math.sin(animationTimeRef.current * 4.5) * 0.06
     }
     const hitAge = visualClockRef.current - (entity.combat.lastDamagedAtSeconds ?? -Infinity)
-    if (!fall && hitAge >= 0 && hitAge < 0.22) {
-      const hitPulse = Math.sin(Math.PI * hitAge / 0.22)
-      const hitStrength = Math.min(1.65, Math.max(0.75, (entity.combat.lastDamageAmount ?? 10) / 14))
-      const pitchScale = definition?.body.shape === 'box' ? 0.08 : 0.24
-      body.quaternion.setFromAxisAngle(HIT_RECOIL_AXIS, -pitchScale * hitStrength * hitPulse)
-      body.position.z = attackLungeZ - 0.18 * hitStrength * hitPulse
-    } else if (stride.run > .01 && entity.behaviorState === 'moving') {
-      body.rotation.x = .18 * stride.run
-      body.rotation.z = .045 * Math.cos(stride.phase) * stride.run
-      body.position.z = .12 * stride.run
+    const damage = entity.combat.lastDamageAmount ?? 10
+    const blocked = blockedAt !== undefined && blockedAt === entity.combat.lastDamagedAtSeconds
+    const pulse = fall || teleport ? 0 : impactPulse(hitAge, damage, blocked)
+    stride.block = blocked ? pulse : 0
+    stride.hit = blocked ? 0 : pulse
+    if (pulse > 0) {
+      const strength = blocked ? .42 : Math.min(1.65, Math.max(.75, damage / 14))
+      const pitchScale = definition?.body.shape === 'box' ? .08 : .24
+      body.quaternion.setFromAxisAngle(HIT_RECOIL_AXIS, -pitchScale * strength * pulse)
+      body.position.z = attackLungeZ - .18 * strength * pulse
+    } else if (!fall && entity.kind === 'actor' && (stride.run > .01 || stride.brake > .01 || Math.abs(stride.turn) > .01)) {
+      body.rotation.x = .18 * stride.run - .27 * stride.brake
+      body.rotation.z = .045 * Math.cos(stride.phase) * stride.run - stride.turn * (.055 + .09 * stride.run)
+      body.position.y -= .1 * stride.brake
+      body.position.z = attackLungeZ + .12 * stride.run - .14 * stride.brake
     } else if (idlePose.pitch) {
       // Tilt about the soles, not the existing waist pivot. This works for
       // both detailed rigs and silhouettes while the moulds are loading.
@@ -239,7 +247,7 @@ const WorldEntityMesh = memo(function WorldEntityMesh({ entity: initialEntity, f
     </group>
   )
 }, (before, after) => {
-  if (before.factionColor !== after.factionColor || before.teleport !== after.teleport || before.sprites !== after.sprites || before.readFrame !== after.readFrame || before.registry !== after.registry
+  if (before.blockedAt !== after.blockedAt || before.factionColor !== after.factionColor || before.teleport !== after.teleport || before.sprites !== after.sprites || before.readFrame !== after.readFrame || before.registry !== after.registry
     || before.revealSelectable !== after.revealSelectable || before.ghost !== after.ghost || before.selected !== after.selected || before.hovered !== after.hovered
     || before.showNameplate !== after.showNameplate || before.placementActive !== after.placementActive
     || before.onSelect !== after.onSelect || before.onHover !== after.onHover) return false
@@ -837,10 +845,11 @@ const WorldEntitySpeechLayer = ({ entities, selectedId, paused, teleport }: { en
   )
 }
 
-export const WorldEntityScene = ({ factions, entities, events, elapsedSeconds, paused, preview, teleport, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, storyDialogueLine, showNameplates = true, forceNameplates = false, renderScale, cullOffscreenModels, onSelect }: {
+export const WorldEntityScene = ({ factions, entities, events, blockedAt, elapsedSeconds, paused, preview, teleport, selectedId, controlledEntityId, placementActive, hiddenEntityIdSet, showHiddenObjects, showSpeechBubbles = true, storyDialogueLine, showNameplates = true, forceNameplates = false, renderScale, cullOffscreenModels, onSelect }: {
   entities: WorldEntity[]
   factions?: readonly SceneFaction[]
   events: WorldEvent[]
+  blockedAt?: ReadonlyMap<string, number>
   elapsedSeconds: number
   paused: boolean
   preview?: WorldEntity | WorldEntity[]
@@ -915,6 +924,7 @@ export const WorldEntityScene = ({ factions, entities, events, elapsedSeconds, p
       <WorldNameplates>{renderedEntities.map((entity) => (
         <WorldEntityMesh
           key={entity.id}
+          blockedAt={blockedAt?.get(entity.id)}
           factionColor={colors.get(entity.factionId)}
           teleport={teleport?.entityId === entity.id ? teleport : undefined}
           entity={entity}

@@ -1,3 +1,4 @@
+import { impactPulse } from '../../lib/worldMotion'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { BufferGeometry, Float32BufferAttribute, Group, Line, LineBasicMaterial, Mesh, Object3D, PerspectiveCamera, Vector3 } from 'three'
@@ -77,12 +78,17 @@ const FROST_ANGLES = [0, 1, 2, 3, 4, 5].map(i => (i * Math.PI) / 3)
 const VOLLEY_ANGLES = [-0.22, 0, 0.22]
 
 export const FirstPersonWeaponViewmodel = ({
-  actorId,
+  actorId, blockedAt, hitAt, damage = 10, elapsedSeconds = 0, paused = false,
   roleId,
   factionId = 'blue',
   watching = false,
 }: {
   actorId?: string
+  blockedAt?: number
+  hitAt?: number
+  damage?: number
+  elapsedSeconds?: number
+  paused?: boolean
   roleId: string
   factionId?: string
   watching?: boolean
@@ -96,6 +102,8 @@ export const FirstPersonWeaponViewmodel = ({
   const prevCamPosRef = useRef<Vector3>()
   const walkPhaseRef = useRef(0)
   const runBlend = useRef(0)
+  const strideBlend = useRef(0)
+  const hitClock = useRef(elapsedSeconds)
   const fxPhaseRef = useRef(0)
   const swingProgressRef = useRef(1)
   const isBlockingRef = useRef(false)
@@ -178,7 +186,7 @@ export const FirstPersonWeaponViewmodel = ({
       const dx = camera.position.x - prevCamPosRef.current.x
       const dz = camera.position.z - prevCamPosRef.current.z
       moveSpeed = Math.hypot(dx, dz) / Math.max(dt, 1e-4)
-      prevCamPosRef.current.copy(camera.position)
+      if (dt > 0) prevCamPosRef.current.copy(camera.position)
     } else {
       prevCamPosRef.current = camera.position.clone()
     }
@@ -188,14 +196,24 @@ export const FirstPersonWeaponViewmodel = ({
     }
     const sprinting = !watching && firstPersonHudStore.getState().stamina?.running
     runBlend.current += (Number(!!sprinting) - runBlend.current) * (1 - Math.exp(-12 * dt))
-    const bobAmp = Math.min(1, moveSpeed / 6) * (.011 + .008 * runBlend.current)
+    strideBlend.current += (Math.min(1, moveSpeed / 6) - strideBlend.current) * (1 - Math.exp(-16 * dt))
+    const bobAmp = strideBlend.current * (.011 + .008 * runBlend.current)
+    // React on the mounts only. Keep the camera, crosshair and aim ray fixed.
+    hitClock.current = Math.max(elapsedSeconds, Math.min(elapsedSeconds + .1, hitClock.current + (paused ? 0 : dt)))
+    const blocked = hitAt !== undefined && blockedAt === hitAt
+    const pulse = impactPulse(hitClock.current - (hitAt ?? -Infinity), damage, blocked)
+    const kick = blocked ? 0 : pulse * Math.min(1.5, Math.max(.5, damage / 14))
     const bobX = Math.cos(walkPhaseRef.current) * bobAmp
     const bobY = Math.abs(Math.sin(walkPhaseRef.current)) * bobAmp
 
     let swingArc = 0
     if (swingProgressRef.current < 1) {
-      swingProgressRef.current = Math.min(1, swingProgressRef.current + dt * 4.8)
-      swingArc = Math.sin(swingProgressRef.current * Math.PI)
+      const heavy = roleId === 'rake-warrior' || roleId === 'bull-demon-king' || roleId === 'heavy-knight'
+      swingProgressRef.current = Math.min(1, swingProgressRef.current + dt * (heavy ? 3.2 : 4.8))
+      const progress = swingProgressRef.current
+      // Heavy swings reach contact promptly, then take longer to settle.
+      swingArc = heavy ? Math.sin(Math.PI * (progress < .32 ? progress / .64 : .5 + (progress - .32) / 1.36))
+        : Math.sin(progress * Math.PI)
       invalidate()
     }
 
@@ -239,6 +257,8 @@ export const FirstPersonWeaponViewmodel = ({
       rightMount.rotation.set(-0.28 - swingArc * 0.72, -0.38 + swingArc * 0.95, 0.2 + swingArc * 0.55)
     }
 
+    rightMount.position.y -= .035 * kick + .024 * runBlend.current
+    rightMount.rotation.x += .16 * kick + .09 * runBlend.current
     const leftMount = leftMountRef.current
     if (leftMount) {
       const targetBlock = isBlockingRef.current ? 1 : 0
@@ -247,14 +267,15 @@ export const FirstPersonWeaponViewmodel = ({
         invalidate()
       }
       const b = blockBlendRef.current
-      const depth = -0.8 + b * 0.08 + swingArc * 0.02
+      const recoil = blocked ? pulse : 0
+      const depth = -0.8 + b * 0.08 + swingArc * 0.02 + .065 * recoil
       leftMount.position.set(
         -sideOffset(depth) + b * 0.09 - bobX * (0.8 - b * 0.5) + swingArc * 0.03 * (1 - b),
         bottomOffset(depth, 0.87) + b * 0.18 + swingArc * 0.015 * (1 - b),
         depth,
       )
       leftMount.rotation.set(
-        0.08 - b * 0.06,
+        0.08 - b * 0.06 + .2 * recoil,
         0.65 - b * 0.48 - swingArc * 0.12 * (1 - b),
         -0.06 + b * 0.04,
       )
@@ -281,7 +302,7 @@ export const FirstPersonWeaponViewmodel = ({
         shieldFxRef.current.scale.setScalar(onCooldown ? 0.6 : 0.96 + Math.sin(fxPhaseRef.current * 1.6) * 0.07)
       }
     }
-  }, [activeSkill, actorId, camera, idleStyle.kind, invalidate, roleId, skillReadyAt, watching])
+  }, [activeSkill, actorId, camera, idleStyle.kind, invalidate, roleId, skillReadyAt, watching, blockedAt, hitAt, damage, elapsedSeconds, paused])
 
   // On a paused, demand-rendered scene the loader can finish after the
   // last frame. Position the new mounts before publishing the next frame.

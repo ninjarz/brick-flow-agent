@@ -1,3 +1,4 @@
+import { recentBlocks } from '../lib/worldMotion'
 import { makeActorViewportVisibilityProbe, type ActorViewportVisibility } from '../lib/actorViewportFocus'
 import { useBattleRenderScale } from '../hooks/useBattleRenderScale'
 import { BattleFocusCamera } from './scene/BattleFocusCamera'
@@ -2798,6 +2799,7 @@ export const BrickScene = ({
   // Inspecting a character (or a read-only structure in Play) keeps WASD
   // on the camera. Only an editable brick or group owns the nudge keys.
   const diplomacy = useMemo(() => ({ factions: worldFactions, factionRelations: worldFactionRelations }), [worldFactions, worldFactionRelations])
+  const blockedAt = useMemo(() => recentBlocks(worldEvents, worldElapsedSeconds), [worldEvents, worldElapsedSeconds])
   const firstPersonTarget = controlledWorldEntityId ? worldEntities.find(entity => entity.id === controlledWorldEntityId) : undefined
   const sceneKeyboardEnabled = keyboardEnabled && !placementActive && !controlledWorldEntityId
   const editingBricks = brickShortcutsEnabled && Boolean(selectedId)
@@ -3469,6 +3471,7 @@ export const BrickScene = ({
           factions={worldFactions}
           entities={worldEntities}
           events={worldEvents}
+          blockedAt={blockedAt}
           elapsedSeconds={worldElapsedSeconds}
           paused={worldPaused}
           preview={worldEntityPlacementPreview}
@@ -3538,6 +3541,11 @@ export const BrickScene = ({
         <FirstPersonWeaponViewmodel
           key={`${firstPersonTarget.id}:${firstPersonWatching ? 'watch' : 'control'}`}
           actorId={firstPersonTarget.id}
+          blockedAt={blockedAt.get(firstPersonTarget.id)}
+          hitAt={firstPersonTarget.combat.lastDamagedAtSeconds}
+          damage={firstPersonTarget.combat.lastDamageAmount}
+          elapsedSeconds={worldElapsedSeconds}
+          paused={worldPaused}
           roleId={firstPersonTarget.definitionId}
           factionId={firstPersonTarget.factionId}
           watching={firstPersonWatching}

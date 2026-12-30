@@ -1,4 +1,4 @@
-import { createVisualCooldown } from '../../lib/worldMotion'
+import { createVisualCooldown, type Gait } from '../../lib/worldMotion'
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { useFrame, useThree } from '@react-three/fiber'
 import { Box3, Matrix4, Mesh, MeshStandardMaterial, Vector3, type Group, type Material, type Object3D } from 'three'
@@ -67,7 +67,7 @@ export const WorldEntityModel = memo(function WorldEntityModel({
   paused: boolean
   motionRoot: RefObject<Group>
   bodyPivot: RefObject<Group>
-  gait: RefObject<{ amount: number; run: number; phase: number }>
+  gait: RefObject<Gait>
   fallAmount: RefObject<number>
   idlePose: IdlePose
   registry?: WorldEntityModelRegistry
@@ -468,6 +468,11 @@ export const WorldEntityModel = memo(function WorldEntityModel({
     } else {
       rightArmAngle.current = armSwing
       leftArmAngle.current = -armSwing
+    }
+    if (step && alive && actor.kind === 'actor' && definitionId !== 'dragon') {
+      // Layer over the base pose without writing back into the attack smoother.
+      joints[2].rotation.x -= .34 * step.block
+      joints[3].rotation.x += .16 * step.hit
     }
   }, -2)
   return <>
